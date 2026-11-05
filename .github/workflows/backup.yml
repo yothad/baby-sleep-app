@@ -1,0 +1,62 @@
+# Nightly backup of the production database.
+#
+# Dumps the Supabase Postgres database, encrypts it with a passphrase only you know,
+# and stores it as a GitHub Actions artifact (kept 90 days). Encrypted, so the file is
+# useless to anyone who doesn't have BACKUP_PASSPHRASE, even with access to the repo.
+#
+# Needs two repository secrets (Settings → Secrets and variables → Actions):
+#   SUPABASE_DB_URL     the same Session-pooler connection string Render uses
+#   BACKUP_PASSPHRASE   a long random passphrase (keep a copy in your password manager!)
+#
+# Restore: see docs/SETUP.md → "Restoring a backup".
+name: Nightly DB backup
+
+on:
+  schedule:
+    - cron: "17 1 * * *" # 01:17 UTC = 03:17 Israel winter time
+  workflow_dispatch: # lets you click "Run workflow" to back up right now
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check secrets are set
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$DB" ] || [ -z "$PASS" ]; then
+            echo "::error::Set SUPABASE_DB_URL and BACKUP_PASSPHRASE in the repo's Actions secrets"
+            exit 1
+          fi
+
+      - name: Dump database (pg_dump 17, works for Supabase's Postgres 15/17)
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          STAMP=$(date -u +%Y-%m-%dT%H%M)
+          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
+          # Only our app's tables (public schema), custom format = compressed + selective restore.
+          docker run --rm -e DB -v "$PWD:/out" postgres:17 \
+            pg_dump "$DB" --schema=public --no-owner --no-privileges \
+                    --format=custom --file="/out/baby-sleep-$STAMP.dump"
+          ls -lh baby-sleep-*.dump
+
+      - name: Encrypt
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" \
+              --symmetric --cipher-algo AES256 baby-sleep-$STAMP.dump
+          rm baby-sleep-$STAMP.dump
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ env.STAMP }}
+          path: baby-sleep-*.dump.gpg
+          retention-days: 90
+          if-no-files-found: error

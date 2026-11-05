@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14121f">
+  <title>Sleep Log</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- ===== Login ===== -->
+  <section id="view-login" class="view" hidden>
+    <div class="login-card">
+      <div class="moon" aria-hidden="true"></div>
+      <h1>Sleep Log</h1>
+      <form id="login-form" autocomplete="on">
+        <label>Email<input name="username" type="email" required autocomplete="username"></label>
+        <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+        <button type="submit" class="btn-primary">Log in</button>
+        <p class="error" id="login-error" role="alert"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===== Main (parents) ===== -->
+  <section id="view-main" class="view" hidden>
+    <header class="topbar">
+      <select id="baby-select" aria-label="Baby"></select>
+      <button class="link account-btn" id="account-btn">Account</button>
+    </header>
+
+    <div class="status">
+      <p class="status-label" id="status-label">&nbsp;</p>
+      <p class="status-timer" id="status-timer">&nbsp;</p>
+    </div>
+
+    <div class="big-wrap">
+      <button id="big-btn" class="big-btn" aria-live="polite">
+        <span class="big-icon" id="big-icon" aria-hidden="true"></span>
+        <span class="big-text" id="big-text">…</span>
+      </button>
+    </div>
+
+    <nav class="bottom-actions">
+      <button class="btn-small" id="manual-btn">＋ Add manually</button>
+      <button class="btn-small" id="log-btn">☰ View log</button>
+    </nav>
+  </section>
+
+  <!-- ===== Log (parents + consultant) ===== -->
+  <section id="view-log" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="log-back">‹ Back</button>
+      <select id="baby-select-log" aria-label="Baby"></select>
+      <button class="link account-btn" id="account-btn-log">Account</button>
+    </header>
+    <h2 class="log-title">Sleep log</h2>
+    <div id="log-list" class="log-list"></div>
+  </section>
+
+  <!-- ===== Manual entry / edit sheet ===== -->
+  <dialog id="manual-dialog" class="sheet">
+    <form id="manual-form" method="dialog">
+      <h3 id="manual-title">Add sleep</h3>
+      <label>Fell asleep<input type="datetime-local" name="start_at" required></label>
+      <label>Woke up<input type="datetime-local" name="end_at" required></label>
+      <label>Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Optional"></textarea></label>
+      <p class="error" id="manual-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost danger" id="manual-delete" hidden>Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="manual-cancel">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===== Account sheet: change password / log out ===== -->
+  <dialog id="account-dialog" class="sheet">
+    <form id="password-form" method="dialog">
+      <h3>Account</h3>
+      <p class="muted" id="account-email"></p>
+      <label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>
+      <label>New password<input type="password" name="new_password" required minlength="8" autocomplete="new-password"></label>
+      <label>Repeat new password<input type="password" name="new_password2" required minlength="8" autocomplete="new-password"></label>
+      <p class="error" id="password-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost danger" id="logout-btn">Log out</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="account-cancel">Close</button>
+        <button type="submit" class="btn-primary">Change password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

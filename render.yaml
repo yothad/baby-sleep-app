@@ -1,0 +1,25 @@
+# Render Blueprint: Render reads this to create the web service.
+# Dashboard → New → Blueprint → pick this repo.
+services:
+  - type: web
+    name: baby-sleep
+    runtime: docker
+    plan: starter        # always on (~$7/mo). "free" works but sleeps after 15 min idle:
+                         # the first tap after that waits ~1 minute.
+    region: frankfurt    # closest Render region to Israel; pick the same region for Supabase
+    healthCheckPath: /api/health
+    # Deploy on every push to main, but only once the GitHub CI checks pass.
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: ENVIRONMENT
+        value: prod
+      - key: DATABASE_URL
+        sync: false      # you paste the Supabase connection string when creating the service
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SENTRY_DSN
+        sync: false      # optional: paste from sentry.io, or leave empty
+      - key: ACCESS_TOKEN_DAYS
+        value: "60"
+      - key: MAX_MEMBERS_PER_BABY
+        value: "3"

@@ -1,0 +1,150 @@
+"""Sleep log operations."""
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from baby_sleep.models import Baby, SleepSession, SleepSource, User
+
+
+class SleepError(Exception):
+    """A request that conflicts with the current sleep state."""
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def get_open_session(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
+    return db.scalar(
+        select(SleepSession).where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_(None))
+    )
+
+
+def get_last_finished(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
+    return db.scalar(
+        select(SleepSession)
+        .where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_not(None))
+        .order_by(SleepSession.end_at.desc())
+        .limit(1)
+    )
+
+
+def _check_overlap(
+    db: Session,
+    baby_id: uuid.UUID,
+    start: datetime,
+    end: datetime | None,
+    exclude_id: uuid.UUID | None = None,
+) -> None:
+    """Reject a sleep that overlaps another one for the same baby."""
+    far_future = datetime(9999, 1, 1, tzinfo=UTC)
+    end = end or far_future
+    q = select(SleepSession).where(
+        SleepSession.baby_id == baby_id,
+        SleepSession.start_at < end,
+        (SleepSession.end_at.is_(None)) | (SleepSession.end_at > start),
+    )
+    if exclude_id is not None:
+        q = q.where(SleepSession.id != exclude_id)
+    clash = db.scalar(q.limit(1))
+    if clash is not None:
+        raise SleepError("Overlaps an existing sleep entry")
+
+
+def start_sleep(
+    db: Session, baby: Baby, user: User, at: datetime | None = None, notes: str | None = None
+) -> SleepSession:
+    if get_open_session(db, baby.id) is not None:
+        raise SleepError("Baby is already sleeping")
+    start = at or _now()
+    if start > _now():
+        raise SleepError("Start time cannot be in the future")
+    _check_overlap(db, baby.id, start, None)
+    session = SleepSession(
+        baby_id=baby.id,
+        start_at=start,
+        source=SleepSource.BUTTON,
+        notes=notes,
+        created_by_id=user.id,
+    )
+    db.add(session)
+    try:
+        db.commit()
+    except IntegrityError as e:  # the other parent pressed start at the same moment
+        db.rollback()
+        raise SleepError("Baby is already sleeping") from e
+    db.refresh(session)
+    return session
+
+
+def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) -> SleepSession:
+    session = get_open_session(db, baby.id)
+    if session is None:
+        raise SleepError("Baby is not sleeping")
+    end = at or _now()
+    if end <= session.start_at:
+        raise SleepError("Wake-up time must be after the sleep start")
+    session.end_at = end
+    session.ended_by_id = user.id
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def add_manual(
+    db: Session, baby: Baby, user: User, start: datetime, end: datetime, notes: str | None
+) -> SleepSession:
+    _check_overlap(db, baby.id, start, end)
+    session = SleepSession(
+        baby_id=baby.id,
+        start_at=start,
+        end_at=end,
+        source=SleepSource.MANUAL,
+        notes=notes,
+        created_by_id=user.id,
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def update_session(
+    db: Session,
+    session: SleepSession,
+    start: datetime | None,
+    end: datetime | None,
+    notes: str | None,
+) -> SleepSession:
+    new_start = start or session.start_at
+    new_end = end if end is not None else session.end_at
+    if new_end is not None and new_end <= new_start:
+        raise SleepError("end_at must be after start_at")
+    _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
+    session.start_at = new_start
+    session.end_at = new_end
+    if notes is not None:
+        session.notes = notes
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def list_sessions(
+    db: Session,
+    baby_id: uuid.UUID,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    limit: int = 200,
+) -> list[SleepSession]:
+    q = select(SleepSession).where(SleepSession.baby_id == baby_id)
+    if since is not None:
+        q = q.where((SleepSession.end_at.is_(None)) | (SleepSession.end_at >= since))
+    if until is not None:
+        q = q.where(SleepSession.start_at < until)
+    q = q.order_by(SleepSession.start_at.desc()).limit(limit)
+    return list(db.scalars(q))
