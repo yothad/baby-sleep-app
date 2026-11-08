@@ -12,6 +12,76 @@ Takes about 45 minutes, once. You'll end up with:
 
 Keep a password manager open. You'll create several secrets along the way, and **the backup passphrase can't be recovered if you lose it**.
 
+> Already set up before November 2026? Go straight to **[Turning on sign-up](#turning-on-sign-up-supabase-auth)**: it switches the app to Supabase Auth with self sign-up and invitations.
+
+---
+
+## Turning on sign-up (Supabase Auth)
+
+This release replaces the old built-in login with **Supabase Auth**: people sign up themselves, confirm their email, can reset forgotten passwords, and invite each other. **Do the steps in this order.** The new version refuses to start until Render has the new settings (step 3), so set them *before* you push (step 4).
+
+### 1. Supabase: check the Auth settings (5 min)
+Open the project: https://supabase.com/dashboard/project/wmmvbmusovafxitzsrhi
+- **Authentication → Sign In / Providers → Email**: **Enable Email provider** and **Confirm email** are both **on** (the default).
+- **Authentication → URL Configuration**: Site URL `https://baby-sleep-qqww.onrender.com`; Redirect URLs include `https://baby-sleep-qqww.onrender.com/**`. (Already done.)
+- **Authentication → Emails → SMTP Settings**: custom SMTP on, with the app Gmail and its app password. (Already done.)
+- **Project Settings → JWT Keys** (sometimes called "JWT Signing Keys"): look at the **current** key's type.
+  - **ECC (P-256)** or **RSA**: nothing to do. The app checks tokens against Supabase's public keys automatically.
+  - **Legacy HS256 (shared secret)**: either click **Migrate / Rotate to new keys** (recommended), or copy the **legacy JWT secret**. You'll paste it into Render as `SUPABASE_JWT_SECRET` in step 3.
+
+### 2. Collect two values
+- **Project URL:** `https://wmmvbmusovafxitzsrhi.supabase.co`
+- **Publishable key:** **Project Settings → API Keys** → copy the **Publishable key** (starts with `sb_publishable_`). If you only see a legacy "anon" key, that one works too.
+
+Both are public by design: the app sends them to every phone. They don't need to go in your password manager.
+
+### 3. Render: add the new settings *before pushing*
+Render → `baby-sleep` → **Environment** → **Add environment variable** for each:
+
+| Key | Value |
+|---|---|
+| `SUPABASE_URL` | `https://wmmvbmusovafxitzsrhi.supabase.co` |
+| `SUPABASE_PUBLISHABLE_KEY` | the `sb_publishable_…` key |
+| `APP_BASE_URL` | `https://baby-sleep-qqww.onrender.com` |
+| `SMTP_HOST` | `smtp.gmail.com` |
+| `SMTP_PORT` | `587` |
+| `SMTP_USERNAME` | the app Gmail address |
+| `SMTP_PASSWORD` | the Gmail **app password** (16 characters, no spaces) |
+| `SUPABASE_JWT_SECRET` | *only* if step 1 said Legacy HS256 and you didn't migrate |
+
+You can delete the old `JWT_SECRET` variable; it's no longer used. Click **Save changes**. Choose "Save only" (not "Save and deploy") if Render offers both. The old version keeps running until you push.
+
+### 4. Push the new version
+```powershell
+cd C:\repos\baby-sleep-app
+git rm -q src/baby_sleep/routers/auth.py src/baby_sleep/services/login_throttle.py scripts/setup-accounts.ps1
+uv sync
+uv run pytest            # should end with: 69 passed
+git add -A
+git commit -m "Self sign-up with Supabase Auth, invitations, consultant end dates, comments"
+git push
+```
+GitHub runs CI (about 3 min), then Render deploys. In Render's logs you should see:
+```
+Running upgrade 43810c18c290 -> 90e0d1d46f65, signup invitations comments
+Uvicorn running on http://0.0.0.0:10000
+```
+If the deploy fails with a settings error such as `SUPABASE_URL must be set`, a variable from step 3 is missing. Add it, then **Manual Deploy → Deploy latest commit**.
+
+### 5. Re-join with your existing accounts
+Old passwords don't carry over (Supabase can't read the old format), **but your data does**:
+1. Open the app (on the phone: close and reopen it so it loads the new version). You'll see **Log in / Sign up**.
+2. Tap **Sign up** with the **same email** as before (`yothad@gmail.com`), your name and a new password. Choose **Parent**.
+3. Open the confirmation email (from the app Gmail; check spam the first time) **on the phone**, and tap the link.
+4. You're in, with Gili and the full log, linked automatically because the email matches.
+
+Michal does the same with `michalyahavhadar@gmail.com`. Her display name is still "Partner" from the old setup; she can change it under **Account**. The test consultant account (`test_consultant@example.com`) can't receive email. Remove it from the family (**View log → 👪 Family → Remove**) and invite your real consultant from the same screen.
+
+### 6. Try the funnels
+- **Invite flow:** Family → **Invite → Sleep consultant** → your own second email address. You should get an email titled "Yotam invited you to follow Gili's sleep log"; the link opens sign-up with the email filled in.
+- **Consultant flow:** sign up as **Sleep consultant** with another address → **Add family** → enter a parent email → that person gets an invitation.
+- If invitation emails don't arrive: Render logs show `Failed to send email to …` with the reason (usually a wrong app password). The inviter can always use **Copy invite link** instead.
+
 ---
 
 ## 1. GitHub repo
@@ -23,7 +93,7 @@ New-Item -ItemType Directory -Force .github\workflows | Out-Null
 Move-Item setup\github-workflows\*.yml .github\workflows\ -Force
 Remove-Item setup -Recurse
 uv sync
-uv run pytest                      # should print: 30 passed
+uv run pytest                      # all tests should pass
 git add -A
 git commit -m "Baby sleep log: API, phone app, CI, nightly backups"
 git push -u origin main
@@ -60,8 +130,9 @@ You don't need to create any tables. The app does that on its first deploy.
 2. Click **New → Blueprint** and pick `yothad/baby-sleep-app`. Render reads `render.yaml` and shows one web service, `baby-sleep`.
 3. Fill in the variables it asks for:
    - `DATABASE_URL`: paste the value from step 2.
+   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`, `SMTP_USERNAME`, `SMTP_PASSWORD`: see [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 1–3.
    - `SENTRY_DSN`: leave **empty** for now (step 7).
-   - `JWT_SECRET` is generated automatically. `ENVIRONMENT=prod` is preset.
+   - `ENVIRONMENT=prod`, `SMTP_HOST` and `SMTP_PORT` are preset.
 4. Add a card (Starter plan) and click **Apply**. The first deploy takes about 3–5 minutes. In the logs you should see:
    ```
    Running upgrade  -> 2e4d9efcb5e4, initial schema
@@ -90,30 +161,9 @@ You don't need to create any tables. The app does that on its first deploy.
 
 From now on it runs every night at about 03:17 and each backup is kept for 90 days.
 
-## 5. Create the accounts
+## 5. Accounts
 
-There's no sign-up page; you create the three accounts yourself. Run this on your PC, in PowerShell, from the repo folder. Setting `DATABASE_URL` this way applies only to this PowerShell window and overrides your local `.env`.
-
-```powershell
-cd C:\repos\baby-sleep-app
-uv sync
-$env:DATABASE_URL = "<paste DATABASE_URL>"
-
-uv run baby-sleep create-user you@example.com "Yotam"              # asks for a password
-uv run baby-sleep create-user partner@example.com "Partner name"
-uv run baby-sleep create-user consultant@example.com "Consultant name"
-
-uv run baby-sleep create-baby "Gili" --birth-date 2026-02-15       # prints: Created baby Gili  id=<BABY-ID>
-uv run baby-sleep add-member <BABY-ID> you@example.com parent
-uv run baby-sleep add-member <BABY-ID> partner@example.com parent
-uv run baby-sleep add-member <BABY-ID> consultant@example.com consultant
-
-uv run baby-sleep list                                             # check
-
-Remove-Item Env:DATABASE_URL                                       # back to your local DB
-```
-
-For your partner and the consultant, pick a temporary password. Ask them to change it on first login (**Account → Change password**).
+Everyone signs up in the app. Parents add their baby and invite their partner and consultant; consultants add families and invite the parents. See [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 5–6.
 
 ## 6. Install on the phones
 
@@ -121,9 +171,9 @@ On each Android phone:
 
 1. Open the `https://baby-sleep-XXXX.onrender.com` link in **Chrome**.
 2. Tap **⋮ → Install app** (or **Add to Home screen → Install**).
-3. Open **Sleep Log** from the home screen and log in. The phone stays logged in for 60 days.
+3. Open **Sleep Log** from the home screen and log in. The phone stays logged in (Supabase refreshes the session automatically).
 
-Parents get the big button. The consultant goes straight to the log.
+Parents get the big button. Consultants get their list of families.
 
 On an iPhone (if you ever need one): open the link in Safari, tap **Share → Add to Home Screen**.
 
@@ -170,15 +220,22 @@ if op.get_bind().dialect.name == "postgresql":
 Supabase's dashboard shows a warning for any table that doesn't have it.
 
 ### People
-```powershell
-$env:DATABASE_URL = "<DATABASE_URL>"
-uv run baby-sleep remove-member <BABY-ID> consultant@example.com   # access is gone immediately
-uv run baby-sleep add-member <BABY-ID> new.consultant@example.com consultant
-Remove-Item Env:DATABASE_URL
-```
-To **log everyone out** (e.g. a phone was lost): in Render → Environment, click *Generate* on `JWT_SECRET` and save. Then everyone logs in again.
+Most of this happens in the app. **View log → 👪 Family** is where parents:
+- invite a partner or consultant;
+- change or end the consultant's access;
+- remove the consultant.
 
-If someone forgets their password, there's no "forgot password" email yet. Create a new user for them, or ask me to add a `reset-password` command.
+Anyone can **Leave**, except the only parent.
+
+- **Forgot password:** the **Forgot password?** link on the log-in screen emails a reset link.
+- **A lost phone:** in Supabase → **Authentication → Users**, find the person, and use the menu to **sign them out** (or delete the user). If they're a consultant, a parent can also end their access in the app.
+- **Command line** (support tasks):
+  ```powershell
+  $env:DATABASE_URL = "<DATABASE_URL>"
+  uv run baby-sleep list                                               # families, roles, end dates
+  uv run baby-sleep remove-member <BABY-ID> someone@example.com       # access is gone immediately
+  Remove-Item Env:DATABASE_URL
+  ```
 
 ### Restoring a backup
 This **replaces** the current data with the backup's. Only do it if the data is lost or broken.
@@ -205,7 +262,9 @@ The backup includes the migration version, so the next deploy carries on from th
 | Secret | Password manager | Render env | GitHub secret | Your PC |
 |---|---|---|---|---|
 | Supabase DB password / `DATABASE_URL` | ✅ | ✅ | ✅ `SUPABASE_DB_URL` | only typed in when needed |
-| `JWT_SECRET` | – | ✅ (generated) | – | – |
+| Gmail app password (`SMTP_PASSWORD`) | ✅ | ✅ | – | – |
+| App Gmail account + backup codes | ✅ | – | – | – |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | `BACKUP_PASSPHRASE` | ✅ **critical** | – | ✅ | – |
 | `SENTRY_DSN` | optional | ✅ | – | – |
 

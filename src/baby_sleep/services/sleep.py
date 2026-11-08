@@ -3,11 +3,11 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import Baby, SleepSession, SleepSource, User
+from baby_sleep.models import Baby, Comment, SleepSession, SleepSource, User
 
 
 class SleepError(Exception):
@@ -148,3 +148,14 @@ def list_sessions(
         q = q.where(SleepSession.start_at < until)
     q = q.order_by(SleepSession.start_at.desc()).limit(limit)
     return list(db.scalars(q))
+
+
+def comment_counts(db: Session, sleep_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    if not sleep_ids:
+        return {}
+    rows = db.execute(
+        select(Comment.sleep_session_id, func.count())
+        .where(Comment.sleep_session_id.in_(sleep_ids))
+        .group_by(Comment.sleep_session_id)
+    ).all()
+    return {sid: n for sid, n in rows if sid is not None}

@@ -10,10 +10,9 @@ dependencies = [
     "email-validator>=2.3.0",
     "fastapi>=0.115",
     "psycopg[binary]>=3.3.6",
-    "pwdlib[argon2]>=0.3.1",
     "pydantic>=2.9",
     "pydantic-settings>=2.16.2",
-    "pyjwt>=2.15.1",
+    "pyjwt[crypto]>=2.10",
     "python-multipart>=0.0.33",
     "sentry-sdk[fastapi]>=2.73.0",
     "sqlalchemy>=2.0",
@@ -51,6 +50,7 @@ ignore = ["B008"] # FastAPI's Depends() in defaults is idiomatic
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
+"src/baby_sleep/services/email.py" = ["E501"] # inline-styled HTML email
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,6 +1,7 @@
 """Sleep endpoints, all scoped to one baby: /api/babies/{baby_id}/sleep/...
 
-Parents (WriteAccess) can start/stop/add/edit/delete; the consultant (ReadAccess) can only read.
+Parents (WriteAccess) can start/stop/add/edit/delete; the consultant (ReadAccess) can only
+read, and only until their access ends.
 """
 
 import uuid
@@ -83,7 +84,13 @@ def list_log(
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[SleepOut]:
     rows = svc.list_sessions(db, access.baby.id, since=since, until=until, limit=limit)
-    return [SleepOut.model_validate(r) for r in rows]
+    counts = svc.comment_counts(db, [r.id for r in rows])
+    out = []
+    for r in rows:
+        item = SleepOut.model_validate(r)
+        item.comment_count = counts.get(r.id, 0)
+        out.append(item)
+    return out
 
 
 @router.patch("/{sleep_id}")

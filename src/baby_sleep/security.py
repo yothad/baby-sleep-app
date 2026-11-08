@@ -1,36 +1,98 @@
-"""Password hashing (Argon2) and JWT access tokens."""
+"""Verifying Supabase Auth access tokens, and invite tokens.
 
+The phone app signs people in with Supabase Auth and sends the Supabase access token
+(a JWT) as ``Authorization: Bearer <token>``. We verify it ourselves:
+
+* asymmetric keys (ES256/RS256, the default for new Supabase projects): checked against
+  the project's public keys at ``<SUPABASE_URL>/auth/v1/.well-known/jwks.json``;
+* legacy shared secret (HS256): only if ``SUPABASE_JWT_SECRET`` is configured.
+"""
+
+import hashlib
+import secrets
 import uuid
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
 
 import jwt
-from pwdlib import PasswordHash
 
-from baby_sleep.config import get_settings
+from baby_sleep.config import Settings, get_settings
 
-_hasher = PasswordHash.recommended()  # Argon2id
-
-
-def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+ASYMMETRIC_ALGS = ["ES256", "RS256", "EdDSA"]
 
 
-def verify_password(password: str, password_hash: str) -> bool:
-    return _hasher.verify(password, password_hash)
+@dataclass(frozen=True)
+class AuthClaims:
+    auth_id: uuid.UUID
+    email: str
+    display_name: str | None
+    account_type: str | None
 
 
-def create_access_token(user_id: uuid.UUID) -> str:
-    s = get_settings()
-    now = datetime.now(UTC)
-    payload = {"sub": str(user_id), "iat": now, "exp": now + timedelta(days=s.access_token_days)}
-    return jwt.encode(payload, s.jwt_secret.get_secret_value(), algorithm=s.jwt_algorithm)
+@lru_cache
+def _jwks_client(jwks_url: str) -> jwt.PyJWKClient:
+    # Caches keys; refetches when it sees an unknown key id (handles key rotation).
+    return jwt.PyJWKClient(jwks_url, cache_keys=True, lifespan=3600)
 
 
-def decode_access_token(token: str) -> uuid.UUID:
-    """Return the user id, or raise ``jwt.InvalidTokenError``."""
-    s = get_settings()
-    payload = jwt.decode(token, s.jwt_secret.get_secret_value(), algorithms=[s.jwt_algorithm])
+def _decode(token: str, s: Settings) -> dict[str, Any]:
+    header = jwt.get_unverified_header(token)
+    alg = header.get("alg")
+    issuer = f"{s.supabase_url}/auth/v1" if s.supabase_url else None
+    options: Any = {"require": ["exp", "sub"], "verify_iss": issuer is not None}
+
+    if alg == "HS256":
+        secret = s.supabase_jwt_secret.get_secret_value()
+        if not secret:
+            raise jwt.InvalidTokenError("HS256 token but SUPABASE_JWT_SECRET is not configured")
+        key: Any = secret
+        algs = ["HS256"]
+    elif alg in ASYMMETRIC_ALGS:
+        if not s.supabase_url:
+            raise jwt.InvalidTokenError("SUPABASE_URL is not configured")
+        key = _jwks_client(
+            f"{s.supabase_url}/auth/v1/.well-known/jwks.json"
+        ).get_signing_key_from_jwt(token)
+        algs = ASYMMETRIC_ALGS
+    else:
+        raise jwt.InvalidTokenError(f"Unsupported token algorithm {alg!r}")
+
+    return jwt.decode(
+        token, key, algorithms=algs, audience="authenticated", issuer=issuer, options=options
+    )
+
+
+def verify_access_token(token: str, settings: Settings | None = None) -> AuthClaims:
+    """Return who the token belongs to, or raise ``jwt.InvalidTokenError``."""
+    s = settings or get_settings()
+    claims = _decode(token, s)
+    if claims.get("role") != "authenticated":
+        raise jwt.InvalidTokenError("Not a signed-in user token")
     try:
-        return uuid.UUID(payload["sub"])
-    except (KeyError, ValueError) as e:
-        raise jwt.InvalidTokenError("bad subject") from e
+        auth_id = uuid.UUID(str(claims["sub"]))
+    except ValueError as e:
+        raise jwt.InvalidTokenError("Bad subject") from e
+    email = str(claims.get("email") or "").strip().lower()
+    if not email:
+        raise jwt.InvalidTokenError("Token has no email")
+    meta = claims.get("user_metadata") or {}
+    return AuthClaims(
+        auth_id=auth_id,
+        email=email,
+        display_name=(meta.get("display_name") or meta.get("full_name") or None),
+        account_type=meta.get("account_type"),
+    )
+
+
+# ---------- invite tokens ----------
+
+
+def new_invite_token() -> tuple[str, str]:
+    """Return (raw token for the link, hash to store)."""
+    raw = secrets.token_urlsafe(32)
+    return raw, hash_invite_token(raw)
+
+
+def hash_invite_token(raw: str) -> str:
+    return hashlib.sha256(raw.encode()).hexdigest()

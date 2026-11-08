@@ -1,19 +1,68 @@
 import os
-from collections.abc import Iterator
+import time
+import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session, sessionmaker
+# Tests sign Supabase-style tokens with a shared secret (HS256). Must be set before the
+# app reads its settings.
+TEST_JWT_SECRET = "test-supabase-jwt-secret-that-is-long-enough-1234567890"
+TEST_SUPABASE_URL = "https://testproject.supabase.co"
+os.environ.update(
+    SUPABASE_JWT_SECRET=TEST_JWT_SECRET,
+    SUPABASE_URL=TEST_SUPABASE_URL,
+    SUPABASE_PUBLISHABLE_KEY="sb_publishable_test",
+    SMTP_HOST="",
+    APP_BASE_URL="https://app.test",
+)
 
-from baby_sleep.config import Settings
-from baby_sleep.db import get_db, make_engine
-from baby_sleep.main import create_app
-from baby_sleep.models import Baby, BabyMember, Base, Role, User
-from baby_sleep.routers.auth import get_ip_throttle, get_throttle
-from baby_sleep.security import hash_password
+import jwt  # noqa: E402
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
-PASSWORD = "correct-horse-battery"
+from baby_sleep.config import Settings, get_settings  # noqa: E402
+from baby_sleep.db import get_db, make_engine  # noqa: E402
+from baby_sleep.main import create_app  # noqa: E402
+from baby_sleep.models import AccountType, Baby, BabyMember, Base, Role, User  # noqa: E402
+from baby_sleep.routers.babies import get_invite_limiter  # noqa: E402
+
+get_settings.cache_clear()
+
+
+def make_token(
+    auth_id: uuid.UUID | str,
+    email: str,
+    *,
+    name: str | None = None,
+    account_type: str | None = None,
+    expires_in: int = 3600,
+    secret: str = TEST_JWT_SECRET,
+    aud: str = "authenticated",
+    role: str = "authenticated",
+    iss: str = f"{TEST_SUPABASE_URL}/auth/v1",
+) -> str:
+    now = int(time.time())
+    meta = {}
+    if name:
+        meta["display_name"] = name
+    if account_type:
+        meta["account_type"] = account_type
+    payload = {
+        "sub": str(auth_id),
+        "email": email,
+        "aud": aud,
+        "role": role,
+        "iss": iss,
+        "iat": now,
+        "exp": now + expires_in,
+        "user_metadata": meta,
+    }
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+def auth_headers(auth_id: uuid.UUID | str, email: str, **kw: object) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_token(auth_id, email, **kw)}"}  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -32,8 +81,7 @@ def db_session_factory(tmp_path) -> Iterator[sessionmaker[Session]]:
 
 @pytest.fixture
 def client(db_session_factory) -> Iterator[TestClient]:
-    get_throttle.cache_clear()  # fresh login-failure counters per test
-    get_ip_throttle.cache_clear()
+    get_invite_limiter.cache_clear()
     app = create_app()
 
     def _db() -> Iterator[Session]:
@@ -45,6 +93,22 @@ def client(db_session_factory) -> Iterator[TestClient]:
         yield c
 
 
+@pytest.fixture
+def signup(client) -> Callable[..., dict[str, str]]:
+    """Simulate a brand-new Supabase sign-up: returns auth headers for a new identity.
+    The user row is created on their first API call (GET /api/me)."""
+
+    def _signup(email: str, name: str = "", account_type: str = "parent") -> dict[str, str]:
+        h = auth_headers(
+            uuid.uuid4(), email, name=name or email.split("@")[0], account_type=account_type
+        )
+        r = client.get("/api/me", headers=h)
+        assert r.status_code == 200, r.text
+        return h
+
+    return _signup
+
+
 @dataclass
 class World:
     baby_id: str
@@ -53,10 +117,16 @@ class World:
     dad: dict[str, str]
     consultant: dict[str, str]
     stranger: dict[str, str]  # parent of a *different* baby
+    consultant_member_id: str
 
 
-def _user(db: Session, email: str) -> User:
-    u = User(email=email, display_name=email.split("@")[0], password_hash=hash_password(PASSWORD))
+def _user(db: Session, email: str, account_type: AccountType = AccountType.PARENT) -> User:
+    u = User(
+        auth_id=uuid.uuid4(),
+        email=email,
+        display_name=email.split("@")[0],
+        account_type=account_type,
+    )
     db.add(u)
     return u
 
@@ -65,31 +135,30 @@ def _user(db: Session, email: str) -> User:
 def world(client, db_session_factory) -> World:
     with db_session_factory() as db:
         mom, dad = _user(db, "mom@x.com"), _user(db, "dad@x.com")
-        cons, stranger = _user(db, "consultant@x.com"), _user(db, "stranger@x.com")
+        cons = _user(db, "consultant@x.com", AccountType.CONSULTANT)
+        stranger = _user(db, "stranger@x.com")
         baby, other = Baby(name="Gili"), Baby(name="Other")
         db.add_all([baby, other])
         db.flush()
+        cm = BabyMember(baby_id=baby.id, user_id=cons.id, role=Role.CONSULTANT)
         db.add_all(
             [
                 BabyMember(baby_id=baby.id, user_id=mom.id, role=Role.PARENT),
                 BabyMember(baby_id=baby.id, user_id=dad.id, role=Role.PARENT),
-                BabyMember(baby_id=baby.id, user_id=cons.id, role=Role.CONSULTANT),
+                cm,
                 BabyMember(baby_id=other.id, user_id=stranger.id, role=Role.PARENT),
             ]
         )
         db.commit()
-        baby_id, other_id = str(baby.id), str(other.id)
-
-    def headers(email: str) -> dict[str, str]:
-        r = client.post("/api/auth/token", data={"username": email, "password": PASSWORD})
-        assert r.status_code == 200, r.text
-        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+        ids = {u.email: u.auth_id for u in (mom, dad, cons, stranger)}
+        baby_id, other_id, cm_id = str(baby.id), str(other.id), str(cm.id)
 
     return World(
         baby_id=baby_id,
         other_baby_id=other_id,
-        mom=headers("mom@x.com"),
-        dad=headers("dad@x.com"),
-        consultant=headers("consultant@x.com"),
-        stranger=headers("stranger@x.com"),
+        mom=auth_headers(ids["mom@x.com"], "mom@x.com"),
+        dad=auth_headers(ids["dad@x.com"], "dad@x.com"),
+        consultant=auth_headers(ids["consultant@x.com"], "consultant@x.com"),
+        stranger=auth_headers(ids["stranger@x.com"], "stranger@x.com"),
+        consultant_member_id=cm_id,
     )

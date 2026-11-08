@@ -4,12 +4,12 @@ Kept separate from the DB models so the API contract can evolve independently of
 """
 
 import uuid
-from datetime import UTC, datetime
-from typing import Annotated, Self
+from datetime import UTC, date, datetime
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-from baby_sleep.models import Role, SleepSource
+from baby_sleep.models import AccountType, Role, SleepSource
 
 
 def _require_tz(dt: datetime) -> datetime:
@@ -26,44 +26,154 @@ class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-# ---------- auth ----------
+# ---------- config / me ----------
 
 
-class Token(BaseModel):
-    access_token: str
-    token_type: str = "bearer"  # noqa: S105 - not a password
+class PublicConfig(BaseModel):
+    """What the phone app needs before anyone is logged in."""
+
+    supabase_url: str
+    supabase_publishable_key: str
 
 
-class PasswordChange(BaseModel):
-    current_password: str
-    new_password: str = Field(min_length=8, max_length=200)
-
-    @model_validator(mode="after")
-    def _differs(self) -> Self:
-        if self.new_password == self.current_password:
-            raise ValueError("New password must be different from the current one")
-        return self
-
-
-class UserOut(ORMModel):
-    id: uuid.UUID
-    email: EmailStr
-    display_name: str
-
-
-# ---------- babies ----------
-
-
-class BabyOut(ORMModel):
+class BabyOut(BaseModel):
     id: uuid.UUID
     name: str
     birth_date: datetime | None
     timezone: str
     role: Role  # the *current user's* role for this baby
+    member_id: uuid.UUID  # the current user's membership (to change/leave it)
+    access_until: datetime | None  # consultants: when their access ends
+    has_access: bool  # False once a consultant's access has ended
 
 
-class MeOut(UserOut):
+class MeOut(BaseModel):
+    id: uuid.UUID
+    email: EmailStr
+    display_name: str
+    account_type: AccountType
     babies: list[BabyOut]
+
+
+class MeUpdate(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    account_type: AccountType | None = None
+
+
+# ---------- babies / members ----------
+
+
+def _not_past(dt: datetime | None) -> datetime | None:
+    if dt is not None and dt <= datetime.now(UTC):
+        raise ValueError("access_until must be in the future")
+    return dt
+
+
+FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
+
+
+class BabyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    birth_date: date | None = None
+    timezone: str = Field(default="Asia/Jerusalem", max_length=64)
+    # Required when a consultant creates the family: when their access ends.
+    access_until: FutureDatetime | None = None
+
+    @model_validator(mode="after")
+    def _check_birth_date(self) -> Self:
+        if self.birth_date and self.birth_date > datetime.now(UTC).date():
+            raise ValueError("birth_date cannot be in the future")
+        return self
+
+
+class MemberOut(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str
+    email: EmailStr
+    role: Role
+    access_until: datetime | None
+    has_access: bool
+    is_me: bool
+
+
+class MemberUpdate(BaseModel):
+    """Change a consultant's end date. A past/now value would end access: use DELETE or
+    ``end_now`` for that."""
+
+    access_until: FutureDatetime | None = None
+    end_now: bool = False
+
+    @model_validator(mode="after")
+    def _one_of(self) -> Self:
+        if (self.access_until is None) == (not self.end_now):
+            raise ValueError("Give either access_until or end_now=true")
+        return self
+
+
+# ---------- invitations ----------
+
+
+class InvitationCreate(BaseModel):
+    email: EmailStr
+    role: Role
+    access_until: FutureDatetime | None = None  # required for consultant invites
+
+    @model_validator(mode="after")
+    def _consultant_needs_date(self) -> Self:
+        if self.role == Role.CONSULTANT and self.access_until is None:
+            raise ValueError("access_until is required when inviting a consultant")
+        if self.role == Role.PARENT and self.access_until is not None:
+            raise ValueError("access_until only applies to consultants")
+        return self
+
+
+class InvitationOut(BaseModel):
+    id: uuid.UUID
+    email: EmailStr
+    role: Role
+    access_until: datetime | None
+    expires_at: datetime
+    invited_by: str | None
+    email_sent: bool | None = None  # only in the create response
+    link: str | None = None  # only in the create response, to the inviter
+
+
+class InvitationPublic(BaseModel):
+    """What the invite landing page shows (to whoever holds the link)."""
+
+    baby_name: str
+    invited_by: str | None
+    role: Role
+    email: EmailStr
+    access_until: datetime | None
+    status: Literal["pending", "accepted", "expired", "revoked"]
+
+
+class MembersOut(BaseModel):
+    members: list[MemberOut]
+    invitations: list[InvitationOut]  # pending ones
+    can_invite_parent: bool
+    can_invite_consultant: bool
+
+
+# ---------- comments ----------
+
+
+class CommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+    sleep_session_id: uuid.UUID | None = None
+
+
+class CommentOut(BaseModel):
+    id: uuid.UUID
+    sleep_session_id: uuid.UUID | None
+    author_id: uuid.UUID | None
+    author_name: str
+    author_role: Role | None
+    body: str
+    created_at: datetime
+    is_mine: bool
 
 
 # ---------- sleep ----------
@@ -109,6 +219,7 @@ class SleepOut(ORMModel):
     source: SleepSource
     notes: str | None
     created_by_id: uuid.UUID | None
+    comment_count: int = 0
 
 
 class SleepStatus(BaseModel):

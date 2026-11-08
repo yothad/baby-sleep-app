@@ -11,25 +11,148 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <!-- ===== Login ===== -->
-  <section id="view-login" class="view" hidden>
-    <div class="login-card">
+  <!-- ===== Loading ===== -->
+  <section id="view-loading" class="view center">
+    <div class="moon" aria-hidden="true"></div>
+  </section>
+
+  <!-- ===== Log in / Sign up ===== -->
+  <section id="view-auth" class="view center" hidden>
+    <div class="card-narrow">
       <div class="moon" aria-hidden="true"></div>
       <h1>Sleep Log</h1>
-      <form id="login-form" autocomplete="on">
-        <label>Email<input name="username" type="email" required autocomplete="username"></label>
+      <div id="invite-banner" class="banner" hidden></div>
+
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-login" class="tab active" aria-selected="true">Log in</button>
+        <button role="tab" id="tab-signup" class="tab" aria-selected="false">Sign up</button>
+      </div>
+
+      <form id="login-form" class="stack" autocomplete="on">
+        <label>Email<input name="email" type="email" required autocomplete="username"></label>
         <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
         <button type="submit" class="btn-primary">Log in</button>
+        <button type="button" class="link small" id="forgot-btn">Forgot password?</button>
         <p class="error" id="login-error" role="alert"></p>
       </form>
+
+      <form id="signup-form" class="stack" autocomplete="on" hidden>
+        <fieldset class="segmented" id="signup-type">
+          <legend>I'm a</legend>
+          <label><input type="radio" name="account_type" value="parent" checked><span>Parent</span></label>
+          <label><input type="radio" name="account_type" value="consultant"><span>Sleep consultant</span></label>
+        </fieldset>
+        <label>Your name<input name="display_name" required maxlength="100" autocomplete="name"></label>
+        <label>Email<input name="email" type="email" required autocomplete="username"></label>
+        <label>Password<input name="password" type="password" required minlength="8" autocomplete="new-password">
+          <span class="hint">At least 8 characters</span></label>
+        <button type="submit" class="btn-primary">Create account</button>
+        <p class="error" id="signup-error" role="alert"></p>
+      </form>
+
+      <form id="forgot-form" class="stack" hidden>
+        <p class="muted">Enter your email and we'll send you a link to set a new password.</p>
+        <label>Email<input name="email" type="email" required autocomplete="username"></label>
+        <button type="submit" class="btn-primary">Send reset link</button>
+        <button type="button" class="link small" id="forgot-back">Back to log in</button>
+        <p class="error" id="forgot-error" role="alert"></p>
+      </form>
+      <p class="error" id="config-error" role="alert"></p>
     </div>
+  </section>
+
+  <!-- ===== Check your email ===== -->
+  <section id="view-check-email" class="view center" hidden>
+    <div class="card-narrow text-center">
+      <div class="big-emoji" aria-hidden="true">✉️</div>
+      <h2 id="check-email-title">Check your email</h2>
+      <p class="muted" id="check-email-text"></p>
+      <button class="btn-ghost" id="check-email-back">Back to log in</button>
+    </div>
+  </section>
+
+  <!-- ===== Set a new password (after reset link) ===== -->
+  <section id="view-reset" class="view center" hidden>
+    <div class="card-narrow">
+      <h2>Set a new password</h2>
+      <form id="reset-form" class="stack">
+        <label>New password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label>Repeat new password<input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
+        <button type="submit" class="btn-primary">Save password</button>
+        <p class="error" id="reset-error" role="alert"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===== Accept an invitation ===== -->
+  <section id="view-invite" class="view center" hidden>
+    <div class="card-narrow text-center">
+      <div class="big-emoji" aria-hidden="true">💌</div>
+      <h2 id="invite-title"></h2>
+      <p class="muted" id="invite-text"></p>
+      <div class="stack">
+        <button class="btn-primary" id="invite-accept">Join</button>
+        <button class="btn-ghost" id="invite-decline">Not now</button>
+      </div>
+      <p class="error" id="invite-error" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- ===== Parent onboarding: add your baby ===== -->
+  <section id="view-add-baby" class="view" hidden>
+    <header class="topbar">
+      <span class="topbar-title">Welcome</span>
+      <button class="link account-open">Account</button>
+    </header>
+    <div class="card-narrow grow-center">
+      <h2>Add your baby</h2>
+      <p class="muted">You can invite your partner and sleep consultant next.</p>
+      <form id="add-baby-form" class="stack">
+        <label>Baby's name<input name="name" required maxlength="100"></label>
+        <label>Birth date<input name="birth_date" type="date"></label>
+        <button type="submit" class="btn-primary">Start logging</button>
+        <p class="error" id="add-baby-error" role="alert"></p>
+      </form>
+      <p class="muted small text-center" id="have-invite-hint">Were you invited by your partner? Open the link from the invitation email.</p>
+    </div>
+  </section>
+
+  <!-- ===== Consultant: client list ===== -->
+  <section id="view-clients" class="view" hidden>
+    <header class="topbar">
+      <span class="topbar-title">My families</span>
+      <button class="link account-open">Account</button>
+    </header>
+    <div id="client-list" class="list-wrap"></div>
+    <nav class="bottom-actions">
+      <button class="btn-small" id="add-family-btn">＋ Add family</button>
+    </nav>
+  </section>
+
+  <!-- ===== Consultant: add family ===== -->
+  <section id="view-add-family" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="add-family-back">‹ Back</button>
+      <span class="topbar-title">Add family</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <form id="add-family-form" class="stack card-narrow">
+      <label>Baby's name<input name="name" required maxlength="100"></label>
+      <label>Birth date<input name="birth_date" type="date"></label>
+      <label>Your access until<input name="access_until" type="date" required>
+        <span class="hint">After this date you won't see this family's log. Parents can extend it.</span></label>
+      <label>Parent's email<input name="parent1" type="email" required></label>
+      <label>Second parent's email <span class="hint-inline">(optional)</span><input name="parent2" type="email"></label>
+      <button type="submit" class="btn-primary">Add family &amp; send invitations</button>
+      <p class="error" id="add-family-error" role="alert"></p>
+    </form>
   </section>
 
   <!-- ===== Main (parents) ===== -->
   <section id="view-main" class="view" hidden>
     <header class="topbar">
       <select id="baby-select" aria-label="Baby"></select>
-      <button class="link account-btn" id="account-btn">Account</button>
+      <button class="link account-open">Account</button>
     </header>
 
     <div class="status">
@@ -44,6 +167,15 @@
       </button>
     </div>
 
+    <div id="invite-card" class="nudge" hidden>
+      <div class="nudge-text">
+        <strong>Log together</strong>
+        <span id="invite-card-text">Invite your partner so you both can log sleep.</span>
+      </div>
+      <button class="btn-small-accent" id="invite-card-btn">Invite</button>
+      <button class="nudge-close" id="invite-card-close" aria-label="Dismiss">✕</button>
+    </div>
+
     <nav class="bottom-actions">
       <button class="btn-small" id="manual-btn">＋ Add manually</button>
       <button class="btn-small" id="log-btn">☰ View log</button>
@@ -55,9 +187,15 @@
     <header class="topbar">
       <button class="link" id="log-back">‹ Back</button>
       <select id="baby-select-log" aria-label="Baby"></select>
-      <button class="link account-btn" id="account-btn-log">Account</button>
+      <button class="link account-open">Account</button>
     </header>
-    <h2 class="log-title">Sleep log</h2>
+    <div class="log-head">
+      <h2 class="log-title">Sleep log</h2>
+      <div class="log-actions">
+        <button class="chip" id="notes-btn">💬 Notes</button>
+        <button class="chip" id="family-btn">👪 Family</button>
+      </div>
+    </div>
     <div id="log-list" class="log-list"></div>
   </section>
 
@@ -78,26 +216,108 @@
     </form>
   </dialog>
 
-  <!-- ===== Account sheet: change password / log out ===== -->
-  <dialog id="account-dialog" class="sheet">
-    <form id="password-form" method="dialog">
-      <h3>Account</h3>
-      <p class="muted" id="account-email"></p>
-      <label>Current password<input type="password" name="current_password" required autocomplete="current-password"></label>
-      <label>New password<input type="password" name="new_password" required minlength="8" autocomplete="new-password"></label>
-      <label>Repeat new password<input type="password" name="new_password2" required minlength="8" autocomplete="new-password"></label>
-      <p class="error" id="password-error" role="alert"></p>
+  <!-- ===== One sleep: details + comments ===== -->
+  <dialog id="sleep-dialog" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <div>
+          <h3 id="sleep-title"></h3>
+          <p class="muted small" id="sleep-sub"></p>
+        </div>
+        <button class="btn-ghost" id="sleep-edit" hidden>Edit</button>
+      </div>
+      <div id="sleep-comments" class="thread"></div>
+      <form id="sleep-comment-form" class="comment-form">
+        <textarea name="body" rows="1" maxlength="4000" placeholder="Add a comment…" required></textarea>
+        <button type="submit" class="btn-primary">Send</button>
+      </form>
+      <p class="error" id="sleep-error" role="alert"></p>
+      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="sleep-close">Close</button></div>
+    </div>
+  </dialog>
+
+  <!-- ===== General notes thread ===== -->
+  <dialog id="notes-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3>Notes</h3>
+      <p class="muted small">General notes between the parents and the consultant.</p>
+      <div id="notes-thread" class="thread"></div>
+      <form id="notes-form" class="comment-form">
+        <textarea name="body" rows="1" maxlength="4000" placeholder="Write a note…" required></textarea>
+        <button type="submit" class="btn-primary">Send</button>
+      </form>
+      <p class="error" id="notes-error" role="alert"></p>
+      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="notes-close">Close</button></div>
+    </div>
+  </dialog>
+
+  <!-- ===== Family: members, end dates, invitations ===== -->
+  <dialog id="family-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 id="family-title">Family</h3>
+      <ul id="member-list" class="member-list"></ul>
+      <div id="pending-wrap" hidden>
+        <h4 class="section-label">Pending invitations</h4>
+        <ul id="pending-list" class="member-list"></ul>
+      </div>
+      <form id="invite-form" class="stack invite-form" hidden>
+        <h4 class="section-label">Invite</h4>
+        <fieldset class="segmented" id="invite-role">
+          <label><input type="radio" name="role" value="parent" checked><span>Partner</span></label>
+          <label><input type="radio" name="role" value="consultant"><span>Sleep consultant</span></label>
+        </fieldset>
+        <label>Email<input name="email" type="email" required></label>
+        <label id="invite-until-label" hidden>Consultant's access until<input name="access_until" type="date"></label>
+        <button type="submit" class="btn-primary">Send invitation</button>
+      </form>
+      <div id="invite-result" class="banner" hidden></div>
+      <p class="error" id="family-error" role="alert"></p>
+      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="family-close">Close</button></div>
+    </div>
+  </dialog>
+
+  <!-- ===== Change a consultant's end date ===== -->
+  <dialog id="until-dialog" class="sheet">
+    <form id="until-form" class="stack" method="dialog">
+      <h3>Consultant access</h3>
+      <p class="muted small" id="until-text"></p>
+      <label>Access until<input type="date" name="access_until" required></label>
+      <p class="error" id="until-error" role="alert"></p>
       <div class="sheet-actions">
-        <button type="button" class="btn-ghost danger" id="logout-btn">Log out</button>
+        <button type="button" class="btn-ghost danger" id="until-end-now" hidden>End now</button>
         <span class="spacer"></span>
-        <button type="button" class="btn-ghost" id="account-cancel">Close</button>
-        <button type="submit" class="btn-primary">Change password</button>
+        <button type="button" class="btn-ghost" id="until-cancel">Cancel</button>
+        <button type="submit" class="btn-primary">Save</button>
       </div>
     </form>
   </dialog>
 
+  <!-- ===== Account sheet ===== -->
+  <dialog id="account-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3>Account</h3>
+      <p class="muted" id="account-email"></p>
+      <form id="name-form" class="inline-form">
+        <label class="grow">Your name<input name="display_name" required maxlength="100"></label>
+        <button type="submit" class="btn-ghost">Save</button>
+      </form>
+      <form id="password-form" class="stack">
+        <label>New password<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+        <label>Repeat new password<input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+        <button type="submit" class="btn-ghost">Change password</button>
+      </form>
+      <p class="error" id="account-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost danger" id="logout-btn">Log out</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="account-close">Close</button>
+      </div>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
+  <script src="/vendor/supabase-2.117.3.js"></script>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

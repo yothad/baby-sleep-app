@@ -3,10 +3,14 @@
 Access model
 ------------
 users ──< baby_members >── babies ──< sleep_sessions
+                              ├──< invitations
+                              └──< comments
 
+* Identity comes from Supabase Auth: ``users.auth_id`` is the Supabase user id.
 * A user sees a baby ONLY if a row in ``baby_members`` links them.
-* ``role`` decides what they may do: ``parent`` = read + write, ``consultant`` = read only.
-* The number of members per baby is capped (default 3) in the service layer.
+* ``role`` decides what they may do: ``parent`` = read + write, ``consultant`` = read
+  (+ comments), and only until ``access_until``.
+* Limits per baby (2 parents, 1 active consultant) are enforced in the service layer.
 
 Change the schema here, then create a migration:
     uv run alembic revision --autogenerate -m "describe change"
@@ -85,6 +89,13 @@ class Role(enum.StrEnum):
     CONSULTANT = "consultant"
 
 
+class AccountType(enum.StrEnum):
+    """Chosen at sign-up; decides the home screen. Permissions come from memberships."""
+
+    PARENT = "parent"
+    CONSULTANT = "consultant"
+
+
 class SleepSource(enum.StrEnum):
     BUTTON = "button"  # started/stopped with the big red button
     MANUAL = "manual"  # typed in after the fact
@@ -94,12 +105,22 @@ class User(TimestampMixin, Base):
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # Supabase Auth user id (the JWT "sub"). NULL until the person first logs in.
+    auth_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, unique=True)
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(100))
-    password_hash: Mapped[str] = mapped_column(String(255))
+    account_type: Mapped[AccountType] = mapped_column(
+        Enum(AccountType, name="account_type", values_callable=lambda e: [m.value for m in e]),
+        default=AccountType.PARENT,
+        server_default=AccountType.PARENT.value,
+    )
+    # Legacy: from the app's old built-in login. Unused since Supabase Auth.
+    password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(default=True)
 
-    memberships: Mapped[list["BabyMember"]] = relationship(back_populates="user")
+    memberships: Mapped[list["BabyMember"]] = relationship(
+        back_populates="user", foreign_keys="BabyMember.user_id"
+    )
 
 
 class Baby(TimestampMixin, Base):
@@ -110,11 +131,17 @@ class Baby(TimestampMixin, Base):
     birth_date: Mapped[datetime | None] = mapped_column(UTCDateTime())
     # Used to show times / build day boundaries in the baby's local time.
     timezone: Mapped[str] = mapped_column(String(64), default="Asia/Jerusalem")
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
 
     members: Mapped[list["BabyMember"]] = relationship(
         back_populates="baby", cascade="all, delete-orphan"
     )
     sleep_sessions: Mapped[list["SleepSession"]] = relationship(
+        back_populates="baby", cascade="all, delete-orphan"
+    )
+    invitations: Mapped[list["Invitation"]] = relationship(
         back_populates="baby", cascade="all, delete-orphan"
     )
 
@@ -135,9 +162,19 @@ class BabyMember(TimestampMixin, Base):
     role: Mapped[Role] = mapped_column(
         Enum(Role, name="member_role", values_callable=lambda e: [m.value for m in e])
     )
+    # Consultants only: after this moment they can no longer see the baby's data.
+    access_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    added_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
 
     baby: Mapped[Baby] = relationship(back_populates="members")
-    user: Mapped[User] = relationship(back_populates="memberships")
+    user: Mapped[User] = relationship(back_populates="memberships", foreign_keys=[user_id])
+
+    def has_access(self, now: datetime | None = None) -> bool:
+        if self.role != Role.CONSULTANT or self.access_until is None:
+            return True
+        return (now or utcnow()) < self.access_until
 
 
 class SleepSession(TimestampMixin, Base):
@@ -180,3 +217,56 @@ class SleepSession(TimestampMixin, Base):
         if self.end_at is None:
             return None
         return round((self.end_at - self.start_at).total_seconds() / 60, 1)
+
+
+class Invitation(TimestampMixin, Base):
+    """A single-use invite link to join a baby as parent or consultant.
+
+    Only a SHA-256 hash of the token is stored; the raw token lives only in the link.
+    """
+
+    __tablename__ = "invitations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    baby_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("babies.id", ondelete="CASCADE"), index=True
+    )
+    email: Mapped[str] = mapped_column(String(320))
+    role: Mapped[Role] = mapped_column(
+        Enum(Role, name="member_role", values_callable=lambda e: [m.value for m in e])
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    access_until: Mapped[datetime | None] = mapped_column(UTCDateTime())  # consultant invites
+    invited_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
+    accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    accepted_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+
+    baby: Mapped[Baby] = relationship(back_populates="invitations")
+    invited_by: Mapped[User | None] = relationship(foreign_keys=[invited_by_id])
+
+    def is_pending(self, now: datetime | None = None) -> bool:
+        now = now or utcnow()
+        return self.accepted_at is None and self.revoked_at is None and now < self.expires_at
+
+
+class Comment(TimestampMixin, Base):
+    """A note by a parent or the consultant, on one sleep or on the baby in general."""
+
+    __tablename__ = "comments"
+    __table_args__ = (Index("ix_comments_baby_created", "baby_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    baby_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("babies.id", ondelete="CASCADE"))
+    sleep_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sleep_sessions.id", ondelete="CASCADE"), index=True
+    )
+    author_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    body: Mapped[str] = mapped_column(Text)
+
+    author: Mapped[User | None] = relationship(foreign_keys=[author_id])

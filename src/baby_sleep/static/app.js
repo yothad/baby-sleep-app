@@ -1,5 +1,6 @@
 // Sleep Log phone client. Plain JS, no build step.
-// Talks to the FastAPI backend at /api. The token lives in localStorage on the phone.
+// Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
+// called with the Supabase access token.
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -8,18 +9,64 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 
-const state = { me: null, baby: null, status: null, timer: null };
+const VIEWS = ["loading", "auth", "check-email", "reset", "invite", "add-baby", "clients",
+  "add-family", "main", "log"];
+const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
+  members: null, openSleep: null };
+
+// ---------------- helpers ----------------
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 3200);
+}
+function show(view) {
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  if (view !== "main") stopTimer();
+  window.scrollTo(0, 0);
+}
+function busy(btn, on) { if (btn) btn.disabled = on; }
+
+const tz = () => state.baby?.timezone || undefined;
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: tz() });
+const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz() });
+const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
+const fmtDate = (iso) => new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+const fmtStamp = (iso) => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function fmtDur(min) {
+  const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
+  return h ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
+}
+function fmtClock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+const toLocalInput = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
+const fromLocalInput = (v) => new Date(v).toISOString();
+const toDateInput = (d) => toLocalInput(d).slice(0, 10);
+const endOfDayIso = (dateStr) => new Date(`${dateStr}T23:59:59`).toISOString(); // phone's timezone
+const inWeeks = (n) => toDateInput(new Date(Date.now() + n * 7 * 864e5));
 
 // ---------------- API ----------------
-async function api(path, { method = "GET", body, form } = {}) {
+async function token() {
+  const { data } = await state.sb.auth.getSession();
+  return data.session?.access_token || null;
+}
+async function api(path, { method = "GET", body, retry = true } = {}) {
   const headers = {};
-  const token = store.get("token");
-  if (token) headers.Authorization = `Bearer ${token}`;
-  let payload;
-  if (form) { payload = new URLSearchParams(form); }
-  else if (body !== undefined) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(body); }
-  const res = await fetch(path, { method, headers, body: payload });
-  if (res.status === 401 && !form) { logout(); throw new Error("Please log in again"); }
+  const t = await token();
+  if (t) headers.Authorization = `Bearer ${t}`;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (res.status === 401 && t) {
+    if (retry) { await state.sb.auth.refreshSession(); return api(path, { method, body, retry: false }); }
+    await state.sb.auth.signOut();
+    throw new Error("Please log in again");
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -28,70 +75,303 @@ async function api(path, { method = "GET", body, form } = {}) {
   }
   return data;
 }
-const babyPath = (p = "") => `/api/babies/${state.baby.id}/sleep${p}`;
+const babyPath = (p = "") => `/api/babies/${state.baby.id}${p}`;
 const isParent = () => state.baby?.role === "parent";
+const isConsultantAccount = () => state.me?.account_type === "consultant";
 
-// ---------------- formatting (in the baby's timezone) ----------------
-const tz = () => state.baby?.timezone || undefined;
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: tz() });
-const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz() }); // YYYY-MM-DD
-const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
-function fmtDur(min) {
-  const m = Math.max(0, Math.round(min));
-  const h = Math.floor(m / 60);
-  return h ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
+// ---------------- invitations in the URL ----------------
+function captureInviteFromUrl() {
+  const url = new URL(location.href);
+  const inv = url.searchParams.get("invite");
+  if (inv) {
+    store.set("pendingInvite", inv);
+    url.searchParams.delete("invite");
+    history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
 }
-function fmtClock(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+async function pendingInviteInfo() {
+  const t = store.get("pendingInvite");
+  if (!t) return null;
+  try { return { token: t, ...(await api(`/api/invitations/${encodeURIComponent(t)}`)) }; }
+  catch { store.del("pendingInvite"); return null; }
 }
-// <input type=datetime-local> <-> ISO (uses the phone's local timezone)
-const toLocalInput = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
-const fromLocalInput = (v) => new Date(v).toISOString();
+function roleWords(role) { return role === "consultant" ? "sleep consultant" : "parent"; }
 
-function toast(msg) {
-  const t = $("toast"); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 3000);
-}
-
-// ---------------- views ----------------
-function show(view) {
-  for (const v of ["login", "main", "log"]) $(`view-${v}`).hidden = v !== view;
-  if (view !== "main") stopTimer();
-}
-
+// ---------------- boot / routing ----------------
 async function boot() {
-  if (!store.get("token")) return show("login");
-  try { state.me = await api("/api/auth/me"); }
-  catch { return show("login"); }
-  if (!state.me.babies.length) { show("log"); $("log-list").innerHTML = `<p class="empty">No baby is linked to your account yet.</p>`; return; }
+  captureInviteFromUrl();
+  let cfg;
+  try { cfg = await (await fetch("/api/config")).json(); } catch { cfg = null; }
+  if (!cfg?.supabase_url) {
+    show("auth");
+    $("config-error").textContent = "Sign-in isn't set up on the server yet (SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY).";
+    return;
+  }
+  state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+  });
+  state.sb.auth.onAuthStateChange((event) => {
+    if (event === "PASSWORD_RECOVERY") { state.recovering = true; show("reset"); }
+    if (event === "SIGNED_OUT") { state.me = state.baby = null; showAuth(); }
+  });
+  // Errors from email links (e.g. expired confirmation link) arrive in the URL hash.
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("error_description")) {
+    toast(hash.get("error_description").replace(/\+/g, " "));
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  await route();
+}
+
+async function route() {
+  if (state.recovering) return show("reset");
+  if (!(await token())) return showAuth();
+  try { state.me = await api("/api/me"); } catch (e) { toast(e.message); return showAuth(); }
+
+  const inv = await pendingInviteInfo();
+  if (inv) return showInvite(inv);
+
+  const usable = state.me.babies.filter((b) => b.has_access);
+  if (isConsultantAccount()) return openClients();
+  if (!usable.length) return openAddBaby();
   const saved = store.get("babyId");
-  state.baby = state.me.babies.find((b) => b.id === saved) || state.me.babies[0];
+  state.baby = usable.find((b) => b.id === saved) || usable[0];
   fillBabySelects();
   isParent() ? openMain() : openLog();
 }
 
 function fillBabySelects() {
+  const babies = state.me.babies.filter((b) => b.has_access);
   for (const id of ["baby-select", "baby-select-log"]) {
     const sel = $(id);
-    sel.innerHTML = state.me.babies.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
+    sel.innerHTML = babies.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
     sel.value = state.baby.id;
-    sel.disabled = state.me.babies.length < 2;
+    sel.disabled = babies.length < 2 || isConsultantAccount();
   }
 }
+function selectBaby(id) {
+  state.baby = state.me.babies.find((b) => b.id === id);
+  store.set("babyId", id);
+  fillBabySelects();
+}
 
-function logout() { store.del("token"); state.me = state.baby = null; show("login"); }
+// ---------------- auth screens ----------------
+async function showAuth() {
+  show("auth");
+  const inv = await pendingInviteInfo().catch(() => null);
+  const banner = $("invite-banner");
+  if (inv && inv.status === "pending") {
+    banner.hidden = false;
+    banner.innerHTML = `<strong>${escapeHtml(inv.invited_by || "Someone")}</strong> invited you to <strong>${escapeHtml(inv.baby_name)}</strong>'s sleep log as ${roleWords(inv.role)}. Create an account (or log in) to join.`;
+    $("signup-form").email.value = inv.email;
+    $("login-form").email.value = inv.email;
+    $("signup-form").querySelector(`input[value="${inv.role === "consultant" ? "consultant" : "parent"}"]`).checked = true;
+    setAuthTab("signup");
+  } else {
+    banner.hidden = true;
+  }
+}
+function setAuthTab(which) {
+  $("tab-login").classList.toggle("active", which === "login");
+  $("tab-signup").classList.toggle("active", which === "signup");
+  $("tab-login").setAttribute("aria-selected", which === "login");
+  $("tab-signup").setAttribute("aria-selected", which === "signup");
+  $("login-form").hidden = which !== "login";
+  $("signup-form").hidden = which !== "signup";
+  $("forgot-form").hidden = which !== "forgot";
+  document.querySelector(".tabs").hidden = which === "forgot";
+  for (const id of ["login-error", "signup-error", "forgot-error"]) $(id).textContent = "";
+}
+function authErrorText(e) {
+  const m = e?.message || String(e);
+  if (/invalid login credentials/i.test(m)) return "Wrong email or password";
+  if (/email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox (and spam).";
+  if (/rate limit|too many/i.test(m)) return "Too many attempts. Please wait a few minutes.";
+  return m;
+}
+function redirectUrl() {
+  const inv = store.get("pendingInvite");
+  return location.origin + "/" + (inv ? `?invite=${encodeURIComponent(inv)}` : "");
+}
 
-// ---------------- main screen ----------------
-async function openMain() { show("main"); await refreshStatus(); }
+async function onLogin(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  busy(btn, true); $("login-error").textContent = "";
+  const { error } = await state.sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+  busy(btn, false);
+  if (error) { $("login-error").textContent = authErrorText(error); return; }
+  f.password.value = "";
+  await route();
+}
 
+async function onSignup(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  busy(btn, true); $("signup-error").textContent = "";
+  const email = f.email.value.trim();
+  const { data, error } = await state.sb.auth.signUp({
+    email, password: f.password.value,
+    options: {
+      emailRedirectTo: redirectUrl(),
+      data: { display_name: f.display_name.value.trim(), account_type: f.account_type.value },
+    },
+  });
+  busy(btn, false);
+  if (error) { $("signup-error").textContent = authErrorText(error); return; }
+  f.password.value = "";
+  if (data.session) return route(); // email confirmation is switched off in Supabase
+  // Supabase returns a user with no identities when the email is already registered.
+  const existing = data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
+  $("check-email-title").textContent = existing ? "You may already have an account" : "Check your email";
+  $("check-email-text").innerHTML = existing
+    ? `If <strong>${escapeHtml(email)}</strong> is already registered, log in instead (or use “Forgot password?”).`
+    : `We sent a confirmation link to <strong>${escapeHtml(email)}</strong>. Open it on this phone to finish signing up. Check spam if you don't see it.`;
+  show("check-email");
+}
+
+async function onForgot(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  busy(btn, true);
+  const { error } = await state.sb.auth.resetPasswordForEmail(f.email.value.trim(), { redirectTo: location.origin + "/" });
+  busy(btn, false);
+  if (error) { $("forgot-error").textContent = authErrorText(error); return; }
+  $("check-email-title").textContent = "Check your email";
+  $("check-email-text").innerHTML = `If there's an account for <strong>${escapeHtml(f.email.value.trim())}</strong>, we sent a link to set a new password.`;
+  show("check-email");
+}
+
+async function onReset(ev) {
+  ev.preventDefault();
+  const f = ev.target;
+  if (f.password.value !== f.password2.value) { $("reset-error").textContent = "Passwords don't match"; return; }
+  const { error } = await state.sb.auth.updateUser({ password: f.password.value });
+  if (error) { $("reset-error").textContent = authErrorText(error); return; }
+  f.reset(); state.recovering = false;
+  toast("Password saved");
+  await route();
+}
+
+// ---------------- invitations ----------------
+function showInvite(inv) {
+  show("invite");
+  $("invite-error").textContent = "";
+  if (inv.status !== "pending") {
+    $("invite-title").textContent = `This invitation is ${inv.status}`;
+    $("invite-text").textContent = inv.status === "accepted"
+      ? "It has already been used." : "Ask for a new invitation.";
+    $("invite-accept").hidden = true;
+    $("invite-decline").textContent = "Continue";
+    return;
+  }
+  $("invite-accept").hidden = false;
+  $("invite-decline").textContent = "Not now";
+  $("invite-title").textContent = `Join ${inv.baby_name}'s sleep log`;
+  let text = `${inv.invited_by || "Someone"} invited you as ${roleWords(inv.role)}.`;
+  if (inv.role === "consultant" && inv.access_until) text += ` You'll have access until ${fmtDate(inv.access_until)}.`;
+  if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
+    text += ` (The invitation was sent to ${inv.email}; you're logged in as ${state.me.email}.)`;
+  }
+  $("invite-text").textContent = text;
+}
+async function onAcceptInvite() {
+  const t = store.get("pendingInvite");
+  busy($("invite-accept"), true);
+  try {
+    const baby = await api(`/api/invitations/${encodeURIComponent(t)}/accept`, { method: "POST" });
+    store.del("pendingInvite");
+    store.set("babyId", baby.id);
+    toast(`You joined ${baby.name}'s sleep log`);
+    await route();
+  } catch (e) { $("invite-error").textContent = e.message; }
+  finally { busy($("invite-accept"), false); }
+}
+function onDeclineInvite() { store.del("pendingInvite"); route(); }
+
+// ---------------- onboarding (parent) ----------------
+function openAddBaby() {
+  show("add-baby");
+  $("add-baby-error").textContent = "";
+  $("add-baby-form").birth_date.max = toDateInput(new Date());
+}
+async function onAddBaby(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  busy(btn, true);
+  try {
+    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    f.reset(); store.set("babyId", baby.id);
+    await route();
+  } catch (e) { $("add-baby-error").textContent = e.message; }
+  finally { busy(btn, false); }
+}
+
+// ---------------- consultant: clients ----------------
+function openClients() {
+  show("clients");
+  const list = $("client-list");
+  const fams = state.me.babies;
+  if (!fams.length) {
+    list.innerHTML = `<p class="empty">No families yet.<br>Tap “Add family” to invite your first clients.</p>`;
+    return;
+  }
+  list.innerHTML = fams.map((b) => {
+    let sub;
+    if (b.role === "parent") sub = "Your baby";
+    else if (!b.has_access) sub = `<span class="sub ended">Access ended${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
+    else sub = b.access_until ? `Access until ${fmtDate(b.access_until)}` : "No end date";
+    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
+  }).join("");
+  list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
+    const b = state.me.babies.find((x) => x.id === el.dataset.id);
+    selectBaby(b.id);
+    if (!b.has_access) return openFamily(); // to extend access
+    b.role === "parent" ? openMain() : openLog();
+  }));
+}
+function openAddFamily() {
+  show("add-family");
+  const f = $("add-family-form");
+  f.reset(); $("add-family-error").textContent = "";
+  f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
+  f.access_until.value = inWeeks(8);
+  f.birth_date.max = toDateInput(new Date());
+}
+async function onAddFamily(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  busy(btn, true); $("add-family-error").textContent = "";
+  try {
+    const baby = await api("/api/babies", { method: "POST", body: {
+      name: f.name.value.trim(), birth_date: f.birth_date.value || null,
+      access_until: endOfDayIso(f.access_until.value),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    const emails = [f.parent1.value, f.parent2.value].map((x) => x.trim()).filter(Boolean);
+    const failed = [];
+    for (const email of emails) {
+      try { await api(`/api/babies/${baby.id}/invitations`, { method: "POST", body: { email, role: "parent" } }); }
+      catch (e) { failed.push(`${email}: ${e.message}`); }
+    }
+    state.me = await api("/api/me");
+    if (failed.length) toast(`Family added, but: ${failed.join("; ")}`);
+    else toast(`Family added. Invitation${emails.length > 1 ? "s" : ""} sent.`);
+    openClients();
+  } catch (e) { $("add-family-error").textContent = e.message; }
+  finally { busy(btn, false); }
+}
+
+// ---------------- main screen (parents) ----------------
+async function openMain() {
+  show("main");
+  await refreshStatus();
+  refreshInviteCard();
+}
 async function refreshStatus() {
-  try { state.status = await api(babyPath("/status")); }
+  try { state.status = await api(babyPath("/sleep/status")); }
   catch (e) { toast(e.message); return; }
   renderStatus();
 }
-
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
   btn.disabled = false;
@@ -101,8 +381,7 @@ function renderStatus() {
   btn.setAttribute("aria-label", s.is_sleeping ? "Stop sleep: baby woke up" : "Start sleep");
   stopTimer();
   const since = s.is_sleeping ? s.current.start_at : s.last_woke_at;
-  $("status-label").textContent = s.is_sleeping
-    ? `Asleep since ${fmtTime(since)}`
+  $("status-label").textContent = s.is_sleeping ? `Asleep since ${fmtTime(since)}`
     : since ? `Awake since ${fmtTime(since)}` : "No sleep logged yet";
   if (since) {
     const tick = () => ($("status-timer").textContent = fmtClock(Date.now() - new Date(since)));
@@ -110,66 +389,115 @@ function renderStatus() {
   } else $("status-timer").innerHTML = "&nbsp;";
 }
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
-
 async function onBigButton() {
   const btn = $("big-btn");
   btn.disabled = true;
   navigator.vibrate?.(40);
   try {
-    if (state.status.is_sleeping) { await api(babyPath("/stop"), { method: "POST" }); toast("Woke up — logged"); }
-    else { await api(babyPath("/start"), { method: "POST" }); toast("Sleep started"); }
+    if (state.status.is_sleeping) { await api(babyPath("/sleep/stop"), { method: "POST" }); toast("Woke up — logged"); }
+    else { await api(babyPath("/sleep/start"), { method: "POST" }); toast("Sleep started"); }
   } catch (e) { toast(e.message); }
-  await refreshStatus(); // also picks up a change made by the other parent
+  await refreshStatus();
+}
+async function refreshInviteCard() {
+  const card = $("invite-card");
+  card.hidden = true;
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) return;
+  try { state.members = await api(babyPath("/members")); } catch { return; }
+  const m = state.members;
+  const parents = m.members.filter((x) => x.role === "parent").length;
+  const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
+  const partnerInvited = m.invitations.some((i) => i.role === "parent");
+  if (parents < 2 && !partnerInvited && m.can_invite_parent) {
+    $("invite-card-text").textContent = "Invite your partner so you can both log sleep.";
+    card.dataset.role = "parent"; card.hidden = false;
+  } else if (!hasConsultant && m.can_invite_consultant) {
+    $("invite-card-text").textContent = "Working with a sleep consultant? Invite them to follow the log.";
+    card.dataset.role = "consultant"; card.hidden = false;
+  }
 }
 
 // ---------------- log ----------------
 async function openLog() {
   show("log");
-  $("log-back").hidden = !isParent();
+  $("log-back").hidden = false;
+  $("log-back").textContent = isConsultantAccount() ? "‹ Families" : "‹ Back";
   const list = $("log-list");
   list.innerHTML = `<p class="empty">Loading…</p>`;
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
   let rows;
-  try { rows = await api(babyPath(`?since=${encodeURIComponent(since)}&limit=500`)); }
+  try { rows = await api(babyPath(`/sleep?since=${encodeURIComponent(since)}&limit=500`)); }
   catch (e) { list.innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
-  if (!rows.length) { list.innerHTML = `<p class="empty">No sleep logged in the last 30 days.</p>`; return; }
-
-  const byDay = new Map();
-  for (const r of rows) {
-    const k = dayKey(r.start_at);
-    if (!byDay.has(k)) byDay.set(k, []);
-    byDay.get(k).push(r);
+  state.logRows = rows;
+  if (!rows.length) {
+    list.innerHTML = `<p class="empty">No sleep logged in the last 30 days.</p>`; return;
   }
+  const byDay = new Map();
+  for (const r of rows) { const k = dayKey(r.start_at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(r); }
   const now = Date.now();
   list.innerHTML = [...byDay.values()].map((items) => {
     const total = items.reduce((t, r) => t + (r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4), 0);
-    return `<section class="day">
-      <h4><span>${fmtDay(items[0].start_at)}</span><span>${fmtDur(total)} total</span></h4>
-      <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul>
-    </section>`;
+    return `<section class="day"><h4><span>${fmtDay(items[0].start_at)}</span><span>${fmtDur(total)} total</span></h4>
+      <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
   }).join("");
-
-  if (isParent()) {
-    list.querySelectorAll(".entry.editable").forEach((li) =>
-      li.addEventListener("click", () => openSheet(rows.find((r) => r.id === li.dataset.id))));
-  }
+  list.querySelectorAll(".entry").forEach((li) =>
+    li.addEventListener("click", () => openSleep(rows.find((r) => r.id === li.dataset.id))));
 }
-
 function entryHtml(r, now) {
   const ongoing = !r.end_at;
   const dur = ongoing ? (now - new Date(r.start_at)) / 6e4 : r.duration_minutes;
-  const editable = isParent() && !ongoing ? "editable" : "";
   const meta = [r.source === "manual" ? "added manually" : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
-  return `<li class="entry ${ongoing ? "ongoing" : ""} ${editable}" data-id="${r.id}">
-    <span class="range">${fmtTime(r.start_at)} – ${ongoing ? "now" : fmtTime(r.end_at)}</span>
+  const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
+  return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
+    <span class="range">${fmtTime(r.start_at)} – ${ongoing ? "now" : fmtTime(r.end_at)}${comments}</span>
     <span class="dur">${fmtDur(dur)}${ongoing ? " …" : ""}</span>
-    ${meta ? `<span class="meta">${meta}</span>` : ""}
-  </li>`;
+    ${meta ? `<span class="meta">${meta}</span>` : ""}</li>`;
+}
+
+// ---------------- one sleep + comments ----------------
+async function openSleep(entry) {
+  state.openSleep = entry;
+  const ongoing = !entry.end_at;
+  $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? "now" : fmtTime(entry.end_at)}`;
+  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? "still asleep" : fmtDur(entry.duration_minutes), entry.notes].filter(Boolean).join(" · ");
+  $("sleep-edit").hidden = !isParent() || ongoing;
+  $("sleep-error").textContent = "";
+  $("sleep-comment-form").reset();
+  $("sleep-dialog").showModal();
+  await loadThread($("sleep-comments"), { sleep_session_id: entry.id });
+}
+async function loadThread(el, params) {
+  el.innerHTML = `<p class="empty-thread">Loading…</p>`;
+  let rows;
+  try { rows = await api(babyPath(`/comments?${new URLSearchParams(params)}`)); }
+  catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
+  if (!rows.length) { el.innerHTML = `<p class="empty-thread">No comments yet.</p>`; return; }
+  el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
+    <div class="who"><span>${escapeHtml(c.is_mine ? "You" : c.author_name)}</span>${c.author_role === "consultant" ? '<span class="role">consultant</span>' : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? '<button class="del" type="button">Delete</button>' : ""}</div>
+    <p>${escapeHtml(c.body)}</p></div>`).join("");
+  el.scrollTop = el.scrollHeight;
+  el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
+    const id = b.closest(".bubble").dataset.id;
+    try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); await loadThread(el, params); }
+    catch (e) { toast(e.message); }
+  }));
+}
+async function postComment(form, el, params, errEl) {
+  const body = form.body.value.trim();
+  if (!body) return;
+  const btn = form.querySelector("button[type=submit]");
+  busy(btn, true); errEl.textContent = "";
+  try {
+    await api(babyPath("/comments"), { method: "POST", body: { body, ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}) } });
+    form.reset();
+    await loadThread(el, params);
+  } catch (e) { errEl.textContent = e.message; }
+  finally { busy(btn, false); }
 }
 
 // ---------------- manual add / edit ----------------
 let editing = null;
-function openSheet(entry = null) {
+function openManual(entry = null) {
   editing = entry;
   const f = $("manual-form");
   $("manual-title").textContent = entry ? "Edit sleep" : "Add sleep";
@@ -183,95 +511,249 @@ function openSheet(entry = null) {
   f.notes.value = entry?.notes || "";
   $("manual-dialog").showModal();
 }
-
 async function onSaveManual(ev) {
   ev.preventDefault();
   const f = ev.target;
   const body = { start_at: fromLocalInput(f.start_at.value), end_at: fromLocalInput(f.end_at.value), notes: f.notes.value.trim() || null };
   try {
-    if (editing) await api(babyPath(`/${editing.id}`), { method: "PATCH", body });
-    else await api(babyPath(""), { method: "POST", body });
+    if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
+    else await api(babyPath("/sleep"), { method: "POST", body });
   } catch (e) { $("manual-error").textContent = e.message; return; }
   $("manual-dialog").close();
   toast(editing ? "Updated" : "Added");
   $("view-log").hidden ? refreshStatus() : openLog();
 }
-
-async function onDelete() {
+async function onDeleteManual() {
   if (!editing) return;
   const btn = $("manual-delete");
   if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap again to delete"; return; }
   btn.dataset.confirm = ""; btn.textContent = "Delete";
-  try { await api(babyPath(`/${editing.id}`), { method: "DELETE" }); }
+  try { await api(babyPath(`/sleep/${editing.id}`), { method: "DELETE" }); }
   catch (e) { $("manual-error").textContent = e.message; return; }
   $("manual-dialog").close(); toast("Deleted"); openLog();
 }
 
-// ---------------- account ----------------
-function openAccount() {
-  $("password-form").reset();
-  $("password-error").textContent = "";
-  $("account-email").textContent = state.me ? `${state.me.display_name} · ${state.me.email}` : "";
-  $("account-dialog").showModal();
+// ---------------- family sheet ----------------
+async function openFamily(preselectRole) {
+  $("family-title").textContent = `${state.baby.name}'s family`;
+  $("family-error").textContent = "";
+  $("invite-result").hidden = true;
+  if (!$("family-dialog").open) $("family-dialog").showModal();
+  await renderFamily(preselectRole);
+}
+async function renderFamily(preselectRole) {
+  const myMembership = state.me.babies.find((b) => b.id === state.baby.id);
+  // A consultant whose access ended can only see/extend their own access.
+  if (myMembership && !myMembership.has_access) {
+    $("member-list").innerHTML = `<li><span class="who"><span>Your access ended ${myMembership.access_until ? fmtDate(myMembership.access_until) : ""}</span><span class="sub">The parents can extend it, or you can if you're still working together.</span></span><button class="act" data-act="extend-self">Extend</button></li>`;
+    $("pending-wrap").hidden = true; $("invite-form").hidden = true;
+    $("member-list").querySelector("[data-act=extend-self]").addEventListener("click", () => openUntil({ id: null, self: true, access_until: myMembership.access_until }));
+    return;
+  }
+  let m;
+  try { m = state.members = await api(babyPath("/members")); }
+  catch (e) { $("family-error").textContent = e.message; return; }
+  const me = m.members.find((x) => x.is_me);
+  $("member-list").innerHTML = m.members.map((x) => {
+    let sub = escapeHtml(x.email);
+    if (x.role === "consultant") {
+      sub += x.has_access
+        ? ` · ${x.access_until ? "until " + fmtDate(x.access_until) : "no end date"}`
+        : ` · <span class="ended">access ended</span>`;
+    }
+    const acts = [];
+    if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${x.has_access ? "Change date" : "Extend"}</button>`);
+    if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">Remove</button>`);
+    if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">Leave</button>`);
+    return `<li><span class="who"><span>${escapeHtml(x.display_name)}${x.is_me ? " (you)" : ""} <span class="badge ${x.role}">${x.role}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
+  }).join("");
+
+  $("pending-wrap").hidden = !m.invitations.length;
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${escapeHtml(i.email)} <span class="badge ${i.role}">${i.role}</span></span><span class="sub">Invited${i.invited_by ? " by " + escapeHtml(i.invited_by) : ""} · expires ${fmtDate(i.expires_at)}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">Cancel</button>` : ""}</li>`).join("");
+
+  const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
+  const f = $("invite-form");
+  f.hidden = !(canParent || canCons);
+  f.querySelector('input[value="parent"]').parentElement.hidden = !canParent;
+  f.querySelector('input[value="consultant"]').parentElement.hidden = !canCons;
+  const role = preselectRole && (preselectRole === "parent" ? canParent : canCons) ? preselectRole : (canParent ? "parent" : "consultant");
+  f.querySelector(`input[value="${role}"]`).checked = true;
+  f.querySelector('input[value="parent"]').nextElementSibling.textContent = isParent() ? "Partner" : "Parent";
+  syncInviteRole();
+
+  $("member-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onMemberAction(b.dataset.act, b.dataset.id, me)));
+  $("pending-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onRevoke(b.dataset.id)));
+}
+function syncInviteRole() {
+  const f = $("invite-form");
+  const consultant = f.role.value === "consultant";
+  $("invite-until-label").hidden = !consultant;
+  f.access_until.required = consultant;
+  if (consultant && !f.access_until.value) f.access_until.value = inWeeks(8);
+  f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
+}
+async function onInvite(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  const body = { email: f.email.value.trim(), role: f.role.value };
+  if (body.role === "consultant") body.access_until = endOfDayIso(f.access_until.value);
+  busy(btn, true); $("family-error").textContent = "";
+  try {
+    const inv = await api(babyPath("/invitations"), { method: "POST", body });
+    f.email.value = "";
+    const res = $("invite-result");
+    res.hidden = false;
+    res.innerHTML = (inv.email_sent ? `Invitation sent to <strong>${escapeHtml(inv.email)}</strong>.` : `Email isn't set up on the server, so send this link to <strong>${escapeHtml(inv.email)}</strong> yourself:`)
+      + `<div class="copy"><button class="act" type="button" id="copy-link">Copy invite link</button></div>`;
+    $("copy-link").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(inv.link); toast("Link copied"); }
+      catch { prompt("Copy this link:", inv.link); }
+    });
+    store.set(`inviteCardDismissed:${state.baby.id}`, "1");
+    await renderFamily();
+  } catch (e) { $("family-error").textContent = e.message; }
+  finally { busy(btn, false); }
+}
+async function onRevoke(id) {
+  try { await api(babyPath(`/invitations/${id}`), { method: "DELETE" }); await renderFamily(); }
+  catch (e) { $("family-error").textContent = e.message; }
+}
+async function onMemberAction(act, id, me) {
+  const x = state.members?.members.find((y) => y.id === id);
+  if (act === "until") return openUntil(x);
+  const btn = $("member-list").querySelector(`button[data-act="${act}"][data-id="${id}"]`);
+  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap to confirm"; return; }
+  try {
+    await api(babyPath(`/members/${id}`), { method: "DELETE" });
+    if (act === "leave") {
+      $("family-dialog").close();
+      toast(`You left ${state.baby.name}'s log`);
+      store.del("babyId");
+      return route();
+    }
+    toast("Consultant removed");
+    await renderFamily();
+  } catch (e) { $("family-error").textContent = e.message; }
 }
 
+// ---------------- consultant end date ----------------
+let untilTarget = null;
+function openUntil(member) {
+  untilTarget = member;
+  const f = $("until-form");
+  $("until-error").textContent = "";
+  const self = member.self || member.is_me;
+  $("until-text").textContent = self
+    ? "Until when you can see this family's log. The parents can change this too."
+    : `Until when ${member.display_name} can see ${state.baby.name}'s log.`;
+  f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
+  const current = member.access_until && new Date(member.access_until) > new Date() ? new Date(member.access_until) : new Date(Date.now() + 28 * 864e5);
+  f.access_until.value = toDateInput(current);
+  $("until-end-now").hidden = !(isParent() && member.has_access && !self);
+  $("until-dialog").showModal();
+}
+async function saveUntil(body) {
+  // A consultant extending their own (possibly ended) access uses their membership id from /me.
+  const memberId = untilTarget.id || state.me.babies.find((b) => b.id === state.baby.id)?.member_id;
+  await api(babyPath(`/members/${memberId}`), { method: "PATCH", body });
+}
+async function onSaveUntil(ev) {
+  ev.preventDefault();
+  try {
+    await saveUntil({ access_until: endOfDayIso(ev.target.access_until.value) });
+    $("until-dialog").close();
+    toast("Access updated");
+    state.me = await api("/api/me");
+    state.baby = state.me.babies.find((b) => b.id === state.baby.id) || state.baby;
+    if (isConsultantAccount() && !$("view-clients").hidden) { $("family-dialog").close(); openClients(); }
+    else await renderFamily();
+  } catch (e) { $("until-error").textContent = e.message; }
+}
+async function onEndNow() {
+  const btn = $("until-end-now");
+  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap to confirm"; return; }
+  btn.dataset.confirm = ""; btn.textContent = "End now";
+  try {
+    await saveUntil({ end_now: true });
+    $("until-dialog").close(); toast("Consultant access ended"); await renderFamily();
+  } catch (e) { $("until-error").textContent = e.message; }
+}
+
+// ---------------- account ----------------
+function openAccount() {
+  $("password-form").reset(); $("account-error").textContent = "";
+  $("account-email").textContent = state.me ? `${state.me.email} · ${state.me.account_type === "consultant" ? "Sleep consultant" : "Parent"}` : "";
+  $("name-form").display_name.value = state.me?.display_name || "";
+  $("account-dialog").showModal();
+}
+async function onSaveName(ev) {
+  ev.preventDefault();
+  try { state.me = await api("/api/me", { method: "PATCH", body: { display_name: ev.target.display_name.value.trim() } }); toast("Name saved"); }
+  catch (e) { $("account-error").textContent = e.message; }
+}
 async function onChangePassword(ev) {
   ev.preventDefault();
   const f = ev.target;
-  if (f.new_password.value !== f.new_password2.value) {
-    $("password-error").textContent = "New passwords don't match";
-    return;
-  }
-  try {
-    await api("/api/auth/change-password", {
-      method: "POST",
-      body: { current_password: f.current_password.value, new_password: f.new_password.value },
-    });
-  } catch (e) { $("password-error").textContent = e.message; return; }
-  $("account-dialog").close();
-  toast("Password changed");
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  if (f.password.value !== f.password2.value) { $("account-error").textContent = "Passwords don't match"; return; }
+  const { error } = await state.sb.auth.updateUser({ password: f.password.value });
+  if (error) { $("account-error").textContent = authErrorText(error); return; }
+  f.reset(); $("account-dialog").close(); toast("Password changed");
 }
 
 // ---------------- wiring ----------------
-$("login-form").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  $("login-error").textContent = "";
-  const fd = new FormData(ev.target);
-  try {
-    const t = await api("/api/auth/token", { method: "POST", form: { username: fd.get("username"), password: fd.get("password") } });
-    store.set("token", t.access_token);
-    ev.target.reset();
-    await boot();
-  } catch (e) { $("login-error").textContent = e.message; }
-});
+$("tab-login").addEventListener("click", () => setAuthTab("login"));
+$("tab-signup").addEventListener("click", () => setAuthTab("signup"));
+$("forgot-btn").addEventListener("click", () => { $("forgot-form").email.value = $("login-form").email.value; setAuthTab("forgot"); });
+$("forgot-back").addEventListener("click", () => setAuthTab("login"));
+$("login-form").addEventListener("submit", onLogin);
+$("signup-form").addEventListener("submit", onSignup);
+$("forgot-form").addEventListener("submit", onForgot);
+$("reset-form").addEventListener("submit", onReset);
+$("check-email-back").addEventListener("click", () => { showAuth(); setAuthTab("login"); });
+$("invite-accept").addEventListener("click", onAcceptInvite);
+$("invite-decline").addEventListener("click", onDeclineInvite);
+$("add-baby-form").addEventListener("submit", onAddBaby);
+$("add-family-btn").addEventListener("click", openAddFamily);
+$("add-family-back").addEventListener("click", openClients);
+$("add-family-form").addEventListener("submit", onAddFamily);
 $("big-btn").addEventListener("click", onBigButton);
-$("manual-btn").addEventListener("click", () => openSheet());
+$("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", openLog);
-$("log-back").addEventListener("click", openMain);
-for (const id of ["account-btn", "account-btn-log"]) $(id).addEventListener("click", openAccount);
-$("account-cancel").addEventListener("click", () => $("account-dialog").close());
-$("logout-btn").addEventListener("click", () => { $("account-dialog").close(); logout(); });
-$("password-form").addEventListener("submit", onChangePassword);
+$("log-back").addEventListener("click", () => (isConsultantAccount() ? route() : openMain()));
+$("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
+$("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });
 $("manual-form").addEventListener("submit", onSaveManual);
 $("manual-cancel").addEventListener("click", () => $("manual-dialog").close());
-$("manual-delete").addEventListener("click", onDelete);
-for (const id of ["baby-select", "baby-select-log"]) {
-  $(id).addEventListener("change", (ev) => {
-    state.baby = state.me.babies.find((b) => b.id === ev.target.value);
-    store.set("babyId", state.baby.id);
-    fillBabySelects();
-    $("view-log").hidden ? openMain() : openLog();
-  });
+$("manual-delete").addEventListener("click", onDeleteManual);
+$("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog(); });
+$("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
+$("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
+$("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("notes-error").textContent = ""; $("notes-dialog").showModal(); loadThread($("notes-thread"), { general: true }); });
+$("notes-close").addEventListener("click", () => $("notes-dialog").close());
+$("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
+$("family-btn").addEventListener("click", () => openFamily());
+$("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });
+$("invite-form").addEventListener("submit", onInvite);
+$("invite-role").addEventListener("change", syncInviteRole);
+$("until-form").addEventListener("submit", onSaveUntil);
+$("until-cancel").addEventListener("click", () => $("until-dialog").close());
+$("until-end-now").addEventListener("click", onEndNow);
+document.querySelectorAll(".account-open").forEach((b) => b.addEventListener("click", openAccount));
+$("account-close").addEventListener("click", () => $("account-dialog").close());
+$("name-form").addEventListener("submit", onSaveName);
+$("password-form").addEventListener("submit", onChangePassword);
+$("logout-btn").addEventListener("click", async () => { $("account-dialog").close(); await state.sb.auth.signOut(); });
+// Enter sends a comment; Shift+Enter makes a new line.
+for (const form of [$("sleep-comment-form"), $("notes-form")]) {
+  form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
 }
-// Coming back to the app (e.g. the other parent pressed the button) -> refresh.
+for (const id of ["baby-select", "baby-select-log"]) {
+  $(id).addEventListener("change", (ev) => { selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
+}
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !state.baby) return;
   if (!$("view-main").hidden) refreshStatus();
-  else if (!$("view-log").hidden) openLog();
+  else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog();
 });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

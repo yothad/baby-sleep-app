@@ -1,35 +1,168 @@
-from tests.conftest import PASSWORD
+"""Supabase token verification, user linking, and per-baby access rules."""
 
+import uuid
+from datetime import UTC, datetime, timedelta
 
-def test_wrong_password_rejected(client, world):
-    r = client.post("/api/auth/token", data={"username": "mom@x.com", "password": "nope"})
-    assert r.status_code == 401
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 
+from baby_sleep import security
+from baby_sleep.config import Settings
+from baby_sleep.models import AccountType, User
+from tests.conftest import TEST_SUPABASE_URL, auth_headers, make_token
 
-def test_email_login_is_case_insensitive(client, world):
-    r = client.post("/api/auth/token", data={"username": " MOM@x.com ", "password": PASSWORD})
-    assert r.status_code == 200
+# ---------- token verification ----------
 
 
 def test_no_token_is_401(client, world):
     assert client.get(f"/api/babies/{world.baby_id}/sleep").status_code == 401
+    assert client.get("/api/me").status_code == 401
 
 
-def test_garbage_token_is_401(client, world):
-    h = {"Authorization": "Bearer not-a-jwt"}
-    assert client.get(f"/api/babies/{world.baby_id}/sleep", headers=h).status_code == 401
+@pytest.mark.parametrize(
+    "token_kwargs",
+    [
+        {"secret": "wrong-secret-wrong-secret-wrong-secret-123456"},  # forged signature
+        {"expires_in": -10},  # expired
+        {"aud": "something-else"},  # wrong audience
+        {"role": "anon"},  # Supabase anon key, not a signed-in user
+        {"iss": "https://evil.supabase.co/auth/v1"},  # another project's token
+    ],
+)
+def test_bad_tokens_rejected(client, token_kwargs):
+    h = {"Authorization": f"Bearer {make_token(uuid.uuid4(), 'a@x.com', **token_kwargs)}"}
+    assert client.get("/api/me", headers=h).status_code == 401
+
+
+def test_garbage_token_is_401(client):
+    assert client.get("/api/me", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_hs256_refused_without_secret():
+    s = Settings(supabase_url=TEST_SUPABASE_URL, supabase_jwt_secret="")
+    with pytest.raises(jwt.InvalidTokenError):
+        security.verify_access_token(make_token(uuid.uuid4(), "a@x.com"), s)
+
+
+def test_asymmetric_es256_token_via_jwks(monkeypatch):
+    """New Supabase projects sign with ES256; we verify against their public JWKS."""
+    private = ec.generate_private_key(ec.SECP256R1())
+
+    class FakeJWKS:
+        def get_signing_key_from_jwt(self, token):
+            return private.public_key()
+
+    monkeypatch.setattr(security, "_jwks_client", lambda url: FakeJWKS())
+    now = datetime.now(UTC)
+    auth_id = uuid.uuid4()
+    token = jwt.encode(
+        {
+            "sub": str(auth_id),
+            "email": "New@X.com",
+            "aud": "authenticated",
+            "role": "authenticated",
+            "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+            "exp": now + timedelta(hours=1),
+            "user_metadata": {"display_name": "Newbie", "account_type": "consultant"},
+        },
+        private,
+        algorithm="ES256",
+        headers={"kid": "k1"},
+    )
+    c = security.verify_access_token(token, Settings(supabase_url=TEST_SUPABASE_URL))
+    assert (c.auth_id, c.email, c.display_name, c.account_type) == (
+        auth_id,
+        "new@x.com",
+        "Newbie",
+        "consultant",
+    )
+    # And a token signed by a different key fails.
+    other = ec.generate_private_key(ec.SECP256R1())
+    forged = jwt.encode(jwt.decode(token, options={"verify_signature": False}), other, "ES256")
+    with pytest.raises(jwt.InvalidTokenError):
+        security.verify_access_token(forged, Settings(supabase_url=TEST_SUPABASE_URL))
+
+
+# ---------- user creation / linking ----------
+
+
+def test_first_login_creates_user_with_signup_choices(client):
+    h = auth_headers(uuid.uuid4(), "Coach@X.com", name="Dana", account_type="consultant")
+    me = client.get("/api/me", headers=h).json()
+    assert me["email"] == "coach@x.com"
+    assert me["display_name"] == "Dana"
+    assert me["account_type"] == "consultant"
+    assert me["babies"] == []
+
+
+def test_unknown_account_type_falls_back_to_parent(client):
+    h = auth_headers(uuid.uuid4(), "a@x.com", account_type="admin")
+    assert client.get("/api/me", headers=h).json()["account_type"] == "parent"
+
+
+def test_existing_account_is_linked_by_email(client, db_session_factory):
+    """Accounts from before Supabase Auth (or pre-created via the CLI) are claimed by
+    signing up with the same email; their babies come along."""
+    with db_session_factory() as db:
+        db.add(User(email="old@x.com", display_name="Old Timer", password_hash="legacy"))
+        db.commit()
+    auth_id = uuid.uuid4()
+    me = client.get("/api/me", headers=auth_headers(auth_id, "OLD@x.com", name="ignored")).json()
+    assert me["display_name"] == "Old Timer"  # kept, not overwritten by sign-up metadata
+    with db_session_factory() as db:
+        assert db.query(User).filter_by(email="old@x.com").one().auth_id == auth_id
+        assert db.query(User).count() == 1
+
+
+def test_update_me(client, signup):
+    h = signup("p@x.com")
+    r = client.patch(
+        "/api/me", json={"display_name": "Yotam", "account_type": "consultant"}, headers=h
+    )
+    assert r.status_code == 200
+    assert (r.json()["display_name"], r.json()["account_type"]) == ("Yotam", "consultant")
+    assert client.patch("/api/me", json={"display_name": ""}, headers=h).status_code == 422
+
+
+def test_deactivated_user_is_rejected(client, signup, db_session_factory):
+    h = signup("gone@x.com")
+    with db_session_factory() as db:
+        u = db.query(User).filter_by(email="gone@x.com").one()
+        u.is_active = False
+        db.commit()
+    assert client.get("/api/me", headers=h).status_code == 401
+
+
+def test_public_config(client):
+    r = client.get("/api/config")
+    assert r.json() == {
+        "supabase_url": TEST_SUPABASE_URL,
+        "supabase_publishable_key": "sb_publishable_test",
+    }
+
+
+# ---------- per-baby access ----------
 
 
 def test_me_lists_only_my_babies_with_role(client, world):
-    me = client.get("/api/auth/me", headers=world.consultant).json()
-    assert [(b["name"], b["role"]) for b in me["babies"]] == [("Gili", "consultant")]
+    me = client.get("/api/me", headers=world.consultant).json()
+    assert [(b["name"], b["role"], b["has_access"]) for b in me["babies"]] == [
+        ("Gili", "consultant", True)
+    ]
+    assert me["account_type"] == AccountType.CONSULTANT
 
 
 def test_stranger_cannot_see_or_touch_baby(client, world):
-    base = f"/api/babies/{world.baby_id}/sleep"
-    assert client.get(base, headers=world.stranger).status_code == 404
-    assert client.get(f"{base}/status", headers=world.stranger).status_code == 404
-    assert client.post(f"{base}/start", headers=world.stranger).status_code == 404
+    base = f"/api/babies/{world.baby_id}"
+    for method, path in [
+        ("get", "/sleep"),
+        ("get", "/sleep/status"),
+        ("post", "/sleep/start"),
+        ("get", "/members"),
+        ("get", "/comments"),
+    ]:
+        assert getattr(client, method)(base + path, headers=world.stranger).status_code == 404
 
 
 def test_consultant_can_read_but_not_write(client, world):
@@ -53,8 +186,6 @@ def test_cannot_edit_entry_through_another_babys_url(client, world):
 
 
 def test_database_url_accepts_supabase_style():
-    from baby_sleep.config import Settings
-
     for raw in ("postgres://u:p@h:5432/db", "postgresql://u:p@h:5432/db"):
         assert Settings(database_url=raw).database_url == "postgresql+psycopg://u:p@h:5432/db"
     assert Settings(database_url="sqlite:///x.db").database_url == "sqlite:///x.db"

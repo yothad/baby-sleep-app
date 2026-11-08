@@ -1,16 +1,17 @@
 # Baby Sleep Log
 
-Parents log baby sleep with one big button; a sleep consultant gets a read-only view of the log.
+Parents log baby sleep with one big button. A sleep consultant follows the log (and comments) for an agreed period.
 
 - **Backend:** FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Alembic. Data lives in Postgres on Supabase in production, or a local SQLite file for development.
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
-- **Access:** no public sign-up. You create the accounts, and each one only sees the babies it's a member of.
+- **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. See [docs/SIGNUP_PLAN.md](docs/SIGNUP_PLAN.md) for the funnels and rules.
+- **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
 
-| Role | Main screen (big button) | Add manually | View log | Edit / delete |
-|---|---|---|---|---|
-| `parent` | ✅ | ✅ | ✅ | ✅ (tap an entry in the log) |
-| `consultant` | – | – | ✅ | – |
+| Role | Big button | Add / edit sleeps | View log | Comments | Invite |
+|---|---|---|---|---|---|
+| `parent` | ✅ | ✅ | ✅ | ✅ | partner or consultant |
+| `consultant` (until end date) | – | – | ✅ | ✅ | parents |
 
 ## Quick start (Windows / PowerShell)
 
@@ -21,28 +22,19 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 # 2. Install deps (creates .venv from uv.lock)
 uv sync
 
-# 3. Config
-copy .env.example .env      # then set JWT_SECRET:
-uv run python -c "import secrets; print(secrets.token_urlsafe(48))"
+# 3. Config: copy, then set SUPABASE_URL + SUPABASE_PUBLISHABLE_KEY (sign-in uses Supabase Auth)
+copy .env.example .env
 
 # 4. Create the DB
 uv run alembic upgrade head
 
-# 5. Create the three accounts and the baby
-uv run baby-sleep create-user you@example.com "Yotam"            # prompts for password
-uv run baby-sleep create-user partner@example.com "Partner"
-uv run baby-sleep create-user consultant@example.com "Consultant"
-uv run baby-sleep create-baby "Gili" --birth-date 2026-02-15     # prints the baby id
-uv run baby-sleep add-member <baby-id> you@example.com parent
-uv run baby-sleep add-member <baby-id> partner@example.com parent
-uv run baby-sleep add-member <baby-id> consultant@example.com consultant
-uv run baby-sleep list
-
-# 6. Run
+# 5. Run, then sign up in the app
 uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs.
+Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without `SMTP_HOST`, invitation links are printed in the server log and shown to the inviter instead of emailed.
+
+Support tasks from the command line: `uv run baby-sleep list`, `add-member`, `remove-member`, `create-user` (pre-register someone; they sign up with the same email to claim it).
 
 ## Deploying
 
@@ -57,15 +49,15 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup
 
 ## Production safeguards
 
-- **Login throttling:** 5 failed logins for one account in 15 minutes locks that account for 15 minutes. 20 failures from one IP blocks the IP. The IP limit is looser because family members share a home IP.
-- **Change password:** any user can change their own password from the **Account** sheet in the app.
+- **Sign-in by Supabase Auth:** passwords, email confirmation, password resets and login rate limits are handled by Supabase. The backend verifies every request's Supabase token (signature, expiry, audience, issuer).
+- **Invites:** single-use links, stored only as hashes, expiring after 14 days. Each user can send 10 per hour.
 - **CI** (`.github/workflows/ci.yml`) runs on every push:
   - lint, type-check, and the tests on both SQLite and Postgres;
   - checks that migrations run up and down and match the models;
   - builds the Docker image.
   Render deploys only after CI passes.
 - **Nightly backup** (`.github/workflows/backup.yml`): `pg_dump`, encrypted with AES-256 using a passphrase only you have, and kept 90 days. Supabase's free plan has no backups of its own.
-- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with a weak secret or SQLite.
+- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with missing Supabase settings or SQLite.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
 - **Sentry:** optional error reporting. Set `SENTRY_DSN` to turn it on. No personal data is sent.
 
@@ -103,12 +95,13 @@ src/baby_sleep/
   db.py              engine + per-request session
   models.py          DB schema  ← migrations are generated from this
   schemas.py         API request/response models (Pydantic)
-  security.py        Argon2 password hashing, JWT tokens
-  deps.py            auth + per-baby access checks (the one choke point)
-  routers/           HTTP endpoints (auth, sleep)
-  services/          business logic, reusable by future features
-  cli.py             admin commands (users, babies, members)
-  static/            the PWA: index.html, app.js, styles.css, sw.js, manifest, icons
+  security.py        verifies Supabase access tokens; invite tokens
+  deps.py            current user + per-baby access checks (the one choke point)
+  routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments)
+  services/          business logic: family rules, sleep log, email, rate limiting
+  cli.py             admin commands for support tasks
+  static/            the PWA: index.html, app.js, styles.css, sw.js, manifest, icons,
+                     vendor/ (bundled supabase-js)
 migrations/          Alembic
 tests/
 ```
@@ -116,8 +109,13 @@ tests/
 ## Data model
 
 ```
-users ──< baby_members (role: parent | consultant) >── babies ──< sleep_sessions
+users ──< baby_members (role, access_until) >── babies ──< sleep_sessions ──< comments
+                                                   ├──< invitations
+                                                   └──< comments (general notes)
 ```
+
+- `users.auth_id` links to the Supabase Auth user. Someone signing up with an email that already exists claims that account.
+- Max 2 parents and 1 active consultant per baby. A consultant past `access_until` can't read anything but still sees the family listed as "Access ended".
 
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.

@@ -14,12 +14,22 @@ services:
       - key: ENVIRONMENT
         value: prod
       - key: DATABASE_URL
-        sync: false      # you paste the Supabase connection string when creating the service
-      - key: JWT_SECRET
-        generateValue: true
+        sync: false      # Supabase Session pooler connection string
+      # --- Sign-in (Supabase Auth) ---
+      - key: SUPABASE_URL
+        sync: false      # https://<project-ref>.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false      # sb_publishable_... (public by design)
+      - key: APP_BASE_URL
+        sync: false      # https://<your-service>.onrender.com (used in invite links)
+      # --- Invitation emails (Gmail for now) ---
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false      # the app's Gmail address
+      - key: SMTP_PASSWORD
+        sync: false      # Gmail app password (16 characters)
       - key: SENTRY_DSN
         sync: false      # optional: paste from sentry.io, or leave empty
-      - key: ACCESS_TOKEN_DAYS
-        value: "60"
-      - key: MAX_MEMBERS_PER_BABY
-        value: "3"

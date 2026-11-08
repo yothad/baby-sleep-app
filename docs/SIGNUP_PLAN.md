@@ -1,0 +1,65 @@
+# Sign-up, invitations and comments
+
+## Decisions (made while you were away; easy to change)
+
+| Topic | Decision |
+|---|---|
+| Identity | **Supabase Auth**, email + password with email confirmation. Google sign-in can be switched on later in Supabase. The old built-in login is removed. |
+| Existing accounts | Existing users **sign up again with the same email**; the app links them to their existing account and data automatically (once the email is confirmed). |
+| Account types | Chosen at sign-up: **Parent** or **Sleep consultant**. Decides the home screen; the actual permissions come from each membership's role. |
+| Members per baby | Max **2 parents** and **1 active consultant** at a time. |
+| Consultant end date | Required when a consultant is added or invited (default: 8 weeks from today). **Parents and the consultant** can both change it. Parents can also **end access now**. After the date the consultant can't see the family's data, but the family stays in their client list as "Access ended". |
+| Who can invite whom | Parent → partner (parent) or consultant. Consultant → parents of a family they work with. |
+| Invites | Email with a single-use link, valid **14 days**. The inviter can also copy the link (handy for WhatsApp later). Whoever is logged in when opening the link accepts it, even if the account's email differs from the invite (the token is the proof). |
+| Comments | Every member (parents and consultant) can comment **on a sleep** or in the baby's **general notes**. Authors can delete their own comments. A consultant whose access ended can't read or write. |
+| Data ownership | Parents always keep all data. Removing or expiring a consultant never deletes anything. |
+| Billing | Not built. Consultants are a first-class account type, so a future plan or subscription attaches to them. |
+| Language | English. |
+
+## Funnels
+
+**A. Parent signs up alone**
+Sign up (choose "Parent") → confirm email → log in → "Add your baby" (name, birth date) → main screen → dismissable "Invite your partner / consultant" card.
+
+**B. Partner joins (parent invites parent)**
+Email "Yotam invited you to Gili's sleep log" → open link → invite page shows who invited them and to what → sign up (email prefilled) or log in → accepted → main screen for that baby.
+
+**C. Consultant brings a family**
+Sign up (choose "Sleep consultant") → client list (empty) → **Add family**: baby name, birth date, end date, parent email(s) → parents get invites → they join via funnel B.
+
+**D. Parent invites a consultant**
+Family screen → **Invite consultant** (email + end date) → consultant opens the link → sign up as consultant (preselected) or log in → the family appears in their client list.
+
+## Data model changes (migration 0003)
+
+- `users`: `auth_id` (Supabase user id, unique), `account_type` (`parent` | `consultant`); `password_hash` becomes optional (legacy, unused).
+- `babies`: `created_by_id`.
+- `baby_members`: `access_until` (consultants only), `added_by_id`.
+- `invitations` (new): baby, email, role, `token_hash` (SHA-256; the raw token only goes into the link), `access_until`, `invited_by_id`, `expires_at`, `accepted_at`, `accepted_by_id`, `revoked_at`.
+- `comments` (new): baby, optional sleep, author, body, timestamps.
+- Row Level Security switched on for the new tables (blocks Supabase's REST API, like the others).
+
+## API
+
+| Method | Path | Who |
+|---|---|---|
+| GET | `/api/config` | public: Supabase URL + publishable key for the app |
+| GET | `/api/me` | any logged-in user: profile, account type, babies with role and access end date |
+| PATCH | `/api/me` | change own display name / account type |
+| POST | `/api/babies` | parent (becomes parent) or consultant (becomes consultant, needs `access_until`) |
+| GET | `/api/babies/{id}/members` | members: people, roles, end dates, pending invites |
+| PATCH | `/api/babies/{id}/members/{member_id}` | change a consultant's `access_until`: parents, or the consultant themself |
+| DELETE | `/api/babies/{id}/members/{member_id}` | parent removes the consultant; anyone can leave |
+| POST | `/api/babies/{id}/invitations` | parent: parent or consultant; consultant: parent |
+| DELETE | `/api/babies/{id}/invitations/{inv_id}` | revoke a pending invite (parents, or the inviter) |
+| GET | `/api/invitations/{token}` | public: what the invite is for (baby, inviter, role) |
+| POST | `/api/invitations/{token}/accept` | logged-in user |
+| GET/POST | `/api/babies/{id}/comments` | members with current access |
+| DELETE | `/api/babies/{id}/comments/{comment_id}` | the author |
+| (existing) | `/api/babies/{id}/sleep/...` | parents write; consultants read (only while access lasts) |
+
+## Email
+
+Invite emails are sent by the backend through SMTP (the app Gmail for now). Settings come from env vars, so switching to Resend + your own domain later is a config change. Without SMTP settings (local dev), the invite link is logged and shown to the inviter instead.
+
+Supabase Auth sends its own emails (confirm sign-up, reset password) through the SMTP settings in the Supabase dashboard.

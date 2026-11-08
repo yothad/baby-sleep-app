@@ -1,0 +1,201 @@
+"""Creating babies, and managing a baby's members and invitations."""
+
+import uuid
+from functools import lru_cache
+from typing import Annotated
+from urllib.parse import quote
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from sqlalchemy import select
+
+from baby_sleep.config import get_settings
+from baby_sleep.deps import DB, CurrentUser, MemberAccess, ReadAccess
+from baby_sleep.models import BabyMember, Invitation, Role, User
+from baby_sleep.routers.me import baby_out
+from baby_sleep.schemas import (
+    BabyCreate,
+    BabyOut,
+    InvitationCreate,
+    InvitationOut,
+    MemberOut,
+    MembersOut,
+    MemberUpdate,
+)
+from baby_sleep.services import family
+from baby_sleep.services.email import invitation_email, send_email
+from baby_sleep.services.rate_limit import RateLimiter
+
+router = APIRouter(prefix="/api/babies", tags=["babies"])
+
+
+@lru_cache
+def get_invite_limiter() -> RateLimiter:
+    return RateLimiter(get_settings().invites_per_hour, 3600)
+
+
+InviteLimiter = Annotated[RateLimiter, Depends(get_invite_limiter)]
+
+
+def _http(e: family.FamilyError) -> HTTPException:
+    return HTTPException(status_code=e.status, detail=str(e))
+
+
+def invite_link(raw_token: str) -> str:
+    return f"{get_settings().app_base_url}/?invite={quote(raw_token)}"
+
+
+def invitation_out(
+    inv: Invitation, email_sent: bool | None = None, link: str | None = None
+) -> InvitationOut:
+    return InvitationOut(
+        id=inv.id,
+        email=inv.email,
+        role=inv.role,
+        access_until=inv.access_until,
+        expires_at=inv.expires_at,
+        invited_by=inv.invited_by.display_name if inv.invited_by else None,
+        email_sent=email_sent,
+        link=link,
+    )
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_baby(db: DB, user: CurrentUser, body: BabyCreate) -> BabyOut:
+    """Parents add their baby; consultants add a client family (with their access end date)."""
+    try:
+        baby, member = family.create_baby(
+            db,
+            user,
+            body.name,
+            family.birth_date_to_dt(body.birth_date),
+            body.timezone,
+            body.access_until,
+        )
+    except family.FamilyError as e:
+        raise _http(e) from e
+    return baby_out(baby, member)
+
+
+@router.get("/{baby_id}/members")
+def list_members(db: DB, access: ReadAccess) -> MembersOut:
+    rows = db.execute(
+        select(BabyMember, User)
+        .join(User, User.id == BabyMember.user_id)
+        .where(BabyMember.baby_id == access.baby.id)
+        .order_by(BabyMember.role.desc(), BabyMember.created_at)
+    ).all()
+    members = [
+        MemberOut(
+            id=m.id,
+            user_id=u.id,
+            display_name=u.display_name,
+            email=u.email,
+            role=m.role,
+            access_until=m.access_until,
+            has_access=m.has_access(),
+            is_me=u.id == access.user.id,
+        )
+        for m, u in rows
+    ]
+    return MembersOut(
+        members=members,
+        invitations=[invitation_out(i) for i in family.pending_invitations(db, access.baby.id)],
+        can_invite_parent=family.can_invite(db, access.baby.id, access.role, Role.PARENT),
+        can_invite_consultant=family.can_invite(db, access.baby.id, access.role, Role.CONSULTANT),
+    )
+
+
+def _target(db: DB, baby_id: uuid.UUID, member_id: uuid.UUID) -> BabyMember:
+    m = db.get(BabyMember, member_id)
+    if m is None or m.baby_id != baby_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
+    return m
+
+
+@router.patch("/{baby_id}/members/{member_id}")
+def update_member(
+    db: DB, access: MemberAccess, member_id: uuid.UUID, body: MemberUpdate
+) -> MemberOut:
+    """Change (or end) a consultant's access. Parents, or the consultant themself
+    (a consultant whose access ended can extend it again)."""
+    if access.role == Role.PARENT and not access.member.has_access():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Baby not found")
+    target = _target(db, access.baby.id, member_id)
+    try:
+        target = family.update_consultant_access(
+            db, access.member, target, body.access_until, body.end_now
+        )
+    except family.FamilyError as e:
+        raise _http(e) from e
+    u = db.get(User, target.user_id)
+    if u is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
+    return MemberOut(
+        id=target.id,
+        user_id=u.id,
+        display_name=u.display_name,
+        email=u.email,
+        role=target.role,
+        access_until=target.access_until,
+        has_access=target.has_access(),
+        is_me=u.id == access.user.id,
+    )
+
+
+@router.delete("/{baby_id}/members/{member_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_member(db: DB, access: MemberAccess, member_id: uuid.UUID) -> None:
+    """Leave the family, or (parents) remove the consultant."""
+    target = _target(db, access.baby.id, member_id)
+    try:
+        family.remove_member(db, access.member, target)
+    except family.FamilyError as e:
+        raise _http(e) from e
+
+
+@router.post("/{baby_id}/invitations", status_code=status.HTTP_201_CREATED)
+def invite(
+    db: DB,
+    access: ReadAccess,
+    body: InvitationCreate,
+    background: BackgroundTasks,
+    limiter: InviteLimiter,
+) -> InvitationOut:
+    key = f"invites:{access.user.id}"
+    if wait := limiter.retry_after(key):
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Too many invitations. Try again in {max(1, wait // 60)} min.",
+        )
+    try:
+        created = family.create_invitation(
+            db, access.member, access.user, str(body.email), body.role, body.access_until
+        )
+    except family.FamilyError as e:
+        raise _http(e) from e
+    limiter.record_failure(key)
+
+    s = get_settings()
+    link = invite_link(created.raw_token)
+    subject, text, html_body = invitation_email(
+        inviter_name=access.user.display_name,
+        baby_name=access.baby.name,
+        role=body.role,
+        link=link,
+        access_until=body.access_until,
+        tz=access.baby.timezone,
+        expires_days=s.invitation_days,
+    )
+    # Send after responding: SMTP can take a few seconds.
+    background.add_task(send_email, created.invitation.email, subject, text, html_body)
+    return invitation_out(created.invitation, email_sent=s.email_enabled, link=link)
+
+
+@router.delete("/{baby_id}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke(db: DB, access: ReadAccess, invitation_id: uuid.UUID) -> None:
+    inv = db.get(Invitation, invitation_id)
+    if inv is None or inv.baby_id != access.baby.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Invitation not found")
+    try:
+        family.revoke_invitation(db, access.member, inv)
+    except family.FamilyError as e:
+        raise _http(e) from e

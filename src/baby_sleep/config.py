@@ -6,25 +6,40 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-_DEV_SECRET = "dev-only-insecure-secret-change-me"  # noqa: S105 - placeholder, refused in prod
-
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # "prod" turns off the /docs pages and refuses to start with unsafe defaults.
+    # "prod" turns off the /docs pages and refuses to start with unsafe settings.
     environment: Literal["dev", "prod"] = "dev"
 
     database_url: str = "sqlite:///./data/baby_sleep.db"
 
-    jwt_secret: SecretStr = SecretStr(_DEV_SECRET)
-    jwt_algorithm: str = "HS256"
-    access_token_days: int = Field(default=60, ge=1, le=365)
-    max_members_per_baby: int = Field(default=3, ge=1)
+    # Public address of the app; used to build links in emails.
+    app_base_url: str = "http://localhost:8000"
 
-    # Login throttling: after this many failed logins in the window, block for the window.
-    login_max_failures: int = Field(default=5, ge=1)
-    login_window_minutes: int = Field(default=15, ge=1)
+    # ---- Supabase Auth (identity) ----
+    # Project URL, e.g. https://abcd1234.supabase.co
+    supabase_url: str = ""
+    # Publishable ("anon") key. Public by design: the phone app needs it to talk to Supabase Auth.
+    supabase_publishable_key: str = ""
+    # Only for projects that still sign tokens with the legacy shared secret (HS256).
+    # New projects use asymmetric keys, verified via the project's public JWKS; leave empty.
+    supabase_jwt_secret: SecretStr = SecretStr("")
+
+    # ---- Email (invitations) via SMTP. Empty host = don't send, just log the link. ----
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    email_from: str = ""  # defaults to smtp_username
+    email_from_name: str = "Baby Sleep Log"
+
+    # ---- Limits ----
+    max_parents_per_baby: int = Field(default=2, ge=1)
+    max_consultants_per_baby: int = Field(default=1, ge=0)
+    invitation_days: int = Field(default=14, ge=1, le=90)
+    invites_per_hour: int = Field(default=10, ge=1)  # per user, against email spam
 
     # Optional error reporting (https://sentry.io). Empty = off.
     sentry_dsn: str = ""
@@ -40,19 +55,31 @@ class Settings(BaseSettings):
                 return "postgresql+psycopg://" + v.removeprefix(prefix)
         return v
 
+    @field_validator("supabase_url", "app_base_url")
+    @classmethod
+    def _strip_slash(cls, v: str) -> str:
+        return v.strip().rstrip("/")
+
     @model_validator(mode="after")
     def _safe_in_prod(self) -> Self:
         if self.environment == "prod":
-            secret = self.jwt_secret.get_secret_value()
-            if secret == _DEV_SECRET or len(secret) < 32:
-                raise ValueError("JWT_SECRET must be set to a long random value in prod")
             if self.database_url.startswith("sqlite"):
                 raise ValueError("DATABASE_URL must point to Postgres in prod")
+            if not self.supabase_url.startswith("https://"):
+                raise ValueError("SUPABASE_URL must be set (https://<ref>.supabase.co) in prod")
+            if not self.supabase_publishable_key:
+                raise ValueError("SUPABASE_PUBLISHABLE_KEY must be set in prod")
+            if not self.app_base_url.startswith("https://"):
+                raise ValueError("APP_BASE_URL must be the app's https:// address in prod")
         return self
 
     @property
     def is_prod(self) -> bool:
         return self.environment == "prod"
+
+    @property
+    def email_enabled(self) -> bool:
+        return bool(self.smtp_host)
 
 
 @lru_cache
