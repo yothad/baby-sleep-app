@@ -177,6 +177,8 @@ Parents get the big button. Consultants get their list of families.
 
 On an iPhone (if you ever need one): open the link in Safari, tap **Share → Add to Home Screen**.
 
+The app shows a small banner with these same steps (or a one-tap **Install** button, when Chrome offers it) to anyone who opens it in the browser instead of the installed app. Invitation emails include the tip too.
+
 ## 7. Monitoring
 
 **UptimeRobot (uptime alerts):**

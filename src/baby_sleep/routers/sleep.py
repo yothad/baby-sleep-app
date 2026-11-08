@@ -5,9 +5,10 @@ read, and only until their access ends.
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from baby_sleep.deps import DB, ReadAccess, WriteAccess
 from baby_sleep.models import SleepSession
@@ -20,6 +21,7 @@ from baby_sleep.schemas import (
     SleepUpdate,
 )
 from baby_sleep.services import sleep as svc
+from baby_sleep.services.export import build_workbook
 
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
 
@@ -91,6 +93,23 @@ def list_log(
         item.comment_count = counts.get(r.id, 0)
         out.append(item)
     return out
+
+
+@router.get("/export.xlsx", response_class=Response)
+def export_excel(db: DB, access: ReadAccess) -> Response:
+    """The whole log as an Excel file (parents, and consultants while their access lasts)."""
+    data = build_workbook(db, access.baby)
+    safe = "".join(ch for ch in access.baby.name if ch.isalnum() or ch in " -_").strip() or "baby"
+    today = datetime.now(UTC).astimezone(ZoneInfo(access.baby.timezone)).date().isoformat()
+    filename = f"{safe.replace(' ', '-')}-sleep-log-{today}.xlsx"
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.patch("/{sleep_id}")

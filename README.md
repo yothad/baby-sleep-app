@@ -13,6 +13,8 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 | `parent` | ✅ | ✅ | ✅ | ✅ | partner or consultant |
 | `consultant` (until end date) | – | – | ✅ | ✅ | parents |
 
+Everyone who can see the log can also **download it as Excel** (log view → ⬇ Excel): one row per sleep in the baby's local time, daily totals, and all comments.
+
 ## Quick start (Windows / PowerShell)
 
 ```powershell

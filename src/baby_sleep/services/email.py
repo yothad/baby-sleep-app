@@ -77,6 +77,8 @@ def invitation_email(
         f"Hi,\n\n{inviter_name} invited you to {what}.\n\n"
         f"Accept the invitation:\n{link}\n\n"
         f"The link works once and expires in {expires_days} days.\n"
+        "Tip: on Android, open the link in Chrome, then tap \u22ee \u2192 Add to home screen"
+        " \u2192 Install to get the app on your phone.\n"
         "If you weren't expecting this, you can ignore this email.\n\n— Baby Sleep Log\n"
     )
     e = html.escape
@@ -88,7 +90,8 @@ def invitation_email(
       <h1 style="font-size:20px;margin:12px 0 8px">{e(subject)}</h1>
       <p style="font-size:15px;line-height:1.5;margin:0 0 24px">{e(inviter_name)} invited you to {e(what)}.</p>
       <a href="{e(link)}" style="display:inline-block;background:#6d5bd0;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600">Accept invitation</a>
-      <p style="font-size:13px;color:#6b6780;margin:24px 0 0">The link works once and expires in {expires_days} days. If the button doesn't work, copy this address:<br><span style="word-break:break-all">{e(link)}</span></p>
+      <p style="font-size:13px;color:#6b6780;margin:20px 0 0"><strong>Tip:</strong> on Android, open the link in Chrome, then tap &#8942; &rarr; <em>Add to home screen</em> &rarr; <em>Install</em> to get the app on your phone.</p>
+      <p style="font-size:13px;color:#6b6780;margin:12px 0 0">The link works once and expires in {expires_days} days. If the button doesn't work, copy this address:<br><span style="word-break:break-all">{e(link)}</span></p>
     </div>
     <p style="font-size:12px;color:#8a86a0;text-align:center;margin-top:16px">If you weren't expecting this, you can ignore this email.</p>
   </div>

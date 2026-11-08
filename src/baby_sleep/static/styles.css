@@ -38,6 +38,18 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn-ghost.danger { color: #ff8b8f; border-color: #5a2a33; }
 .link { background: none; border: 0; color: var(--muted); padding: 8px 4px; }
 
+/* ---------- install hint ---------- */
+.install-bar {
+  display: flex; align-items: center; gap: 10px; background: var(--surface-2);
+  border-bottom: 1px solid var(--line); padding: max(10px, env(safe-area-inset-top)) 12px 10px 16px;
+  font-size: .88rem; line-height: 1.35;
+}
+.install-bar[hidden] { display: none !important; }
+.install-icon { font-size: 1.3rem; }
+.install-text { flex: 1; }
+.install-text strong { white-space: nowrap; }
+body.has-install-bar .view { min-height: calc(100dvh - 60px); }
+
 /* ---------- layout helpers ---------- */
 .view.center { justify-content: center; align-items: center; }
 .card-narrow { width: 100%; max-width: 380px; margin: 0 auto; }
@@ -46,6 +58,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .grow-center { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .stack { display: grid; gap: 14px; }
 .text-center { text-align: center; }
+.app-logo { display: block; width: 88px; height: 88px; margin: 0 auto; border-radius: 22px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
 .card-narrow.text-center { display: grid; gap: 12px; }
 .card-narrow.text-center h2 { margin: 0; }
 .grow-center .muted { margin-bottom: 14px; }
@@ -138,7 +151,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* ---------- log ---------- */
 .log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .log-title { margin: 16px 0 8px; font-weight: 600; }
-.log-actions { display: flex; gap: 8px; }
+.log-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
 .day h4 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
@@ -209,7 +222,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .spacer { flex: 1; }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: calc(160px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   background: var(--surface-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px;
   max-width: calc(100% - 32px); font-size: .9rem;
 }

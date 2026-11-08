@@ -370,6 +370,7 @@ def test_invitation_email_content():
     assert subject == "Yotam <script> invited you to follow Gili's sleep log"
     assert "access until 31 Jan 2027" in text and "https://app.test/?invite=abc" in text
     assert "<script>" not in html and "&lt;script&gt;" in html  # escaped
+    assert "Add to home screen" in text and "Add to home screen" in html
 
 
 def test_email_sent_when_smtp_configured(client, signup, monkeypatch):

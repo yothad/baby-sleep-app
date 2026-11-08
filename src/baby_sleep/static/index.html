@@ -11,15 +11,23 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <!-- ===== "Install the app" hint (hidden once installed or dismissed) ===== -->
+  <div id="install-bar" class="install-bar" hidden>
+    <span class="install-icon" aria-hidden="true">📲</span>
+    <span class="install-text" id="install-text"></span>
+    <button id="install-btn" class="btn-small-accent" hidden>Install</button>
+    <button id="install-close" class="nudge-close" aria-label="Dismiss">✕</button>
+  </div>
+
   <!-- ===== Loading ===== -->
   <section id="view-loading" class="view center">
-    <div class="moon" aria-hidden="true"></div>
+    <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
   </section>
 
   <!-- ===== Log in / Sign up ===== -->
   <section id="view-auth" class="view center" hidden>
     <div class="card-narrow">
-      <div class="moon" aria-hidden="true"></div>
+      <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
       <h1>Sleep Log</h1>
       <div id="invite-banner" class="banner" hidden></div>
 
@@ -194,6 +202,7 @@
       <div class="log-actions">
         <button class="chip" id="notes-btn">💬 Notes</button>
         <button class="chip" id="family-btn">👪 Family</button>
+        <button class="chip" id="export-btn" title="Download the whole log as an Excel file">⬇ Excel</button>
       </div>
     </div>
     <div id="log-list" class="log-list"></div>

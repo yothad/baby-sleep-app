@@ -700,6 +700,61 @@ async function onChangePassword(ev) {
   f.reset(); $("account-dialog").close(); toast("Password changed");
 }
 
+// ---------------- Excel export ----------------
+async function onExport() {
+  const btn = $("export-btn");
+  busy(btn, true);
+  try {
+    const t = await token();
+    const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+    if (!res.ok) throw new Error(res.status === 404 ? "Not available" : `Export failed (${res.status})`);
+    const blob = await res.blob();
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement("a"), { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast("Excel file downloaded");
+  } catch (e) { toast(e.message); }
+  finally { busy(btn, false); }
+}
+
+// ---------------- "install the app" hint ----------------
+let installPrompt = null;
+const isInstalled = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+function showInstallHint() {
+  const bar = $("install-bar");
+  const hide = () => { bar.hidden = true; document.body.classList.remove("has-install-bar"); };
+  if (isInstalled() || store.get("installHintDismissed")) return hide();
+  const ua = navigator.userAgent;
+  let text = null;
+  if (installPrompt) text = "Install <strong>Sleep Log</strong> on your phone: opens like an app, one tap from the home screen.";
+  else if (/Android/i.test(ua) && /SamsungBrowser/i.test(ua)) text = "Install the app: tap <strong>☰ menu → Add page to → Home screen</strong>.";
+  else if (/Android/i.test(ua)) text = "Install the app: in Chrome tap <strong>⋮</strong> (top right) → <strong>Add to home screen</strong> → <strong>Install</strong>.";
+  else if (/iPhone|iPad|iPod/i.test(ua)) text = "Install the app: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.";
+  if (!text) return hide(); // desktop browsers without an install option
+  $("install-text").innerHTML = text;
+  $("install-btn").hidden = !installPrompt;
+  bar.hidden = false;
+  document.body.classList.add("has-install-bar");
+}
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); // show our own hint instead of Chrome's mini-bar
+  installPrompt = e;
+  showInstallHint();
+});
+window.addEventListener("appinstalled", () => { installPrompt = null; store.set("installHintDismissed", "installed"); showInstallHint(); toast("Installed. Open Sleep Log from your home screen"); });
+$("install-btn").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  const { outcome } = await installPrompt.userChoice;
+  installPrompt = null;
+  if (outcome === "accepted") store.set("installHintDismissed", "installed");
+  showInstallHint();
+});
+$("install-close").addEventListener("click", () => { store.set("installHintDismissed", "1"); showInstallHint(); });
+showInstallHint();
+
 // ---------------- wiring ----------------
 $("tab-login").addEventListener("click", () => setAuthTab("login"));
 $("tab-signup").addEventListener("click", () => setAuthTab("signup"));
@@ -732,6 +787,7 @@ $("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("not
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
+$("export-btn").addEventListener("click", onExport);
 $("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });
 $("invite-form").addEventListener("submit", onInvite);
 $("invite-role").addEventListener("change", syncInviteRole);
