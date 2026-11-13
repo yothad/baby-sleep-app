@@ -44,6 +44,19 @@ class Settings(BaseSettings):
     # Optional error reporting (https://sentry.io). Empty = off.
     sentry_dsn: str = ""
 
+    # ---- Chatbot LLM: any OpenAI-compatible API (free tier now, paid later) ----
+    llm_base_url: str = ""  # e.g. https://api.groq.com/openai/v1 ; empty = chatbot off
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model_small: str = ""  # default model for RAG answers
+    llm_model_large: str = ""  # only for complex turns (plan intake)
+    # Prices per million tokens, for cost logging: {"model": [input, output]}
+    llm_prices: dict[str, tuple[float, float]] = Field(default_factory=dict)
+    llm_max_output_tokens: int = Field(default=400, ge=50, le=4000)
+    chat_messages_per_day: int = Field(default=30, ge=1)  # per user
+    # Cost-ladder thresholds (cosine similarity). Placeholders until tuned on the eval set.
+    faq_match_threshold: float = Field(default=0.90, ge=0, le=1)
+    cache_match_threshold: float = Field(default=0.95, ge=0, le=1)
+
     @field_validator("database_url")
     @classmethod
     def _use_psycopg_driver(cls, v: str) -> str:

@@ -10,10 +10,14 @@ annotated-types==0.8.0
     # via pydantic
 anyio==4.16.0
     # via
+    #   httpx
     #   starlette
     #   watchfiles
 certifi==2026.10.23
-    # via sentry-sdk
+    # via
+    #   httpcore
+    #   httpx
+    #   sentry-sdk
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'
     # via cryptography
 click==8.5.0
@@ -33,13 +37,20 @@ fastapi==0.162.0
     #   baby-sleep
     #   sentry-sdk
 h11==0.16.0
-    # via uvicorn
+    # via
+    #   httpcore
+    #   uvicorn
+httpcore==1.0.9
+    # via httpx
 httptools==0.9.0
     # via uvicorn
+httpx==0.28.1
+    # via baby-sleep
 idna==3.20
     # via
     #   anyio
     #   email-validator
+    #   httpx
 mako==1.4.3
     # via alembic
 markdown-it-py==4.2.0
@@ -48,6 +59,8 @@ markupsafe==3.0.4
     # via mako
 mdurl==0.1.2
     # via markdown-it-py
+numpy==2.5.4
+    # via baby-sleep
 openpyxl==3.1.5
     # via baby-sleep
 opentelemetry-api==1.45.2

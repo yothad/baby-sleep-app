@@ -5,6 +5,7 @@ Access model
 users ──< baby_members >── babies ──< sleep_sessions
                               ├──< invitations
                               └──< comments
+llm_calls: one row per chatbot answer (cost tracking, no question text)
 
 * Identity comes from Supabase Auth: ``users.auth_id`` is the Supabase user id.
 * A user sees a baby ONLY if a row in ``baby_members`` links them.
@@ -25,6 +26,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     MetaData,
@@ -270,3 +272,28 @@ class Comment(TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text)
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+
+
+class LLMCall(Base):
+    """One chatbot answer: which ladder step answered it and what it cost.
+
+    No question or answer text is stored, so the table holds no personal content.
+    Rows outlive a deleted user or baby (the links are set to NULL) for cost reporting.
+    """
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    baby_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("babies.id", ondelete="SET NULL"))
+    step: Mapped[str] = mapped_column(String(16))  # data | faq | cache | rag | no_sources
+    language: Mapped[str] = mapped_column(String(2))
+    prompt_version: Mapped[str | None] = mapped_column(String(32))
+    model: Mapped[str | None] = mapped_column(String(100))
+    input_tokens: Mapped[int] = mapped_column(default=0)
+    output_tokens: Mapped[int] = mapped_column(default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(default=0)
+    similarity: Mapped[float | None] = mapped_column(Float)  # faq / cache match score
+    sources: Mapped[str] = mapped_column(Text, default="[]")  # JSON list of source ids
