@@ -12,7 +12,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log"];
+  "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null };
 
@@ -419,6 +419,43 @@ async function refreshInviteCard() {
   }
 }
 
+// ---------------- chat (sleep assistant) ----------------
+function chatBubble(m) {
+  const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
+  return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
+}
+async function openChat() {
+  show("chat");
+  $("chat-error").textContent = "";
+  const list = $("chat-list");
+  list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
+  let rows;
+  try { rows = await api(babyPath("/chat")); }
+  catch (e) { list.innerHTML = ""; $("chat-error").textContent = e.message; return; }
+  list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
+  list.scrollTop = list.scrollHeight;
+}
+async function onChatSend(ev) {
+  ev.preventDefault();
+  const form = ev.target, text = form.message.value.trim();
+  if (!text) return;
+  const btn = form.querySelector("button"), list = $("chat-list");
+  busy(btn, true); $("chat-error").textContent = "";
+  list.querySelector(".empty")?.remove();
+  list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
+  list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing" id="chat-typing">${t("chat.typing")}</div>`);
+  list.scrollTop = list.scrollHeight;
+  form.message.value = "";
+  try {
+    const turn = await api(babyPath("/chat"), { method: "POST", body: { message: text } });
+    $("chat-typing").outerHTML = chatBubble(turn.answer);
+  } catch (e) {
+    $("chat-typing")?.remove();
+    $("chat-error").textContent = e.message;
+    form.message.value = text;
+  } finally { busy(btn, false); list.scrollTop = list.scrollHeight; }
+}
+
 // ---------------- log ----------------
 async function openLog() {
   show("log");
@@ -782,6 +819,10 @@ $("add-family-form").addEventListener("submit", onAddFamily);
 $("big-btn").addEventListener("click", onBigButton);
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", openLog);
+$("chat-btn").addEventListener("click", openChat);
+$("chat-back").addEventListener("click", openMain);
+$("chat-form").addEventListener("submit", onChatSend);
+$("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); } });
 $("log-back").addEventListener("click", () => (isConsultantAccount() ? route() : openMain()));
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
 $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });

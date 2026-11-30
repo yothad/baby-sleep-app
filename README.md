@@ -127,6 +127,8 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 ## Roadmap: where future features plug in
 
+**Sleep assistant (chatbot v1):** parents can ask questions about their baby's sleep (main screen → 💬 Ask). Design, files, configuration and evaluation: [docs/CHATBOT_V1.md](docs/CHATBOT_V1.md). How the sleep log becomes numbers (and every decision behind them): [docs/SLEEP_METRICS.md](docs/SLEEP_METRICS.md).
+
 | Feature | Where |
 |---|---|
 | Next wake-up / next sleep / next-24h predictions | `services/predictions.py` + `GET /api/babies/{id}/predictions` (reads `sleep_sessions`) |

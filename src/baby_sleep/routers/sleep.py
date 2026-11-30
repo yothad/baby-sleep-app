@@ -125,5 +125,4 @@ def edit(db: DB, access: WriteAccess, sleep_id: uuid.UUID, body: SleepUpdate) ->
 @router.delete("/{sleep_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> None:
     s = _get_owned(db, access.baby.id, sleep_id)
-    db.delete(s)
-    db.commit()
+    svc.delete_session(db, s)

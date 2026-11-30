@@ -17,14 +17,12 @@
   "common.tapToConfirm": "Tap to confirm",
   "dur.hm": "{h}h {m}m",
   "dur.m": "{m}m",
-
   "install.button": "Install",
   "install.prompt": "Install <strong>Sleep Log</strong> on your phone: opens like an app, one tap from the home screen.",
   "install.samsung": "Install the app: tap <strong>☰ menu → Add page to → Home screen</strong>.",
   "install.android": "Install the app: in Chrome tap <strong>⋮</strong> (top right) → <strong>Add to home screen</strong> → <strong>Install</strong>.",
   "install.ios": "Install the app: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.",
   "install.done": "Installed. Open Sleep Log from your home screen",
-
   "field.email": "Email",
   "field.password": "Password",
   "field.yourName": "Your name",
@@ -42,7 +40,6 @@
   "field.consultantUntil": "Consultant's access until",
   "field.accessUntil": "Access until",
   "field.language": "Language",
-
   "role.parent": "Parent",
   "role.consultant": "Sleep consultant",
   "role.partner": "Partner",
@@ -50,7 +47,6 @@
   "role.consultantWord": "sleep consultant",
   "role.badge.parent": "parent",
   "role.badge.consultant": "consultant",
-
   "auth.login": "Log in",
   "auth.signup": "Sign up",
   "auth.forgot": "Forgot password?",
@@ -67,17 +63,14 @@
   "auth.err.rateLimit": "Too many attempts. Please wait a few minutes.",
   "auth.err.loginAgain": "Please log in again",
   "auth.err.passwordsDontMatch": "Passwords don't match",
-
   "email.checkTitle": "Check your email",
   "email.existingTitle": "You may already have an account",
   "email.existingText": "If <strong>{email}</strong> is already registered, log in instead (or use “Forgot password?”).",
   "email.confirmText": "We sent a confirmation link to <strong>{email}</strong>. Open it on this phone to finish signing up. Check spam if you don't see it.",
   "email.resetText": "If there's an account for <strong>{email}</strong>, we sent a link to set a new password.",
-
   "reset.title": "Set a new password",
   "reset.save": "Save password",
   "reset.saved": "Password saved",
-
   "invite.join": "Join",
   "invite.notNow": "Not now",
   "invite.usedTitle": "This invitation was already used",
@@ -89,17 +82,14 @@
   "invite.accessUntil": " You'll have access until {date}.",
   "invite.otherEmail": " (The invitation was sent to {to}; you're logged in as {me}.)",
   "invite.joined": "You joined {baby}'s sleep log",
-
   "nav.welcome": "Welcome",
   "nav.account": "Account",
   "nav.back": "‹ Back",
   "nav.families": "‹ Families",
-
   "addBaby.title": "Add your baby",
   "addBaby.intro": "You can invite your partner and sleep consultant next.",
   "addBaby.start": "Start logging",
   "addBaby.inviteHint": "Were you invited by your partner? Open the link from the invitation email.",
-
   "clients.title": "My families",
   "clients.add": "＋ Add family",
   "clients.empty": "No families yet.<br>Tap “Add family” to invite your first clients.",
@@ -107,14 +97,12 @@
   "clients.accessEnded": "Access ended",
   "clients.accessUntil": "Access until {date}",
   "clients.noEndDate": "No end date",
-
   "addFamily.title": "Add family",
   "addFamily.accessHint": "After this date you won't see this family's log. Parents can extend it.",
   "addFamily.submit": "Add family & send invitations",
   "addFamily.addedBut": "Family added, but: {errors}",
   "addFamily.addedOne": "Family added. Invitation sent.",
   "addFamily.addedMany": "Family added. Invitations sent.",
-
   "main.sleep": "SLEEP",
   "main.wakeUp": "WAKE UP",
   "main.ariaStart": "Start sleep",
@@ -130,7 +118,6 @@
   "main.invite": "Invite",
   "main.addManually": "＋ Add manually",
   "main.viewLog": "☰ View log",
-
   "log.title": "Sleep log",
   "log.notes": "💬 Notes",
   "log.family": "👪 Family",
@@ -143,22 +130,18 @@
   "log.excelDownloaded": "Excel file downloaded",
   "log.notAvailable": "Not available",
   "log.exportFailed": "Export failed ({status})",
-
   "manual.addTitle": "Add sleep",
   "manual.editTitle": "Edit sleep",
   "manual.tapAgain": "Tap again to delete",
   "manual.updated": "Updated",
   "manual.added": "Added",
   "manual.deleted": "Deleted",
-
   "comments.placeholder": "Add a comment…",
   "comments.empty": "No comments yet.",
   "comments.you": "You",
-
   "notes.title": "Notes",
   "notes.intro": "General notes between the parents and the consultant.",
   "notes.placeholder": "Write a note…",
-
   "family.title": "Family",
   "family.titleOf": "{baby}'s family",
   "family.pending": "Pending invitations",
@@ -184,17 +167,21 @@
   "family.copyPrompt": "Copy this link:",
   "family.left": "You left {baby}'s log",
   "family.consultantRemoved": "Consultant removed",
-
   "until.title": "Consultant access",
   "until.selfText": "Until when you can see this family's log. The parents can change this too.",
   "until.otherText": "Until when {name} can see {baby}'s log.",
   "until.endNow": "End now",
   "until.updated": "Access updated",
   "until.ended": "Consultant access ended",
-
   "account.title": "Account",
   "account.changePassword": "Change password",
   "account.logout": "Log out",
   "account.nameSaved": "Name saved",
-  "account.passwordChanged": "Password changed"
+  "account.passwordChanged": "Password changed",
+  "main.ask": "💬 Ask",
+  "chat.title": "Sleep assistant",
+  "chat.disclaimer": "Answers come from your log and general guidance. Not medical advice. English only for now.",
+  "chat.placeholder": "Ask about your baby's sleep…",
+  "chat.empty": "Ask anything about your baby's sleep, for example: \"Why does she wake so early?\"",
+  "chat.typing": "Thinking…"
 }

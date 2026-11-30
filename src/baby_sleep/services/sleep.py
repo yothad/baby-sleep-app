@@ -1,4 +1,8 @@
-"""Sleep log operations."""
+"""Sleep log operations.
+
+Every change to a finished sleep also rebuilds the affected rows of ``sleep_daily_stats``
+in the same transaction (see baby_sleep.sleepstats).
+"""
 
 import uuid
 from datetime import UTC, datetime
@@ -8,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, Comment, SleepSession, SleepSource, User
+from baby_sleep.sleepstats.store import refresh_for_change
 
 
 class SleepError(Exception):
@@ -90,6 +95,8 @@ def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) 
         raise SleepError("Wake-up time must be after the sleep start")
     session.end_at = end
     session.ended_by_id = user.id
+    db.flush()
+    refresh_for_change(db, baby, (session.start_at, end))
     db.commit()
     db.refresh(session)
     return session
@@ -108,6 +115,8 @@ def add_manual(
         created_by_id=user.id,
     )
     db.add(session)
+    db.flush()
+    refresh_for_change(db, baby, (start, end))
     db.commit()
     db.refresh(session)
     return session
@@ -125,13 +134,28 @@ def update_session(
     if new_end is not None and new_end <= new_start:
         raise SleepError("end_at must be after start_at")
     _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
+    old = (session.start_at, session.end_at)
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
         session.notes = notes
+    db.flush()
+    baby = db.get(Baby, session.baby_id)
+    if baby is not None:
+        refresh_for_change(db, baby, old, (new_start, new_end))
     db.commit()
     db.refresh(session)
     return session
+
+
+def delete_session(db: Session, session: SleepSession) -> None:
+    baby = db.get(Baby, session.baby_id)
+    span = (session.start_at, session.end_at)
+    db.delete(session)
+    db.flush()
+    if baby is not None:
+        refresh_for_change(db, baby, span)
+    db.commit()
 
 
 def list_sessions(

@@ -17,14 +17,12 @@
   "common.tapToConfirm": "הקישו לאישור",
   "dur.hm": "{h} ש׳ {m} ד׳",
   "dur.m": "{m} ד׳",
-
   "install.button": "התקנה",
   "install.prompt": "התקינו את <strong>יומן שינה</strong> בטלפון: נפתח כמו אפליקציה, בהקשה אחת ממסך הבית.",
   "install.samsung": "התקנת האפליקציה: הקישו על <strong>☰ תפריט ← הוספת דף אל ← מסך הבית</strong>.",
   "install.android": "התקנת האפליקציה: בכרום הקישו על <strong>⋮</strong> (למעלה) ← <strong>הוספה למסך הבית</strong> ← <strong>התקנה</strong>.",
   "install.ios": "התקנת האפליקציה: הקישו על <strong>שיתוף</strong> ← <strong>הוספה למסך הבית</strong>.",
   "install.done": "הותקן. פתחו את יומן שינה ממסך הבית",
-
   "field.email": "אימייל",
   "field.password": "סיסמה",
   "field.yourName": "השם שלך",
@@ -42,7 +40,6 @@
   "field.consultantUntil": "גישת היועץ/ת עד",
   "field.accessUntil": "גישה עד",
   "field.language": "שפה",
-
   "role.parent": "הורה",
   "role.consultant": "יועץ/ת שינה",
   "role.partner": "בן/בת זוג",
@@ -50,7 +47,6 @@
   "role.consultantWord": "יועץ/ת שינה",
   "role.badge.parent": "הורה",
   "role.badge.consultant": "יועץ/ת",
-
   "auth.login": "התחברות",
   "auth.signup": "הרשמה",
   "auth.forgot": "שכחת סיסמה?",
@@ -67,17 +63,14 @@
   "auth.err.rateLimit": "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.",
   "auth.err.loginAgain": "צריך להתחבר מחדש",
   "auth.err.passwordsDontMatch": "הסיסמאות לא תואמות",
-
   "email.checkTitle": "בדקו את תיבת האימייל",
   "email.existingTitle": "ייתכן שכבר יש לך חשבון",
   "email.existingText": "אם <strong>{email}</strong> כבר רשום/ה, התחברו במקום זאת (או השתמשו ב„שכחת סיסמה?”).",
   "email.confirmText": "שלחנו קישור אישור אל <strong>{email}</strong>. פתחו אותו בטלפון הזה כדי לסיים את ההרשמה. לא מוצאים? בדקו בספאם.",
   "email.resetText": "אם יש חשבון עבור <strong>{email}</strong>, שלחנו קישור לקביעת סיסמה חדשה.",
-
   "reset.title": "קביעת סיסמה חדשה",
   "reset.save": "שמירת סיסמה",
   "reset.saved": "הסיסמה נשמרה",
-
   "invite.join": "הצטרפות",
   "invite.notNow": "לא עכשיו",
   "invite.usedTitle": "כבר השתמשו בהזמנה הזו",
@@ -89,17 +82,14 @@
   "invite.accessUntil": " תהיה לך גישה עד {date}.",
   "invite.otherEmail": " (ההזמנה נשלחה אל {to}; התחברת בתור {me}.)",
   "invite.joined": "הצטרפת ליומן השינה של {baby}",
-
   "nav.welcome": "ברוכים הבאים",
   "nav.account": "חשבון",
   "nav.back": "‹ חזרה",
   "nav.families": "‹ משפחות",
-
   "addBaby.title": "הוספת התינוק/ת",
   "addBaby.intro": "בשלב הבא אפשר להזמין את בן/בת הזוג ואת יועץ/ת השינה.",
   "addBaby.start": "מתחילים לתעד",
   "addBaby.inviteHint": "בן/בת הזוג הזמינו אותך? פתחו את הקישור מאימייל ההזמנה.",
-
   "clients.title": "המשפחות שלי",
   "clients.add": "＋ הוספת משפחה",
   "clients.empty": "עדיין אין משפחות.<br>הקישו על „הוספת משפחה” כדי להזמין את הלקוחות הראשונים.",
@@ -107,14 +97,12 @@
   "clients.accessEnded": "הגישה הסתיימה",
   "clients.accessUntil": "גישה עד {date}",
   "clients.noEndDate": "ללא תאריך סיום",
-
   "addFamily.title": "הוספת משפחה",
   "addFamily.accessHint": "אחרי התאריך הזה לא תהיה לך גישה ליומן של המשפחה. ההורים יכולים להאריך.",
   "addFamily.submit": "הוספת משפחה ושליחת הזמנות",
   "addFamily.addedBut": "המשפחה נוספה, אבל: {errors}",
   "addFamily.addedOne": "המשפחה נוספה. ההזמנה נשלחה.",
   "addFamily.addedMany": "המשפחה נוספה. ההזמנות נשלחו.",
-
   "main.sleep": "נרדם/ה",
   "main.wakeUp": "התעורר/ה",
   "main.ariaStart": "התחלת שינה",
@@ -130,7 +118,6 @@
   "main.invite": "הזמנה",
   "main.addManually": "＋ הוספה ידנית",
   "main.viewLog": "☰ צפייה ביומן",
-
   "log.title": "יומן שינה",
   "log.notes": "💬 הערות",
   "log.family": "👪 משפחה",
@@ -143,22 +130,18 @@
   "log.excelDownloaded": "קובץ האקסל הורד",
   "log.notAvailable": "לא זמין",
   "log.exportFailed": "הייצוא נכשל ({status})",
-
   "manual.addTitle": "הוספת שינה",
   "manual.editTitle": "עריכת שינה",
   "manual.tapAgain": "הקישו שוב למחיקה",
   "manual.updated": "עודכן",
   "manual.added": "נוסף",
   "manual.deleted": "נמחק",
-
   "comments.placeholder": "הוספת תגובה…",
   "comments.empty": "עדיין אין תגובות.",
   "comments.you": "את/ה",
-
   "notes.title": "הערות",
   "notes.intro": "הערות כלליות בין ההורים ליועץ/ת.",
   "notes.placeholder": "כתיבת הערה…",
-
   "family.title": "משפחה",
   "family.titleOf": "המשפחה של {baby}",
   "family.pending": "הזמנות ממתינות",
@@ -184,17 +167,21 @@
   "family.copyPrompt": "העתיקו את הקישור:",
   "family.left": "עזבת את היומן של {baby}",
   "family.consultantRemoved": "היועץ/ת הוסר/ה",
-
   "until.title": "גישת יועץ/ת",
   "until.selfText": "עד מתי תהיה לך גישה ליומן של המשפחה. גם ההורים יכולים לשנות זאת.",
   "until.otherText": "עד מתי תהיה ל־{name} גישה ליומן של {baby}.",
   "until.endNow": "סיום עכשיו",
   "until.updated": "הגישה עודכנה",
   "until.ended": "גישת היועץ/ת הסתיימה",
-
   "account.title": "חשבון",
   "account.changePassword": "שינוי סיסמה",
   "account.logout": "התנתקות",
   "account.nameSaved": "השם נשמר",
-  "account.passwordChanged": "הסיסמה שונתה"
+  "account.passwordChanged": "הסיסמה שונתה",
+  "main.ask": "💬 שאלו",
+  "chat.title": "עוזר השינה",
+  "chat.disclaimer": "התשובות מבוססות על היומן שלכם והנחיות כלליות. זה לא ייעוץ רפואי. כרגע באנגלית בלבד.",
+  "chat.placeholder": "שאלו על השינה של התינוק (באנגלית)…",
+  "chat.empty": "שאלו כל שאלה על השינה של התינוק, באנגלית. למשל: \"Why does she wake so early?\"",
+  "chat.typing": "חושב…"
 }

@@ -91,7 +91,11 @@ python-dotenv==1.2.4
 python-multipart==0.0.33
     # via baby-sleep
 pyyaml==6.0.3
-    # via uvicorn
+    # via
+    #   baby-sleep
+    #   uvicorn
+rapidfuzz==3.14.6
+    # via baby-sleep
 rich==15.0.0
     # via typer
 sentry-sdk==2.73.0

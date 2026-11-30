@@ -228,3 +228,23 @@ class SleepStatus(BaseModel):
     is_sleeping: bool
     current: SleepOut | None
     last_woke_at: datetime | None
+
+
+# ---------- chat ----------
+
+
+class ChatAsk(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+class ChatMessageOut(ORMModel):
+    id: uuid.UUID
+    role: str
+    content: str
+    kind: str
+    created_at: datetime
+
+
+class ChatTurnOut(BaseModel):
+    question: ChatMessageOut
+    answer: ChatMessageOut

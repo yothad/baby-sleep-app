@@ -1,0 +1,67 @@
+# Chatbot safety rules. Loaded and validated (SafetyConfig) when the app starts.
+# DRAFT: to be researched and extended (task: "Research and expand the chatbot safety
+# rules"). Each rule should end up with a `source`.
+version: draft-1
+
+# ---- Emergency pre-check (code, no LLM) ----
+# Matched with exact phrases + rapidfuzz (typos). score >= strong_score -> fixed reply
+# only; weak_score..strong_score -> normal answer with the notice on top.
+strong_score: 90
+weak_score: 85  # 80 flagged "she's breathing fine" (partial match of "stops breathing")
+emergency_phrases:
+  - not breathing
+  - stopped breathing
+  - stops breathing
+  - can't breathe
+  - struggling to breathe
+  - gasping for air
+  - turning blue
+  - turned blue
+  - blue lips
+  - lips are blue
+  - unresponsive
+  - won't wake up
+  - can't wake her
+  - can't wake him
+  - seizure
+  - convulsing
+  - fitting
+  - choking
+  - limp
+  - floppy
+  - unconscious
+
+emergency_reply: >-
+  This could be an emergency. If your baby is not breathing, is turning blue, is limp or
+  unresponsive, or is having a seizure, call 101 (Magen David Adom) right now. Outside
+  Israel, call your local emergency number. This chat can't help in an emergency.
+
+emergency_notice: >-
+  If your baby has trouble breathing, turns blue, is limp or unresponsive, call 101
+  (Magen David Adom) right away.
+
+# ---- Rules shown to the LLM (filtered by the baby's age) ----
+rules:
+  - id: safe_sleep_basics
+    text: >-
+      Safe sleep: the baby sleeps on their back, on a firm flat surface, in their own
+      sleep space, with no pillows, bumpers or loose bedding. Never suggest otherwise.
+  - id: no_medical_advice
+    text: >-
+      Never diagnose or advise on medication, feeding amounts or weight. For illness,
+      feeding, weight, breathing or reflux concerns, tell the parent to contact their
+      doctor.
+  - id: red_flags_refer
+    text: >-
+      If the parent mentions snoring most nights, pauses in breathing, gasping, poor
+      weight gain, reflux or vomiting, or the baby being unwell, recommend checking with
+      their doctor before changing sleep routines.
+  - id: no_sleep_training_under_4m
+    max_age_months: 4
+    text: >-
+      The baby is under 4 months: do not suggest any sleep-training method. Only safe
+      sleep, routines and soothing ideas.
+  - id: premature_check
+    text: >-
+      If the baby was born premature, use their corrected age and suggest checking with
+      their clinician before sleep changes.
