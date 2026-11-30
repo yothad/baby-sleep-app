@@ -1,0 +1,46 @@
+# LLM raters for scripts/llm_label_agreement.py
+# Copy to config/raters.yaml and edit. Keys are NEVER written here: api_key_env names the
+# environment variable that holds the key.
+#
+# Use models from different companies, so their mistakes are less correlated.
+# Model names change often - check each provider's model list before a run.
+# Free tiers may use your inputs for training; the bank holds no personal data, so that's
+# acceptable here, but check before sending real parents' questions anywhere.
+
+raters:
+  - id: gemini_flash
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    model: gemini-2.5-flash
+    min_interval_s: 6        # stay under the free tier's requests-per-minute limit
+
+  - id: llama_groq
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: llama-3.3-70b-versatile
+    min_interval_s: 3
+
+  - id: mistral_small
+    base_url: https://api.mistral.ai/v1
+    api_key_env: MISTRAL_API_KEY
+    model: mistral-small-latest
+    min_interval_s: 3
+
+  # A fourth family via OpenRouter (pick a current ":free" model from openrouter.ai/models)
+  # - id: openrouter_model
+  #   base_url: https://openrouter.ai/api/v1
+  #   api_key_env: OPENROUTER_API_KEY
+  #   model: <provider/model:free>
+
+  # Self-consistency: the same model again. Compared only with its original, never
+  # counted in the panel. Use a little temperature so it isn't a pure replay.
+  - id: gemini_flash_run2
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+    model: gemini-2.5-flash
+    temperature: 0.3
+    min_interval_s: 6
+    repeat_of: gemini_flash
+
+  # Labels imported with `import-sheet` don't need an entry: any extra file in
+  # evaluation/labels/ is treated as not blind and compared with the panel's majority.

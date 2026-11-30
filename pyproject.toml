@@ -42,6 +42,9 @@ dev = [
 rag = [
     "sentence-transformers>=6.3.0",
 ]
+labeling = [
+    "pyyaml>=6.0",
+]
 
 # ---------- tooling ----------
 

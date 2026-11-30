@@ -32,7 +32,11 @@ class LLMResult(BaseModel):
 
 class LLMProvider(Protocol):
     def complete(
-        self, messages: Sequence[Message], model: str, max_tokens: int = 400
+        self,
+        messages: Sequence[Message],
+        model: str,
+        max_tokens: int = 400,
+        temperature: float = 0.2,
     ) -> LLMResult: ...
 
 
@@ -52,7 +56,13 @@ class OpenAICompatibleProvider:
             timeout=timeout_s,
         )
 
-    def complete(self, messages: Sequence[Message], model: str, max_tokens: int = 400) -> LLMResult:
+    def complete(
+        self,
+        messages: Sequence[Message],
+        model: str,
+        max_tokens: int = 400,
+        temperature: float = 0.2,
+    ) -> LLMResult:
         started = time.perf_counter()
         try:
             r = self._client.post(
@@ -61,7 +71,7 @@ class OpenAICompatibleProvider:
                     "model": model,
                     "messages": [m.model_dump() for m in messages],
                     "max_tokens": max_tokens,
-                    "temperature": 0.2,
+                    "temperature": temperature,
                 },
             )
             r.raise_for_status()
@@ -85,7 +95,13 @@ class FakeProvider:
         self.reply = reply
         self.calls: list[tuple[list[Message], str, int]] = []
 
-    def complete(self, messages: Sequence[Message], model: str, max_tokens: int = 400) -> LLMResult:
+    def complete(
+        self,
+        messages: Sequence[Message],
+        model: str,
+        max_tokens: int = 400,
+        temperature: float = 0.2,
+    ) -> LLMResult:
         self.calls.append((list(messages), model, max_tokens))
         words = sum(len(m.content.split()) for m in messages)
         return LLMResult(
