@@ -1,0 +1,426 @@
+[
+  {
+    "id": "routine_and_environment",
+    "name": "Consistent routine and sleep environment",
+    "summary": "A short, predictable bedtime routine, consistent wake time, age-appropriate nap timing and a dark, quiet sleep space. The base layer of every plan.",
+    "min_age_months": 0,
+    "crying_level": 0,
+    "parent_presence": "not_applicable",
+    "typical_days_to_effect": {
+      "min": 7,
+      "max": 21
+    },
+    "evidence": "systematic_review",
+    "addresses_goals": [
+      "predictable_naps",
+      "earlier_bedtime",
+      "longer_night_stretches",
+      "daycare_schedule"
+    ],
+    "steps": [
+      "Fix the morning wake time within a 30-minute range, every day.",
+      "Run the same 20-40 minute bedtime routine in the same order each night.",
+      "Keep the room dark at night and for naps; keep night-time care calm and dim.",
+      "Time naps and bedtime using the age band's wake windows, adjusted to the baby's log."
+    ],
+    "when_to_pause": [
+      "Baby is unwell",
+      "Travel or a big change in caregiving"
+    ],
+    "not_suitable_when": [],
+    "combine_with": [
+      "bedtime_fading",
+      "feed_sleep_separation",
+      "gradual_association_fading",
+      "graduated_extinction",
+      "parental_presence_fading",
+      "scheduled_awakenings",
+      "silent_return_to_bed"
+    ],
+    "sources": [
+      "mindell_2006_review",
+      "nhs_helping_baby_sleep"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "feed_sleep_separation",
+    "name": "Moving the feed away from falling asleep",
+    "summary": "Gradually moves the last feed earlier in the routine so the baby learns to fall asleep without feeding, while keeping the same amount of milk.",
+    "min_age_months": 4,
+    "crying_level": 1,
+    "parent_presence": "stays",
+    "typical_days_to_effect": {
+      "min": 5,
+      "max": 14
+    },
+    "evidence": "convention",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "longer_night_stretches",
+      "fewer_night_feeds"
+    ],
+    "steps": [
+      "Feed at the start of the bedtime routine instead of the end, in a lit room.",
+      "Continue the routine after the feed (nappy, sleep sack, book, song).",
+      "Put the baby into the cot drowsy but awake and comfort with touch and voice as needed.",
+      "Move the feed a few minutes earlier every couple of nights until it is clearly separate from sleep."
+    ],
+    "when_to_pause": [
+      "Concerns about weight gain or intake",
+      "Baby is unwell"
+    ],
+    "not_suitable_when": [
+      "Feeding concerns raised by a clinician"
+    ],
+    "combine_with": [
+      "routine_and_environment",
+      "parental_presence_fading"
+    ],
+    "sources": [
+      "convention_consultant_practice"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "bedtime_fading",
+    "name": "Bedtime fading",
+    "summary": "Temporarily moves bedtime later to when the baby is truly sleepy so they fall asleep quickly, then brings it earlier in small steps.",
+    "min_age_months": 6,
+    "crying_level": 1,
+    "parent_presence": "stays",
+    "typical_days_to_effect": {
+      "min": 7,
+      "max": 21
+    },
+    "evidence": "rct",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "earlier_bedtime"
+    ],
+    "steps": [
+      "Use the log to find when the baby actually falls asleep on most nights; start bedtime there.",
+      "If the baby falls asleep within about 15 minutes for two nights, move bedtime 15 minutes earlier.",
+      "If falling asleep takes much longer, move bedtime 15 minutes later again.",
+      "Stop when the target bedtime is reached; keep the wake time fixed throughout."
+    ],
+    "when_to_pause": [
+      "Baby is unwell",
+      "Bedtime drifts later than parents can manage"
+    ],
+    "not_suitable_when": [],
+    "combine_with": [
+      "routine_and_environment"
+    ],
+    "sources": [
+      "gradisar_2016_rct",
+      "mindell_2006_review"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "parental_presence_fading",
+    "name": "Parental presence fading (camping out / chair method)",
+    "summary": "A parent stays in the room while the baby falls asleep and gradually reduces help and moves further away over one to three weeks.",
+    "min_age_months": 6,
+    "crying_level": 1,
+    "parent_presence": "stays",
+    "typical_days_to_effect": {
+      "min": 10,
+      "max": 21
+    },
+    "evidence": "rct",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "longer_night_stretches",
+      "move_to_own_room"
+    ],
+    "steps": [
+      "Sit next to the cot and offer touch and voice until the baby is asleep.",
+      "Every few nights reduce help (touch, then voice only) and move the chair further away.",
+      "Respond to night wakings the same way you do at bedtime.",
+      "End with the chair at the door, then outside the room."
+    ],
+    "when_to_pause": [
+      "Baby is unwell",
+      "Caregivers can't keep it consistent"
+    ],
+    "not_suitable_when": [
+      "Baby is bed-sharing and parents don't plan to change that"
+    ],
+    "combine_with": [
+      "routine_and_environment",
+      "feed_sleep_separation"
+    ],
+    "sources": [
+      "hiscock_2007_rct",
+      "price_2012_followup"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "graduated_extinction",
+    "name": "Graduated extinction (controlled comforting / check-and-console)",
+    "summary": "The baby is put down awake; parents leave and return for brief, calm check-ins at gradually longer intervals.",
+    "min_age_months": 6,
+    "crying_level": 2,
+    "parent_presence": "checks_in",
+    "typical_days_to_effect": {
+      "min": 3,
+      "max": 10
+    },
+    "evidence": "rct",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "longer_night_stretches"
+    ],
+    "steps": [
+      "Finish the routine and put the baby down awake; say a short goodnight phrase and leave.",
+      "If the baby cries, wait the planned interval, then check in briefly and calmly without picking up.",
+      "Lengthen the intervals step by step on each check and across nights.",
+      "Use the same approach for night wakings, except for any planned night feeds."
+    ],
+    "when_to_pause": [
+      "Baby is unwell or teething badly",
+      "Parents are too distressed to continue",
+      "Vomiting with crying"
+    ],
+    "not_suitable_when": [
+      "Parents' crying tolerance is low or none",
+      "Baby is under 6 months corrected age"
+    ],
+    "combine_with": [
+      "routine_and_environment",
+      "bedtime_fading"
+    ],
+    "sources": [
+      "mindell_2006_review",
+      "hiscock_2007_rct",
+      "gradisar_2016_rct",
+      "price_2012_followup"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "extinction",
+    "name": "Extinction (unmodified)",
+    "summary": "The baby is put down awake and parents do not return until a set morning time, except for safety checks or planned feeds.",
+    "min_age_months": 6,
+    "crying_level": 3,
+    "parent_presence": "leaves",
+    "typical_days_to_effect": {
+      "min": 3,
+      "max": 7
+    },
+    "evidence": "systematic_review",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "longer_night_stretches"
+    ],
+    "steps": [
+      "Finish the routine and put the baby down awake; leave the room.",
+      "Do not return except for safety concerns, illness or planned feeds.",
+      "Expect crying to increase briefly before it improves; consistency matters most.",
+      "Use the same response every night."
+    ],
+    "when_to_pause": [
+      "Baby is unwell",
+      "Parents can't stay consistent"
+    ],
+    "not_suitable_when": [
+      "Parents' crying tolerance is below high",
+      "Baby is under 6 months corrected age"
+    ],
+    "combine_with": [
+      "routine_and_environment"
+    ],
+    "sources": [
+      "mindell_2006_review"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "gradual_association_fading",
+    "name": "Gradual association fading (responsive settling)",
+    "summary": "Keeps the parent fully responsive but swaps the current sleep aid for a lighter one in small steps, e.g. feeding -> rocking -> patting in the cot -> hand on chest -> voice.",
+    "min_age_months": 0,
+    "crying_level": 1,
+    "parent_presence": "stays",
+    "typical_days_to_effect": {
+      "min": 14,
+      "max": 42
+    },
+    "evidence": "convention",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "longer_night_stretches"
+    ],
+    "steps": [
+      "List the current way the baby falls asleep and the next, lighter step.",
+      "Use the lighter step until the baby falls asleep calmly with it for a few nights.",
+      "Go back a step for a night or two if the baby becomes very upset.",
+      "Repeat until the baby falls asleep with minimal help in the cot."
+    ],
+    "when_to_pause": [
+      "Baby is unwell",
+      "Developmental leaps or big changes"
+    ],
+    "not_suitable_when": [],
+    "combine_with": [
+      "routine_and_environment",
+      "feed_sleep_separation"
+    ],
+    "sources": [
+      "basis_normal_sleep",
+      "convention_consultant_practice"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "pick_up_put_down",
+    "name": "Pick up / put down",
+    "summary": "The baby is settled in the cot; when they cry the parent picks them up until calm and puts them back down awake, repeating as needed.",
+    "min_age_months": 4,
+    "max_age_months": 12,
+    "crying_level": 1,
+    "parent_presence": "stays",
+    "typical_days_to_effect": {
+      "min": 7,
+      "max": 21
+    },
+    "evidence": "limited",
+    "addresses_goals": [
+      "fall_asleep_independently"
+    ],
+    "steps": [
+      "Put the baby in the cot awake after the routine.",
+      "If they cry, pick them up and hold until calm, not until asleep.",
+      "Put them back down awake and repeat as often as needed.",
+      "Over the nights, wait a little longer before picking up and use voice or touch first."
+    ],
+    "when_to_pause": [
+      "Picking up makes the baby more upset (common in older babies)",
+      "Parent exhaustion"
+    ],
+    "not_suitable_when": [
+      "Baby over about 12 months - being picked up often over-stimulates"
+    ],
+    "combine_with": [
+      "routine_and_environment"
+    ],
+    "sources": [
+      "convention_consultant_practice"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "excuse_me_drill",
+    "name": "Excuse-me drill (rewarding quiet with returns)",
+    "summary": "The parent leaves briefly with an excuse and comes back often while the baby is calm, then gradually lengthens the absences. Attention follows quiet behaviour rather than crying.",
+    "min_age_months": 9,
+    "crying_level": 1,
+    "parent_presence": "checks_in",
+    "typical_days_to_effect": {
+      "min": 7,
+      "max": 21
+    },
+    "evidence": "limited",
+    "addresses_goals": [
+      "fall_asleep_independently",
+      "move_to_own_room"
+    ],
+    "steps": [
+      "After the routine, say 'excuse me, I'll be right back' and step out for a few seconds.",
+      "Return while the child is still calm and praise them quietly.",
+      "Gradually lengthen the time away over nights.",
+      "If the child cries, return calmly and shorten the next absence."
+    ],
+    "when_to_pause": [
+      "Child is unwell",
+      "Child becomes distressed by the leaving itself"
+    ],
+    "not_suitable_when": [],
+    "combine_with": [
+      "routine_and_environment"
+    ],
+    "sources": [
+      "convention_consultant_practice"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "scheduled_awakenings",
+    "name": "Scheduled awakenings",
+    "summary": "Parents gently rouse and resettle the baby shortly before the time they usually wake on their own, then space these out and stop.",
+    "min_age_months": 6,
+    "crying_level": 0,
+    "parent_presence": "stays",
+    "typical_days_to_effect": {
+      "min": 14,
+      "max": 42
+    },
+    "evidence": "systematic_review",
+    "addresses_goals": [
+      "longer_night_stretches"
+    ],
+    "steps": [
+      "Use the log to find the baby's usual spontaneous waking times.",
+      "Gently rouse and resettle the baby 15-30 minutes before each usual waking.",
+      "Once spontaneous wakings stop, gradually space out the scheduled ones.",
+      "Stop scheduled awakenings altogether."
+    ],
+    "when_to_pause": [
+      "Wakings are not at predictable times",
+      "Parents can't wake for it"
+    ],
+    "not_suitable_when": [
+      "Wake times are random rather than predictable"
+    ],
+    "combine_with": [
+      "routine_and_environment"
+    ],
+    "sources": [
+      "mindell_2006_review"
+    ],
+    "needs_review": true
+  },
+  {
+    "id": "silent_return_to_bed",
+    "name": "Silent return to bed with an OK-to-wake clock (toddlers)",
+    "summary": "For children in a bed who come out at night or too early: return them to bed calmly with minimal words each time, with a colour clock showing when it's OK to get up.",
+    "min_age_months": 24,
+    "crying_level": 1,
+    "parent_presence": "checks_in",
+    "typical_days_to_effect": {
+      "min": 5,
+      "max": 14
+    },
+    "evidence": "convention",
+    "addresses_goals": [
+      "later_morning_wake",
+      "longer_night_stretches",
+      "fall_asleep_independently"
+    ],
+    "steps": [
+      "Explain the clock and the plan during the day, with a small morning reward.",
+      "When the child leaves the bed, walk them back with as few words as possible.",
+      "Repeat every time, calmly and the same way.",
+      "Praise and reward staying in bed until the clock changes."
+    ],
+    "when_to_pause": [
+      "Fears or nightmares need comforting instead",
+      "Child is unwell"
+    ],
+    "not_suitable_when": [
+      "Child still in a cot and safe there"
+    ],
+    "combine_with": [
+      "routine_and_environment",
+      "bedtime_fading"
+    ],
+    "sources": [
+      "convention_consultant_practice"
+    ],
+    "needs_review": true
+  }
+]

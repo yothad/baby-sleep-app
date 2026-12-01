@@ -1,0 +1,98 @@
+[
+  {
+    "id": "who_2019_under5",
+    "title": "WHO guidelines on physical activity, sedentary behaviour and sleep for children under 5 years of age (2019)",
+    "url": "https://www.who.int/publications/i/item/9789241550536",
+    "licence": "CC BY-NC-SA 3.0 IGO",
+    "ingest": false,
+    "use": "Reference for total-sleep ranges; restate in own words with citation."
+  },
+  {
+    "id": "aasm_2016_consensus",
+    "title": "Paruthi S et al. Recommended Amount of Sleep for Pediatric Populations: AASM consensus statement. J Clin Sleep Med 2016",
+    "url": "https://doi.org/10.5664/jcsm.5866",
+    "licence": "check (free to read in PMC4877308)",
+    "ingest": false,
+    "use": "Reference for total-sleep ranges from 4 months."
+  },
+  {
+    "id": "aap_2022_safe_sleep",
+    "title": "Moon RY et al. Sleep-Related Infant Deaths: Updated 2022 Recommendations. Pediatrics 2022",
+    "url": "https://doi.org/10.1542/peds.2022-057990",
+    "licence": "copyright",
+    "ingest": false,
+    "use": "Safe-sleep rules; pinned as always-on context in own words."
+  },
+  {
+    "id": "nichd_safe_to_sleep",
+    "title": "NICHD Safe to Sleep campaign materials",
+    "url": "https://safetosleep.nichd.nih.gov",
+    "licence": "US public domain",
+    "ingest": true,
+    "use": "Safe-sleep explanations, verbatim chunks."
+  },
+  {
+    "id": "nhs_helping_baby_sleep",
+    "title": "NHS - Helping your baby to sleep",
+    "url": "https://www.nhs.uk/baby/caring-for-a-newborn/helping-your-baby-to-sleep/",
+    "licence": "OGL v3 + NHS terms (attribute, date, keep verbatim)",
+    "ingest": true,
+    "use": "Newborn/baby routines and settling basics."
+  },
+  {
+    "id": "mindell_2006_review",
+    "title": "Mindell JA et al. Behavioral treatment of bedtime problems and night wakings in infants and young children. Sleep 2006",
+    "url": "https://doi.org/10.1093/sleep/29.10.1263",
+    "licence": "copyright",
+    "ingest": false,
+    "use": "Evidence base for extinction, graduated extinction, bedtime fading, routines."
+  },
+  {
+    "id": "hiscock_2007_rct",
+    "title": "Hiscock H et al. Improving infant sleep and maternal mental health: a cluster randomised trial. Arch Dis Child 2007",
+    "url": "https://doi.org/10.1136/adc.2006.099812",
+    "licence": "check",
+    "ingest": false,
+    "use": "Controlled comforting and camping out, 7-month-olds."
+  },
+  {
+    "id": "price_2012_followup",
+    "title": "Price AM et al. Five-year follow-up of harms and benefits of behavioral infant sleep intervention. Pediatrics 2012",
+    "url": "https://doi.org/10.1542/peds.2011-3467",
+    "licence": "copyright",
+    "ingest": false,
+    "use": "No long-term harm found from controlled comforting / camping out."
+  },
+  {
+    "id": "gradisar_2016_rct",
+    "title": "Gradisar M et al. Behavioral Interventions for Infant Sleep Problems: A Randomized Controlled Trial. Pediatrics 2016",
+    "url": "https://doi.org/10.1542/peds.2015-1486",
+    "licence": "copyright",
+    "ingest": false,
+    "use": "Graduated extinction vs bedtime fading, 6-16 months."
+  },
+  {
+    "id": "liebregts_2025_scoping",
+    "title": "Liebregts H et al. Characterising non-pharmacological infant sleep interventions: a scoping review. Early Hum Dev 2025",
+    "url": "https://pubmed.ncbi.nlm.nih.gov/40738029/",
+    "licence": "CC BY 4.0",
+    "ingest": true,
+    "use": "Overview of intervention components and behaviour change techniques."
+  },
+  {
+    "id": "basis_normal_sleep",
+    "title": "Basis - Baby Sleep Info Source (Durham Infancy & Sleep Centre)",
+    "url": "https://www.basisonline.org.uk",
+    "licence": "copyright (ask for permission)",
+    "ingest": false,
+    "use": "Normal infant sleep, responsive approaches, bed-sharing evidence."
+  },
+  {
+    "id": "convention_consultant_practice",
+    "title": "Common sleep-consultant practice (no single source) - must be reviewed by a qualified consultant",
+    "url": "",
+    "licence": "n/a",
+    "ingest": false,
+    "use": "Wake windows and nap counts; marked as convention, not evidence."
+  }
+]
