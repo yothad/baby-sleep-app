@@ -35,6 +35,11 @@ def _admin(s: Settings) -> httpx.Client:
     key = s.supabase_secret_key.get_secret_value()
     if not (s.supabase_url and key):
         raise DevError("Set SUPABASE_URL and SUPABASE_SECRET_KEY in your local .env")
+    if not s.supabase_url.startswith("https://"):
+        raise DevError(
+            "SUPABASE_URL must be the project address, https://<project-ref>.supabase.co "
+            "(not the postgresql:// database connection string)"
+        )
     return httpx.Client(
         base_url=f"{s.supabase_url}/auth/v1",
         headers={"apikey": key, "Authorization": f"Bearer {key}"},
