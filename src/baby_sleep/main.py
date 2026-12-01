@@ -15,7 +15,7 @@ from sqlalchemy import text
 from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
-from baby_sleep.routers import babies, comments, invitations, me, sleep
+from baby_sleep.routers import babies, chat, comments, invitations, me, sleep
 
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("baby_sleep")
@@ -66,7 +66,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
-    for r in (me.router, babies.router, invitations.router, sleep.router, comments.router):
+    for r in (
+        me.router,
+        babies.router,
+        invitations.router,
+        sleep.router,
+        comments.router,
+        chat.router,
+    ):
         app.include_router(r)
 
     @app.get("/api/health", tags=["meta"], response_model=None)

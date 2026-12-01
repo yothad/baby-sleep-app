@@ -1,6 +1,8 @@
 // Sleep Log phone client. Plain JS, no build step.
 // Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
-// called with the Supabase access token.
+// called with the Supabase access token. All text goes through t() (see i18n.js).
+
+import { t, lang, locale, applyStatic, setLang } from "/i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -10,7 +12,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log"];
+  "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null };
 
@@ -31,14 +33,14 @@ function show(view) {
 function busy(btn, on) { if (btn) btn.disabled = on; }
 
 const tz = () => state.baby?.timezone || undefined;
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: tz() });
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: tz() });
 const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz() });
-const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
-const fmtDate = (iso) => new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
-const fmtStamp = (iso) => new Date(iso).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtDay = (iso) => new Date(iso).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
+const fmtDate = (iso) => new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
+const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
-  return h ? `${h}h ${String(m % 60).padStart(2, "0")}m` : `${m}m`;
+  return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
 }
 function fmtClock(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -65,7 +67,7 @@ async function api(path, { method = "GET", body, retry = true } = {}) {
   if (res.status === 401 && t) {
     if (retry) { await state.sb.auth.refreshSession(); return api(path, { method, body, retry: false }); }
     await state.sb.auth.signOut();
-    throw new Error("Please log in again");
+    throw new Error(t("auth.err.loginAgain"));
   }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => ({}));
@@ -95,7 +97,7 @@ async function pendingInviteInfo() {
   try { return { token: t, ...(await api(`/api/invitations/${encodeURIComponent(t)}`)) }; }
   catch { store.del("pendingInvite"); return null; }
 }
-function roleWords(role) { return role === "consultant" ? "sleep consultant" : "parent"; }
+function roleWords(role) { return t(role === "consultant" ? "role.consultantWord" : "role.parentWord"); }
 
 // ---------------- boot / routing ----------------
 async function boot() {
@@ -104,7 +106,7 @@ async function boot() {
   try { cfg = await (await fetch("/api/config")).json(); } catch { cfg = null; }
   if (!cfg?.supabase_url) {
     show("auth");
-    $("config-error").textContent = "Sign-in isn't set up on the server yet (SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY).";
+    $("config-error").textContent = t("auth.configError");
     return;
   }
   state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
@@ -162,7 +164,7 @@ async function showAuth() {
   const banner = $("invite-banner");
   if (inv && inv.status === "pending") {
     banner.hidden = false;
-    banner.innerHTML = `<strong>${escapeHtml(inv.invited_by || "Someone")}</strong> invited you to <strong>${escapeHtml(inv.baby_name)}</strong>'s sleep log as ${roleWords(inv.role)}. Create an account (or log in) to join.`;
+    banner.innerHTML = t("auth.inviteBanner", { who: escapeHtml(inv.invited_by || t("common.someone")), baby: escapeHtml(inv.baby_name), role: roleWords(inv.role) });
     $("signup-form").email.value = inv.email;
     $("login-form").email.value = inv.email;
     $("signup-form").querySelector(`input[value="${inv.role === "consultant" ? "consultant" : "parent"}"]`).checked = true;
@@ -184,9 +186,9 @@ function setAuthTab(which) {
 }
 function authErrorText(e) {
   const m = e?.message || String(e);
-  if (/invalid login credentials/i.test(m)) return "Wrong email or password";
-  if (/email not confirmed/i.test(m)) return "Please confirm your email first. Check your inbox (and spam).";
-  if (/rate limit|too many/i.test(m)) return "Too many attempts. Please wait a few minutes.";
+  if (/invalid login credentials/i.test(m)) return t("auth.err.wrongCredentials");
+  if (/email not confirmed/i.test(m)) return t("auth.err.notConfirmed");
+  if (/rate limit|too many/i.test(m)) return t("auth.err.rateLimit");
   return m;
 }
 function redirectUrl() {
@@ -223,10 +225,10 @@ async function onSignup(ev) {
   if (data.session) return route(); // email confirmation is switched off in Supabase
   // Supabase returns a user with no identities when the email is already registered.
   const existing = data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
-  $("check-email-title").textContent = existing ? "You may already have an account" : "Check your email";
+  $("check-email-title").textContent = t(existing ? "email.existingTitle" : "email.checkTitle");
   $("check-email-text").innerHTML = existing
-    ? `If <strong>${escapeHtml(email)}</strong> is already registered, log in instead (or use “Forgot password?”).`
-    : `We sent a confirmation link to <strong>${escapeHtml(email)}</strong>. Open it on this phone to finish signing up. Check spam if you don't see it.`;
+    ? t("email.existingText", { email: escapeHtml(email) })
+    : t("email.confirmText", { email: escapeHtml(email) });
   show("check-email");
 }
 
@@ -237,19 +239,19 @@ async function onForgot(ev) {
   const { error } = await state.sb.auth.resetPasswordForEmail(f.email.value.trim(), { redirectTo: location.origin + "/" });
   busy(btn, false);
   if (error) { $("forgot-error").textContent = authErrorText(error); return; }
-  $("check-email-title").textContent = "Check your email";
-  $("check-email-text").innerHTML = `If there's an account for <strong>${escapeHtml(f.email.value.trim())}</strong>, we sent a link to set a new password.`;
+  $("check-email-title").textContent = t("email.checkTitle");
+  $("check-email-text").innerHTML = t("email.resetText", { email: escapeHtml(f.email.value.trim()) });
   show("check-email");
 }
 
 async function onReset(ev) {
   ev.preventDefault();
   const f = ev.target;
-  if (f.password.value !== f.password2.value) { $("reset-error").textContent = "Passwords don't match"; return; }
+  if (f.password.value !== f.password2.value) { $("reset-error").textContent = t("auth.err.passwordsDontMatch"); return; }
   const { error } = await state.sb.auth.updateUser({ password: f.password.value });
   if (error) { $("reset-error").textContent = authErrorText(error); return; }
   f.reset(); state.recovering = false;
-  toast("Password saved");
+  toast(t("reset.saved"));
   await route();
 }
 
@@ -258,20 +260,20 @@ function showInvite(inv) {
   show("invite");
   $("invite-error").textContent = "";
   if (inv.status !== "pending") {
-    $("invite-title").textContent = `This invitation is ${inv.status}`;
-    $("invite-text").textContent = inv.status === "accepted"
-      ? "It has already been used." : "Ask for a new invitation.";
+    const used = inv.status === "accepted";
+    $("invite-title").textContent = t(used ? "invite.usedTitle" : "invite.invalidTitle");
+    $("invite-text").textContent = t(used ? "invite.usedText" : "invite.invalidText");
     $("invite-accept").hidden = true;
-    $("invite-decline").textContent = "Continue";
+    $("invite-decline").textContent = t("common.continue");
     return;
   }
   $("invite-accept").hidden = false;
-  $("invite-decline").textContent = "Not now";
-  $("invite-title").textContent = `Join ${inv.baby_name}'s sleep log`;
-  let text = `${inv.invited_by || "Someone"} invited you as ${roleWords(inv.role)}.`;
-  if (inv.role === "consultant" && inv.access_until) text += ` You'll have access until ${fmtDate(inv.access_until)}.`;
+  $("invite-decline").textContent = t("invite.notNow");
+  $("invite-title").textContent = t("invite.joinTitle", { baby: inv.baby_name });
+  let text = t("invite.invitedAs", { who: inv.invited_by || t("common.someone"), role: roleWords(inv.role) });
+  if (inv.role === "consultant" && inv.access_until) text += t("invite.accessUntil", { date: fmtDate(inv.access_until) });
   if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
-    text += ` (The invitation was sent to ${inv.email}; you're logged in as ${state.me.email}.)`;
+    text += t("invite.otherEmail", { to: inv.email, me: state.me.email });
   }
   $("invite-text").textContent = text;
 }
@@ -282,7 +284,7 @@ async function onAcceptInvite() {
     const baby = await api(`/api/invitations/${encodeURIComponent(t)}/accept`, { method: "POST" });
     store.del("pendingInvite");
     store.set("babyId", baby.id);
-    toast(`You joined ${baby.name}'s sleep log`);
+    toast(t("invite.joined", { baby: baby.name }));
     await route();
   } catch (e) { $("invite-error").textContent = e.message; }
   finally { busy($("invite-accept"), false); }
@@ -313,14 +315,14 @@ function openClients() {
   const list = $("client-list");
   const fams = state.me.babies;
   if (!fams.length) {
-    list.innerHTML = `<p class="empty">No families yet.<br>Tap “Add family” to invite your first clients.</p>`;
+    list.innerHTML = `<p class="empty">${t("clients.empty")}</p>`;
     return;
   }
   list.innerHTML = fams.map((b) => {
     let sub;
-    if (b.role === "parent") sub = "Your baby";
-    else if (!b.has_access) sub = `<span class="sub ended">Access ended${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
-    else sub = b.access_until ? `Access until ${fmtDate(b.access_until)}` : "No end date";
+    if (b.role === "parent") sub = t("clients.yourBaby");
+    else if (!b.has_access) sub = `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
+    else sub = b.access_until ? t("clients.accessUntil", { date: fmtDate(b.access_until) }) : t("clients.noEndDate");
     return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
   }).join("");
   list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
@@ -354,8 +356,8 @@ async function onAddFamily(ev) {
       catch (e) { failed.push(`${email}: ${e.message}`); }
     }
     state.me = await api("/api/me");
-    if (failed.length) toast(`Family added, but: ${failed.join("; ")}`);
-    else toast(`Family added. Invitation${emails.length > 1 ? "s" : ""} sent.`);
+    if (failed.length) toast(t("addFamily.addedBut", { errors: failed.join("; ") }));
+    else toast(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne"));
     openClients();
   } catch (e) { $("add-family-error").textContent = e.message; }
   finally { busy(btn, false); }
@@ -376,13 +378,13 @@ function renderStatus() {
   const s = state.status, btn = $("big-btn");
   btn.disabled = false;
   btn.classList.toggle("sleeping", s.is_sleeping);
-  $("big-text").textContent = s.is_sleeping ? "WAKE UP" : "SLEEP";
+  $("big-text").textContent = t(s.is_sleeping ? "main.wakeUp" : "main.sleep");
   $("big-icon").textContent = s.is_sleeping ? "☀" : "☾";
-  btn.setAttribute("aria-label", s.is_sleeping ? "Stop sleep: baby woke up" : "Start sleep");
+  btn.setAttribute("aria-label", t(s.is_sleeping ? "main.ariaStop" : "main.ariaStart"));
   stopTimer();
   const since = s.is_sleeping ? s.current.start_at : s.last_woke_at;
-  $("status-label").textContent = s.is_sleeping ? `Asleep since ${fmtTime(since)}`
-    : since ? `Awake since ${fmtTime(since)}` : "No sleep logged yet";
+  $("status-label").textContent = s.is_sleeping ? t("main.asleepSince", { time: fmtTime(since) })
+    : since ? t("main.awakeSince", { time: fmtTime(since) }) : t("main.noSleepYet");
   if (since) {
     const tick = () => ($("status-timer").textContent = fmtClock(Date.now() - new Date(since)));
     tick(); state.timer = setInterval(tick, 1000);
@@ -394,8 +396,8 @@ async function onBigButton() {
   btn.disabled = true;
   navigator.vibrate?.(40);
   try {
-    if (state.status.is_sleeping) { await api(babyPath("/sleep/stop"), { method: "POST" }); toast("Woke up — logged"); }
-    else { await api(babyPath("/sleep/start"), { method: "POST" }); toast("Sleep started"); }
+    if (state.status.is_sleeping) { await api(babyPath("/sleep/stop"), { method: "POST" }); toast(t("main.wokeLogged")); }
+    else { await api(babyPath("/sleep/start"), { method: "POST" }); toast(t("main.sleepStarted")); }
   } catch (e) { toast(e.message); }
   await refreshStatus();
 }
@@ -409,35 +411,72 @@ async function refreshInviteCard() {
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
   const partnerInvited = m.invitations.some((i) => i.role === "parent");
   if (parents < 2 && !partnerInvited && m.can_invite_parent) {
-    $("invite-card-text").textContent = "Invite your partner so you can both log sleep.";
+    $("invite-card-text").textContent = t("main.invitePartner");
     card.dataset.role = "parent"; card.hidden = false;
   } else if (!hasConsultant && m.can_invite_consultant) {
-    $("invite-card-text").textContent = "Working with a sleep consultant? Invite them to follow the log.";
+    $("invite-card-text").textContent = t("main.inviteConsultant");
     card.dataset.role = "consultant"; card.hidden = false;
   }
+}
+
+// ---------------- chat (sleep assistant) ----------------
+function chatBubble(m) {
+  const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
+  return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
+}
+async function openChat() {
+  show("chat");
+  $("chat-error").textContent = "";
+  const list = $("chat-list");
+  list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
+  let rows;
+  try { rows = await api(babyPath("/chat")); }
+  catch (e) { list.innerHTML = ""; $("chat-error").textContent = e.message; return; }
+  list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
+  list.scrollTop = list.scrollHeight;
+}
+async function onChatSend(ev) {
+  ev.preventDefault();
+  const form = ev.target, text = form.message.value.trim();
+  if (!text) return;
+  const btn = form.querySelector("button"), list = $("chat-list");
+  busy(btn, true); $("chat-error").textContent = "";
+  list.querySelector(".empty")?.remove();
+  list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
+  list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing" id="chat-typing">${t("chat.typing")}</div>`);
+  list.scrollTop = list.scrollHeight;
+  form.message.value = "";
+  try {
+    const turn = await api(babyPath("/chat"), { method: "POST", body: { message: text } });
+    $("chat-typing").outerHTML = chatBubble(turn.answer);
+  } catch (e) {
+    $("chat-typing")?.remove();
+    $("chat-error").textContent = e.message;
+    form.message.value = text;
+  } finally { busy(btn, false); list.scrollTop = list.scrollHeight; }
 }
 
 // ---------------- log ----------------
 async function openLog() {
   show("log");
   $("log-back").hidden = false;
-  $("log-back").textContent = isConsultantAccount() ? "‹ Families" : "‹ Back";
+  $("log-back").textContent = t(isConsultantAccount() ? "nav.families" : "nav.back");
   const list = $("log-list");
-  list.innerHTML = `<p class="empty">Loading…</p>`;
+  list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
   let rows;
   try { rows = await api(babyPath(`/sleep?since=${encodeURIComponent(since)}&limit=500`)); }
   catch (e) { list.innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
   state.logRows = rows;
   if (!rows.length) {
-    list.innerHTML = `<p class="empty">No sleep logged in the last 30 days.</p>`; return;
+    list.innerHTML = `<p class="empty">${t("log.empty")}</p>`; return;
   }
   const byDay = new Map();
   for (const r of rows) { const k = dayKey(r.start_at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(r); }
   const now = Date.now();
   list.innerHTML = [...byDay.values()].map((items) => {
     const total = items.reduce((t, r) => t + (r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4), 0);
-    return `<section class="day"><h4><span>${fmtDay(items[0].start_at)}</span><span>${fmtDur(total)} total</span></h4>
+    return `<section class="day"><h4><span>${fmtDay(items[0].start_at)}</span><span>${t("log.total", { dur: fmtDur(total) })}</span></h4>
       <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
   }).join("");
   list.querySelectorAll(".entry").forEach((li) =>
@@ -446,10 +485,10 @@ async function openLog() {
 function entryHtml(r, now) {
   const ongoing = !r.end_at;
   const dur = ongoing ? (now - new Date(r.start_at)) / 6e4 : r.duration_minutes;
-  const meta = [r.source === "manual" ? "added manually" : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  const meta = [r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
-    <span class="range">${fmtTime(r.start_at)} – ${ongoing ? "now" : fmtTime(r.end_at)}${comments}</span>
+    <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
     <span class="dur">${fmtDur(dur)}${ongoing ? " …" : ""}</span>
     ${meta ? `<span class="meta">${meta}</span>` : ""}</li>`;
 }
@@ -458,8 +497,8 @@ function entryHtml(r, now) {
 async function openSleep(entry) {
   state.openSleep = entry;
   const ongoing = !entry.end_at;
-  $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? "now" : fmtTime(entry.end_at)}`;
-  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? "still asleep" : fmtDur(entry.duration_minutes), entry.notes].filter(Boolean).join(" · ");
+  $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
+  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes), entry.notes].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
@@ -467,13 +506,13 @@ async function openSleep(entry) {
   await loadThread($("sleep-comments"), { sleep_session_id: entry.id });
 }
 async function loadThread(el, params) {
-  el.innerHTML = `<p class="empty-thread">Loading…</p>`;
+  el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
   try { rows = await api(babyPath(`/comments?${new URLSearchParams(params)}`)); }
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
-  if (!rows.length) { el.innerHTML = `<p class="empty-thread">No comments yet.</p>`; return; }
+  if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
   el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
-    <div class="who"><span>${escapeHtml(c.is_mine ? "You" : c.author_name)}</span>${c.author_role === "consultant" ? '<span class="role">consultant</span>' : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? '<button class="del" type="button">Delete</button>' : ""}</div>
+    <div class="who"><span>${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p>${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
@@ -500,7 +539,7 @@ let editing = null;
 function openManual(entry = null) {
   editing = entry;
   const f = $("manual-form");
-  $("manual-title").textContent = entry ? "Edit sleep" : "Add sleep";
+  $("manual-title").textContent = t(entry ? "manual.editTitle" : "manual.addTitle");
   $("manual-delete").hidden = !entry;
   $("manual-error").textContent = "";
   const end = entry ? new Date(entry.end_at) : new Date();
@@ -520,22 +559,22 @@ async function onSaveManual(ev) {
     else await api(babyPath("/sleep"), { method: "POST", body });
   } catch (e) { $("manual-error").textContent = e.message; return; }
   $("manual-dialog").close();
-  toast(editing ? "Updated" : "Added");
+  toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog();
 }
 async function onDeleteManual() {
   if (!editing) return;
   const btn = $("manual-delete");
-  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap again to delete"; return; }
-  btn.dataset.confirm = ""; btn.textContent = "Delete";
+  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = t("manual.tapAgain"); return; }
+  btn.dataset.confirm = ""; btn.textContent = t("common.delete");
   try { await api(babyPath(`/sleep/${editing.id}`), { method: "DELETE" }); }
   catch (e) { $("manual-error").textContent = e.message; return; }
-  $("manual-dialog").close(); toast("Deleted"); openLog();
+  $("manual-dialog").close(); toast(t("manual.deleted")); openLog();
 }
 
 // ---------------- family sheet ----------------
 async function openFamily(preselectRole) {
-  $("family-title").textContent = `${state.baby.name}'s family`;
+  $("family-title").textContent = t("family.titleOf", { baby: state.baby.name });
   $("family-error").textContent = "";
   $("invite-result").hidden = true;
   if (!$("family-dialog").open) $("family-dialog").showModal();
@@ -545,7 +584,7 @@ async function renderFamily(preselectRole) {
   const myMembership = state.me.babies.find((b) => b.id === state.baby.id);
   // A consultant whose access ended can only see/extend their own access.
   if (myMembership && !myMembership.has_access) {
-    $("member-list").innerHTML = `<li><span class="who"><span>Your access ended ${myMembership.access_until ? fmtDate(myMembership.access_until) : ""}</span><span class="sub">The parents can extend it, or you can if you're still working together.</span></span><button class="act" data-act="extend-self">Extend</button></li>`;
+    $("member-list").innerHTML = `<li><span class="who"><span>${t("family.yourAccessEnded", { date: myMembership.access_until ? fmtDate(myMembership.access_until) : "" })}</span><span class="sub">${t("family.extendHint")}</span></span><button class="act" data-act="extend-self">${t("family.extend")}</button></li>`;
     $("pending-wrap").hidden = true; $("invite-form").hidden = true;
     $("member-list").querySelector("[data-act=extend-self]").addEventListener("click", () => openUntil({ id: null, self: true, access_until: myMembership.access_until }));
     return;
@@ -558,18 +597,18 @@ async function renderFamily(preselectRole) {
     let sub = escapeHtml(x.email);
     if (x.role === "consultant") {
       sub += x.has_access
-        ? ` · ${x.access_until ? "until " + fmtDate(x.access_until) : "no end date"}`
-        : ` · <span class="ended">access ended</span>`;
+        ? ` · ${x.access_until ? t("family.until", { date: fmtDate(x.access_until) }) : t("family.noEndDate")}`
+        : ` · <span class="ended">${t("family.accessEnded")}</span>`;
     }
     const acts = [];
-    if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${x.has_access ? "Change date" : "Extend"}</button>`);
-    if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">Remove</button>`);
-    if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">Leave</button>`);
-    return `<li><span class="who"><span>${escapeHtml(x.display_name)}${x.is_me ? " (you)" : ""} <span class="badge ${x.role}">${x.role}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
+    if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${t(x.has_access ? "family.changeDate" : "family.extend")}</button>`);
+    if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">${t("family.remove")}</button>`);
+    if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">${t("family.leave")}</button>`);
+    return `<li><span class="who"><span>${escapeHtml(x.display_name)}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
   }).join("");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${escapeHtml(i.email)} <span class="badge ${i.role}">${i.role}</span></span><span class="sub">Invited${i.invited_by ? " by " + escapeHtml(i.invited_by) : ""} · expires ${fmtDate(i.expires_at)}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">Cancel</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${escapeHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
 
   const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
   const f = $("invite-form");
@@ -578,7 +617,7 @@ async function renderFamily(preselectRole) {
   f.querySelector('input[value="consultant"]').parentElement.hidden = !canCons;
   const role = preselectRole && (preselectRole === "parent" ? canParent : canCons) ? preselectRole : (canParent ? "parent" : "consultant");
   f.querySelector(`input[value="${role}"]`).checked = true;
-  f.querySelector('input[value="parent"]').nextElementSibling.textContent = isParent() ? "Partner" : "Parent";
+  f.querySelector('input[value="parent"]').nextElementSibling.textContent = t(isParent() ? "role.partner" : "role.parent");
   syncInviteRole();
 
   $("member-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onMemberAction(b.dataset.act, b.dataset.id, me)));
@@ -603,11 +642,11 @@ async function onInvite(ev) {
     f.email.value = "";
     const res = $("invite-result");
     res.hidden = false;
-    res.innerHTML = (inv.email_sent ? `Invitation sent to <strong>${escapeHtml(inv.email)}</strong>.` : `Email isn't set up on the server, so send this link to <strong>${escapeHtml(inv.email)}</strong> yourself:`)
-      + `<div class="copy"><button class="act" type="button" id="copy-link">Copy invite link</button></div>`;
+    res.innerHTML = t(inv.email_sent ? "family.sentTo" : "family.noEmail", { email: escapeHtml(inv.email) })
+      + `<div class="copy"><button class="act" type="button" id="copy-link">${t("family.copyLink")}</button></div>`;
     $("copy-link").addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(inv.link); toast("Link copied"); }
-      catch { prompt("Copy this link:", inv.link); }
+      try { await navigator.clipboard.writeText(inv.link); toast(t("family.linkCopied")); }
+      catch { prompt(t("family.copyPrompt"), inv.link); }
     });
     store.set(`inviteCardDismissed:${state.baby.id}`, "1");
     await renderFamily();
@@ -622,16 +661,16 @@ async function onMemberAction(act, id, me) {
   const x = state.members?.members.find((y) => y.id === id);
   if (act === "until") return openUntil(x);
   const btn = $("member-list").querySelector(`button[data-act="${act}"][data-id="${id}"]`);
-  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap to confirm"; return; }
+  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = t("common.tapToConfirm"); return; }
   try {
     await api(babyPath(`/members/${id}`), { method: "DELETE" });
     if (act === "leave") {
       $("family-dialog").close();
-      toast(`You left ${state.baby.name}'s log`);
+      toast(t("family.left", { baby: state.baby.name }));
       store.del("babyId");
       return route();
     }
-    toast("Consultant removed");
+    toast(t("family.consultantRemoved"));
     await renderFamily();
   } catch (e) { $("family-error").textContent = e.message; }
 }
@@ -644,8 +683,8 @@ function openUntil(member) {
   $("until-error").textContent = "";
   const self = member.self || member.is_me;
   $("until-text").textContent = self
-    ? "Until when you can see this family's log. The parents can change this too."
-    : `Until when ${member.display_name} can see ${state.baby.name}'s log.`;
+    ? t("until.selfText")
+    : t("until.otherText", { name: member.display_name, baby: state.baby.name });
   f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
   const current = member.access_until && new Date(member.access_until) > new Date() ? new Date(member.access_until) : new Date(Date.now() + 28 * 864e5);
   f.access_until.value = toDateInput(current);
@@ -662,7 +701,7 @@ async function onSaveUntil(ev) {
   try {
     await saveUntil({ access_until: endOfDayIso(ev.target.access_until.value) });
     $("until-dialog").close();
-    toast("Access updated");
+    toast(t("until.updated"));
     state.me = await api("/api/me");
     state.baby = state.me.babies.find((b) => b.id === state.baby.id) || state.baby;
     if (isConsultantAccount() && !$("view-clients").hidden) { $("family-dialog").close(); openClients(); }
@@ -671,33 +710,34 @@ async function onSaveUntil(ev) {
 }
 async function onEndNow() {
   const btn = $("until-end-now");
-  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = "Tap to confirm"; return; }
-  btn.dataset.confirm = ""; btn.textContent = "End now";
+  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = t("common.tapToConfirm"); return; }
+  btn.dataset.confirm = ""; btn.textContent = t("until.endNow");
   try {
     await saveUntil({ end_now: true });
-    $("until-dialog").close(); toast("Consultant access ended"); await renderFamily();
+    $("until-dialog").close(); toast(t("until.ended")); await renderFamily();
   } catch (e) { $("until-error").textContent = e.message; }
 }
 
 // ---------------- account ----------------
 function openAccount() {
   $("password-form").reset(); $("account-error").textContent = "";
-  $("account-email").textContent = state.me ? `${state.me.email} · ${state.me.account_type === "consultant" ? "Sleep consultant" : "Parent"}` : "";
+  $("account-email").textContent = state.me ? `${state.me.email} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
   $("name-form").display_name.value = state.me?.display_name || "";
+  $("lang-select").value = lang();
   $("account-dialog").showModal();
 }
 async function onSaveName(ev) {
   ev.preventDefault();
-  try { state.me = await api("/api/me", { method: "PATCH", body: { display_name: ev.target.display_name.value.trim() } }); toast("Name saved"); }
+  try { state.me = await api("/api/me", { method: "PATCH", body: { display_name: ev.target.display_name.value.trim() } }); toast(t("account.nameSaved")); }
   catch (e) { $("account-error").textContent = e.message; }
 }
 async function onChangePassword(ev) {
   ev.preventDefault();
   const f = ev.target;
-  if (f.password.value !== f.password2.value) { $("account-error").textContent = "Passwords don't match"; return; }
+  if (f.password.value !== f.password2.value) { $("account-error").textContent = t("auth.err.passwordsDontMatch"); return; }
   const { error } = await state.sb.auth.updateUser({ password: f.password.value });
   if (error) { $("account-error").textContent = authErrorText(error); return; }
-  f.reset(); $("account-dialog").close(); toast("Password changed");
+  f.reset(); $("account-dialog").close(); toast(t("account.passwordChanged"));
 }
 
 // ---------------- Excel export ----------------
@@ -707,17 +747,22 @@ async function onExport() {
   try {
     const t = await token();
     const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: t ? { Authorization: `Bearer ${t}` } : {} });
-    if (!res.ok) throw new Error(res.status === 404 ? "Not available" : `Export failed (${res.status})`);
+    if (!res.ok) throw new Error(res.status === 404 ? t("log.notAvailable") : t("log.exportFailed", { status: res.status }));
     const blob = await res.blob();
     const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement("a"), { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    toast("Excel file downloaded");
+    toast(t("log.excelDownloaded"));
   } catch (e) { toast(e.message); }
   finally { busy(btn, false); }
 }
+
+// ---------------- language ----------------
+applyStatic();
+$("lang-toggle").addEventListener("click", () => setLang(lang() === "he" ? "en" : "he"));
+$("lang-select").addEventListener("change", (ev) => setLang(ev.target.value));
 
 // ---------------- "install the app" hint ----------------
 let installPrompt = null;
@@ -728,10 +773,10 @@ function showInstallHint() {
   if (isInstalled() || store.get("installHintDismissed")) return hide();
   const ua = navigator.userAgent;
   let text = null;
-  if (installPrompt) text = "Install <strong>Sleep Log</strong> on your phone: opens like an app, one tap from the home screen.";
-  else if (/Android/i.test(ua) && /SamsungBrowser/i.test(ua)) text = "Install the app: tap <strong>☰ menu → Add page to → Home screen</strong>.";
-  else if (/Android/i.test(ua)) text = "Install the app: in Chrome tap <strong>⋮</strong> (top right) → <strong>Add to home screen</strong> → <strong>Install</strong>.";
-  else if (/iPhone|iPad|iPod/i.test(ua)) text = "Install the app: tap <strong>Share</strong> → <strong>Add to Home Screen</strong>.";
+  if (installPrompt) text = t("install.prompt");
+  else if (/Android/i.test(ua) && /SamsungBrowser/i.test(ua)) text = t("install.samsung");
+  else if (/Android/i.test(ua)) text = t("install.android");
+  else if (/iPhone|iPad|iPod/i.test(ua)) text = t("install.ios");
   if (!text) return hide(); // desktop browsers without an install option
   $("install-text").innerHTML = text;
   $("install-btn").hidden = !installPrompt;
@@ -743,7 +788,7 @@ window.addEventListener("beforeinstallprompt", (e) => {
   installPrompt = e;
   showInstallHint();
 });
-window.addEventListener("appinstalled", () => { installPrompt = null; store.set("installHintDismissed", "installed"); showInstallHint(); toast("Installed. Open Sleep Log from your home screen"); });
+window.addEventListener("appinstalled", () => { installPrompt = null; store.set("installHintDismissed", "installed"); showInstallHint(); toast(t("install.done")); });
 $("install-btn").addEventListener("click", async () => {
   if (!installPrompt) return;
   installPrompt.prompt();
@@ -774,6 +819,10 @@ $("add-family-form").addEventListener("submit", onAddFamily);
 $("big-btn").addEventListener("click", onBigButton);
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", openLog);
+$("chat-btn").addEventListener("click", openChat);
+$("chat-back").addEventListener("click", openMain);
+$("chat-form").addEventListener("submit", onChatSend);
+$("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); } });
 $("log-back").addEventListener("click", () => (isConsultantAccount() ? route() : openMain()));
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
 $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });

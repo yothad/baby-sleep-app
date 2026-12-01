@@ -6,6 +6,8 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
 - **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. See [docs/SIGNUP_PLAN.md](docs/SIGNUP_PLAN.md) for the funnels and rules.
+- **Languages:** Hebrew and English, with right-to-left layout for Hebrew. Text lives in `src/baby_sleep/static/locales/`.
+- **Chatbot (in progress):** retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
 - **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
 
 | Role | Big button | Add / edit sleeps | View log | Comments | Invite |
@@ -124,6 +126,8 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 
 ## Roadmap: where future features plug in
+
+**Sleep assistant (chatbot v1):** parents can ask questions about their baby's sleep (main screen → 💬 Ask). Design, files, configuration and evaluation: [docs/CHATBOT_V1.md](docs/CHATBOT_V1.md). How the sleep log becomes numbers (and every decision behind them): [docs/SLEEP_METRICS.md](docs/SLEEP_METRICS.md).
 
 | Feature | Where |
 |---|---|

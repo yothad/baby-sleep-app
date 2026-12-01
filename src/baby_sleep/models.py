@@ -3,8 +3,12 @@
 Access model
 ------------
 users ──< baby_members >── babies ──< sleep_sessions
+                              ├──< sleep_daily_stats  (derived from sleep_sessions)
                               ├──< invitations
-                              └──< comments
+                              ├──< comments
+                              └──< chat_messages ──< chat_traces
+llm_calls: one row per chatbot answer (cost tracking, no question text)
+chat_traces: everything the LLM saw and said, for accuracy analysis (has text)
 
 * Identity comes from Supabase Auth: ``users.auth_id`` is the Supabase user id.
 * A user sees a baby ONLY if a row in ``baby_members`` links them.
@@ -17,19 +21,25 @@ Change the schema here, then create a migration:
     uv run alembic upgrade head
 """
 
+import datetime as dt
 import enum
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     MetaData,
     String,
     Text,
+    Time,
     UniqueConstraint,
     Uuid,
     text,
@@ -270,3 +280,128 @@ class Comment(TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text)
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+
+
+class LLMCall(Base):
+    """One chatbot answer: which ladder step answered it and what it cost.
+
+    No question or answer text is stored, so the table holds no personal content.
+    Rows outlive a deleted user or baby (the links are set to NULL) for cost reporting.
+    """
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    baby_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("babies.id", ondelete="SET NULL"))
+    step: Mapped[str] = mapped_column(String(16))  # data | faq | cache | rag | no_sources
+    language: Mapped[str] = mapped_column(String(2))
+    prompt_version: Mapped[str | None] = mapped_column(String(32))
+    model: Mapped[str | None] = mapped_column(String(100))
+    input_tokens: Mapped[int] = mapped_column(default=0)
+    output_tokens: Mapped[int] = mapped_column(default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(default=0)
+    similarity: Mapped[float | None] = mapped_column(Float)  # faq / cache match score
+    sources: Mapped[str] = mapped_column(Text, default="[]")  # JSON list of source ids
+
+
+class SleepDailyStats(Base):
+    """One row per baby per *sleep day* (the day's naps + the night starting that evening).
+
+    Derived data: rebuilt from ``sleep_sessions`` whenever a sleep is stopped, added,
+    edited or deleted (``sleepstats.store``). Rules: docs/SLEEP_METRICS.md.
+    """
+
+    __tablename__ = "sleep_daily_stats"
+    __table_args__ = (UniqueConstraint("baby_id", "date", name="uq_sleep_daily_stats_baby_date"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    baby_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("babies.id", ondelete="CASCADE"), index=True
+    )
+    date: Mapped[dt.date] = mapped_column(Date)
+    complete: Mapped[bool] = mapped_column(default=False)
+    # night
+    bedtime: Mapped[time | None] = mapped_column(Time())
+    wake_time: Mapped[time | None] = mapped_column(Time())
+    bedtime_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    wake_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    night_sleep_min: Mapped[int | None]
+    night_awake_min: Mapped[int | None]
+    night_wakings: Mapped[int | None]
+    longest_stretch_min: Mapped[int | None]
+    # day
+    morning_wake: Mapped[time | None] = mapped_column(Time())
+    naps_count: Mapped[int] = mapped_column(default=0)
+    nap_min_total: Mapped[int] = mapped_column(default=0)
+    nap_lengths_min: Mapped[list[int]] = mapped_column(JSON, default=list)
+    first_nap_start: Mapped[time | None] = mapped_column(Time())
+    last_nap_end: Mapped[time | None] = mapped_column(Time())
+    wake_windows_min: Mapped[list[int]] = mapped_column(JSON, default=list)
+    first_wake_window_min: Mapped[int | None]
+    last_wake_window_min: Mapped[int | None]
+    total_sleep_min: Mapped[int | None]
+    computed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ChatMessage(Base):
+    """One turn of the chatbot conversation (parent or assistant)."""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_messages_baby_created", "baby_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    baby_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("babies.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    role: Mapped[str] = mapped_column(String(16))  # user | assistant
+    content: Mapped[str] = mapped_column(Text)
+    # Assistant only: the hidden one-line summary used as history for older turns.
+    summary: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(16), default="answer")  # answer|emergency|fallback
+
+
+class ChatTrace(Base):
+    """Everything about one assistant answer, for later accuracy analysis.
+
+    Holds the exact context and messages the LLM saw, its raw output, the checks and the
+    cost. Contains parents' text, so it is deleted with the baby (CASCADE).
+    """
+
+    __tablename__ = "chat_traces"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+    baby_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("babies.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="CASCADE")
+    )
+    question: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(16))  # answer | emergency | fallback
+    emergency_match: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    prompt_version: Mapped[str | None] = mapped_column(String(64))
+    provider: Mapped[str | None] = mapped_column(String(32))
+    model: Mapped[str | None] = mapped_column(String(100))
+    blocks: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    dropped_blocks: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    rule_ids: Mapped[list[str]] = mapped_column(JSON, default=list)
+    messages: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    raw_answer: Mapped[str | None] = mapped_column(Text)
+    retry_raw_answer: Mapped[str | None] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    check: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    history_turns: Mapped[int] = mapped_column(default=0)
+    input_tokens: Mapped[int] = mapped_column(default=0)
+    output_tokens: Mapped[int] = mapped_column(default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    # Filled later: a parent's thumbs up/down, and labels from you or an LLM judge.
+    feedback: Mapped[int | None]
+    label: Mapped[dict[str, Any] | None] = mapped_column(JSON)

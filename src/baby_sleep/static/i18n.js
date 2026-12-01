@@ -1,0 +1,58 @@
+// Translations for the phone app: Hebrew and English, with right-to-left layout for Hebrew.
+// Strings live in /locales/<lang>.json. English is the fallback for any missing key.
+//
+// In HTML:  data-i18n="key" (text), data-i18n-placeholder, data-i18n-aria, data-i18n-title.
+// In JS:    t("key", { name: "value" }) fills {name} placeholders. Escape HTML in values first.
+
+const SUPPORTED = ["he", "en"];
+const STORAGE_KEY = "lang";
+
+function detect() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (SUPPORTED.includes(saved)) return saved;
+  } catch { /* private mode */ }
+  return (navigator.language || "").toLowerCase().startsWith("he") ? "he" : "en";
+}
+
+async function load(lang) {
+  const res = await fetch(`/locales/${lang}.json`);
+  if (!res.ok) throw new Error(`Missing translations for ${lang}`);
+  return res.json();
+}
+
+let current = detect();
+const fallback = await load("en");
+const strings = current === "en" ? fallback : await load(current).catch(() => fallback);
+
+/** The active language code: "he" or "en". */
+export const lang = () => current;
+
+/** Locale for dates and times; undefined lets the browser pick for English. */
+export const locale = () => (current === "he" ? "he-IL" : undefined);
+
+/** Translate a key and fill {placeholders}. Unknown keys return the key itself. */
+export function t(key, vars = {}) {
+  const s = strings[key] ?? fallback[key] ?? key;
+  return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+}
+
+/** Translate every marked element under root and set the page direction. */
+export function applyStatic(root = document) {
+  const html = document.documentElement;
+  html.lang = current;
+  html.dir = current === "he" ? "rtl" : "ltr";
+  document.title = t("app.title");
+  root.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  root.querySelectorAll("[data-i18n-placeholder]").forEach((el) => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+  root.querySelectorAll("[data-i18n-aria]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nAria)); });
+  root.querySelectorAll("[data-i18n-title]").forEach((el) => { el.title = t(el.dataset.i18nTitle); });
+}
+
+/** Save the choice and reload so every screen re-renders in the new language. */
+export function setLang(next) {
+  if (!SUPPORTED.includes(next) || next === current) return;
+  try { localStorage.setItem(STORAGE_KEY, next); } catch { /* private mode */ }
+  current = next;
+  location.reload();
+}

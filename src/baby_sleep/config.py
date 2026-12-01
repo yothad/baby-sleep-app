@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     # Only for projects that still sign tokens with the legacy shared secret (HS256).
     # New projects use asymmetric keys, verified via the project's public JWKS; leave empty.
     supabase_jwt_secret: SecretStr = SecretStr("")
+    # Secret ("service role") key. ONLY for the admin CLI (creating the test user); the
+    # server never needs it. Keep it in your local .env, never in Render or the repo.
+    supabase_secret_key: SecretStr = SecretStr("")
 
     # ---- Email (invitations) via SMTP. Empty host = don't send, just log the link. ----
     smtp_host: str = ""
@@ -43,6 +46,35 @@ class Settings(BaseSettings):
 
     # Optional error reporting (https://sentry.io). Empty = off.
     sentry_dsn: str = ""
+
+    # ---- Chatbot LLM: any OpenAI-compatible API (free tier now, paid later) ----
+    llm_base_url: str = ""  # e.g. https://api.groq.com/openai/v1 ; empty = chatbot off
+    llm_api_key: SecretStr = SecretStr("")
+    llm_model_small: str = ""  # default model for RAG answers
+    llm_model_large: str = ""  # only for complex turns (plan intake)
+    # Prices per million tokens, for cost logging: {"model": [input, output]}
+    llm_prices: dict[str, tuple[float, float]] = Field(default_factory=dict)
+    # Reasoning models (gpt-oss) spend output tokens on hidden thinking, so leave room.
+    llm_max_output_tokens: int = Field(default=1200, ge=50, le=8000)
+    # Sent as "reasoning_effort" when set (low|medium|high). Only for reasoning models.
+    llm_reasoning_effort: str = ""
+    llm_provider_name: str = "groq"  # label stored in traces
+    # Optional fallback provider, used when the main one errors (e.g. rate limit 429).
+    llm_fallback_base_url: str = ""  # e.g. https://generativelanguage.googleapis.com/v1beta/openai
+    llm_fallback_api_key: SecretStr = SecretStr("")
+    llm_fallback_model: str = ""  # e.g. gemini-3.6-flash
+    llm_fallback_reasoning_effort: str = ""
+    llm_fallback_name: str = "gemini"
+    chat_messages_per_day: int = Field(default=30, ge=1)  # per user
+    # History: last N turns; older answers than the newest `chat_full_answers` are replaced
+    # by their one-line summary. A gap of `chat_session_gap_hours` starts a new conversation.
+    chat_history_turns: int = Field(default=6, ge=0, le=30)
+    chat_full_answers: int = Field(default=4, ge=0, le=30)
+    chat_session_gap_hours: float = Field(default=6, gt=0)
+    chat_context_budget_tokens: int = Field(default=3000, ge=500)
+    # Cost-ladder thresholds (cosine similarity). Placeholders until tuned on the eval set.
+    faq_match_threshold: float = Field(default=0.90, ge=0, le=1)
+    cache_match_threshold: float = Field(default=0.95, ge=0, le=1)
 
     @field_validator("database_url")
     @classmethod
