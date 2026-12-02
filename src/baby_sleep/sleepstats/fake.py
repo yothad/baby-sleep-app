@@ -43,8 +43,15 @@ def generate(
     profile: Profile = Profile.NORMAL,
     seed: int | None = None,
     first_morning_wake: datetime | None = None,
+    bedtime_drift_min_per_day: float = 0.0,
+    wakings_drift_per_day: float = 0.0,
 ) -> list[FakeSleep]:
-    """Sleeps for sleep days first_day .. first_day+days-1 (each: naps, then the night)."""
+    """Sleeps for sleep days first_day .. first_day+days-1 (each: naps, then the night).
+
+    The drift arguments make a trend for evaluation: e.g. bedtime_drift_min_per_day=2
+    moves bedtime ~1 hour later over 30 days; wakings_drift_per_day=-0.1 reduces night
+    wakings by ~3 over 30 days.
+    """
     rng = random.Random(seed)  # noqa: S311 - fake data, not security
     band = band_for(age_months)
     naps_n = max(1, round((band.naps_per_day.min + band.naps_per_day.max) / 2 + 0.01))
@@ -60,7 +67,7 @@ def generate(
     morning = first_morning_wake or _at(first_day, *wake_hm, tz, 20, rng)
     for i in range(days):
         d = first_day + timedelta(days=i)
-        target_bed = _at(d, *bed_hm, tz, 15, rng)
+        target_bed = _at(d, *bed_hm, tz, 10, rng) + timedelta(minutes=bedtime_drift_min_per_day * i)
         if profile == Profile.SHORT_NAPS:
             lengths = [rng.uniform(28, 42) for _ in range(naps_n)]
         else:
@@ -75,9 +82,14 @@ def generate(
             out.append(FakeSleep(start, end))
             awake_from = end
         # ---- night ----
-        bedtime = awake_from + timedelta(minutes=max(45, rng.gauss(ww * weights[-1], 10)))
+        # Bedtime is anchored to the day's target (so trends and "stable" are real), but
+        # never sooner than 45 minutes after the last nap.
+        bedtime = max(
+            awake_from + timedelta(minutes=45), target_bed + timedelta(minutes=rng.gauss(0, 6))
+        )
         wake = _at(d + timedelta(days=1), *wake_hm, tz, 25, rng)
-        n_wakings = max(0, round(rng.gauss(wakings_mean, 0.8)))
+        mean_today = max(0.0, wakings_mean + wakings_drift_per_day * i)
+        n_wakings = max(0, round(rng.gauss(mean_today, 0.8)))
         span = (wake - bedtime).total_seconds() / 60
         cuts = sorted(rng.uniform(60, span - 40) for _ in range(n_wakings)) if span > 120 else []
         seg_start = bedtime

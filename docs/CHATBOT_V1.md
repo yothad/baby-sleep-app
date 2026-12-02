@@ -130,14 +130,8 @@ up to last night, never overlapping real entries.
 
 ## Evaluation
 
-```
-uv run python scripts/chat_eval.py --limit 25          # real provider from .env
-uv run python scripts/chat_eval.py --fake              # dry run
-```
-
-Each question gets a synthetic baby of the question's age with 30 days of fake logs
-(problem picked from the question). Output: `evaluation/chat_runs/*.jsonl`, one row per
-question: answer, kind, first-attempt check, retry, summary tag written, tokens, latency.
+See [CHATBOT_EVAL.md](CHATBOT_EVAL.md): synthetic babies with known numbers, fact /
+trend / missing-data questions, safety recall, conversations and attack tests.
 
 ## Known gaps (v1)
 
