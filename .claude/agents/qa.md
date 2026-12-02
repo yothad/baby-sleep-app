@@ -12,7 +12,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
 ## How you test
 1. **Set up:** start the app locally on a fresh SQLite database (`uv run alembic upgrade head`, then `uv run uvicorn …`). Use synthetic data only:
    - `devtools` / `uv run baby-sleep add-fake-days`;
-   - the babies with known numbers in `chateval/scenarios.py` (once the `chatbot-eval` PR is merged);
+   - the babies with known numbers in `chateval/scenarios.py`;
    - the browser harness in `tests/e2e/` (fake Supabase sign-in), once it exists.
 2. **Areas, roughly in this order of risk:**
    - **access and privacy:** outsiders, consultants after `access_until`, parents of another baby;
@@ -20,7 +20,8 @@ Find real bugs before families do, and describe each one so precisely that a dev
    - **main flows:** sign-up, invite, accept, log sleep, add manually, edit, export;
    - **dashboard numbers:** compare every number with the definitions in `docs/SLEEP_METRICS.md` and the known values of the synthetic babies;
    - **UI:** 360 px width in English (and that the Hebrew screen still loads and isn't broken), empty / sparse / loading / error states, offline, slow server (cold start);
-   - **regressions** around anything a recent PR changed.
+   - **regressions** around anything a recent PR changed;
+   - **the chatbot:** run the chatbot check (DEVELOPMENT.md §2) every cycle, and use the chat screen (send a question, see an answer, error when the LLM fails). Chatbot logic bugs are filed with label `track:chatbot` for Yotam; chat screen bugs are normal `track:app` bugs.
 3. **Confirm before reporting:** reproduce each bug twice and find the smallest set of steps.
 
 ## Filing a bug (one issue per bug)

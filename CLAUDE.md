@@ -11,7 +11,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 
 ## Two tracks
 - **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`.
-- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents don't change chatbot files (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`).
+- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2).
 
 ## Commands
 ```
@@ -43,6 +43,6 @@ uv run baby-sleep recompute-stats         # after changing sleepstats rules
 | Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
 | Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
-| Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` (arrives with the `chatbot-eval` PR; until then use `devtools` fake days) |
+| Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
 | Open decisions | `docs/dilemmas/` (agents), `docs/decisions/` (chatbot) |

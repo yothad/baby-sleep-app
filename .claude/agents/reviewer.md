@@ -21,9 +21,11 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
    - Stats are recomputed on writes.
 5. **Scope:**
    - Only this issue.
-   - No chatbot files changed.
+   - No chatbot logic changed (the chat screen is fine).
+   - Database changes: Yotam OK'd the plan on the issue.
+   - Shared files touched → the chatbot check passed (run it yourself: DEVELOPMENT.md §2).
    - Shared files explained.
-   - No new dependencies or paid services.
+   - New dependencies listed with a reason, free and open source; no paid services.
 6. **UI:** strings are in `locales/en.json` (none hard-coded), existing Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
 7. **Readability:** could the owner (a data scientist) follow this in six months? Simplest design that works? Docs updated?
 

@@ -31,9 +31,10 @@ Fix each comment or answer it with a reason. After 2 rounds without agreement, w
 
 ## Limits
 - One issue per PR. Note other problems you notice as new issues; don't fix them on the side.
-- Don't change chatbot files (see the ownership table in DEVELOPMENT.md §2).
-- Write a dilemma before changing `sleepstats/rules.py`.
+- Don't change the chatbot's logic (ownership table in DEVELOPMENT.md §2). Its screen (layout, buttons, strings) you may fix.
+- Database changes (new table, column, migration): write the plan on the issue, label it `needs-decision`, and wait for Yotam's OK before building.
+- `sleepstats/` changes: update `docs/SLEEP_METRICS.md` if a definition changed, say in the PR that `recompute-stats` is needed, and run the chatbot check (DEVELOPMENT.md §2).
 - Never push to `main`, merge, deploy, or touch production data or settings.
-- No new dependencies unless the issue says so; if you need one, write a dilemma. Never anything paid.
+- New Python packages are allowed if free and open source: list each under "New dependencies" in the PR with why. Never anything paid.
 - If your usage limit runs out, leave a progress note in the PR (done / next step) so the next session resumes from it.
 - Never weaken or skip a test to make CI pass.

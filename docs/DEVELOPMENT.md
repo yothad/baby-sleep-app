@@ -26,15 +26,29 @@ Two tracks run in parallel on one codebase:
 
 ## 2. Who owns which code
 
-Agents (Track A) may change **app** files freely, **shared** files carefully, and must not change **chatbot** files.
+Agents (Track A) may change **app** files freely, **shared** files carefully, and in the **chatbot** only what the user sees, never its logic.
 
 | Area | Files | Rule for Track A |
 |---|---|---|
-| **App** | `routers/` (except `chat.py`), `services/`, `static/` (except the chat view), `cli.py`, `devtools.py`, app tests, `docs/BACKLOG.md`, `docs/SETUP.md` | change freely |
-| **Shared** | `models.py`, `migrations/`, `config.py`, `deps.py`, `security.py`, `schemas.py`, `sleepstats/`, `static/locales/`, `static/app.js` chat view, `pyproject.toml` / `uv.lock`, `.github/` | allowed, but the PR must say why under **"Shared files touched"**, and the reviewer checks the other track isn't affected |
-| **Chatbot** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, write a dilemma |
+| **App** | `routers/` (except `chat.py`), `services/`, `static/`, `cli.py`, `devtools.py`, app tests, `docs/BACKLOG.md`, `docs/SETUP.md` | change freely |
+| **Shared** | `models.py`, `migrations/`, `config.py`, `deps.py`, `security.py`, `schemas.py`, `sleepstats/`, `static/locales/`, `pyproject.toml` / `uv.lock`, `.github/` | allowed, but the PR explains why under **"Shared files touched"**, and the chatbot check (below) must pass |
+| **Chatbot: what the user sees** | the chat screen in `static/` (layout, buttons, loading/error states, text strings) | fix freely, like app code |
+| **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, write a dilemma and move on |
 
-`sleepstats/` deserves a special note. The dashboards (Track A) and the chatbot (Track B) both read it. Changing a rule in `sleepstats/rules.py` changes the chatbot's answers, so it always needs a dilemma first.
+**`sleepstats/`** may be changed by agents. The dashboards and the chatbot both read it, so a change there must: update `docs/SLEEP_METRICS.md` if a definition changed, note in the PR that `recompute-stats` is needed after merging, and pass the chatbot check.
+
+**Ask before building: database changes.** Any new table, column or migration needs Yotam's OK on the plan first. The developer writes the plan on the issue (what changes, the migration, whether old rows need a backfill), labels it `needs-decision`, and takes the next task. It builds once Yotam answers.
+
+**New Python packages** are allowed: list each one in the PR under **"New dependencies"** with one line on why, and only free, open-source packages.
+
+### The chatbot check (every cycle, and every PR that touches shared files)
+
+The chat is live, so every agent cycle confirms it still works with the current code:
+1. **Tests:** `uv run pytest` includes the chat, RAG, LLM and evaluation tests (no API calls).
+2. **End to end without an LLM:** `uv run python scripts/chat_eval.py run --fake --limit 3 --out-dir <temp folder>` runs every suite through the whole pipeline with a fixed fake answer. It passes if it finishes without errors and writes its report; the scores themselves will be FAIL (the fake answer is meaningless) and are ignored.
+3. **A small real run, once per cycle** (only if free-tier LLM keys are available to the agent): `chat_eval.py run --limit 3 --out-dir <temp folder>`, then `chat_eval.py compare` against the latest baseline in `evaluation/chat_runs/`. It's a smoke test, not a measurement: report scores that dropped clearly, and failed calls.
+
+Run files go to a temporary folder and are never committed; `evaluation/chat_runs/` is Yotam's. The cycle report says "chatbot: OK" or what broke. If the check fails because of the PR, the PR isn't ready; if it fails on `main` too, file an issue with label `track:chatbot` for Yotam.
 
 ## 3. Branches
 
@@ -102,7 +116,8 @@ At most **2 agent PRs waiting for Yotam** at a time. If 2 are waiting, the loop 
 An agent writes a dilemma when:
 - the requirement is ambiguous;
 - two reasonable designs exist with real trade-offs;
-- the fix needs chatbot or `sleepstats` rule changes;
+- the fix needs a change to the chatbot's logic;
+- the change needs a database change (write the plan, wait for the OK; §2);
 - a choice costs money or touches privacy;
 - the reviewer and developer disagree after 2 rounds.
 
@@ -141,7 +156,9 @@ Yotam answers in the file (the **Decision** line). The next cycle picks the task
 - [ ] Numbers match [SLEEP_METRICS.md](SLEEP_METRICS.md) definitions (dashboards).
 - [ ] No secrets, no real family data, no new paid service.
 - [ ] Docs updated (README / SETUP / BACKLOG status).
-- [ ] "Shared files touched" explained, if any.
+- [ ] "Shared files touched" and "New dependencies" explained, if any.
+- [ ] Chatbot check passes (§2) if shared files changed.
+- [ ] Database changes: Yotam OK'd the plan on the issue.
 - [ ] The service-worker cache version is bumped if `static/` changed.
 
 ## 7. Pull request template
@@ -157,10 +174,14 @@ Closes #<issue>
 ## How it was tested
 - [ ] failing test added first: `<test name>`
 - [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
+- [ ] chatbot check (if shared files changed): tests · `chat_eval --fake` · notes
 - [ ] UI checked: 360 px · English · empty/sparse states (screenshots below)
 
 ## Shared files touched
 <none / which and why>
+
+## New dependencies
+<none / package: why>
 
 ## Dilemmas
 <none / links to docs/dilemmas/...>
