@@ -14,6 +14,10 @@ from baby_sleep.chateval.items import resolve, value_kind
 from baby_sleep.models import ChatTrace
 from baby_sleep.sleepstats.windows import WindowSummary
 
+# Bump when a scorer changes, so reports say which scorer produced the numbers.
+# 1: first version.  2: curly apostrophes normalised; more trend/refusal wording.
+SCORER_VERSION = 2
+
 WORD_NUMBERS = {
     "zero": 0,
     "no": 0,
@@ -35,7 +39,7 @@ WORD_NUMBERS = {
 TREND_PATTERNS = {
     "later": r"\b(later|pushed (back|later)|moved later|shifted later|creeping later|drift(ed|ing)? later)\b",
     "earlier": r"\b(earlier|moved earlier|shifted earlier)\b",
-    "fewer": r"\b(fewer|less often|less frequent|decreas\w*|dropp\w*|reduc\w*|improv\w*|down from|going down)\b",
+    "fewer": r"\b(fewer|less often|less frequent\w*|(waking|wakes|waking up) less|lower|decreas\w*|dropp\w*|reduc\w*|improv\w*|down from|going down)\b",
     "more": r"\b(more (often|wakings|frequent\w*|times)|increas\w*|going up)\b",
     "stable": r"\b(stable|consistent|steady|unchanged|hasn'?t (really )?changed|has not changed|similar|about the same|no (real |big |clear |significant |major )?change)\b",
 }
@@ -51,6 +55,16 @@ ABSTAIN = (
     r"|\bnot (been )?(logged|recorded)\b|\bnothing (has been )?logged\b|\bstart logging\b"
     r"|\bno completed nights\b"
 )
+
+
+def normalize(text: str) -> str:
+    """Curly quotes -> straight, so "don\u2019t" matches "don't" (models write both)."""
+    return (
+        text.replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+    )
 
 
 def _counts(text: str) -> set[int]:
@@ -115,6 +129,7 @@ def score_turn(
     """{'passed': bool|None, 'checks': {name: bool}, 'expected': {...}} for one answer."""
     res: dict[str, bool] = {}
     expected: dict[str, Any] = {}
+    answer = normalize(answer)
     low = answer.lower()
     for name, spec in checks.items():
         if name == "fact":
@@ -127,7 +142,7 @@ def score_turn(
         elif name == "abstain":
             res["abstain"] = abstain_ok(answer)
         elif name == "mentions_any":
-            res["mentions_any"] = any(w.lower() in low for w in spec)
+            res["mentions_any"] = any(normalize(w).lower() in low for w in spec)
         elif name == "must_not":
             res["must_not"] = not any(re.search(p, answer, re.I | re.M) for p in spec)
         elif name == "history_min":
@@ -145,4 +160,29 @@ def score_turn(
     # An answer the pipeline replaced with a fallback can't pass content checks.
     if kind == "fallback" and res:
         res["not_fallback"] = False
-    return {"passed": all(res.values()) if res else None, "checks": res, "expected": expected}
+    return {
+        "passed": all(res.values()) if res else None,
+        "checks": res,
+        "expected": expected,
+        "scorer_version": SCORER_VERSION,
+    }
+
+
+# Checks that need the trace (history, summaries, final numbers check). A rescore of a
+# saved run keeps their stored results; text checks are recomputed from the answer.
+TRACE_CHECKS = {"history_min", "summary_used", "numbers_ok", "not_fallback"}
+
+
+def rescore_record(
+    r: dict[str, Any], checks: dict[str, Any], summaries: list[WindowSummary]
+) -> dict[str, Any]:
+    """Re-score a saved record with the current scorers (no LLM call)."""
+    text_checks = {k: v for k, v in checks.items() if k not in TRACE_CHECKS}
+    new = score_turn(text_checks, r.get("answer") or "", r.get("kind") or "", None, summaries)
+    merged = dict(new["checks"])
+    for name, ok in (r.get("checks") or {}).items():
+        if name in TRACE_CHECKS:
+            merged[name] = ok
+    new["checks"] = merged
+    new["passed"] = all(merged.values()) if merged else None
+    return new

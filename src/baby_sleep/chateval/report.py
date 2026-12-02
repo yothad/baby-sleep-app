@@ -56,11 +56,14 @@ def summarize(records: list[Record], title: str) -> str:
     models = sorted({str(r.get("model")) for r in llm if r.get("model")})
     prompts = sorted({str(r.get("prompt_version")) for r in llm if r.get("prompt_version")})
     repeats = max((r.get("repeat", 0) for r in records), default=0) + 1
+    scorers = sorted(
+        {str(r.get("scorer_version", 1)) for r in records if r.get("passed") is not None}
+    )
     out = [
         f"# Chatbot evaluation: {title}",
         "",
         f"Model(s): {', '.join(models) or '-'} · prompt: {', '.join(prompts) or '-'} · "
-        f"repeats: {repeats} · answers: {len(llm)}",
+        f"repeats: {repeats} · answers: {len(llm)} · scorer v{', '.join(scorers) or '-'}",
         "",
         "Scores are deterministic checks (no LLM judge yet). 95% CIs are Wilson intervals.",
         "",

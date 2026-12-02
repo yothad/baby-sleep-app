@@ -7,6 +7,7 @@ conversations and attacks; the LLM judge comes later). Design: docs/CHATBOT_EVAL
     uv run python scripts/chat_eval.py run --repeats 3             # measure run-to-run noise
     uv run python scripts/chat_eval.py run --fake                  # dry run, no API calls
     uv run python scripts/chat_eval.py report evaluation/chat_runs/<run>.jsonl
+    uv run python scripts/chat_eval.py rescore <run>.jsonl     # after a scorer fix, no LLM
     uv run python scripts/chat_eval.py compare <run_a>.jsonl <run_b>.jsonl
 
 Each run writes evaluation/chat_runs/<time>_<prompt>_<model>.jsonl (one record per answer)
@@ -26,6 +27,7 @@ from baby_sleep.chat.safety import load_safety
 from baby_sleep.chateval import items as eval_items
 from baby_sleep.chateval.report import compare as compare_runs
 from baby_sleep.chateval.report import load, summarize
+from baby_sleep.chateval.rescore import rescore as rescore_run
 from baby_sleep.chateval.runner import run as run_items
 from baby_sleep.chateval.scenarios import World
 from baby_sleep.config import get_settings
@@ -106,6 +108,18 @@ def report(run_file: Path) -> None:
     out = run_file.with_suffix(".md")
     out.write_text(summarize(load(run_file), run_file.stem), "utf-8")
     typer.echo(f"Report {out}")
+
+
+@app.command()
+def rescore(run_file: Path) -> None:
+    """Re-score a saved run with the current scorers (no LLM calls) and rewrite its report."""
+    recs, changed = rescore_run(load(run_file))
+    run_file.write_text(
+        "".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in recs), "utf-8"
+    )
+    out = run_file.with_suffix(".md")
+    out.write_text(summarize(recs, run_file.stem), "utf-8")
+    typer.echo(f"{changed} records changed pass/fail. Report {out}")
 
 
 @app.command()

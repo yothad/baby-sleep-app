@@ -142,6 +142,7 @@ def _run_item(
                 "error": trace.error if trace else None,
                 "raw_answer": trace.raw_answer if trace else None,
                 "history_turns": trace.history_turns if trace else 0,
+                "final_check": trace.check if trace else None,
             }
         )
         if sleep_s and reply.kind != "emergency":

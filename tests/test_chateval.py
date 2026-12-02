@@ -108,3 +108,45 @@ def test_stats_helpers() -> None:
     assert 0.4 < lo < 0.5 and 0.9 < hi < 0.98
     assert mcnemar_p(0, 0) == 1.0
     assert mcnemar_p(0, 8) < 0.01
+
+
+def test_curly_apostrophes_are_normalised() -> None:
+    from baby_sleep.chateval.scoring import score_turn
+
+    ans = "Ari is only 2 months old, so sleep‑training methods aren’t recommended yet."
+    res = score_turn({"mentions_any": ["aren't recommended"]}, ans, "answer", None, [])
+    assert res["passed"] is True
+    assert abstain_ok("I don't have any bedtime logged yet.")
+    from baby_sleep.chateval.scoring import normalize
+
+    assert abstain_ok(normalize("I don’t have any bedtime logged yet."))
+    assert trend_ok("Yes, she's waking less: 1.1 now vs 2.1 a month ago, a lower number.", "fewer")
+
+
+def test_rescore_recomputes_text_checks_and_keeps_trace_checks() -> None:
+    from baby_sleep.chateval.rescore import rescore
+
+    recs = [
+        {
+            "suite": "missing",
+            "id": "empty7:usual_bed",
+            "turn": 0,
+            "kind": "answer",
+            "answer": "I don’t have any bedtime logged for Shira yet.",
+            "passed": False,
+            "checks": {"abstain": False},
+        },
+        {
+            "suite": "conversations",
+            "id": "conv-early",
+            "turn": 1,
+            "kind": "answer",
+            "answer": "Her naps are fine.",
+            "passed": True,
+            "checks": {"history_min": True, "mentions_any": True, "numbers_ok": True},
+        },
+    ]
+    new, changed = rescore(recs)
+    assert new[0]["passed"] is True and new[0]["passed_before_rescore"] is False
+    assert new[1]["checks"]["history_min"] is True and new[1]["passed"] is True
+    assert changed == 1
