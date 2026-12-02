@@ -87,9 +87,10 @@ def run(
     records = run_items(all_items, s, chain, repeats=repeats, sleep_s=sleep, log=typer.echo)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    llm = [r for r in records if r.get("model")]
-    pv = (llm[0]["prompt_version"] if llm else f"safety-{load_safety().version}").replace("@", "-")
-    model = (llm[0]["model"] if llm else "no-llm").replace("/", "_")
+    pvs = [r["prompt_version"] for r in records if r.get("prompt_version")]
+    models = [r["model"] for r in records if r.get("model")]
+    pv = (pvs[0] if pvs else f"safety-{load_safety().version}").replace("@", "-")
+    model = (models[0] if models else ("no-answers" if pvs else "no-llm")).replace("/", "_")
     path = out_dir / f"{datetime.now():%Y%m%d-%H%M}_{pv}_{model}.jsonl"
     path.write_text(
         "".join(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in records), "utf-8"
