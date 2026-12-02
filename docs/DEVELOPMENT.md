@@ -1,0 +1,189 @@
+# How this project is developed
+
+Two tracks run in parallel on one codebase:
+
+| | **Track A: the app** | **Track B: the chatbot** |
+|---|---|---|
+| Who | AI agents (QA → developer → reviewer); Yotam approves and merges | Yotam + Claude together, as a learning project |
+| What | sign-up, log, family, export, **dashboards**, bugs, Play Store readiness | RAG, LLM pipeline, evaluation, sleep plans ([LLM_LEARNING_PLAN.md](LLM_LEARNING_PLAN.md)) |
+| Pace | continuous, many small PRs | module by module, each one a lesson with a decision record |
+| Work queue | GitHub Issues (`track:app`), seeded from [BACKLOG.md](BACKLOG.md) | the learning plan's modules |
+| Blocked? | write a dilemma, move on to the next task | stop and discuss |
+
+## 1. Golden rules (both tracks)
+
+1. **`main` is always deployable.** Render deploys every merge to `main`. Unfinished features are hidden behind a setting (feature flag), not kept out of `main` for weeks.
+2. **Nothing reaches `main` without a PR, green CI and Yotam's merge.** Agents never merge, never push to `main`, never deploy.
+3. **One concern per PR**: one bug, or one slice of a feature. Easy to review, easy to undo.
+4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
+5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools`, and `chateval/scenarios.py` once the `chatbot-eval` PR is merged).
+6. **Both languages, both directions.** Every user-facing string goes through `locales/` (Hebrew and English). Check right-to-left layout.
+7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `main` (one migration head only). Every migration must run down cleanly (CI checks this).
+8. **No money without asking.** No paid APIs, no plan upgrades, no new paid services. Paid LLM calls happen only in Track B, by Yotam.
+9. **Decisions are written down.** Agents write dilemmas ([dilemmas/](dilemmas/)); Track B writes decision records ([decisions/](decisions/)).
+
+## 2. Who owns which code
+
+Agents (Track A) may change **app** files freely, **shared** files carefully, and must not change **chatbot** files.
+
+| Area | Files | Rule for Track A |
+|---|---|---|
+| **App** | `routers/` (except `chat.py`), `services/`, `static/` (except the chat view), `cli.py`, `devtools.py`, app tests, `docs/BACKLOG.md`, `docs/SETUP.md` | change freely |
+| **Shared** | `models.py`, `migrations/`, `config.py`, `deps.py`, `security.py`, `schemas.py`, `sleepstats/`, `static/locales/`, `static/app.js` chat view, `pyproject.toml` / `uv.lock`, `.github/` | allowed, but the PR must say why under **"Shared files touched"**, and the reviewer checks the other track isn't affected |
+| **Chatbot** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, write a dilemma |
+
+`sleepstats/` deserves a special note. The dashboards (Track A) and the chatbot (Track B) both read it. Changing a rule in `sleepstats/rules.py` changes the chatbot's answers, so it always needs a dilemma first.
+
+## 3. Branches
+
+```
+main ─────●─────────●──────────●───────────●──────  (always deployable; Render deploys it)
+           \       /  \       /      \     /
+            agent/12-stay-signed-in   chat/m05-embeddings     (short-lived, one PR each)
+```
+
+- **Track A:** `agent/<issue number>-<short-name>`, from the latest `main`, deleted after merge.
+- **Track B:** `chat/<module>-<short-name>`, from the latest `main`. Merge back after each module passes its evaluation (with the chat hidden behind its flag until launch).
+- Merge style: **squash merge**, so `main` has one commit per PR.
+- If a branch falls behind `main`, rebase it, rerun the checks, and note it in the PR.
+
+**Working in parallel without collisions:** the agents must not work in the same folder you do. Either:
+- they run in **Claude Code in the cloud** (each session gets its own copy of the repo and opens PRs on GitHub), or
+- they run on your PC in a separate **git worktree**:
+  ```powershell
+  git worktree add ..\baby-sleep-agents main
+  ```
+  That gives a second folder with its own branch, sharing the same history.
+
+## 4. Track A: the agent loop
+
+```
+ ┌──────────┐ issue   ┌──────────────┐  PR (draft)  ┌──────────┐ verified ┌──────────┐ approve ┌────────┐
+ │ QA agent │───────▶ │ developer    │────────────▶ │ QA agent │────────▶ │ reviewer │───────▶ │ Yotam  │──▶ merge ──▶ deploy
+ │ finds    │         │ fixes/builds │              │ re-tests │          │ fresh    │         │ merges │
+ └──────────┘         └──────────────┘              └──────────┘          │ eyes     │         └────────┘
+      ▲                     ▲  changes requested (max 2 rounds)            └────┬─────┘
+      │                     └───────────────────────────────────────────────┘
+      └──────── dilemma? write docs/dilemmas/NNNN-*.md, label the issue `needs-decision`, take the next task
+```
+
+### Roles (agent definitions in `.claude/agents/`)
+
+| Agent | Does | Never does |
+|---|---|---|
+| **QA** (`qa.md`) | Runs the app with synthetic data and tries to break it: flows, edge cases, both languages, small screens, access rules, dashboard numbers vs. definitions. Files one issue per bug, with steps, expected/actual, severity and evidence. Writes a failing test when it can. Re-tests PRs. | change app code; use real family data |
+| **Developer** (`developer.md`) | Takes the top issue. Branches, writes the failing test, makes the smallest change that fixes it, runs every check, updates docs, opens a draft PR from the template. | touch chatbot files; merge; skip a check; widen scope |
+| **Reviewer** (`reviewer.md`) | Starts fresh, reads only the issue and the diff. Goes through the checklist (§6), and approves or asks for specific changes. After 2 rounds without agreement, writes a dilemma. | edit code itself; approve with failing CI |
+
+The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cycle.md` defines one cycle: pick the work, run the agents in order, and end with a short report. It can run on a schedule (e.g. nightly) or on demand.
+
+### What gets worked on, in order
+
+1. **S1:** data loss, a privacy/access leak, or the app unusable. Fix first, nothing else in parallel.
+2. **S2:** a main flow broken (logging, sign-up, invite), or wrong numbers.
+3. Features, in [BACKLOG.md](BACKLOG.md) order (dashboards are next).
+4. **S3/S4:** cosmetic, rare edge cases.
+
+At most **2 agent PRs waiting for Yotam** at a time. If 2 are waiting, the loop only does QA and writes dilemmas, so the review pile doesn't grow faster than you can merge.
+
+### Severity (QA uses this in every bug)
+
+| | Meaning | Example |
+|---|---|---|
+| S1 | data lost or exposed; app unusable | a consultant sees a family after access ended |
+| S2 | main flow broken or numbers wrong | wrong "night sleep" on the dashboard |
+| S3 | works with a workaround, or a rare case | invite email shows UTC time |
+| S4 | cosmetic | button text wraps in Hebrew |
+
+## 5. Dilemmas: decide later, keep moving
+
+An agent writes a dilemma when:
+- the requirement is ambiguous;
+- two reasonable designs exist with real trade-offs;
+- the fix needs chatbot or `sleepstats` rule changes;
+- a choice costs money or touches privacy;
+- the reviewer and developer disagree after 2 rounds.
+
+**How:**
+1. Copy [dilemmas/TEMPLATE.md](dilemmas/TEMPLATE.md) to `docs/dilemmas/NNNN-short-name.md`.
+2. Label the issue `needs-decision`.
+3. Then either:
+   - **Reversible and low-risk:** go ahead with the recommended option, and say so in the dilemma and the PR. Yotam can overrule.
+   - **Otherwise:** park the task and take the next one.
+
+Yotam answers in the file (the **Decision** line). The next cycle picks the task up again.
+
+## 6. Definition of done (the reviewer's checklist)
+
+- [ ] Solves the issue, and only the issue.
+- [ ] A test reproduces the bug or describes the feature, and fails without the change.
+- [ ] Locally and in CI:
+  - `uv run ruff check .`
+  - `uv run ruff format --check .`
+  - `uv run mypy src`
+  - `uv run pytest`
+  - the tests on Postgres (`TEST_DATABASE_URL=…`)
+- [ ] Migrations:
+  - `alembic upgrade head` → `alembic check` → `downgrade` → `upgrade` all pass;
+  - one head only;
+  - no edits to merged migrations.
+- [ ] Access:
+  - new endpoints use `read_access` / `write_access`;
+  - consultants after their end date see nothing;
+  - there's a test for an outsider getting 404.
+- [ ] UI:
+  - strings are in both locale files;
+  - checked at 360 px width, in Hebrew (RTL) and English;
+  - empty / sparse / loading / error states handled;
+  - a screenshot is in the PR.
+- [ ] Numbers match [SLEEP_METRICS.md](SLEEP_METRICS.md) definitions (dashboards).
+- [ ] No secrets, no real family data, no new paid service.
+- [ ] Docs updated (README / SETUP / BACKLOG status).
+- [ ] "Shared files touched" explained, if any.
+- [ ] The service-worker cache version is bumped if `static/` changed.
+
+## 7. Pull request template
+
+GitHub fills new PRs from `.github/pull_request_template.md`:
+
+```markdown
+Closes #<issue>
+
+## What and why
+<one paragraph>
+
+## How it was tested
+- [ ] failing test added first: `<test name>`
+- [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
+- [ ] UI checked: 360 px · Hebrew RTL · English · empty/sparse states (screenshots below)
+
+## Shared files touched
+<none / which and why>
+
+## Dilemmas
+<none / links to docs/dilemmas/...>
+
+## Review
+- reviewer verdict: <approve / changes requested (round n)>
+- QA re-test: <passed / notes>
+```
+
+## 8. Track B: the chatbot (Yotam + Claude)
+
+- **Follow [LLM_LEARNING_PLAN.md](LLM_LEARNING_PLAN.md):** 14 modules, 4 phases, each one a real lesson. Yotam does the data science, analytics and RAG work; Claude explains, scaffolds and reviews.
+- **Every module starts with a measurement and ends with one.** Run the evaluation before the change (baseline) and after it. Compare with `scripts/chat_eval.py compare`, and only claim a change is better if the difference is bigger than the run-to-run noise.
+- **Every real choice gets a decision record** in `docs/decisions/NNNN-*.md`, covering context, options, decision, and how to measure it.
+- **Cost discipline:**
+  - free tiers first;
+  - synthetic babies only on free tiers that may train on inputs;
+  - log every LLM call (`llm_calls`);
+  - no LLM call when code can answer.
+- **Who sees the chat in production is a setting, not a branch:** a `CHAT_ENABLED` switch and/or a per-user allow-list (setup task S0.2), so unfinished chatbot work can sit in `main` safely.
+- **Agents may help Track B only when asked**, for example to write tests for a module Yotam designed. They never change prompts, safety rules or evaluation sets on their own.
+
+## 9. Interfaces between the tracks
+
+- **Sleep numbers:** `sleepstats.summarize()` and `sleep_daily_stats` are the single source for both the dashboards and the chatbot. Neither track computes its own version.
+- **Database:** one migration head. Whoever merges second rebases and renumbers nothing; Alembic handles the order.
+- **Translations:** app strings in `static/locales/`. The chatbot answers in English (Hebrew via translation later, per the plan).
+- **Synthetic data:** both tracks use `devtools` (fake days) and `chateval/scenarios.py` (babies with known numbers). The QA agent checks dashboard numbers against these known values.

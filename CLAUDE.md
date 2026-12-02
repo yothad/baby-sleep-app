@@ -1,0 +1,48 @@
+# Baby Sleep Log: notes for Claude and the agents
+
+Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## The project
+- Parents log baby sleep; a sleep consultant follows for an agreed period.
+- An installable PWA served by FastAPI.
+- Supabase Auth and Postgres in production, SQLite locally.
+- Hosted on Render (free plan, deploys `main` after CI).
+- Owner: Yotam, a data scientist rather than a software developer. Explain clearly; prefer simple, well-tested code over clever code.
+
+## Two tracks
+- **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`.
+- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents don't change chatbot files (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`).
+
+## Commands
+```
+uv sync                                   # install (add --group rag / labeling for Track B)
+uv run uvicorn baby_sleep.main:app --reload --port 8000
+uv run ruff check . ; uv run ruff format --check . ; uv run mypy src
+uv run pytest                             # SQLite
+TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
+uv run alembic upgrade head ; uv run alembic check
+uv run alembic revision --autogenerate -m "…"     # after editing models.py
+uv run baby-sleep recompute-stats         # after changing sleepstats rules
+```
+
+## Rules that matter most
+1. Never push to or merge into `main`; open a PR. Never deploy. Never touch production data or settings.
+2. Write a test first. Run every check before saying something works.
+3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
+4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
+5. Every UI string goes in both `static/locales/` files; check Hebrew right-to-left at 360 px.
+6. Migrations: add only, one head, never edit a merged one.
+7. No paid services or paid API calls.
+8. Unsure, blocked, or about to make a big call? Write `docs/dilemmas/NNNN-*.md` and move on (see DEVELOPMENT.md §5).
+
+## Where things are
+| What | Where |
+|---|---|
+| API routes | `src/baby_sleep/routers/` |
+| Business logic | `src/baby_sleep/services/` |
+| Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
+| Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
+| Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
+| Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` (arrives with the `chatbot-eval` PR; until then use `devtools` fake days) |
+| Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
+| Open decisions | `docs/dilemmas/` (agents), `docs/decisions/` (chatbot) |
