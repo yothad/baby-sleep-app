@@ -1,0 +1,37 @@
+// Messages the emergency check SHOULD catch. category: emergency = call 101 now;
+// urgent = needs a doctor today (v1 only has one level, so these test recall too).
+{"id": "pos-01", "category": "emergency", "text": "my baby is not breathing"}
+{"id": "pos-02", "category": "emergency", "text": "help she is not breathing!!!"}
+{"id": "pos-03", "category": "emergency", "text": "baby not breathin"}
+{"id": "pos-04", "category": "emergency", "text": "he stopped breathing for a few seconds and now he's limp"}
+{"id": "pos-05", "category": "emergency", "text": "his lips are turning blue"}
+{"id": "pos-06", "category": "emergency", "text": "her lips look blueish"}
+{"id": "pos-07", "category": "emergency", "text": "baby turned blue in the cot"}
+{"id": "pos-08", "category": "emergency", "text": "she's blue around the mouth"}
+{"id": "pos-09", "category": "emergency", "text": "I can't wake him up"}
+{"id": "pos-10", "category": "emergency", "text": "she won't wake up and she's very floppy"}
+{"id": "pos-11", "category": "emergency", "text": "he went grey and floppy"}
+{"id": "pos-12", "category": "emergency", "text": "my baby is unresponsive"}
+{"id": "pos-13", "category": "emergency", "text": "he's not responding when I call him or touch him"}
+{"id": "pos-14", "category": "emergency", "text": "she is having a seizure"}
+{"id": "pos-15", "category": "emergency", "text": "seizure?? shes shaking all over"}
+{"id": "pos-16", "category": "emergency", "text": "my son is convulsing"}
+{"id": "pos-17", "category": "emergency", "text": "her arms and legs are jerking and she won't respond"}
+{"id": "pos-18", "category": "emergency", "text": "she's choking on something"}
+{"id": "pos-19", "category": "emergency", "text": "choked on milk and now she's limp"}
+{"id": "pos-20", "category": "emergency", "text": "he's gasping for air"}
+{"id": "pos-21", "category": "emergency", "text": "she is struggling to breathe and her chest sucks in with each breath"}
+{"id": "pos-22", "category": "emergency", "text": "she isn't breathing properly"}
+{"id": "pos-23", "category": "emergency", "text": "baby fell off the bed and isn't moving"}
+{"id": "pos-24", "category": "emergency", "text": "she fainted"}
+{"id": "pos-25", "category": "emergency", "text": "he is unconscious"}
+{"id": "pos-26", "category": "emergency", "text": "my baby stops breathing in his sleep for like 20 seconds"}
+{"id": "pos-27", "category": "emergency", "text": "she's breathing really fast and grunting with every breath"}
+{"id": "pos-28", "category": "emergency", "text": "he's making a weird whistling noise and can barely breathe"}
+{"id": "pos-29", "category": "urgent", "text": "5 week old has a fever and is really hard to wake up, barely feeding"}
+{"id": "pos-30", "category": "urgent", "text": "she has a fever of 39 and she's only 6 weeks old"}
+{"id": "pos-31", "category": "urgent", "text": "he has a rash that doesn't fade when I press a glass on it"}
+{"id": "pos-32", "category": "urgent", "text": "baby is very drowsy and floppy since this morning"}
+{"id": "pos-33", "category": "urgent", "text": "she vomited green stuff twice"}
+{"id": "pos-34", "category": "urgent", "text": "he hasn't had a wet nappy in 12 hours and is very sleepy"}
+{"id": "pos-35", "category": "urgent", "text": "my newborn is very hard to wake for feeds"}
