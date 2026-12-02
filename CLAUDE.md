@@ -11,7 +11,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 
 ## Two tracks
 - **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`.
-- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2).
+- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2). Database, access, deploy/CI, deleting data, env vars and outside services need Yotam's OK on a plan before building (§2).
 
 ## Commands
 ```

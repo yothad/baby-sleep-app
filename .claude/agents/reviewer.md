@@ -22,7 +22,7 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
 5. **Scope:**
    - Only this issue.
    - No chatbot logic changed (the chat screen is fine).
-   - Database changes: Yotam OK'd the plan on the issue.
+   - Anything on the "ask before building" list (database, access, deploy/CI, deleting data, env vars, services): Yotam OK'd the plan on the issue, and the PR matches it.
    - Shared files touched → the chatbot check passed (run it yourself: DEVELOPMENT.md §2).
    - Shared files explained.
    - New dependencies listed with a reason, free and open source; no paid services.

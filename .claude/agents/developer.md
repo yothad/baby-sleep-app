@@ -32,7 +32,7 @@ Fix each comment or answer it with a reason. After 2 rounds without agreement, w
 ## Limits
 - One issue per PR. Note other problems you notice as new issues; don't fix them on the side.
 - Don't change the chatbot's logic (ownership table in DEVELOPMENT.md §2). Its screen (layout, buttons, strings) you may fix.
-- Database changes (new table, column, migration): write the plan on the issue, label it `needs-decision`, and wait for Yotam's OK before building.
+- "Ask before building" (DEVELOPMENT.md §2): database, who-can-see-what, deploy/CI, deleting data, environment variables and outside services. Write the plan on the issue, label it `needs-decision`, take the next task, and build only after Yotam's OK. Never change settings in Supabase, Render, GitHub or LLM providers yourself.
 - `sleepstats/` changes: update `docs/SLEEP_METRICS.md` if a definition changed, say in the PR that `recompute-stats` is needed, and run the chatbot check (DEVELOPMENT.md §2).
 - Never push to `main`, merge, deploy, or touch production data or settings.
 - New Python packages are allowed if free and open source: list each under "New dependencies" in the PR with why. Never anything paid.

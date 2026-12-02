@@ -37,7 +37,14 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 
 **`sleepstats/`** may be changed by agents. The dashboards and the chatbot both read it, so a change there must: update `docs/SLEEP_METRICS.md` if a definition changed, note in the PR that `recompute-stats` is needed after merging, and pass the chatbot check.
 
-**Ask before building: database changes.** Any new table, column or migration needs Yotam's OK on the plan first. The developer writes the plan on the issue (what changes, the migration, whether old rows need a backfill), labels it `needs-decision`, and takes the next task. It builds once Yotam answers.
+**Ask before building.** These need Yotam's OK on a plan *before* any code is written:
+1. **Database:** a new table, column or migration (say whether old rows need a backfill).
+2. **Who can see what:** sign-in, or access to babies (`security.py`, `deps.py`, `read_access` / `write_access`, consultant end dates).
+3. **Deploy and CI:** `render.yaml`, Render settings, `.github/workflows/`.
+4. **Deleting data:** any feature or change that deletes or overwrites data.
+5. **Settings and services:** a new or changed environment variable (`config.py`, `.env.example`), or anything about an outside service: Supabase, Render, Groq, Gemini, GitHub, email, or adding a new one.
+
+The developer writes the plan on the issue (what changes, why, what Yotam would need to set up), labels it `needs-decision`, and takes the next task. It builds once Yotam answers. Agents never change settings in the services themselves; when a new setting is needed, the PR says exactly what Yotam should set where.
 
 **New Python packages** are allowed: list each one in the PR under **"New dependencies"** with one line on why, and only free, open-source packages.
 
@@ -117,7 +124,7 @@ An agent writes a dilemma when:
 - the requirement is ambiguous;
 - two reasonable designs exist with real trade-offs;
 - the fix needs a change to the chatbot's logic;
-- the change needs a database change (write the plan, wait for the OK; §2);
+- the change is on the "ask before building" list (database, access, deploy/CI, deleting data, settings and services; §2): write the plan, wait for the OK;
 - a choice costs money or touches privacy;
 - the reviewer and developer disagree after 2 rounds.
 
@@ -158,7 +165,7 @@ Yotam answers in the file (the **Decision** line). The next cycle picks the task
 - [ ] Docs updated (README / SETUP / BACKLOG status).
 - [ ] "Shared files touched" and "New dependencies" explained, if any.
 - [ ] Chatbot check passes (§2) if shared files changed.
-- [ ] Database changes: Yotam OK'd the plan on the issue.
+- [ ] Anything on the "ask before building" list (§2): Yotam OK'd the plan on the issue.
 - [ ] The service-worker cache version is bumped if `static/` changed.
 
 ## 7. Pull request template
