@@ -30,7 +30,7 @@ uv run baby-sleep recompute-stats         # after changing sleepstats rules
 2. Write a test first. Run every check before saying something works.
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
-5. Every UI string goes in both `static/locales/` files; check Hebrew right-to-left at 360 px.
+5. English only for now: every UI string goes in `static/locales/en.json` (Hebrew falls back to English); don't break existing Hebrew/RTL. Check at 360 px.
 6. Migrations: add only, one head, never edit a merged one.
 7. No paid services or paid API calls.
 8. Unsure, blocked, or about to make a big call? Write `docs/dilemmas/NNNN-*.md` and move on (see DEVELOPMENT.md §5).

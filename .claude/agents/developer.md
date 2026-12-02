@@ -16,12 +16,12 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - routers stay thin, logic goes in `services/`;
    - access goes through `read_access` / `write_access`;
    - API models live in `schemas.py`;
-   - UI strings go in both `static/locales/` files.
+   - UI strings go in `static/locales/en.json` (English only for now; never hard-coded).
 5. **Check everything:**
    - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src`;
    - `uv run pytest`, plus Postgres if you touched queries or migrations;
    - migrations: upgrade → check → downgrade → upgrade;
-   - for UI changes, screenshots at 360 px in Hebrew and English;
+   - for UI changes, screenshots at 360 px in English;
    - bump the service-worker cache version if `static/` changed.
 6. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed.
 7. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`. Fill in "Shared files touched".
@@ -34,5 +34,6 @@ Fix each comment or answer it with a reason. After 2 rounds without agreement, w
 - Don't change chatbot files (see the ownership table in DEVELOPMENT.md §2).
 - Write a dilemma before changing `sleepstats/rules.py`.
 - Never push to `main`, merge, deploy, or touch production data or settings.
-- No new dependencies or paid services unless the issue says so. If you need one, write a dilemma.
+- No new dependencies unless the issue says so; if you need one, write a dilemma. Never anything paid.
+- If your usage limit runs out, leave a progress note in the PR (done / next step) so the next session resumes from it.
 - Never weaken or skip a test to make CI pass.

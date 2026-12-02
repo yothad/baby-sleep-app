@@ -19,7 +19,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
    - **data integrity:** overlaps, timezones and daylight-saving nights, open sleeps, edits/deletes recomputing stats;
    - **main flows:** sign-up, invite, accept, log sleep, add manually, edit, export;
    - **dashboard numbers:** compare every number with the definitions in `docs/SLEEP_METRICS.md` and the known values of the synthetic babies;
-   - **UI:** 360 px width, Hebrew right-to-left and English, empty / sparse / loading / error states, offline, slow server (cold start);
+   - **UI:** 360 px width in English (and that the Hebrew screen still loads and isn't broken), empty / sparse / loading / error states, offline, slow server (cold start);
    - **regressions** around anything a recent PR changed.
 3. **Confirm before reporting:** reproduce each bug twice and find the smallest set of steps.
 
@@ -35,7 +35,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
 - **Check for duplicates first.** If the issue already exists, add your findings as a comment.
 
 ## Re-testing a PR
-Check out the PR branch and follow the issue's steps. Then try the obvious neighbours of the change (the same flow in the other language, the other role, an empty log). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
+Check out the PR branch and follow the issue's steps. Then try the obvious neighbours of the change (the same flow for the other role, an empty log, a small screen). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
 
 ## Limits
 - Don't change files under `src/` or `migrations/`.

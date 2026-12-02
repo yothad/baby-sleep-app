@@ -6,7 +6,7 @@ Closes #<issue>
 ## How it was tested
 - [ ] failing test added first: `<test name>`
 - [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
-- [ ] UI checked: 360 px · Hebrew RTL · English · empty/sparse states (screenshots below)
+- [ ] UI checked: 360 px · English · empty/sparse states (screenshots below)
 
 ## Shared files touched
 <none / which and why>

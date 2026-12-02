@@ -12,15 +12,17 @@ Two tracks run in parallel on one codebase:
 
 ## 1. Golden rules (both tracks)
 
-1. **`main` is always deployable.** Render deploys every merge to `main`. Unfinished features are hidden behind a setting (feature flag), not kept out of `main` for weeks.
-2. **Nothing reaches `main` without a PR, green CI and Yotam's merge.** Agents never merge, never push to `main`, never deploy.
-3. **One concern per PR**: one bug, or one slice of a feature. Easy to review, easy to undo.
+1. **`main` is always deployable.** Render deploys every merge to `main`, so only working versions go there. The chatbot is already live in `main`. A new feature that isn't finished yet is hidden behind a setting (feature flag) rather than kept out of `main` for weeks.
+2. **Yotam approves everything.** Nothing reaches `main` without a PR, green CI and Yotam's merge. Agents never merge, never push to `main`, never deploy. The reviewer agent works *inside* the loop, to improve the code before Yotam sees it; it never replaces Yotam's approval (§4).
+3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
 5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools`, and `chateval/scenarios.py` once the `chatbot-eval` PR is merged).
-6. **Both languages, both directions.** Every user-facing string goes through `locales/` (Hebrew and English). Check right-to-left layout.
+6. **English only, for now.** Every user-facing string goes through `static/locales/en.json`, never hard-coded. New strings go only in `en.json`; the Hebrew screen shows the English text until a translation is added (`i18n.js` falls back to English). Don't break what already works in Hebrew and right-to-left. A full Hebrew pass is a later backlog task.
 7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `main` (one migration head only). Every migration must run down cleanly (CI checks this).
-8. **No money without asking.** No paid APIs, no plan upgrades, no new paid services. Paid LLM calls happen only in Track B, by Yotam.
-9. **Decisions are written down.** Agents write dilemmas ([dilemmas/](dilemmas/)); Track B writes decision records ([decisions/](decisions/)).
+8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
+   - **When Claude's usage limit runs out:** stop cleanly, write where things stand (in the PR or issue: done, next step), and resume from that note after the 5-hour reset. Never switch to a paid option to keep going.
+   - **Watch the free tiers:** every agent cycle checks usage of Supabase (database size, egress), Render (hours, bandwidth), Groq and Gemini (calls/tokens from `llm_calls`) and GitHub (Actions minutes), and alerts Yotam when one gets near its limit, so there's time to decide before anything stops working (backlog S0.10).
+9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it writes it in a short file ([dilemmas/](dilemmas/)) and moves on instead of guessing or waiting. In Track B, every real design choice gets a decision record ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
 
 ## 2. Who owns which code
 
@@ -43,7 +45,7 @@ main ─────●─────────●─────────
 ```
 
 - **Track A:** `agent/<issue number>-<short-name>`, from the latest `main`, deleted after merge.
-- **Track B:** `chat/<module>-<short-name>`, from the latest `main`. Merge back after each module passes its evaluation (with the chat hidden behind its flag until launch).
+- **Track B:** `chat/<module>-<short-name>`, from the latest `main`. Merge back after each module passes its evaluation (the chat is live, so each merge must keep it working).
 - Merge style: **squash merge**, so `main` has one commit per PR.
 - If a branch falls behind `main`, rebase it, rerun the checks, and note it in the PR.
 
@@ -93,7 +95,7 @@ At most **2 agent PRs waiting for Yotam** at a time. If 2 are waiting, the loop 
 | S1 | data lost or exposed; app unusable | a consultant sees a family after access ended |
 | S2 | main flow broken or numbers wrong | wrong "night sleep" on the dashboard |
 | S3 | works with a workaround, or a rare case | invite email shows UTC time |
-| S4 | cosmetic | button text wraps in Hebrew |
+| S4 | cosmetic | button text wraps at 360 px |
 
 ## 5. Dilemmas: decide later, keep moving
 
@@ -132,8 +134,8 @@ Yotam answers in the file (the **Decision** line). The next cycle picks the task
   - consultants after their end date see nothing;
   - there's a test for an outsider getting 404.
 - [ ] UI:
-  - strings are in both locale files;
-  - checked at 360 px width, in Hebrew (RTL) and English;
+  - strings are in `locales/en.json`, none hard-coded;
+  - checked at 360 px width, in English (and the Hebrew screen still loads);
   - empty / sparse / loading / error states handled;
   - a screenshot is in the PR.
 - [ ] Numbers match [SLEEP_METRICS.md](SLEEP_METRICS.md) definitions (dashboards).
@@ -155,7 +157,7 @@ Closes #<issue>
 ## How it was tested
 - [ ] failing test added first: `<test name>`
 - [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
-- [ ] UI checked: 360 px · Hebrew RTL · English · empty/sparse states (screenshots below)
+- [ ] UI checked: 360 px · English · empty/sparse states (screenshots below)
 
 ## Shared files touched
 <none / which and why>
@@ -178,7 +180,7 @@ Closes #<issue>
   - synthetic babies only on free tiers that may train on inputs;
   - log every LLM call (`llm_calls`);
   - no LLM call when code can answer.
-- **Who sees the chat in production is a setting, not a branch:** a `CHAT_ENABLED` switch and/or a per-user allow-list (setup task S0.2), so unfinished chatbot work can sit in `main` safely.
+- **The chat is live in `main`.** Each module merges only when it works and its evaluation is no worse than before. Experimental work that isn't ready stays on its `chat/` branch, or behind a setting (backlog S0.5).
 - **Agents may help Track B only when asked**, for example to write tests for a module Yotam designed. They never change prompts, safety rules or evaluation sets on their own.
 
 ## 9. Interfaces between the tracks

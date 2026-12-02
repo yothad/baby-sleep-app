@@ -13,11 +13,13 @@ Status on 2 Dec 2026, in order:
 | S0.2 | Give the Claude GitHub app access to `baby-sleep-app` | Yotam | **done**: 2 Dec |
 | S0.3 | **Guidelines PR:** `CLAUDE.md`, `docs/DEVELOPMENT.md`, `docs/dilemmas/`, this backlog, `.claude/agents/*`, `.claude/commands/agent-cycle.md`, the PR template | Claude | **this PR**. After merging, delete the local draft copies in Yotam's folder (`CLAUDE.md`, `docs/DEVELOPMENT.md`, `docs/BACKLOG.md`, `docs/dilemmas/`, `setup/`) before pulling |
 | S0.4 | **Push `chatbot-eval` and open its PR** (evaluation suites, Track B). Tonight's run files: commit them or leave them out (`evaluation/chat_runs/` is for runs worth keeping) | Yotam | todo: the 2 commits exist only on Yotam's PC |
-| S0.5 | **Who sees the chat in production:** everyone, or an allow-list (e.g. the family) via a `CHAT_ENABLED` / allow-list setting. Hide 💬 Ask when no LLM key is set | Yotam decides, then an agent builds it | decision needed. The chat has been live since the 1 Dec deploy |
+| S0.5 | **Chat visibility setting (optional):** the chat is live for everyone and works (Yotam, 2 Dec). Later, if needed: a `CHAT_ENABLED` / allow-list setting for experiments, and hide 💬 Ask when no LLM key is set | later | decided: live for now |
 | S0.6 | **Production stats backfill:** `uv run baby-sleep recompute-stats` with the production `DATABASE_URL`. The 1 Dec migration created `sleep_daily_stats` empty, and old logs only get rows when edited | Yotam (production access) | todo, or check: rows exist for old days |
 | S0.7 | **GitHub housekeeping:** labels (`bug`, `feature`, `track:app`, `track:chatbot`, `found-by:qa`, `needs-decision`, `ready-for-yotam`, `S1`–`S4`); branch protection on `main` (PR + green CI) | labels: Claude; branch protection: Yotam (repo Settings → Branches) | todo |
 | S0.8 | **Browser test harness:** `tests/e2e/` with the fake Supabase sign-in used for the sign-up work, plus `uv run baby-sleep qa-seed` (synthetic families, roles, an ended consultant) | first agent task | todo |
 | S0.9 | **Where agents run:** Claude Code in the cloud with GitHub (recommended now that GitHub is connected) or locally in a git worktree; on demand or nightly | Yotam decides | decision needed |
+| S0.10 | **Free-tier watch:** a `uv run baby-sleep usage` command that reports Supabase DB size, LLM calls/tokens per provider today and this month (from `llm_calls`), against each free tier's limits; Render and GitHub Actions usage checked from their dashboards/API where free. Used in every agent cycle report | agent | todo |
+| S0.11 | **Hebrew pass:** translate all English-only strings into `he.json` and check RTL | later | English only for now (Yotam, 2 Dec) |
 
 After S0.8, the loop starts with **F4 Dashboards**, slice F4.1.
 

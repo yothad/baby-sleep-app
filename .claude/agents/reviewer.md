@@ -24,7 +24,7 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
    - No chatbot files changed.
    - Shared files explained.
    - No new dependencies or paid services.
-6. **UI:** strings are in both locales, RTL works, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
+6. **UI:** strings are in `locales/en.json` (none hard-coded), existing Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
 7. **Readability:** could the owner (a data scientist) follow this in six months? Simplest design that works? Docs updated?
 
 Run the checks yourself (`ruff`, `mypy`, `pytest`) rather than trusting the PR text.

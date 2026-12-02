@@ -19,6 +19,9 @@ Run one development cycle for the Baby Sleep Log app, following `docs/DEVELOPMEN
    - bugs found (with severity);
    - the PR ready to merge (link + one line on what to try after merging);
    - new dilemmas needing a decision (one line each);
-   - anything blocked.
+   - anything blocked;
+   - **free-tier watch:** any service near its limit (Supabase, Render, Groq, Gemini, GitHub Actions; see DEVELOPMENT.md rule 8). Say "all fine" if none.
+
+If Claude's usage limit runs out mid-cycle, stop, leave a progress note on the PR or issue, and resume from it after the reset.
 
 Never merge, never push to `main`, never touch production.
