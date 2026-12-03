@@ -22,7 +22,7 @@ uv run pytest                             # SQLite
 TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
-uv run baby-sleep recompute-stats         # after changing sleepstats rules
+uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
 ```
 
 ## Rules that matter most
@@ -34,7 +34,8 @@ uv run baby-sleep recompute-stats         # after changing sleepstats rules
 6. Migrations: add only, one head, never edit a merged one.
 7. No paid services or paid API calls.
 8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
-9. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
+9. **Fresh stats first:** every agent, before testing or building, runs `uv run baby-sleep recompute-stats` on its working database (after migrations and loading synthetic data), so the `sleep_daily_stats` table matches the sleep logs. Run it again after changing `sleepstats/` or loading more data.
+10. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
 
 ## Where things are
 | What | Where |

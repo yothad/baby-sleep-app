@@ -14,6 +14,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
    - `devtools` / `uv run baby-sleep add-fake-days`;
    - the babies with known numbers in `chateval/scenarios.py`;
    - the browser harness in `tests/e2e/` (fake Supabase sign-in), once it exists.
+   - Then run `uv run baby-sleep recompute-stats` so the stats match the logs. Again after loading more data.
 2. **Areas, roughly in this order of risk:**
    - **access and privacy:** outsiders, consultants after `access_until`, parents of another baby;
    - **data integrity:** overlaps, timezones and daylight-saving nights, open sleeps, edits/deletes recomputing stats;

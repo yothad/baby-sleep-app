@@ -124,6 +124,10 @@ Yotam asks ──┘  `needs-triage`    └────────────�
  question only Yotam can answer? → open a `needs-decision` issue (§5), take the next task
 ```
 
+### Every agent run starts with fresh stats
+
+Every agent, before testing or building, runs `uv run baby-sleep recompute-stats` on its working database (after migrations and loading synthetic data), so the `sleep_daily_stats` table matches the sleep logs. Run it again after changing `sleepstats/` or loading more data. Agents never run it, or anything else, against production.
+
 ### Where work comes from
 
 - **QA finds it:** bugs, and feature ideas it notices while testing.

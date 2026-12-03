@@ -4,6 +4,7 @@ description: Run a Track A cycle (QA → developer → QA re-test → reviewer),
 
 Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT.md` §4.
 
+0. **Fresh stats:** set up the working database (migrations, synthetic data) and run `uv run baby-sleep recompute-stats`. Every agent does this before testing.
 1. **Status check:**
    - Open PRs labelled `agent` (how many are waiting for Yotam; any comments from him to answer).
    - Question issues (`needs-decision`) Yotam answered since the last cycle.

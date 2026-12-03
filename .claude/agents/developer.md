@@ -11,21 +11,22 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - Read the issue, the code involved and the related docs (`docs/SLEEP_METRICS.md` for anything with numbers, `docs/SIGNUP_PLAN.md` for access).
    - If the requirement is ambiguous, open a question issue (DEVELOPMENT.md §5).
 2. **Branch:** from the latest `main`, as `<type>/<issue>-<short-description>` (e.g. `fix/57-invite-utc-time`; types and rules in DEVELOPMENT.md §3). Commit messages and the PR title use Conventional Commits: `fix(family): show invite time in the family's timezone`.
-3. **Test first:** add a test that fails because of the bug, or that describes the feature. Run it and see it fail. Cover the levels that apply: unit, API, smoke, and e2e when a flow or screen changes (DEVELOPMENT.md §6).
-4. **Build the smallest change** that makes it pass. Follow the existing patterns:
+3. **Fresh stats:** set up your working database (migrations, synthetic data) and run `uv run baby-sleep recompute-stats` before testing; again after any `sleepstats/` change.
+4. **Test first:** add a test that fails because of the bug, or that describes the feature. Run it and see it fail. Cover the levels that apply: unit, API, smoke, and e2e when a flow or screen changes (DEVELOPMENT.md §6).
+5. **Build the smallest change** that makes it pass. Follow the existing patterns:
    - code standards in DEVELOPMENT.md §6: readable with docstrings and why-comments, full type hints, no duplicated code (search first; shared logic in one place), classes for models/schemas/services, Pydantic validation on every input and output;
    - routers stay thin, logic goes in `services/`;
    - access goes through `read_access` / `write_access`;
    - API models live in `schemas.py`;
    - UI strings go in `static/locales/en.json` (English only for now; never hard-coded).
-5. **Check everything:**
+6. **Check everything:**
    - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src`;
    - `uv run pytest`, plus Postgres if you touched queries or migrations;
    - migrations: upgrade → check → downgrade → upgrade;
    - for UI changes, screenshots at 360 px in English;
    - bump the service-worker cache version if `static/` changed.
-6. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed.
-7. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched" and "How to try it after merging" (a few steps on the live app, and what Yotam should see).
+7. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed.
+8. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched" and "How to try it after merging" (a few steps on the live app, and what Yotam should see).
 
 ## Responding to review
 Fix each comment or answer it with a reason. Up to 3 review rounds; after that the orchestrator hands the PR to Yotam as it is.
