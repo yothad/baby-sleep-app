@@ -11,8 +11,9 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - Read the issue, the code involved and the related docs (`docs/SLEEP_METRICS.md` for anything with numbers, `docs/SIGNUP_PLAN.md` for access).
    - If the requirement is ambiguous, open a question issue (DEVELOPMENT.md §5).
 2. **Branch:** from the latest `main`, as `<type>/<issue>-<short-description>` (e.g. `fix/57-invite-utc-time`; types and rules in DEVELOPMENT.md §3). Commit messages and the PR title use Conventional Commits: `fix(family): show invite time in the family's timezone`.
-3. **Test first:** add a test that fails because of the bug, or that describes the feature. Run it and see it fail.
+3. **Test first:** add a test that fails because of the bug, or that describes the feature. Run it and see it fail. Cover the levels that apply: unit, API, smoke, and e2e when a flow or screen changes (DEVELOPMENT.md §6).
 4. **Build the smallest change** that makes it pass. Follow the existing patterns:
+   - code standards in DEVELOPMENT.md §6: readable with docstrings and why-comments, full type hints, no duplicated code (search first; shared logic in one place), classes for models/schemas/services, Pydantic validation on every input and output;
    - routers stay thin, logic goes in `services/`;
    - access goes through `read_access` / `write_access`;
    - API models live in `schemas.py`;

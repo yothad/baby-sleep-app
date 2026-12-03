@@ -33,7 +33,8 @@ uv run baby-sleep recompute-stats         # after changing sleepstats rules
 5. English only for now: every UI string goes in `static/locales/en.json` (Hebrew falls back to English); don't break existing Hebrew/RTL. Check at 360 px.
 6. Migrations: add only, one head, never edit a merged one.
 7. No paid services or paid API calls.
-8. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
+8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
+9. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
 
 ## Where things are
 | What | Where |

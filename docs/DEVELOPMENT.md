@@ -191,10 +191,54 @@ Questions are GitHub issues, not files on a branch, so they're visible right awa
 
 Yotam answers in a comment on the issue, or in a priorities session. The answer is the record; the next cycle picks the task up again.
 
-## 6. Definition of done (the reviewer's checklist)
+## 6. Code standards and definition of done
+
+### Code standards
+
+**Readable, with comments that explain why.**
+- Clear names over clever code; short functions that do one thing.
+- Every module, class and public function has a docstring: what it does, its inputs and outputs, and any unit (minutes, UTC, local date).
+- Comments explain *why* (a rule, an edge case, a decision), not *what* the line does. Link the issue or `SLEEP_METRICS.md` section when a rule comes from there.
+- Full type hints everywhere (`mypy --strict` passes).
+
+**No duplicated code.**
+- Before writing a helper, search for an existing one.
+- Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or `src/baby_sleep/utils/` for generic helpers (dates and timezones, formatting). Front-end helpers go in one shared JS module, not copied between screens.
+- Tests share setup through `conftest.py` fixtures and factories, not copy-paste.
+- Removing duplication in existing code is its own `refactor/` issue, not done on the side.
+
+**Classes, the Python way.** Use classes for things that have state, dependencies or a clear identity:
+- data: SQLAlchemy models (`models.py`), Pydantic schemas (`schemas.py`), settings (`config.py`), `@dataclass(frozen=True)` for value objects (e.g. a day's sleep numbers);
+- behaviour: services that need a database session or settings (e.g. a `SleepService(session)`), with a small, clear public interface.
+
+Keep as plain functions what Python and FastAPI expect as functions: route handlers (thin; they call a service), FastAPI dependencies (`deps.py`), and small pure helpers with no state. Wrapping those in a class adds code without adding clarity. Existing app code moves to classes gradually, through `refactor/` issues; chatbot code only when Yotam decides.
+
+**Tests at every level** (every PR adds or updates them; the developer says which in the PR):
+
+| Level | What | Where, how |
+|---|---|---|
+| **Unit** | one function or class, no network, fast | `tests/`, plain pytest; sleep rules and date logic tested against hand-worked examples |
+| **API / integration** | an endpoint with a real database (SQLite, and Postgres in CI), access rules included | `tests/` with the FastAPI test client |
+| **Smoke** | the app starts, health check, main pages and endpoints answer, migrations apply on an empty database | marked `@pytest.mark.smoke`; run first, and against a deploy |
+| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (backlog S0.8); for every change to a flow or a screen |
+
+Bug fixes always start with a failing test at the lowest level that shows the bug.
+
+**Validation at every boundary.**
+- **Pydantic** for everything that comes in or goes out: request and response models in `schemas.py` with constraints (lengths, ranges, enums, timezone-aware datetimes, `extra="forbid"` on inputs); no raw `dict` in or out of an endpoint. Settings through `pydantic-settings` (`config.py`), failing at startup when a required one is missing.
+- **Database:** constraints in the schema, not only in Python (not null, unique, foreign keys, check constraints such as end after start).
+- **Alembic** for every schema change: autogenerate, then read and fix the migration by hand; `alembic check` shows no drift; upgrade → downgrade → upgrade passes on SQLite and Postgres; one head; a data backfill, if needed, is its own step and noted in the PR.
+
+### Definition of done (the reviewer's checklist)
+
 
 - [ ] Solves the issue, and only the issue.
 - [ ] A test reproduces the bug or describes the feature, and fails without the change.
+- [ ] Tests at the right levels: unit, API, smoke, and e2e when a flow or screen changed (§6 table).
+- [ ] Readable: docstrings, comments explain why, full type hints.
+- [ ] No duplicated code: shared logic lives in one place.
+- [ ] Classes used the Python way (§6): models, schemas, services; route handlers thin.
+- [ ] Validation: Pydantic models with constraints on every input and output; database constraints for data rules.
 - [ ] Locally and in CI:
   - `uv run ruff check .`
   - `uv run ruff format --check .`
