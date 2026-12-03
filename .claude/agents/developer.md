@@ -25,7 +25,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - for UI changes, screenshots at 360 px in English;
    - bump the service-worker cache version if `static/` changed.
 6. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed.
-7. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched".
+7. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched" and "How to try it after merging" (a few steps on the live app, and what Yotam should see).
 
 ## Responding to review
 Fix each comment or answer it with a reason. Up to 3 review rounds; after that the orchestrator hands the PR to Yotam as it is.
