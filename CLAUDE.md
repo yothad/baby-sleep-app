@@ -33,7 +33,7 @@ uv run baby-sleep recompute-stats         # after changing sleepstats rules
 5. English only for now: every UI string goes in `static/locales/en.json` (Hebrew falls back to English); don't break existing Hebrew/RTL. Check at 360 px.
 6. Migrations: add only, one head, never edit a merged one.
 7. No paid services or paid API calls.
-8. Unsure, blocked, or about to make a big call? Write `docs/dilemmas/NNNN-*.md` and move on (see DEVELOPMENT.md §5).
+8. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
 
 ## Where things are
 | What | Where |
@@ -45,4 +45,4 @@ uv run baby-sleep recompute-stats         # after changing sleepstats rules
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
-| Open decisions | `docs/dilemmas/` (agents), `docs/decisions/` (chatbot) |
+| Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |

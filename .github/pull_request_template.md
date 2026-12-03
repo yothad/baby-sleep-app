@@ -15,8 +15,8 @@ Closes #<issue>
 ## New dependencies
 <none / package: why>
 
-## Dilemmas
-<none / links to docs/dilemmas/...>
+## Questions for Yotam
+<none / links to `needs-decision` issues>
 
 ## Review
 - reviewer verdict: <approve / changes requested (round n)>

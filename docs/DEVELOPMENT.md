@@ -8,7 +8,7 @@ Two tracks run in parallel on one codebase:
 | What | sign-up, log, family, export, **dashboards**, bugs, Play Store readiness | RAG, LLM pipeline, evaluation, sleep plans ([LLM_LEARNING_PLAN.md](LLM_LEARNING_PLAN.md)) |
 | Pace | continuous, many small PRs | module by module, each one a lesson with a decision record |
 | Work queue | GitHub Issues (`track:app`), seeded from [BACKLOG.md](BACKLOG.md) | the learning plan's modules |
-| Blocked? | write a dilemma, move on to the next task | stop and discuss |
+| Blocked? | open a question issue for Yotam, move on to the next task | stop and discuss |
 
 ## 1. Golden rules (both tracks)
 
@@ -22,7 +22,7 @@ Two tracks run in parallel on one codebase:
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
    - **When Claude's usage limit runs out:** stop cleanly, write where things stand (in the PR or issue: done, next step), and resume from that note after the 5-hour reset. Never switch to a paid option to keep going.
    - **Watch the free tiers:** every agent cycle checks usage of Supabase (database size, egress), Render (hours, bandwidth), Groq and Gemini (calls/tokens from `llm_calls`) and GitHub (Actions minutes), and alerts Yotam when one gets near its limit, so there's time to decide before anything stops working (backlog S0.10).
-9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it writes it in a short file ([dilemmas/](dilemmas/)) and moves on instead of guessing or waiting. In Track B, every real design choice gets a decision record ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
+9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it opens a question issue on GitHub (§5) and moves on instead of guessing or waiting. In Track B, every real design choice gets a decision record ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
 
 ## 2. Who owns which code
 
@@ -33,7 +33,7 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 | **App** | `routers/` (except `chat.py`), `services/`, `static/`, `cli.py`, `devtools.py`, app tests, `docs/BACKLOG.md`, `docs/SETUP.md` | change freely |
 | **Shared** | `models.py`, `migrations/`, `config.py`, `deps.py`, `security.py`, `schemas.py`, `sleepstats/`, `static/locales/`, `pyproject.toml` / `uv.lock`, `.github/` | allowed, but the PR explains why under **"Shared files touched"**, and the chatbot check (below) must pass |
 | **Chatbot: what the user sees** | the chat screen in `static/` (layout, buttons, loading/error states, text strings) | fix freely, like app code |
-| **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, write a dilemma and move on |
+| **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, open a question issue (§5) and move on |
 
 **`sleepstats/`** may be changed by agents. The dashboards and the chatbot both read it, so a change there must: update `docs/SLEEP_METRICS.md` if a definition changed, note in the PR that `recompute-stats` is needed after merging, and pass the chatbot check.
 
@@ -110,33 +110,59 @@ Agents run in **Claude Code in the cloud**, never in Yotam's folder. Each sessio
 ## 4. Track A: the agent loop
 
 ```
- ┌──────────┐ issue   ┌──────────────┐  PR (draft)  ┌──────────┐ verified ┌──────────┐ approve ┌────────┐
- │ QA agent │───────▶ │ developer    │────────────▶ │ QA agent │────────▶ │ reviewer │───────▶ │ Yotam  │──▶ merge ──▶ deploy
- │ finds    │         │ fixes/builds │              │ re-tests │          │ fresh    │         │ merges │
- └──────────┘         └──────────────┘              └──────────┘          │ eyes     │         └────────┘
-      ▲                     ▲  changes requested (max 2 rounds)            └────┬─────┘
-      │                     └───────────────────────────────────────────────┘
-      └──────── dilemma? write docs/dilemmas/NNNN-*.md, label the issue `needs-decision`, take the next task
+  QA finds ──┐                    ┌──────────────── priorities session ───────────────┐
+             ├─▶ issue ──────────▶│ Yotam + Claude: P1/P2/P3, order (needs-triage → ✓) │
+Yotam asks ──┘  `needs-triage`    └──────────────────────────┬────────────────────────┘
+                                                             ▼
+ ┌──────────────┐  draft PR  ┌──────────┐  passed  ┌──────────┐  approve  ┌────────┐
+ │ developer    │──────────▶ │ QA       │────────▶ │ reviewer │─────────▶ │ Yotam  │──▶ merge ──▶ deploy
+ │ builds/fixes │            │ re-tests │          │ fresh    │           │ merges │
+ └──────────────┘            └──────────┘          │ eyes     │           └────────┘
+        ▲     changes requested (up to 3 rounds)   └────┬─────┘                ▲
+        └───────────────────────────────────────────────┘                     │
+                         after round 3 without approval: stop, label `review-unresolved`, show Yotam anyway
+ question only Yotam can answer? → open a `needs-decision` issue (§5), take the next task
 ```
+
+### Where work comes from
+
+- **QA finds it:** bugs, and feature ideas it notices while testing.
+- **Yotam asks for it:** in any Claude session, e.g. "QA: add a bug, the export button does nothing on iPhone" or "add a feature: weekly email summary" (`.claude/commands/qa-add.md`). QA checks for duplicates, reproduces bugs, and files a proper issue labelled `found-by:yotam`.
+
+Every new issue starts as **`needs-triage`**. Agents don't build untriaged work, with one exception: an **S1** (data lost or exposed, app unusable) is fixed right away and goes at the top of the report.
+
+### Priorities sessions (Yotam + Claude)
+
+Whenever the report shows new `needs-triage` issues or open `needs-decision` questions, Yotam opens a session and says "priorities" (`.claude/commands/priorities.md`). Claude goes through them one by one: what it is, how big, a suggested priority. Yotam decides; Claude labels each issue **`P1`** (next), **`P2`** (soon) or **`P3`** (someday), removes `needs-triage`, records answers on the decision issues, and updates [BACKLOG.md](BACKLOG.md) if the order of features changed.
 
 ### Roles (agent definitions in `.claude/agents/`)
 
 | Agent | Does | Never does |
 |---|---|---|
-| **QA** (`qa.md`) | Runs the app with synthetic data and tries to break it: flows, edge cases, small screens, access rules, dashboard numbers vs. definitions, and the chatbot check (§2). Files one issue per bug, with steps, expected/actual, severity and evidence. Writes a failing test when it can. Re-tests PRs. | change app code; use real family data |
+| **QA** (`qa.md`) | Files issues Yotam asks for (bugs and features). Runs the app with synthetic data and tries to break it: flows, edge cases, small screens, access rules, dashboard numbers vs. definitions, and the chatbot check (§2). Files one issue per bug, with steps, expected/actual, severity and evidence. Writes a failing test when it can. Re-tests PRs. | change app code; use real family data |
 | **Developer** (`developer.md`) | Takes the top issue. Branches, writes the failing test, makes the smallest change that fixes it, runs every check, updates docs, opens a draft PR from the template. | change chatbot logic; build an "ask before building" item without an OK (§2); merge; skip a check; widen scope |
-| **Reviewer** (`reviewer.md`) | Starts fresh, reads only the issue and the diff. Goes through the checklist (§6), and approves or asks for specific changes. After 2 rounds without agreement, writes a dilemma. | edit code itself; approve with failing CI |
+| **Reviewer** (`reviewer.md`) | Starts fresh, reads only the issue and the diff. Goes through the checklist (§6), and approves or asks for specific changes. After 3 rounds without approval, stops and hands the PR to Yotam with its open points. | edit code itself; approve with failing CI |
 
-The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cycle.md` defines one cycle: pick the work, run the agents in order, and end with a short report. It can run on a schedule (e.g. nightly) or on demand.
+The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cycle.md` defines one cycle: pick the work, run the agents in order, and end with a short report.
 
 ### What gets worked on, in order
 
-1. **S1:** data loss, a privacy/access leak, or the app unusable. Fix first, nothing else in parallel.
-2. **S2:** a main flow broken (logging, sign-up, invite), or wrong numbers.
-3. Features, in [BACKLOG.md](BACKLOG.md) order (dashboards are next).
-4. **S3/S4:** cosmetic, rare edge cases.
+1. **S1** bugs, immediately (no triage needed).
+2. Triaged issues by priority: **P1**, then **P2**, then **P3**. Within a priority, bugs before features, and tasks whose question Yotam just answered first.
 
-At most **2 agent PRs waiting for Yotam** at a time. If 2 are waiting, the loop only does QA and writes dilemmas, so the review pile doesn't grow faster than you can merge.
+Never anything labelled `needs-triage` or `needs-decision`.
+
+### Limits
+
+- **At most 2 agent PRs waiting for Yotam.** When 2 are waiting, no new code is built, not even on an unpushed branch: a cloud session's copy is wiped when it ends, and code built ahead goes stale as `main` moves. Instead the loop keeps doing useful work that doesn't pile up: QA testing and filing issues, writing plans for "ask before building" items, opening `needs-decision` questions, and keeping the waiting PRs up to date (rebase, answer Yotam's comments).
+- **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved`, puts the reviewer's open points at the top of the PR, and marks it ready for Yotam anyway. Yotam decides: merge, ask for specific changes, or close.
+- **Nothing lives only in a session.** Issues, questions, plans and code are always on GitHub, so any later session (or Yotam) can pick up where the last one stopped.
+
+### When it runs and where the report goes
+
+- **Nightly** as a scheduled task (around 02:00 Israel time, while Claude's usage limit is fresh), and **on demand** whenever Yotam asks for a cycle.
+- **Each cycle keeps going** (next task, next PR) until 2 PRs are waiting, nothing triaged is left, or the usage limit is reached.
+- **The report:** each nightly run is its own session in the Claude app, with a phone notification when it finishes. The report waits there, and Yotam can answer in that session ("#14: option B", "priorities"). Everything it mentions is also on GitHub, so it can equally be picked up in any other session.
 
 ### Severity (QA uses this in every bug)
 
@@ -147,24 +173,23 @@ At most **2 agent PRs waiting for Yotam** at a time. If 2 are waiting, the loop 
 | S3 | works with a workaround, or a rare case | invite email shows UTC time |
 | S4 | cosmetic | button text wraps at 360 px |
 
-## 5. Dilemmas: decide later, keep moving
+## 5. Questions for Yotam: decide later, keep moving
 
-An agent writes a dilemma when:
+An agent opens a **question issue** (label `needs-decision`, template `.github/ISSUE_TEMPLATE/decision.md`) when:
 - the requirement is ambiguous;
 - two reasonable designs exist with real trade-offs;
 - the fix needs a change to the chatbot's logic;
-- the change is on the "ask before building" list (database, access, deploy/CI, deleting data, settings and services; §2): write the plan, wait for the OK;
+- the change is on the "ask before building" list (database, access, deploy/CI, deleting data, settings and services; §2): the issue holds the plan;
 - a choice costs money or touches privacy;
-- the reviewer and developer disagree after 2 rounds.
+- something might be intended behaviour rather than a bug.
 
-**How:**
-1. Copy [dilemmas/TEMPLATE.md](dilemmas/TEMPLATE.md) to `docs/dilemmas/NNNN-short-name.md`.
-2. Label the issue `needs-decision`.
-3. Then either:
-   - **Reversible and low-risk:** go ahead with the recommended option, and say so in the dilemma and the PR. Yotam can overrule.
-   - **Otherwise:** park the task and take the next one.
+Questions are GitHub issues, not files on a branch, so they're visible right away even when no PR can be opened (the 2-PR limit).
 
-Yotam answers in the file (the **Decision** line). The next cycle picks the task up again.
+**Then either:**
+- **Reversible and low-risk:** go ahead with the recommended option, say so in the question and the PR. Yotam can overrule.
+- **Otherwise:** park the task and take the next one.
+
+Yotam answers in a comment on the issue, or in a priorities session. The answer is the record; the next cycle picks the task up again.
 
 ## 6. Definition of done (the reviewer's checklist)
 
@@ -219,8 +244,8 @@ Closes #<issue>
 ## New dependencies
 <none / package: why>
 
-## Dilemmas
-<none / links to docs/dilemmas/...>
+## Questions for Yotam
+<none / links to `needs-decision` issues>
 
 ## Review
 - reviewer verdict: <approve / changes requested (round n)>

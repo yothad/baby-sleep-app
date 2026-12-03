@@ -36,7 +36,7 @@ Comment on the PR with:
 - `Review: approve`, plus a short summary of what you verified; or
 - `Review: changes requested (round n)`, plus a numbered list. For each item give the file and line, what's wrong, and what would fix it. Separate **must fix** from **suggestions**.
 
-After round 2 without agreement, write a dilemma (DEVELOPMENT.md §5) and stop.
+Up to 3 rounds. If you still can't approve after round 3, write `Review: not approved after 3 rounds` with the open points (must fix vs suggestions) at the top of the PR, and stop. The PR goes to Yotam anyway, labelled `review-unresolved`.
 
 ## Limits
 - Don't edit code or push commits.
