@@ -1,4 +1,6 @@
-# Render Blueprint: Render reads this to create the web service.
+# Render Blueprint: Render reads this to create the web services.
+#   baby-sleep          production, deploys `main` (the live app families use)
+#   baby-sleep-staging  staging, deploys `dev` (only Yotam; its own Supabase project)
 # Dashboard → New → Blueprint → pick this repo.
 services:
   - type: web
@@ -7,6 +9,7 @@ services:
     plan: free           # sleeps after 15 min idle: the first tap after that waits ~1 minute.
                          # Change to "starter" (~$7/mo) for always-on.
     region: frankfurt    # closest Render region to Israel; pick the same region for Supabase
+    branch: main
     healthCheckPath: /api/health
     # Deploy on every push to main, but only once the GitHub CI checks pass.
     autoDeployTrigger: checksPass
@@ -22,6 +25,57 @@ services:
         sync: false      # sb_publishable_... (public by design)
       - key: APP_BASE_URL
         sync: false      # https://<your-service>.onrender.com (used in invite links)
+      # --- Invitation emails (Gmail for now) ---
+      - key: SMTP_HOST
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false      # the app's Gmail address
+      - key: SMTP_PASSWORD
+        sync: false      # Gmail app password (16 characters)
+      # --- Chatbot (Groq free tier; optional Gemini fallback) ---
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_API_KEY
+        sync: false      # gsk_... from console.groq.com/keys
+      - key: LLM_MODEL_SMALL
+        value: openai/gpt-oss-120b
+      - key: LLM_REASONING_EFFORT
+        value: low
+      - key: LLM_PRICES
+        value: '{"openai/gpt-oss-120b": [0.15, 0.60]}'
+      - key: LLM_FALLBACK_BASE_URL
+        sync: false      # optional, e.g. https://generativelanguage.googleapis.com/v1beta/openai
+      - key: LLM_FALLBACK_API_KEY
+        sync: false
+      - key: LLM_FALLBACK_MODEL
+        sync: false
+      - key: SENTRY_DSN
+        sync: false      # optional: paste from sentry.io, or leave empty
+
+  - type: web
+    name: baby-sleep-staging
+    runtime: docker
+    plan: free
+    region: frankfurt    # closest Render region to Israel; pick the same region for Supabase
+    branch: dev
+    healthCheckPath: /api/health
+    # Deploy on every push to dev, once CI passes. Same settings as production,
+    # but every sync:false value comes from the STAGING Supabase project.
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: ENVIRONMENT
+        value: prod
+      - key: DATABASE_URL
+        sync: false      # Supabase Session pooler connection string
+      # --- Sign-in (Supabase Auth) ---
+      - key: SUPABASE_URL
+        sync: false      # https://<project-ref>.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false      # sb_publishable_... (public by design)
+      - key: APP_BASE_URL
+        sync: false      # https://baby-sleep-staging.onrender.com (or the URL Render gives)
       # --- Invitation emails (Gmail for now) ---
       - key: SMTP_HOST
         value: smtp.gmail.com
