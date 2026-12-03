@@ -5,7 +5,7 @@ How work flows (agents, PRs, questions): [DEVELOPMENT.md](DEVELOPMENT.md). Once 
 
 ## Setup, before the agent loop starts (one-time, with Yotam)
 
-Status on 2 Dec 2026, in order:
+Status on 3 Dec 2026, in order:
 
 | # | Task | Who | Status |
 |---|---|---|---|
@@ -15,9 +15,9 @@ Status on 2 Dec 2026, in order:
 | S0.4 | Push `chatbot-eval` and open its PR (evaluation suites, Track B) | Yotam | **done**: PR #3, 2 Dec |
 | S0.5 | **Chat visibility setting (optional):** the chat is live for everyone and works (Yotam, 2 Dec). Later, if needed: a `CHAT_ENABLED` / allow-list setting for experiments, and hide 💬 Ask when no LLM key is set | later | decided: live for now |
 | S0.6 | **Production stats backfill:** `uv run baby-sleep recompute-stats` with the production `DATABASE_URL`. The 1 Dec migration created `sleep_daily_stats` empty, and old logs only get rows when edited | Yotam (production access) | todo, or check: rows exist for old days |
-| S0.7 | **GitHub housekeeping:** labels (`agent`, `bug`, `feature`, `track:app`, `track:chatbot`, `found-by:qa`, `found-by:yotam`, `needs-triage`, `needs-decision`, `ready-for-yotam`, `review-unresolved`, `P1`–`P3`, `S1`–`S4`); branch protection on `main` (PR + green CI) | labels: Claude; branch protection: Yotam (repo Settings → Branches) | todo |
+| S0.7 | **GitHub labels:** `agent`, `bug`, `feature`, `track:app`, `track:chatbot`, `found-by:qa`, `found-by:yotam`, `needs-triage`, `needs-decision`, `ready-for-yotam`, `review-unresolved`, `P1`–`P3`, `S1`–`S4`. (Branch protection on `main` needs GitHub Pro for a private repo, so it's skipped: no money. `main` stays safe through the agent rules, CI, and Render deploying only when checks pass.) | Claude | todo |
 | S0.8 | **Browser test harness:** `tests/e2e/` with the fake Supabase sign-in used for the sign-up work, plus `uv run baby-sleep qa-seed` (synthetic families, roles, an ended consultant), and the `smoke` pytest marker | first agent task | todo |
-| S0.9 | **Where agents run:** Claude Code in the cloud, with GitHub. How often (on demand or a nightly schedule) is decided in §4 | Yotam | **decided**: cloud, 3 Dec |
+| S0.9 | **Where and when agents run:** Claude Code in the cloud, with GitHub; nightly plus on demand (DEVELOPMENT.md §4) | Yotam | **decided**: 3 Dec |
 | S0.10 | **Free-tier watch:** a `uv run baby-sleep usage` command that reports Supabase DB size, LLM calls/tokens per provider today and this month (from `llm_calls`), against each free tier's limits; Render and GitHub Actions usage checked from their dashboards/API where free. Used in every agent cycle report | agent | todo |
 | S0.11 | **Hebrew pass:** translate all English-only strings into `he.json` and check RTL | later | English only for now (Yotam, 2 Dec) |
 | S0.12 | **Nightly agent cycle:** a scheduled task at ~02:00 Israel time running `/agent-cycle`, with a phone notification | Claude, after this PR is merged and the labels exist | todo |
@@ -52,7 +52,7 @@ Delivered as small PRs, in this order:
 |---|---|---|
 | F4.1 | **API:** `GET /api/babies/{id}/stats?days=7\|14\|30` returns the daily rows plus the window summary (medians/means, complete-day counts) from `sleepstats.summarize()`. Read access (parents, active consultant) | Numbers equal the known values of the synthetic babies in `chateval/scenarios.py`; outsiders and ended consultants get 404 |
 | F4.2 | **"Last night" card** on the main screen: bedtime, wake time, night sleep, wakings, longest stretch. Plus "today so far": naps and the current wake window | Correct before and after the night is "settled" (§6 of SLEEP_METRICS); hidden with no data |
-| F4.3 | **Trends screen** (📊 from the log): period switch 7/14/30 days. Charts: night + nap sleep per day (stacked bars), bedtime and wake time per day (dots with the median line), wakings per night | Works at 360 px; Hebrew RTL (dates and axes); sparse data shows "3 of 7 days complete" instead of misleading averages |
+| F4.3 | **Trends screen** (📊 from the log): period switch 7/14/30 days. Charts: night + nap sleep per day (stacked bars), bedtime and wake time per day (dots with the median line), wakings per night | Works at 360 px; sparse data shows "3 of 7 days complete" instead of misleading averages |
 | F4.4 | **Comparisons:** this week vs the previous week / vs 30 days (bedtime later or earlier, night sleep up or down), in plain words | Direction and size match `sleepstats`; no change is called "stable" below a threshold (question: which threshold) |
 | F4.5 | **Consultant overview:** the client list shows each family's last-night summary and a flag when something changed a lot (e.g. wakings doubled vs the 14-day mean) | Only active families; no data from ended ones |
 | F4.6 | **Data quality hints:** days with probably missing logs (implausible awake time for the age), an open sleep running too long (links to F1) | Never shown as errors; just "some days look incomplete" |
