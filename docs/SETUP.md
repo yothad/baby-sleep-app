@@ -23,7 +23,7 @@ This release replaces the old built-in login with **Supabase Auth**: people sign
 ### 1. Supabase: check the Auth settings (5 min)
 Open the project: https://supabase.com/dashboard/project/wmmvbmusovafxitzsrhi
 - **Authentication → Sign In / Providers → Email**: **Enable Email provider** and **Confirm email** are both **on** (the default).
-- **Authentication → URL Configuration**: Site URL `https://baby-sleep-qqww.onrender.com`; Redirect URLs include `https://baby-sleep-qqww.onrender.com/**`. (Already done.)
+- **Authentication → URL Configuration**: Site URL `https://baby-sleep-slmp.onrender.com`; Redirect URLs include `https://baby-sleep-slmp.onrender.com/**`. (Already done.)
 - **Authentication → Emails → SMTP Settings**: custom SMTP on, with the app Gmail and its app password. (Already done.)
 - **Project Settings → JWT Keys** (sometimes called "JWT Signing Keys"): look at the **current** key's type.
   - **ECC (P-256)** or **RSA**: nothing to do. The app checks tokens against Supabase's public keys automatically.
@@ -42,7 +42,7 @@ Render → `baby-sleep` → **Environment** → **Add environment variable** for
 |---|---|
 | `SUPABASE_URL` | `https://wmmvbmusovafxitzsrhi.supabase.co` |
 | `SUPABASE_PUBLISHABLE_KEY` | the `sb_publishable_…` key |
-| `APP_BASE_URL` | `https://baby-sleep-qqww.onrender.com` |
+| `APP_BASE_URL` | `https://baby-sleep-slmp.onrender.com` |
 | `SMTP_HOST` | `smtp.gmail.com` |
 | `SMTP_PORT` | `587` |
 | `SMTP_USERNAME` | the app Gmail address |
@@ -206,7 +206,7 @@ A second copy of the app, only for Yotam: it deploys the `dev` branch, with its 
    - Database password: *Generate a password*, save it in your password manager as "staging DB";
    - Region: **Central EU (Frankfurt)**; Plan: Free.
 2. **Connect** → **Session pooler** → copy the URI, put the password in, add `?sslmode=require`. That's the staging **`DATABASE_URL`**.
-3. **Authentication → URL Configuration:** Site URL `https://baby-sleep-staging.onrender.com`; Redirect URLs `https://baby-sleep-staging.onrender.com/**`. (If Render gives the service a different URL in 8.2, come back and change both.)
+3. **Authentication → URL Configuration:** Site URL `https://baby-sleep-staging-pons.onrender.com`; Redirect URLs `https://baby-sleep-staging-pons.onrender.com/**`. (If Render gives the service a different URL in 8.2, come back and change both.)
 4. **Authentication → Emails → SMTP Settings:** the same Gmail and app password as production (so sign-up emails arrive).
 5. **Project Settings → JWT Keys:** new projects use ECC (P-256), nothing to do. If it says Legacy HS256, click **Migrate / Rotate to new keys**.
 6. Copy the **Project URL** (`https://<ref>.supabase.co`) and the **Publishable key** (`sb_publishable_…`).
@@ -223,13 +223,13 @@ After the release that adds it to `render.yaml` is merged into `main`:
 | `DATABASE_URL` | staging URI from 8.1 |
 | `SUPABASE_URL` | staging Project URL |
 | `SUPABASE_PUBLISHABLE_KEY` | staging publishable key |
-| `APP_BASE_URL` | `https://baby-sleep-staging.onrender.com` |
+| `APP_BASE_URL` | `https://baby-sleep-staging-pons.onrender.com` |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | same as production |
 | `LLM_API_KEY` | same Groq key as production is fine (free tier, shared limit), or a second free key |
 | `LLM_FALLBACK_*`, `SENTRY_DSN` | optional; leave empty |
 
 3. **Apply.** The first deploy creates the tables in the staging database.
-4. Open `https://baby-sleep-staging.onrender.com/api/health` → `{"status":"ok","database":"ok",…}`. If Render gave a different URL, update `APP_BASE_URL` here and the URLs in 8.1 step 3.
+4. Open `https://baby-sleep-staging-pons.onrender.com/api/health` → `{"status":"ok","database":"ok",…}`. If Render gave a different URL, update `APP_BASE_URL` here and the URLs in 8.1 step 3.
 5. **Settings → Build & Deploy → Auto-Deploy:** **After CI Checks Pass**; **Branch:** `dev`.
 6. Sign up on staging (your own email is fine: it's a separate project), add a test baby, and load fake days if you like.
 
