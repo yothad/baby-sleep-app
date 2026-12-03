@@ -5,7 +5,7 @@ description: Run one Track A cycle (QA → developer → QA re-test → reviewer
 Run one development cycle for the Baby Sleep Log app, following `docs/DEVELOPMENT.md` §4.
 
 1. **Status check:**
-   - List open issues labelled `track:app`, open agent PRs, and dilemmas whose **Decision** was filled in since the last cycle.
+   - List open issues labelled `track:app`, open PRs labelled `agent`, and dilemmas whose **Decision** was filled in since the last cycle.
    - If 2 agent PRs are already waiting for Yotam, do only steps 2 and 6.
 2. **QA pass:** use the `qa` agent to test the areas most at risk: what changed since the last cycle, then the items in its checklist. It files new bugs as issues.
 3. **Pick one task:** the highest priority (S1 → S2 → next BACKLOG feature → S3/S4) that isn't labelled `needs-decision`. Prefer tasks whose dilemma was just decided.

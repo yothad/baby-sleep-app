@@ -10,7 +10,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
 1. **Understand:**
    - Read the issue, the code involved and the related docs (`docs/SLEEP_METRICS.md` for anything with numbers, `docs/SIGNUP_PLAN.md` for access).
    - If the requirement is ambiguous, write a dilemma (DEVELOPMENT.md §5).
-2. **Branch:** from the latest `main`, as `agent/<issue>-<short-name>`.
+2. **Branch:** from the latest `main`, as `<type>/<issue>-<short-description>` (e.g. `fix/57-invite-utc-time`; types and rules in DEVELOPMENT.md §3). Commit messages and the PR title use Conventional Commits: `fix(family): show invite time in the family's timezone`.
 3. **Test first:** add a test that fails because of the bug, or that describes the feature. Run it and see it fail.
 4. **Build the smallest change** that makes it pass. Follow the existing patterns:
    - routers stay thin, logic goes in `services/`;
@@ -24,7 +24,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - for UI changes, screenshots at 360 px in English;
    - bump the service-worker cache version if `static/` changed.
 6. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed.
-7. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`. Fill in "Shared files touched".
+7. **Open a draft PR** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched".
 
 ## Responding to review
 Fix each comment or answer it with a reason. After 2 rounds without agreement, write a dilemma and leave the PR as a draft.

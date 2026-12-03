@@ -57,17 +57,50 @@ The chat is live, so every agent cycle confirms it still works with the current 
 
 Run files go to a temporary folder and are never committed; `evaluation/chat_runs/` is Yotam's. The cycle report says "chatbot: OK" or what broke. If the check fails because of the PR, the PR isn't ready; if it fails on `main` too, file an issue with label `track:chatbot` for Yotam.
 
-## 3. Branches
+## 3. Branches, commits and PR titles
 
 ```
-main ─────●─────────●──────────●───────────●──────  (always deployable; Render deploys it)
-           \       /  \       /      \     /
-            agent/12-stay-signed-in   chat/m05-embeddings     (short-lived, one PR each)
+main ──●────────────●────────────────●──────────────●──  (always deployable; Render deploys it)
+        \          /  \              /    \         /
+         feat/42-stats-api            fix/57-invite-utc-time
+                         feat/chat-m05-embeddings                (short-lived, one PR each)
 ```
 
-- **Track A:** `agent/<issue number>-<short-name>`, from the latest `main`, deleted after merge.
-- **Track B:** `chat/<module>-<short-name>`, from the latest `main`. Merge back after each module passes its evaluation (the chat is live, so each merge must keep it working).
-- Merge style: **squash merge**, so `main` has one commit per PR.
+**One branch per task, not per agent.** The developer, QA and reviewer agents all work on the same branch: the developer commits; QA and the reviewer only read, test and comment on the PR. Who did what is visible in the PR comments (`QA: passed`, `Review: approve`). Agent PRs carry the label `agent`, so they're easy to filter.
+
+### Branch names: `<type>/<issue>-<short-description>`
+
+- **Lowercase, words joined by hyphens**, 2–5 words, under ~40 characters. No spaces, underscores, capitals or dates.
+- **Track A (agents):** always with the issue number, e.g. `feat/42-stats-api`, `fix/57-invite-utc-time`.
+- **Track B (chatbot):** the module instead of an issue, e.g. `feat/chat-m05-embeddings`, `exp/chat-m06-rerank-try` (an experiment that may never merge).
+- From the latest `main`; deleted after merge.
+
+| Type | For | Example |
+|---|---|---|
+| `feat` | a new feature or a slice of one | `feat/42-stats-api` |
+| `fix` | a bug fix | `fix/57-invite-utc-time` |
+| `refactor` | restructuring with no change in behaviour | `refactor/63-split-sleep-service` |
+| `perf` | faster or lighter, same behaviour | `perf/70-stats-query` |
+| `test` | tests only (e.g. the browser test harness) | `test/31-e2e-harness` |
+| `docs` | documentation only | `docs/guidelines` |
+| `chore` | upkeep: dependencies, config, tooling | `chore/75-bump-fastapi` |
+| `ci` | GitHub Actions workflows (on the "ask before building" list) | `ci/80-postgres-cache` |
+| `exp` | Track B experiments that may never merge | `exp/chat-m06-rerank-try` |
+
+### Commit messages and PR titles: Conventional Commits
+
+`<type>(<scope>): <what, in the imperative>`. Same types as above; the scope is the area:
+`dashboard`, `log`, `auth`, `family`, `export`, `ui`, `db`, `sleepstats`, `chat`, `rag`, `llm`, `eval`.
+
+- `feat(dashboard): add 7/14/30-day stats API`
+- `fix(family): show invite time in the family's timezone`
+- `docs: development guidelines`
+
+Under 70 characters, no full stop at the end. **The PR title follows the same format**, because a squash merge turns the PR title into the one commit on `main`, so `main`'s history reads as a clean list of changes.
+
+### Merging
+
+- **Squash merge**, so `main` has one commit per PR.
 - If a branch falls behind `main`, rebase it, rerun the checks, and note it in the PR.
 
 **Working in parallel without collisions:** the agents must not work in the same folder you do. Either:
