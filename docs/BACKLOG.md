@@ -15,13 +15,14 @@ Status on 3 Dec 2026, in order:
 | S0.4 | Push `chatbot-eval` and open its PR (evaluation suites, Track B) | Yotam | **done**: PR #3, 2 Dec |
 | S0.5 | **Chat visibility setting (optional):** the chat is live for everyone and works (Yotam, 2 Dec). Later, if needed: a `CHAT_ENABLED` / allow-list setting for experiments, and hide 💬 Ask when no LLM key is set | later | decided: live for now |
 | S0.6 | **Production stats backfill:** `uv run baby-sleep recompute-stats` with the production `DATABASE_URL`, once real families use the app. Nobody is logging real data yet (Yotam, 3 Dec); agents keep their own working databases fresh instead (DEVELOPMENT.md §4) | Yotam (production access) | later |
-| S0.7 | **GitHub labels:** `agent`, `bug`, `feature`, `track:app`, `track:chatbot`, `found-by:qa`, `found-by:yotam`, `needs-triage`, `needs-decision`, `ready-for-yotam`, `review-unresolved`, `P1`–`P3`, `S1`–`S4`. (Branch protection on `main` needs GitHub Pro for a private repo, so it's skipped: no money. `main` stays safe through the agent rules, CI, and Render deploying only when checks pass.) | Claude | todo |
+| S0.7 | **GitHub labels** (meanings: DEVELOPMENT.md §1, Labels). Branch protection on `main` needs GitHub Pro for a private repo, so it's skipped (no money): `main` stays safe through the agent rules, CI, and Render deploying only when checks pass | Claude | **done**: 3 Dec |
 | S0.8 | **Browser test harness:** `tests/e2e/` with the fake Supabase sign-in used for the sign-up work, plus `uv run baby-sleep qa-seed` (synthetic families, roles, an ended consultant), and the `smoke` pytest marker | first agent task | todo |
 | S0.9 | **Where and when agents run:** Claude Code in the cloud, with GitHub; nightly plus on demand (DEVELOPMENT.md §4) | Yotam | **decided**: 3 Dec |
 | S0.10 | **Free-tier watch:** a `uv run baby-sleep usage` command that reports Supabase DB size, LLM calls/tokens per provider today and this month (from `llm_calls`), against each free tier's limits; Render and GitHub Actions usage checked from their dashboards/API where free. Used in every agent cycle report | agent | todo |
 | S0.11 | **Hebrew pass:** translate all English-only strings into `he.json` and check RTL | later | English only for now (Yotam, 2 Dec) |
 | S0.12 | **Nightly agent cycle:** a scheduled task at ~02:00 Israel time running `/agent-cycle`, with a phone notification | Claude, after this PR is merged and the labels exist | todo |
-| S0.13 | **Priorities session: feature ideas.** Go over feature ideas together and order the backlog (P1/P2/P3) before the first agent cycle | Yotam + Claude | next, after this PR |
+| S0.13 | **Priorities session: feature ideas.** Go over feature ideas together, then turn the backlog into GitHub issues with labels and P1/P2/P3. The agent loop only works on issues, so this comes before the first cycle | Yotam + Claude | next, after this PR |
+| S0.14 | **Cloud environment for the agents:** in the Claude Code cloud environment's settings, add only what agents need: free-tier LLM keys for the chatbot check (Groq/Gemini), nothing else. **Never** the production `DATABASE_URL`, Supabase service key or Render keys. Check that a scheduled run can work without stopping for approvals | Yotam (settings), Claude (guides) | todo, before S0.12 |
 
 After S0.8, the loop starts with **F4 Dashboards**, slice F4.1.
 

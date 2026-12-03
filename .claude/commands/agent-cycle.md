@@ -10,7 +10,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
    - Question issues (`needs-decision`) Yotam answered since the last cycle.
    - Triaged issues (`P1`/`P2`/`P3`, not `needs-triage`, not `needs-decision`), and any open **S1**.
 2. **QA pass:** use the `qa` agent on what changed since the last cycle, then its checklist, including the chatbot check (DEVELOPMENT.md §2). It files new issues as `needs-triage`.
-3. **Review Yotam's chatbot PRs:** any open PR labelled `track:chatbot` without a review of its latest commit gets `qa` then `reviewer` (comments only; see their Track B sections). Doesn't count toward the 2-PR limit.
+3. **Review Yotam's chatbot PRs:** any open PR labelled `track:chatbot` or on a `*/chat-*` branch, without a review of its latest commit gets `qa` then `reviewer` (comments only; see their Track B sections). Doesn't count toward the 2-PR limit.
 4. **Update waiting PRs:** answer Yotam's comments, rebase on `main` if behind, rerun checks.
 5. **Build, while fewer than 2 agent PRs are waiting:**
    1. Pick the next task: S1 first, then P1 → P2 → P3; within a priority, bugs before features and just-answered questions first. Never `needs-triage` or `needs-decision`.

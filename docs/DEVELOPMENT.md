@@ -24,6 +24,29 @@ Two tracks run in parallel on one codebase:
    - **Watch the free tiers:** every agent cycle checks usage of Supabase (database size, egress), Render (hours, bandwidth), Groq and Gemini (calls/tokens from `llm_calls`) and GitHub (Actions minutes), and alerts Yotam when one gets near its limit, so there's time to decide before anything stops working (backlog S0.10).
 9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it opens a question issue on GitHub (§5) and moves on instead of guessing or waiting. In Track B, every real design choice gets a decision record ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
 
+### If a merge breaks the live app
+
+1. **Roll back first:** Render dashboard → the service → **Events** → the last good deploy → **Rollback**. The app is back in a minute; nothing else changes.
+2. **Then fix:** revert the PR on GitHub (**Revert** button on the merged PR), which opens a new PR that undoes it. Merge it once CI is green.
+3. An agent files an **S1** or **S2** issue with what broke, and the fix goes through the normal loop. A database migration that ran can't be undone by a rollback alone; that's one reason database changes need Yotam's OK first.
+
+### Labels
+
+Lowercase words joined by hyphens. A family of related values gets a `family:value` prefix (`track:`, `found-by:`). The two scales use short codes, because they also appear in issue titles and in conversation: **S1–S4** severity (how bad, set by QA) and **P1–P3** priority (how soon, set by Yotam).
+
+| Label | Meaning | Set by |
+|---|---|---|
+| `bug`, `feature` | kind of issue | whoever files it |
+| `track:app`, `track:chatbot` | which track it belongs to (§2) | whoever files it |
+| `found-by:qa`, `found-by:yotam` | where it came from | QA |
+| `needs-triage` | new, waiting for a priorities session; agents don't build it | QA (removed by Claude in the session) |
+| `needs-decision` | a question only Yotam can answer; the task is parked | any agent (removed when Yotam answers) |
+| `P1` / `P2` / `P3` | priority: next / soon / someday | Yotam, in a priorities session |
+| `S1`–`S4` | severity: data lost or exposed / main flow broken / workaround or rare / cosmetic | QA |
+| `agent` | a PR opened by the developer agent | developer |
+| `ready-for-yotam` | PR reviewed and re-tested, waiting for Yotam to merge | orchestrator |
+| `review-unresolved` | the reviewer didn't approve after 3 rounds; Yotam decides | orchestrator |
+
 ## 2. Who owns which code
 
 Agents (Track A) may change **app** files freely, **shared** files carefully, and in the **chatbot** only what the user sees, never its logic.
