@@ -196,14 +196,55 @@ Errors are reported without personal data: no emails, IPs or request bodies.
 
 ---
 
+## 8. Staging (the `dev` app)
+
+A second copy of the app, only for Yotam: it deploys the `dev` branch, with its **own free Supabase project**, so trying things never touches families' data. Everything here is free. Do the steps in order.
+
+### 8.1 Supabase: a staging project (10 min)
+1. https://supabase.com/dashboard → **New project**:
+   - Name: `baby-sleep-staging`;
+   - Database password: *Generate a password*, save it in your password manager as "staging DB";
+   - Region: **Central EU (Frankfurt)**; Plan: Free.
+2. **Connect** → **Session pooler** → copy the URI, put the password in, add `?sslmode=require`. That's the staging **`DATABASE_URL`**.
+3. **Authentication → URL Configuration:** Site URL `https://baby-sleep-staging.onrender.com`; Redirect URLs `https://baby-sleep-staging.onrender.com/**`. (If Render gives the service a different URL in 8.2, come back and change both.)
+4. **Authentication → Emails → SMTP Settings:** the same Gmail and app password as production (so sign-up emails arrive).
+5. **Project Settings → JWT Keys:** new projects use ECC (P-256), nothing to do. If it says Legacy HS256, click **Migrate / Rotate to new keys**.
+6. Copy the **Project URL** (`https://<ref>.supabase.co`) and the **Publishable key** (`sb_publishable_…`).
+
+Free projects **pause after a week with no activity**. If staging shows a database error after a quiet week: Supabase dashboard → the staging project → **Restore / Unpause** (one click, about a minute).
+
+### 8.2 Render: the staging service (10 min)
+After the release that adds it to `render.yaml` is merged into `main`:
+1. Render dashboard → **Blueprints** → the `baby-sleep-app` blueprint → **Sync** (or **Manual sync**). It shows a new service, **`baby-sleep-staging`**.
+2. Fill in its variables with the **staging** values:
+
+| Key | Value |
+|---|---|
+| `DATABASE_URL` | staging URI from 8.1 |
+| `SUPABASE_URL` | staging Project URL |
+| `SUPABASE_PUBLISHABLE_KEY` | staging publishable key |
+| `APP_BASE_URL` | `https://baby-sleep-staging.onrender.com` |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | same as production |
+| `LLM_API_KEY` | same Groq key as production is fine (free tier, shared limit), or a second free key |
+| `LLM_FALLBACK_*`, `SENTRY_DSN` | optional; leave empty |
+
+3. **Apply.** The first deploy creates the tables in the staging database.
+4. Open `https://baby-sleep-staging.onrender.com/api/health` → `{"status":"ok","database":"ok",…}`. If Render gave a different URL, update `APP_BASE_URL` here and the URLs in 8.1 step 3.
+5. **Settings → Build & Deploy → Auto-Deploy:** **After CI Checks Pass**; **Branch:** `dev`.
+6. Sign up on staging (your own email is fine: it's a separate project), add a test baby, and load fake days if you like.
+
+### 8.3 GitHub: make `dev` the default branch (1 min)
+Repo → **Settings → General → Default branch** → switch to `dev` → **Update**. New PRs then target `dev` automatically, and Claude Code sessions start from `dev`.
+
 # Day-to-day
 
 ### Shipping a change
+Work on a branch from `dev`, open a PR into `dev`, merge when CI is green: Render deploys it to **staging**. Try it there. To ship to families, release: say "release" to Claude (`.claude/commands/release.md`), which opens a PR from `dev` into `main`; merge it with **Create a merge commit** (not squash), and Render deploys **production**. Full rules: [DEVELOPMENT.md §3](DEVELOPMENT.md#3-branches-commits-and-pr-titles).
 ```powershell
 uv run pytest ; uv run ruff check . ; uv run ruff format .
-git add -A ; git commit -m "describe the change" ; git push
+git add -A ; git commit -m "feat(log): describe the change" ; git push
 ```
-GitHub runs CI. If it passes, Render deploys automatically. If CI fails, nothing is deployed.
+If CI fails, nothing is deployed anywhere.
 
 ### Changing the database schema
 ```powershell

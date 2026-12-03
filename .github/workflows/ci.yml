@@ -3,7 +3,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]   # Render deploys main (production) and dev (staging) after this passes
   pull_request:
 
 concurrency:
