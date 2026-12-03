@@ -305,11 +305,11 @@ Closes #<issue>
 - **Every module starts with a measurement and ends with one.** Run the evaluation before the change (baseline) and after it. Compare with `scripts/chat_eval.py compare`, and only claim a change is better if the difference is bigger than the run-to-run noise.
 - **Every real choice gets a decision record** in `docs/decisions/NNNN-*.md`, covering context, options, decision, and how to measure it.
 - **Cost discipline:**
-  - free tiers first;
+  - free tiers only (rule 8);
   - synthetic babies only on free tiers that may train on inputs;
   - log every LLM call (`llm_calls`);
   - no LLM call when code can answer.
-- **The chat is live in `main`.** Each module merges only when it works and its evaluation is no worse than before. Experimental work that isn't ready stays on its `chat/` branch, or behind a setting (backlog S0.5).
+- **The chat is live in `main`.** Each module merges only when it works and its evaluation is no worse than before. Experimental work that isn't ready stays on its `feat/chat-…` or `exp/chat-…` branch (§3), or behind a setting (backlog S0.5).
 - **Agents may help Track B only when asked**, for example to write tests for a module Yotam designed. They never change prompts, safety rules or evaluation sets on their own.
 
 ## 9. Interfaces between the tracks
