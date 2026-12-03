@@ -330,7 +330,7 @@ Closes #<issue>
 - [ ] UI checked: 360 px · English · empty/sparse states (screenshots below)
 
 ## How to try it after merging
-1. <steps Yotam can follow on the live app, with what he should see>
+1. <steps Yotam can follow on the staging app after merging into `dev`, with what he should see>
 
 ## Shared files touched
 <none / which and why>
