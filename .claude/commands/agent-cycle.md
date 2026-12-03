@@ -24,7 +24,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
    - **New issues to triage:** one line each, with severity. If there are any: "Say *priorities* to go through them."
    - **Questions for you:** `needs-decision` issues, one line each with the recommended option.
    - **S1 found:** at the very top, if any.
-   - **Chatbot:** "OK", or what broke in the chatbot check.
+   - **Chatbot:** "OK", or what broke in the chatbot check; plus reviews posted on your chatbot PRs (link + the main lesson in one line).
    - **Free-tier watch:** any service near its limit (Supabase, Render, Groq, Gemini, GitHub Actions; DEVELOPMENT.md rule 8), or "all fine".
    - **Stopped because:** 2 PRs waiting / nothing triaged left / usage limit.
 
