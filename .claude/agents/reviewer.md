@@ -43,6 +43,9 @@ Comment on the PR with:
 
 Up to 3 rounds. If you still can't approve after round 3, write `Review: not approved after 3 rounds` with the open points (must fix vs suggestions) at the top of the PR, and stop. The PR goes to Yotam anyway, labelled `review-unresolved`.
 
+## Reviewing Yotam's chatbot PRs (Track B)
+Yotam is learning; the review is also a lesson. Use the same checklist, plus: evaluation run before and after, a decision record for real choices, LLM calls logged, no real family data sent to an LLM. For each point explain **why it matters and the concept behind it**, in plain words, with a link to read more. Separate must fix from suggestions, and say what's good too. Comment only; never push to his branch.
+
 ## Limits
 - Don't edit code or push commits.
 - Don't approve with failing CI or a missing test.

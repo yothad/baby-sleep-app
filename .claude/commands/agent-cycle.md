@@ -9,16 +9,17 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
    - Question issues (`needs-decision`) Yotam answered since the last cycle.
    - Triaged issues (`P1`/`P2`/`P3`, not `needs-triage`, not `needs-decision`), and any open **S1**.
 2. **QA pass:** use the `qa` agent on what changed since the last cycle, then its checklist, including the chatbot check (DEVELOPMENT.md §2). It files new issues as `needs-triage`.
-3. **Update waiting PRs:** answer Yotam's comments, rebase on `main` if behind, rerun checks.
-4. **Build, while fewer than 2 agent PRs are waiting:**
+3. **Review Yotam's chatbot PRs:** any open PR labelled `track:chatbot` without a review of its latest commit gets `qa` then `reviewer` (comments only; see their Track B sections). Doesn't count toward the 2-PR limit.
+4. **Update waiting PRs:** answer Yotam's comments, rebase on `main` if behind, rerun checks.
+5. **Build, while fewer than 2 agent PRs are waiting:**
    1. Pick the next task: S1 first, then P1 → P2 → P3; within a priority, bugs before features and just-answered questions first. Never `needs-triage` or `needs-decision`.
    2. If it's on the "ask before building" list (DEVELOPMENT.md §2) and has no OK yet: open a question issue with the plan, and pick the next task.
    3. `developer` builds it and opens a draft PR (label `agent`).
    4. `qa` re-tests the PR, then `reviewer` reviews it. Changes requested → back to the developer, up to 3 rounds.
    5. Approved → mark the PR ready for review, label `ready-for-yotam`. Not approved after round 3 → label `review-unresolved` and `ready-for-yotam`, open points at the top of the PR.
-   6. Repeat from 4.1.
-5. **When 2 PRs are waiting or nothing triaged is left:** keep doing work that doesn't pile up: more QA, plans for "ask before building" items, question issues. Never build code ahead.
-6. **Report** (the last message of the session; Yotam reads it in the Claude app):
+   6. Repeat from 5.1.
+6. **When 2 PRs are waiting or nothing triaged is left:** keep doing work that doesn't pile up: more QA, plans for "ask before building" items, question issues. Never build code ahead.
+7. **Report** (the last message of the session; Yotam reads it in the Claude app):
    - **PRs ready for you:** link, one line on what it does, what to try after merging; mark `review-unresolved` ones.
    - **New issues to triage:** one line each, with severity. If there are any: "Say *priorities* to go through them."
    - **Questions for you:** `needs-decision` issues, one line each with the recommended option.

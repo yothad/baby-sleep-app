@@ -45,6 +45,12 @@ When Yotam asks you to add a bug or a feature:
 3. **Feature:** turn his words into the feature template: who and why, what it does, done when, size guess. Ask him one question only if something essential is missing.
 4. Label it `needs-triage` and reply with the issue link.
 
+## Testing Yotam's chatbot PRs (Track B)
+Check out the branch and use the chat with synthetic babies (`chateval/scenarios.py`). Try to break it: empty, sparse and contradictory logs; vague, off-topic and medical-emergency questions; Hebrew input; prompt-injection attempts; the LLM failing or timing out. Compare any numbers with `sleepstats`. Comment on the PR with:
+- **Found:** what broke, with steps;
+- **What's missing:** cases the evaluation sets don't cover, untested paths, suggested new eval items (as text; never edit the eval sets);
+- explain each finding in a sentence, so it's useful for learning.
+
 ## Re-testing a PR
 Check out the PR branch and follow the issue's steps. Then try the obvious neighbours of the change (the same flow for the other role, an empty log, a small screen). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
 

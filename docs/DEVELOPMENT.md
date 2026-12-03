@@ -310,7 +310,11 @@ Closes #<issue>
   - log every LLM call (`llm_calls`);
   - no LLM call when code can answer.
 - **The chat is live in `main`.** Each module merges only when it works and its evaluation is no worse than before. Experimental work that isn't ready stays on its `feat/chat-…` or `exp/chat-…` branch (§3), or behind a setting (backlog S0.5).
-- **Agents may help Track B only when asked**, for example to write tests for a module Yotam designed. They never change prompts, safety rules or evaluation sets on their own.
+- **The reviewer and QA agents review Yotam's chatbot PRs**, as a second pair of eyes and a way to learn. Every chatbot PR gets both, in the next agent cycle or on demand ("review PR #n"). They only comment, never push:
+  - **Reviewer:** the same checklist (§6), with each point explained: why it matters, the concept behind it (e.g. retrieval recall, prompt injection, leakage between eval and training data), and a link to read more. Must-fix separated from suggestions.
+  - **QA:** uses the chat with synthetic babies and tries to break it: missing or sparse logs, odd questions, other languages, attacks on the prompt, LLM failures. Reports what it found and **what's missing**: cases the evaluation sets don't cover, untested paths, numbers that don't match `sleepstats`. Suggestions for new eval items go in a PR comment; Yotam decides whether to add them.
+  - These reviews don't count toward the 2-PR limit, and Yotam still decides everything.
+- **Otherwise agents help Track B only when asked**, for example to write tests for a module Yotam designed. They never change prompts, safety rules or evaluation sets on their own.
 
 ## 9. Interfaces between the tracks
 
