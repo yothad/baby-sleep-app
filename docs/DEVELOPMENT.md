@@ -123,8 +123,8 @@ Agents run in **Claude Code in the cloud**, never in Yotam's folder. Each sessio
 
 | Agent | Does | Never does |
 |---|---|---|
-| **QA** (`qa.md`) | Runs the app with synthetic data and tries to break it: flows, edge cases, both languages, small screens, access rules, dashboard numbers vs. definitions. Files one issue per bug, with steps, expected/actual, severity and evidence. Writes a failing test when it can. Re-tests PRs. | change app code; use real family data |
-| **Developer** (`developer.md`) | Takes the top issue. Branches, writes the failing test, makes the smallest change that fixes it, runs every check, updates docs, opens a draft PR from the template. | touch chatbot files; merge; skip a check; widen scope |
+| **QA** (`qa.md`) | Runs the app with synthetic data and tries to break it: flows, edge cases, small screens, access rules, dashboard numbers vs. definitions, and the chatbot check (§2). Files one issue per bug, with steps, expected/actual, severity and evidence. Writes a failing test when it can. Re-tests PRs. | change app code; use real family data |
+| **Developer** (`developer.md`) | Takes the top issue. Branches, writes the failing test, makes the smallest change that fixes it, runs every check, updates docs, opens a draft PR from the template. | change chatbot logic; build an "ask before building" item without an OK (§2); merge; skip a check; widen scope |
 | **Reviewer** (`reviewer.md`) | Starts fresh, reads only the issue and the diff. Goes through the checklist (§6), and approves or asks for specific changes. After 2 rounds without agreement, writes a dilemma. | edit code itself; approve with failing CI |
 
 The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cycle.md` defines one cycle: pick the work, run the agents in order, and end with a short report. It can run on a schedule (e.g. nightly) or on demand.
