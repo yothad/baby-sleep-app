@@ -17,7 +17,7 @@ Status on 2 Dec 2026, in order:
 | S0.6 | **Production stats backfill:** `uv run baby-sleep recompute-stats` with the production `DATABASE_URL`. The 1 Dec migration created `sleep_daily_stats` empty, and old logs only get rows when edited | Yotam (production access) | todo, or check: rows exist for old days |
 | S0.7 | **GitHub housekeeping:** labels (`agent`, `bug`, `feature`, `track:app`, `track:chatbot`, `found-by:qa`, `needs-decision`, `ready-for-yotam`, `S1`–`S4`); branch protection on `main` (PR + green CI) | labels: Claude; branch protection: Yotam (repo Settings → Branches) | todo |
 | S0.8 | **Browser test harness:** `tests/e2e/` with the fake Supabase sign-in used for the sign-up work, plus `uv run baby-sleep qa-seed` (synthetic families, roles, an ended consultant) | first agent task | todo |
-| S0.9 | **Where agents run:** Claude Code in the cloud with GitHub (recommended now that GitHub is connected) or locally in a git worktree; on demand or nightly | Yotam decides | decision needed |
+| S0.9 | **Where agents run:** Claude Code in the cloud, with GitHub. How often (on demand or a nightly schedule) is decided in §4 | Yotam | **decided**: cloud, 3 Dec |
 | S0.10 | **Free-tier watch:** a `uv run baby-sleep usage` command that reports Supabase DB size, LLM calls/tokens per provider today and this month (from `llm_calls`), against each free tier's limits; Render and GitHub Actions usage checked from their dashboards/API where free. Used in every agent cycle report | agent | todo |
 | S0.11 | **Hebrew pass:** translate all English-only strings into `he.json` and check RTL | later | English only for now (Yotam, 2 Dec) |
 

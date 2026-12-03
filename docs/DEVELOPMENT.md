@@ -103,13 +103,9 @@ Under 70 characters, no full stop at the end. **The PR title follows the same fo
 - **Squash merge**, so `main` has one commit per PR.
 - If a branch falls behind `main`, rebase it, rerun the checks, and note it in the PR.
 
-**Working in parallel without collisions:** the agents must not work in the same folder you do. Either:
-- they run in **Claude Code in the cloud** (each session gets its own copy of the repo and opens PRs on GitHub), or
-- they run on your PC in a separate **git worktree**:
-  ```powershell
-  git worktree add ..\baby-sleep-agents main
-  ```
-  That gives a second folder with its own branch, sharing the same history.
+### Where the agents run: in the cloud
+
+Agents run in **Claude Code in the cloud**, never in Yotam's folder. Each session gets its own fresh copy of the repo from GitHub, works on its own branch, and opens its PR on GitHub. Yotam's PC can be off; his local folder is never touched. To try an agent's PR locally: `git fetch` and `git switch <branch>`.
 
 ## 4. Track A: the agent loop
 
