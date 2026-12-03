@@ -1,0 +1,50 @@
+# Baby Sleep Log: notes for Claude and the agents
+
+Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## The project
+- Parents log baby sleep; a sleep consultant follows for an agreed period.
+- An installable PWA served by FastAPI.
+- Supabase Auth and Postgres in production, SQLite locally.
+- Hosted on Render (free plan, after CI passes): `main` → the live app, `dev` → the staging app. All PRs go into `dev`; Yotam releases `dev` to `main` (`docs/DEVELOPMENT.md` §3).
+- Owner: Yotam, a data scientist rather than a software developer. Explain clearly; prefer simple, well-tested code over clever code.
+
+## Two tracks
+- **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`.
+- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2). Database, access, deploy/CI, deleting data, env vars and outside services need Yotam's OK on a plan before building (§2).
+
+## Commands
+```
+uv sync                                   # install (add --group rag / labeling for Track B)
+uv run uvicorn baby_sleep.main:app --reload --port 8000
+uv run ruff check . ; uv run ruff format --check . ; uv run mypy src
+uv run pytest                             # SQLite
+TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
+uv run alembic upgrade head ; uv run alembic check
+uv run alembic revision --autogenerate -m "…"     # after editing models.py
+uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
+```
+
+## Rules that matter most
+1. Branch from `dev` and open PRs into `dev`. Never push to or merge into `dev` or `main`. Never deploy. Never touch production data or settings.
+2. Write a test first. Run every check before saying something works.
+3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
+4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
+5. English only for now: every UI string goes in `static/locales/en.json` (Hebrew falls back to English); don't break existing Hebrew/RTL. Check at 360 px.
+6. Migrations: add only, one head, never edit a merged one.
+7. No paid services or paid API calls.
+8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
+9. **Fresh stats first:** every agent, before testing or building, runs `uv run baby-sleep recompute-stats` on its working database (after migrations and loading synthetic data), so the `sleep_daily_stats` table matches the sleep logs. Run it again after changing `sleepstats/` or loading more data.
+10. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
+
+## Where things are
+| What | Where |
+|---|---|
+| API routes | `src/baby_sleep/routers/` |
+| Business logic | `src/baby_sleep/services/` |
+| Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
+| Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
+| Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
+| Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
+| Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
+| Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |

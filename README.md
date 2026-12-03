@@ -2,6 +2,8 @@
 
 Parents log baby sleep with one big button. A sleep consultant follows the log (and comments) for an agreed period.
 
+**Contributing:** how the app (built by AI agents) and the chatbot (built together with Claude) are developed, reviewed and merged is in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md). Quick notes for agents: [CLAUDE.md](CLAUDE.md).
+
 - **Backend:** FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Alembic. Data lives in Postgres on Supabase in production, or a local SQLite file for development.
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
@@ -126,6 +128,8 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 
 ## Roadmap: where future features plug in
+
+Bugs and the feature backlog (with design notes) are in [docs/BACKLOG.md](docs/BACKLOG.md).
 
 **Sleep assistant (chatbot v1):** parents can ask questions about their baby's sleep (main screen → 💬 Ask). Design, files, configuration and evaluation: [docs/CHATBOT_V1.md](docs/CHATBOT_V1.md). How the sleep log becomes numbers (and every decision behind them): [docs/SLEEP_METRICS.md](docs/SLEEP_METRICS.md).
 
