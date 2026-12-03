@@ -6,7 +6,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 - Parents log baby sleep; a sleep consultant follows for an agreed period.
 - An installable PWA served by FastAPI.
 - Supabase Auth and Postgres in production, SQLite locally.
-- Hosted on Render (free plan, deploys `main` after CI).
+- Hosted on Render (free plan, after CI passes): `main` → the live app, `dev` → the staging app. All PRs go into `dev`; Yotam releases `dev` to `main` (`docs/DEVELOPMENT.md` §3).
 - Owner: Yotam, a data scientist rather than a software developer. Explain clearly; prefer simple, well-tested code over clever code.
 
 ## Two tracks
@@ -26,7 +26,7 @@ uv run baby-sleep recompute-stats         # every agent run, before testing; and
 ```
 
 ## Rules that matter most
-1. Never push to or merge into `main`; open a PR. Never deploy. Never touch production data or settings.
+1. Branch from `dev` and open PRs into `dev`. Never push to or merge into `dev` or `main`. Never deploy. Never touch production data or settings.
 2. Write a test first. Run every check before saying something works.
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.

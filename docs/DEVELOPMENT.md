@@ -12,22 +12,23 @@ Two tracks run in parallel on one codebase:
 
 ## 1. Golden rules (both tracks)
 
-1. **`main` is always deployable.** Render deploys every merge to `main`, so only working versions go there. The chatbot is already live in `main`. A new feature that isn't finished yet is hidden behind a setting (feature flag) rather than kept out of `main` for weeks.
-2. **Yotam approves everything.** Nothing reaches `main` without a PR, green CI and Yotam's merge. Agents never merge, never push to `main`, never deploy. The reviewer agent works *inside* the loop, to improve the code before Yotam sees it; it never replaces Yotam's approval (§4).
+1. **`main` is production; `dev` is staging.** All work merges into `dev`, which deploys to a staging app only Yotam uses. Yotam releases `dev` to `main` when it makes sense, and `main` deploys to the live app families use. Both must always work: only tested, working code goes into `dev`, and a feature that isn't finished yet is hidden behind a setting (feature flag) rather than kept out for weeks.
+2. **Yotam approves everything.** Nothing reaches `dev` or `main` without a PR, green CI and Yotam's merge. Agents never merge, never push to `dev` or `main`, never deploy. The reviewer agent works *inside* the loop, to improve the code before Yotam sees it; it never replaces Yotam's approval (§4).
 3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
 5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools`, and `chateval/scenarios.py` once the `chatbot-eval` PR is merged).
 6. **English only, for now.** Every user-facing string goes through `static/locales/en.json`, never hard-coded. New strings go only in `en.json`; the Hebrew screen shows the English text until a translation is added (`i18n.js` falls back to English). Don't break what already works in Hebrew and right-to-left. A full Hebrew pass is a later backlog task.
-7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `main` (one migration head only). Every migration must run down cleanly (CI checks this).
+7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `dev` (one migration head only). Every migration must run down cleanly (CI checks this).
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
    - **When Claude's usage limit runs out:** stop cleanly, write where things stand (in the PR or issue: done, next step), and resume from that note after the 5-hour reset. Never switch to a paid option to keep going.
    - **Watch the free tiers:** every agent cycle checks usage of Supabase (database size, egress), Render (hours, bandwidth), Groq and Gemini (calls/tokens from `llm_calls`) and GitHub (Actions minutes), and alerts Yotam when one gets near its limit, so there's time to decide before anything stops working (backlog S0.10).
 9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it opens a question issue on GitHub (§5) and moves on instead of guessing or waiting. In Track B, every real design choice gets a decision record ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
 
-### If a merge breaks the live app
+### If a release breaks the live app
 
-1. **Roll back first:** Render dashboard → the service → **Events** → the last good deploy → **Rollback**. The app is back in a minute; nothing else changes.
-2. **Then fix:** revert the PR on GitHub (**Revert** button on the merged PR), which opens a new PR that undoes it. Merge it once CI is green.
+1. **Roll back first:** Render dashboard → the production service → **Events** → the last good deploy → **Rollback**. The app is back in a minute; nothing else changes.
+2. **Then fix:** revert the release PR on GitHub (**Revert** button on the merged PR), which opens a new PR that undoes it, and merge it once CI is green. Or, for a small urgent fix, a hotfix (§3).
+   If something breaks on staging, just revert the PR into `dev`; families aren't affected.
 3. An agent files an **S1** or **S2** issue with what broke, and the fix goes through the normal loop. A database migration that ran can't be undone by a rollback alone; that's one reason database changes need Yotam's OK first.
 
 ### Labels
@@ -83,10 +84,12 @@ Run files go to a temporary folder and are never committed; `evaluation/chat_run
 ## 3. Branches, commits and PR titles
 
 ```
-main ──●────────────●────────────────●──────────────●──  (always deployable; Render deploys it)
-        \          /  \              /    \         /
-         feat/42-stats-api            fix/57-invite-utc-time
-                         feat/chat-m05-embeddings                (short-lived, one PR each)
+main ─────────────────────●──────────────────────────●──────  production (live app, families)
+                         ╱ release (Yotam)           ╱ release
+dev  ──●────────●───────●────────●───────●──────────●───────  staging (Yotam tries things here)
+        ╲      ╱ ╲     ╱          ╲     ╱  ╲        ╱
+         feat/42-stats-api         fix/57-invite-utc-time
+                                            feat/chat-m05-embeddings   (Yotam's, as long as he likes)
 ```
 
 **One branch per task, not per agent.** The developer, QA and reviewer agents all work on the same branch: the developer commits; QA and the reviewer only read, test and comment on the PR. Who did what is visible in the PR comments (`QA: passed`, `Review: approve`). Agent PRs carry the label `agent`, so they're easy to filter.
@@ -96,7 +99,7 @@ main ──●────────────●─────────
 - **Lowercase, words joined by hyphens**, 2–5 words, under ~40 characters. No spaces, underscores, capitals or dates.
 - **Track A (agents):** always with the issue number, e.g. `feat/42-stats-api`, `fix/57-invite-utc-time`.
 - **Track B (chatbot):** the module instead of an issue, e.g. `feat/chat-m05-embeddings`, `exp/chat-m06-rerank-try` (an experiment that may never merge).
-- From the latest `main`; deleted after merge.
+- From the latest `dev`; PRs go into `dev`; deleted after merge.
 
 | Type | For | Example |
 |---|---|---|
@@ -119,16 +122,33 @@ main ──●────────────●─────────
 - `fix(family): show invite time in the family's timezone`
 - `docs: development guidelines`
 
-Under 70 characters, no full stop at the end. **The PR title follows the same format**, because a squash merge turns the PR title into the one commit on `main`, so `main`'s history reads as a clean list of changes.
+Under 70 characters, no full stop at the end. **The PR title follows the same format**, because a squash merge turns the PR title into the one commit on `dev`, so the history reads as a clean list of changes.
 
-### Merging
+### Merging into `dev`
 
-- **Squash merge**, so `main` has one commit per PR.
-- If a branch falls behind `main`, rebase it, rerun the checks, and note it in the PR.
+- **Squash merge**, so `dev` has one commit per PR.
+- An agent branch that falls behind `dev` is rebased, the checks rerun, and that's noted in the PR.
+
+### Yotam's chatbot branches
+
+- Start from `dev` and live **as long as Yotam likes** (a whole module or more). Agents never push to them.
+- Yotam takes the agents' changes **only when he chooses**, usually once, when the module is done: `git merge origin/dev` into his branch (or rebase), fix any conflict, rerun the tests.
+- Then a PR into `dev`: QA and the reviewer comment (§8), Yotam tries it on staging, merges.
+
+### Releases: `dev` → `main`
+
+- When Yotam says "release" (`.claude/commands/release.md`), Claude opens a **release PR** from `dev` into `main`, titled `release: <date>`, listing every change since the last release (from the squash commits) and anything needing a step after merging (a backfill, a new setting).
+- Yotam merges it with a **regular merge commit, never squash**. Squashing would make `dev` and `main` look different to git, and every later release would conflict.
+- Nothing needs syncing back: after a release, `main` is a snapshot of `dev`.
+
+### Hotfixes (production is broken and `dev` isn't ready to release)
+
+- Branch `fix/<issue>-<name>` **from `main`**, PR into `main`, Yotam merges.
+- Then a PR from `main` into `dev` (regular merge), so the fix isn't lost at the next release.
 
 ### Where the agents run: in the cloud
 
-Agents run in **Claude Code in the cloud**, never in Yotam's folder. Each session gets its own fresh copy of the repo from GitHub, works on its own branch, and opens its PR on GitHub. Yotam's PC can be off; his local folder is never touched. To try an agent's PR locally: `git fetch` and `git switch <branch>`.
+Agents run in **Claude Code in the cloud**, never in Yotam's folder. Each session gets its own fresh copy of the repo from GitHub, works on its own branch, and opens its PR on GitHub. Yotam's PC can be off; his local folder is never touched. To try an agent's change: after Yotam merges it into `dev` it's on the staging app; before that, locally with `git fetch` and `git switch <branch>`.
 
 ## 4. Track A: the agent loop
 
@@ -336,7 +356,7 @@ Closes #<issue>
   - synthetic babies only on free tiers that may train on inputs;
   - log every LLM call (`llm_calls`);
   - no LLM call when code can answer.
-- **The chat is live in `main`.** Each module merges only when it works and its evaluation is no worse than before. Experimental work that isn't ready stays on its `feat/chat-…` or `exp/chat-…` branch (§3), or behind a setting (backlog S0.5).
+- **The chat is live in `main`.** Each module merges into `dev` only when it works and its evaluation is no worse than before. Experimental work that isn't ready stays on its `feat/chat-…` or `exp/chat-…` branch (§3), or behind a setting (backlog S0.5).
 - **The reviewer and QA agents review Yotam's chatbot PRs**, as a second pair of eyes and a way to learn. Every chatbot PR gets both, in the next agent cycle or on demand ("review PR #n"). They only comment, never push:
   - **Reviewer:** the same checklist (§6), with each point explained: why it matters, the concept behind it (e.g. retrieval recall, prompt injection, leakage between eval and training data), and a link to read more. Must-fix separated from suggestions.
   - **QA:** uses the chat with synthetic babies and tries to break it: missing or sparse logs, odd questions, other languages, attacks on the prompt, LLM failures. Reports what it found and **what's missing**: cases the evaluation sets don't cover, untested paths, numbers that don't match `sleepstats`. Suggestions for new eval items go in a PR comment; Yotam decides whether to add them.

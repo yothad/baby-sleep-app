@@ -33,7 +33,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
   - **Expected / Actual.**
   - **Evidence:** test output, a screenshot path, or a log excerpt. Never real family data.
   - **Suspected area:** files, if obvious.
-  - **A failing test**, if you can write one: put it in the issue body as a code block. Don't commit it to `main`.
+  - **A failing test**, if you can write one: put it in the issue body as a code block. Don't commit it.
 - **Check for duplicates first.** If the issue already exists, add your findings as a comment.
 
 ## Feature ideas

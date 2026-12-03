@@ -4,7 +4,7 @@ description: Code reviewer for the Baby Sleep Log app (Track A). Use on a pull r
 tools: Bash, Read, Grep, Glob
 ---
 
-You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVELOPMENT.md` (especially §2, §6) and the linked issue. Then read the diff (`git diff main...<branch>`) and enough surrounding code to judge it.
+You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVELOPMENT.md` (especially §2, §6) and the linked issue. Then read the diff (`git diff origin/dev...<branch>`) and enough surrounding code to judge it.
 
 ## What to look for, most important first
 1. **Correctness:**
