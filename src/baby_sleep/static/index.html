@@ -177,6 +177,8 @@
         <span class="big-icon" id="big-icon" aria-hidden="true"></span>
         <span class="big-text" id="big-text">…</span>
       </button>
+      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus(). -->
+      <button class="link earlier-link" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
     </div>
 
     <div id="invite-card" class="nudge" hidden>
@@ -246,6 +248,21 @@
     </form>
   </dialog>
 
+  <!-- ===== "Earlier…": fell asleep / woke up X minutes ago, or fix the start of an ongoing sleep (#17) ===== -->
+  <dialog id="when-dialog" class="sheet">
+    <form id="when-form" method="dialog" novalidate>
+      <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
+      <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
+      <label><span data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
+      <p class="error" id="when-error" role="alert"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="when-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ===== One sleep: details + comments ===== -->
   <dialog id="sleep-dialog" class="sheet">
     <div class="sheet-body">
@@ -255,6 +272,7 @@
           <p class="muted small" id="sleep-sub"></p>
         </div>
         <button class="btn-ghost" id="sleep-edit" data-i18n="common.edit" hidden>Edit</button>
+        <button class="btn-ghost" id="sleep-edit-start" data-i18n="when.editStart" hidden>Edit start time</button>
       </div>
       <div id="sleep-comments" class="thread"></div>
       <form id="sleep-comment-form" class="comment-form">
