@@ -11,4 +11,4 @@ labels: feature, track:app, needs-triage
 
 **Done when** (how we'll know it works)
 
-**Size guess** (small / medium / large) and anything on the "ask before building" list (DEVELOPMENT.md §2)
+**Size guess** (small / medium / large) and any flagged area it touches (DEVELOPMENT.md §2)
