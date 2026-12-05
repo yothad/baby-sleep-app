@@ -14,41 +14,59 @@ sleep_sessions ──compute_daily()──► sleep_daily_stats ──summarize(
 
 ## 1. The sleep day
 
-**Decision:** a *sleep day* D = the naps of D + the night that **starts on the evening
-of D**. "The night of Sun 29 Nov" is Sunday evening to Monday morning.
+**Decision:** a *sleep day* D = the naps of D (sleeps between 07:00 and 19:00 of D) + the
+night that **starts on the evening of D**. "The night of Sun 29 Nov" is Sunday evening to
+Monday morning.
 
 * Why: a baby's day runs morning wake → naps → bedtime → night. Midnight cuts a night in
   two, which makes "night sleep" meaningless.
-* Boundary: `day_boundary = 04:00`. A sleep that *starts* before 04:00 belongs to the
-  previous sleep day (a 00:30 bedtime is still "the night of" the evening before).
+* Boundary: `night_end = 07:00` (Yotam, 5 Dec 2026, #10; it was 04:00). A sleep that
+  *starts* before 07:00 belongs to the previous evening's night (a 00:30 bedtime or a
+  06:30 back-to-sleep is still "the night of" the evening before).
+* The app-wide sleep day (what the log screen shows as "a day") follows in #14; this page
+  only covers the numbers.
 * Alternative: split at the morning wake instead of a fixed clock time. More accurate for
-  babies who wake at 03:30 for the day, but circular (you need the night to find the day).
+  babies who wake at 05:00 for the day, but circular (you need the night to find the day).
 
 ## 2. What counts as night vs nap
 
-Rules, in order (`find_nights`):
+**Decision (Yotam, 5 Dec 2026, #10): night = the fixed window 19:00–07:00**, in the baby's
+time zone. It replaced the adaptive night detection (first long evening sleep, 180-minute
+gap cut), which could turn a split night into an impossible "nap" with a negative wake
+window. Rules (`is_night_sleep`, `find_nights`; numbers in `rules.py`):
 
 | # | Rule | Setting | Default |
 |---|---|---|---|
-| 1 | A night can only start at or after this time (or after midnight, before 04:00) | `night_earliest_start` | 17:00 |
-| 2 | The first evening sleep starts the night if it lasts at least... | `min_first_night_sleep_min` | 120 min |
-| 2b | ...or if the next sleep starts within | `max_link_gap_min` | 90 min |
-| 3 | Before morning (04:00), a gap up to this long is a night waking, not the end of the night | `max_night_awake_gap_min` | 180 min |
-| 4 | After 04:00, the night ends at the first wake followed by at least this long awake | `min_morning_awake_min` | 60 min |
-| 5 | Every other sleep is a nap | | |
+| 1 | **Night sleep:** any sleep that touches the window counts **entirely** as night, even if it started before 19:00 or ends after 07:00. All other sleeps are naps | `night_start`, `night_end` | 19:00, 07:00 |
+| 2 | **Night wakings:** any awake time between night sleeps is a night waking, however long (no gap cut any more) | | |
+| 3 | **Late catnap at the edge:** a sleep that starts before 19:00 and runs into the window is night only if it lasts past 19:30, or the next sleep starts within 30 min of it ending; otherwise it's the day's last nap | `catnap_night_if_ends_after`, `catnap_link_gap_min` | 19:30, 30 min |
+| 4 | **Early wake, back to sleep:** a sleep that starts before 07:00 is night (awake 05:15–06:30, asleep 06:30–08:00 → night, with a 75 min waking). A sleep starting at 07:00 or later is a nap | `night_end` | 07:00 |
+| 5 | **Long daytime sleep into the evening:** a sleep starting before 17:00 is a nap even if it runs past 19:00; the next sleep starts the night | `nap_if_starts_before` | 17:00 |
+| 6 | **No sleep in the window** (travel, hospital): that day has no night; it's incomplete and left out of averages (never counted as zero, §5) | | |
+| 7 | **Night ending early** (asleep 19:00–23:00, awake till morning): the night is 19:00–23:00 and the next day's morning wake is 23:00; the day is flagged `unusual` (still in averages) | `unusual_if_night_ends_before` | 04:00 |
+| 8 | **Daylight saving:** the window is clock time; durations are real minutes | | |
+| 9 | **Open sleep** (still going): counts as night once it touches the window; that night is "in progress" and out of averages until the sleep ends (§6) | | |
+
+Notes:
+
+* "Touches" means overlaps: a sleep ending exactly at 19:00, or starting exactly at
+  07:00, doesn't touch the window. A sleep ending exactly at 19:30 hasn't lasted *past*
+  19:30 (rule 3).
+* `unusual` (rule 7) is worked out from the stored wake time when read
+  (`DailyStats.unusual`), so it needs no database column. The 04:00 line separates a
+  broken night (the baby's night ended in the evening or the small hours) from ordinary
+  early waking (up for the day between 04:00 and 07:00).
+* Per-baby windows (a baby whose night is 20:00–08:00) come later (#24).
 
 Known weak spots (worth questioning):
 
-* **Evening catnap right before bedtime.** A 30-minute sleep at 18:00 followed by bedtime
-  at 19:00 (gap < 90 min) becomes the *start of the night*, and the gap counts as a night
-  waking. A consultant would call it a catnap. Fix options: require the first segment to
-  be >= 45 min, or treat a first segment < 45 min followed by a gap as a nap.
-* **Early-morning "naps".** A 06:30 sleep 70 minutes after a 05:20 wake is the first nap
-  (rule 4). With a 50-minute gap it would extend the night instead. 60 min is a guess.
-* **Split nights.** A baby awake 01:00-03:30 (150 min) is one night with one long waking;
-  awake 01:00-04:30 (210 min) ends the night at 01:00. 180 min is a guess.
+* **Early riser's first nap before 07:00.** A baby up at 05:00 who naps at 06:40 has that
+  nap counted as night (rule 4) and the 05:00–06:40 stretch as a waking, so the morning
+  wake reads 08:00 instead of 05:00.
 * **Missing logs look like long wakings.** If a parent forgets to log 02:00-04:00, it looks
   like a 2-hour waking. We can't tell the difference.
+* **One window for every age.** A 2-month-old's 18:30 bedtime with a 19:40 wake is
+  handled by rule 3, but young babies' nights often don't fit 19:00–07:00 (#24).
 
 ## 3. Night metrics (per sleep day)
 
@@ -58,7 +76,7 @@ Known weak spots (worth questioning):
 | `wake_time` | Local end time of the night's last segment (next calendar day) |
 | `night_sleep_min` | Sum of the night's segments (time actually asleep) |
 | `night_awake_min` | Sum of gaps between segments |
-| `night_wakings` | Number of gaps. A waking = any logged gap inside the night, however short |
+| `night_wakings` | Number of gaps. A waking = any logged gap inside the night, however short or long |
 | `longest_stretch_min` | Longest single segment |
 
 Alternative for wakings: only count gaps >= 5 min (brief stirs often aren't logged
@@ -90,10 +108,12 @@ prompt says how many (e.g. `7d: 6/7 complete days`).
 ## 6. When a night is "over"
 
 Decided **at read time** (`night_settled`), because it depends on the clock: the night is
-over once the baby has been awake `min_morning_awake_min` (60) after a wake after 04:00,
-or `max_night_awake_gap_min` (180) after a wake before 04:00, without falling asleep
-again. Windows end with the **last completed night**. So at 06:30, if the baby woke at
-06:15, "last night" is still the night before until 07:15.
+over once its window has closed (07:00 the next morning) and its last sleep has ended.
+Until 07:00 another sleep can still join the night (rule 4), so the night stays "in
+progress" even if the baby is awake. If the baby fell asleep again after the night's last
+wake and before 07:00 and that sleep is still open, the night is still in progress (rule
+9) until it ends. Windows end with the **last completed night**: at 06:30, "last night" is
+still the night before; from 07:00 it is the night that just ended.
 
 ## 7. Windows: 1, 2, 3, 7, 14, 30 days
 
@@ -132,7 +152,7 @@ daylight-saving night is counted correctly (the night clocks go back is an hour 
 
 ## Open questions to revisit
 
-1. Catnap-before-bedtime handling (§2).
+1. Early riser's first nap before 07:00 counted as night (§2, rule 4).
 2. Minimum gap that counts as a night waking (§3).
 3. Mean vs median for night sleep (§7).
 4. Detecting days with forgotten naps (§5).

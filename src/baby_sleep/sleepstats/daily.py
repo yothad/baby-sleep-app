@@ -1,6 +1,7 @@
 """Sleep sessions -> one ``DailyStats`` per sleep day. Pure functions, no database.
 
-A *sleep day* D = the naps of D + the night that starts on the evening of D.
+A *sleep day* D = the naps of D (sleeps between 07:00 and 19:00) + the night that starts on
+the evening of D (the fixed window 19:00 D - 07:00 D+1, issue #10).
 All arithmetic is done in UTC (safe across daylight-saving changes); local time is used
 only to read clock times and dates. See docs/SLEEP_METRICS.md for every rule.
 """
@@ -63,66 +64,81 @@ class DailyStats(Contract):
 
     total_sleep_min: int | None = None  # naps + night, only when complete
 
+    @property
+    def unusual(self) -> bool:
+        """Rule 7 (#10): the night ended early, e.g. asleep 19:00-23:00, then awake.
+
+        Derived from ``wake_time`` (not stored), so it needs no column. The night's last
+        sleep always ends after its 19:00 window opened, so a wake clock time from noon on
+        means the same evening, and one before ``unusual_if_night_ends_before`` means the
+        small hours.
+        """
+        if self.wake_time is None:
+            return False
+        return self.wake_time >= _NOON or self.wake_time < RULES.unusual_if_night_ends_before
+
+
+_NOON = time(12, 0)
+
 
 def sleep_day_of(local: datetime, rules: DayNightRules = RULES) -> date:
-    """The sleep day a moment belongs to: before ``day_boundary`` = the previous day."""
-    if local.time() >= rules.day_boundary:
+    """The sleep day a moment belongs to: before ``night_end`` (07:00) = the previous day."""
+    if local.time() >= rules.night_end:
         return local.date()
     return local.date() - timedelta(days=1)
 
 
-def _is_evening(local: datetime, rules: DayNightRules) -> bool:
-    t = local.time()
-    return t >= rules.night_earliest_start or t < rules.day_boundary
+def night_window(d: date, tz: ZoneInfo, rules: DayNightRules = RULES) -> tuple[datetime, datetime]:
+    """The night window of sleep day ``d`` in UTC: [19:00 on d, 07:00 on d+1).
+
+    Built from local clock times, so on a daylight-saving night the window is 11 or 13
+    real hours long (rule 8).
+    """
+    start = datetime.combine(d, rules.night_start, tzinfo=tz)
+    end = datetime.combine(d + timedelta(days=1), rules.night_end, tzinfo=tz)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
+def is_night_sleep(
+    s: Interval, next_start: datetime | None, tz: ZoneInfo, rules: DayNightRules = RULES
+) -> bool:
+    """Does this sleep count as night? Rules 1, 3, 4 and 5 of issue #10.
+
+    ``next_start`` is the start of the following sleep (None if there is none yet).
+    """
+    local_start = s.start.astimezone(tz)
+    w_start, w_end = night_window(sleep_day_of(local_start, rules), tz, rules)
+    # Rule 1 (and 4): touching the window makes the whole sleep night. A sleep that starts
+    # before 07:00 is inside its window by construction.
+    if not (s.start < w_end and s.end > w_start):
+        return False
+    if s.start >= w_start:
+        return True
+    # Started before 19:00 and runs into the window: the edge cases.
+    if local_start.time() < rules.nap_if_starts_before:
+        return False  # rule 5: a long afternoon nap; the next sleep starts the night
+    # Rule 3: a late catnap is night only if it runs late or leads straight into bed.
+    late_end = datetime.combine(local_start.date(), rules.catnap_night_if_ends_after, tzinfo=tz)
+    if s.end > late_end.astimezone(UTC):
+        return True
+    return next_start is not None and _minutes(s.end, next_start) <= rules.catnap_link_gap_min
 
 
 def find_nights(
     intervals: list[Interval], tz: ZoneInfo, rules: DayNightRules = RULES
 ) -> dict[date, list[Interval]]:
-    """Group sleeps into nights. Returns {sleep day: the night's segments in order}.
+    """Group sleeps into nights. Returns {sleep day: the night's sleeps in order}.
 
-    1. A night starts with the first evening sleep (>= night_earliest_start) of a sleep
-       day that lasts >= min_first_night_sleep_min, or is followed by another sleep
-       within max_link_gap_min.
-    2. Before morning (day_boundary), the next sleep joins the night if the gap is
-       <= max_night_awake_gap_min.
-    3. After morning, the next sleep joins only if the gap is < min_morning_awake_min.
+    Every night sleep (``is_night_sleep``) joins the night of its sleep day, however long
+    the baby was awake in between (rule 2: no gap ends a night early). A sleep day with no
+    night sleep has no night (rule 6).
     """
     items = sorted(intervals, key=lambda iv: iv.start)
     nights: dict[date, list[Interval]] = {}
-    i = 0
-    while i < len(items):
-        s = items[i]
-        local = s.start.astimezone(tz)
-        d = sleep_day_of(local, rules)
-        linked = (
-            i + 1 < len(items) and _minutes(s.end, items[i + 1].start) <= rules.max_link_gap_min
-        )
-        starts_night = (
-            d not in nights
-            and _is_evening(local, rules)
-            and (s.minutes >= rules.min_first_night_sleep_min or linked)
-        )
-        if not starts_night:
-            i += 1
-            continue
-        morning = datetime.combine(d + timedelta(days=1), rules.day_boundary, tzinfo=tz)
-        morning_utc = morning.astimezone(UTC)
-        segs = [s]
-        j = i + 1
-        while j < len(items):
-            prev, nxt = segs[-1], items[j]
-            gap = _minutes(prev.end, nxt.start)
-            if prev.end < morning_utc:
-                joins = gap <= rules.max_night_awake_gap_min
-            else:
-                joins = gap < rules.min_morning_awake_min
-            if not joins:
-                break
-            segs.append(nxt)
-            j += 1
-        nights[d] = segs
-        i = j
+    for i, s in enumerate(items):
+        next_start = items[i + 1].start if i + 1 < len(items) else None
+        if is_night_sleep(s, next_start, tz, rules):
+            nights.setdefault(sleep_day_of(s.start.astimezone(tz), rules), []).append(s)
     return nights
 
 
@@ -218,15 +234,14 @@ def night_settled(
 ) -> bool:
     """Is this night over? Decided at read time, because it depends on 'now'.
 
-    A night is over once the baby has been awake long enough after the last wake
-    (min_morning_awake_min after morning, max_night_awake_gap_min before it) without
-    falling asleep again.
+    The night is over once its window has closed (07:00, since any sleep starting before
+    then still joins it, rule 4) and its last sleep has ended. An open sleep that started
+    after the night's last wake but before 07:00 belongs to this night, so the night is
+    still in progress and stays out of the averages until that sleep ends (rule 9).
     """
     if row.wake_at is None:
         return False
-    morning = datetime.combine(row.date + timedelta(days=1), rules.day_boundary, tzinfo=tz)
-    before_morning = row.wake_at < morning.astimezone(UTC)
-    need = rules.max_night_awake_gap_min if before_morning else rules.min_morning_awake_min
-    if open_since is not None and open_since >= row.wake_at:
-        return _minutes(row.wake_at, open_since) >= need
-    return _minutes(row.wake_at, now) >= need
+    _, w_end = night_window(row.date, tz, rules)
+    if open_since is not None and row.wake_at <= open_since < w_end:
+        return False
+    return now >= max(w_end, row.wake_at)
