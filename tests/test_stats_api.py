@@ -48,8 +48,12 @@ def _load_scenario(
     scenarios: ScenarioWorld,
     world: World,
     db_session_factory: sessionmaker[Session],
+    shift: timedelta = timedelta(0),
 ) -> None:
-    """Copy one synthetic baby's sleeps onto the test baby (Gili) and rebuild its stats."""
+    """Copy one synthetic baby's sleeps onto the test baby (Gili) and rebuild its stats.
+
+    ``shift`` (whole days) moves every sleep forward, e.g. to make the data recent.
+    """
     sc = SCENARIOS[sid]
     src_baby = scenarios.baby(sc)
     sleeps = scenarios.db.scalars(
@@ -63,8 +67,8 @@ def _load_scenario(
             db.add(
                 SleepSession(
                     baby_id=baby.id,
-                    start_at=s.start_at,
-                    end_at=s.end_at,
+                    start_at=s.start_at + shift,
+                    end_at=s.end_at + shift if s.end_at else None,
                     source=s.source,
                     notes=s.notes,
                 )
@@ -175,9 +179,19 @@ def test_sparse_baby_reports_complete_days(
 
 
 def test_works_with_the_real_clock(client, world, db_session_factory, scenarios):
-    """Without a pinned clock, the API still matches sleepstats (same `now` either way)."""
-    _load_scenario("normal14", scenarios, world, db_session_factory)
+    """Without a pinned clock (the real `get_now`), on data that moves with the calendar.
+
+    The scenario's sleeps are moved forward so its last night is two days ago (local
+    time): that night is over at any time of day the test runs, so the window ends there.
+    """
+    today = datetime.now(UTC).astimezone(TZ).date()
+    last_night = today - timedelta(days=2)
+    shift = timedelta(days=(last_night - LAST_NIGHT).days)
+    _load_scenario("normal14", scenarios, world, db_session_factory, shift=shift)
     body = _get(client, world, 7).json()
+    assert body["summary"] is not None
+    assert body["summary"]["end"] == last_night.isoformat()
+    assert body["daily"][-1]["date"] == last_night.isoformat()
     with db_session_factory() as db:
         baby = db.get(Baby, uuid.UUID(world.baby_id))
         assert baby is not None
