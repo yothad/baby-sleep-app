@@ -1,5 +1,8 @@
 Closes #<issue>
 
+## Needs your OK
+<none / flagged areas touched (DEVELOPMENT.md §2), the plan, and each question: options, the one chosen and why>
+
 ## What and why
 <one paragraph>
 
@@ -18,8 +21,6 @@ Closes #<issue>
 ## New dependencies
 <none / package: why>
 
-## Questions for Yotam
-<none / links to `needs-decision` issues>
 
 ## Review
 - reviewer verdict: <approve / changes requested (round n)>
