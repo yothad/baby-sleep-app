@@ -23,7 +23,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src`;
    - `uv run pytest`, plus Postgres if you touched queries or migrations;
    - migrations: upgrade → check → downgrade → upgrade;
-   - for UI changes, screenshots at 360 px in English;
+   - for UI changes, screenshots at 360 px in English, saved in the session's scratchpad (never committed, synthetic data only); list their full paths in your report, so the orchestrator can show them to Yotam;
    - bump the service-worker cache version if `static/` changed.
 7. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed.
 8. **Open a draft PR into `dev`** using the template in DEVELOPMENT.md §7, with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched" and "How to try it after merging" (a few steps on the staging app, and what Yotam should see).

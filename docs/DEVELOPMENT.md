@@ -312,7 +312,7 @@ Bug fixes always start with a failing test at the lowest level that shows the bu
   - strings are in `locales/en.json`, none hard-coded;
   - checked at 360 px width, in English (and the Hebrew screen still loads);
   - empty / sparse / loading / error states handled;
-  - a screenshot is in the PR.
+  - screenshots at 360 px are listed in the developer's and QA's reports and shown to Yotam in the cycle report (agents can't attach images to a PR).
 - [ ] Numbers match [SLEEP_METRICS.md](SLEEP_METRICS.md) definitions (dashboards).
 - [ ] No secrets, no real family data, no new paid service.
 - [ ] Docs updated (README / SETUP / BACKLOG status).
@@ -338,7 +338,7 @@ Closes #<issue>
 - [ ] failing test added first: `<test name>`
 - [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
 - [ ] chatbot check (if shared files changed): tests · `chat_eval --fake` · notes
-- [ ] UI checked: 360 px · English · empty/sparse states (screenshots below)
+- [ ] UI checked: 360 px · English · empty/sparse states (screenshots shown in the cycle report)
 
 ## How to try it after merging
 1. <steps Yotam can follow on the staging app after merging into `dev`, with what he should see>
