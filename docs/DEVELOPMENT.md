@@ -199,6 +199,8 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 Never anything labelled `needs-triage` or `needs-decision`.
 
+**One bug and one feature per pair of PRs.** The 2 PRs waiting for Yotam should be one bug fix and one feature (Yotam, 5 Dec): after building a bug, the next build is the top feature, and the other way round. If there are no triaged bugs (or no triaged features) left, take two of whatever there is. An S1 bug is still built immediately, whatever the pair holds.
+
 ### Limits
 
 - **At most 2 agent PRs waiting for Yotam.** When 2 are waiting, no new code is built, not even on an unpushed branch: a cloud session's copy is wiped when it ends, and code built ahead goes stale as `main` moves. Instead the loop keeps doing useful work that doesn't pile up: QA testing and filing issues, writing plans for "ask before building" items, opening `needs-decision` questions, and keeping the waiting PRs up to date (rebase, answer Yotam's comments).
