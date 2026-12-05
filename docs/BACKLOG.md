@@ -41,9 +41,9 @@ Status on 5 Dec 2026:
 | S0.9 | Where and when agents run: cloud, nightly + on demand | **decided**: 3 Dec |
 | S0.10 | Free-tier usage report | → issue #43 (P1) |
 | S0.11 | Hebrew pass | → issue #44 (P2) |
-| S0.12 | Nightly agent cycle (scheduled task, ~02:00 Israel time, environment `baby-sleep-agents`) | todo: after the Groq check in that environment |
+| S0.12 | Nightly agent cycle: scheduled task "Baby Sleep nightly agent cycle", every night at 01:42 Israel time, environment `baby-sleep-app`; reports in Yotam's Claude Code session, no phone notification | **done**: 5 Dec; first run the night of 5→6 Dec |
 | S0.13 | Priorities session, backlog turned into GitHub issues | **done**: 5 Dec |
-| S0.14 | Cloud environment `baby-sleep-agents`: Groq key + `api.groq.com` allowed, nothing else (never production database or admin keys) | **done**: 3 Dec; real-call check pending |
+| S0.14 | Cloud environment `baby-sleep-app`: Groq key + `api.groq.com` allowed, nothing else (never production database or admin keys) | **done**: 3 Dec; real calls checked 5 Dec |
 | S0.15 | `dev` branch + staging app (Render + Supabase on the app's account; default branch `dev`) | **done**: 3 Dec ([SETUP.md §8](SETUP.md#8-staging-the-dev-app)) |
 | S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password + app password, Groq key, production DB password) | todo: postponed by Yotam |
 
