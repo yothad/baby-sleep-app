@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 
 
@@ -49,26 +51,65 @@ def test_hebrew_is_actually_hebrew() -> None:
         assert not re.search("[A-Za-z]{3}", bare), key
 
 
+# A bare `t` that is not a call: `const t`, `(r, t) =>`, `catch (t)`, `{ t } =`, ...
+# Skipped when glued to a name, a property (`x.t`), a `$`, a quote or a hyphen,
+# so `"t"`, `obj.t` and CSS-like `x-t` don't count.
+BARE_T = re.compile(r"(?<![\w.$'\"`-])t\b(?!\s*\()")
+
+
+def _bare_t_lines(js: str) -> list[str]:
+    """Lines of `js` that use `t` as anything other than a call, except the import."""
+    return [
+        f"line {n}: {line.strip()}"
+        for n, line in enumerate(js.splitlines(), 1)
+        if BARE_T.search(line) and not line.lstrip().startswith("import ")
+    ]
+
+
 def test_app_js_never_hides_the_translate_function() -> None:
-    """No local variable or parameter in app.js may be named `t` (issue #9).
+    """Every bare `t` in app.js is the import or a call to it (issue #9).
 
     app.js imports the translation function `t()` from i18n.js. A local
     `const t = await token()` hides it, so a later `t("some.key")` inside the
     same function throws "t is not a function". That broke accepting an invite
-    and the Excel export. There is no browser test harness yet (backlog S0.8),
-    so this reads the source and rejects every declaration that would shadow `t`.
+    and the Excel export. There is no browser test harness yet (#42), so this
+    reads the source. One rule, "`t` is only ever called", covers every way of
+    hiding it (const, parameters, catch, destructuring) without listing them.
     """
-    js = (STATIC / "app.js").read_text("utf-8")
-    shadowing = [
-        r"\b(?:const|let|var)\s+t\b",  # const t = ...
-        r"\(\s*t\s*(?:,|\)\s*=>)",  # (t) => ... and (t, r) => ...
-        r"(?<![\w.])t\s*=>",  # t => ...
-        r"function\s*\w*\s*\(\s*t\s*[,)]",  # function f(t) / function f(t, x)
-        r"function\s*\w*\s*\([^)]*,\s*t\s*[,)]",  # function f(x, t)
-    ]
-    found = [
-        f"line {js.count(chr(10), 0, m.start()) + 1}: {m.group(0)}"
-        for pattern in shadowing
-        for m in re.finditer(pattern, js)
-    ]
+    found = _bare_t_lines((STATIC / "app.js").read_text("utf-8"))
     assert not found, f"Rename these so they don't hide t(): {found}"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const t = await token();",
+        "let t;",
+        "items.map((t) => t.id);",
+        "items.reduce((r, t) => r + t, 0);",
+        "rows.forEach(t => show(t));",
+        "function f(x, t) {",
+        "} catch (t) {",
+        "const { t } = session;",
+        "for (const [k, t] of pairs) {",
+    ],
+)
+def test_bare_t_rule_catches_every_way_of_hiding_t(line: str) -> None:
+    """The rule flags each form, including those a list of patterns would miss."""
+    assert _bare_t_lines(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'import { t, lang } from "/i18n.js";',
+        'toast(t("export.done"));',
+        'box.textContent = `${t( "a.b" )}`;',
+        'const key = "t";',
+        "const x = obj.t;",
+        "const accessToken = await token();",
+    ],
+)
+def test_bare_t_rule_allows_calls_and_unrelated_names(line: str) -> None:
+    """Calls to t(), the import, strings and other names are not flagged."""
+    assert not _bare_t_lines(line)
