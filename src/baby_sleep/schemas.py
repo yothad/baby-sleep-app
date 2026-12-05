@@ -3,6 +3,7 @@
 Kept separate from the DB models so the API contract can evolve independently of the schema.
 """
 
+import enum
 import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Literal, Self
@@ -10,6 +11,8 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from baby_sleep.models import AccountType, Role, SleepSource
+from baby_sleep.sleepstats.daily import DailyStats
+from baby_sleep.sleepstats.windows import WindowSummary
 
 
 def _require_tz(dt: datetime) -> datetime:
@@ -228,6 +231,53 @@ class SleepStatus(BaseModel):
     is_sleeping: bool
     current: SleepOut | None
     last_woke_at: datetime | None
+
+
+# ---------- stats (dashboards) ----------
+
+
+class StatsDays(enum.IntEnum):
+    """The dashboard windows, in sleep days: a week, two weeks or a month (#31).
+
+    1/2/3-day windows exist in sleepstats too, but they're for the chatbot. An IntEnum
+    (not ``Literal``) because query strings arrive as text and ``"7"`` must still match.
+    """
+
+    WEEK = 7
+    TWO_WEEKS = 14
+    MONTH = 30
+
+
+class StatsDayOut(DailyStats):
+    """One sleep day, exactly as ``sleepstats`` computed it (``sleep_daily_stats`` row).
+
+    Same fields as :class:`~baby_sleep.sleepstats.daily.DailyStats`, so the dashboard and
+    the chatbot always read the same numbers; definitions in docs/SLEEP_METRICS.md.
+    Durations are minutes, clock times are the baby's local time, ``*_at`` are UTC.
+    """
+
+
+class StatsSummaryOut(WindowSummary):
+    """The window summary from ``sleepstats.summarize()``: medians for clock times, means
+    for durations, over complete days only. ``complete_days`` out of ``days`` lets the
+    screen say "3 of 7 days complete" instead of showing a misleading average.
+
+    ``per_day`` is left out of the response: the daily rows are in ``StatsOut.daily``.
+    """
+
+    per_day: list[DailyStats] = Field(default_factory=list, exclude=True)
+
+
+class StatsOut(BaseModel):
+    """GET /api/babies/{id}/stats: one window (7, 14 or 30 sleep days).
+
+    ``summary`` is null and ``daily`` empty until the baby has a completed night.
+    ``daily`` holds the sleep days with any data inside the window, oldest first.
+    """
+
+    days: StatsDays
+    summary: StatsSummaryOut | None
+    daily: list[StatsDayOut]
 
 
 # ---------- chat ----------
