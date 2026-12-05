@@ -13,7 +13,7 @@ Two tracks run in parallel on one codebase:
 ## 1. Golden rules (both tracks)
 
 1. **`main` is production; `dev` is staging.** All work merges into `dev`, which deploys to a staging app only Yotam uses. Yotam releases `dev` to `main` when it makes sense, and `main` deploys to the live app families use. Both must always work: only tested, working code goes into `dev`, and a feature that isn't finished yet is hidden behind a setting (feature flag) rather than kept out for weeks.
-2. **Yotam approves everything.** Nothing reaches `dev` or `main` without a PR, green CI and Yotam's merge. Agents never merge, never push to `dev` or `main`, never deploy. The reviewer agent works *inside* the loop, to improve the code before Yotam sees it; it never replaces Yotam's approval (§4).
+2. **Yotam approves what matters; agents may merge the rest into `dev`.** Nothing reaches `main` (production) without Yotam's merge of a release PR. Into `dev` (staging), the agent loop may **squash-merge its own PR** when all of these hold: QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and the PR has **no "Needs your OK"** items. Anything with "Needs your OK" (or `review-unresolved`) waits for Yotam. Agents never push directly to `dev` or `main`, never merge into `main`, never deploy (§4).
 3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
 5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools`, and `chateval/scenarios.py` once the `chatbot-eval` PR is merged).
@@ -45,7 +45,7 @@ Lowercase words joined by hyphens. A family of related values gets a `family:val
 | `P1` / `P2` / `P3` | priority: next / soon / someday | Yotam, in a priorities session |
 | `S1`–`S4` | severity: data lost or exposed / main flow broken / workaround or rare / cosmetic | QA |
 | `agent` | a PR opened by the developer agent | developer |
-| `ready-for-yotam` | PR reviewed and re-tested, waiting for Yotam to merge | orchestrator |
+| `ready-for-yotam` | PR reviewed and re-tested, waiting for Yotam (it has "Needs your OK" items, or `review-unresolved`) | orchestrator |
 | `review-unresolved` | the reviewer didn't approve after 3 rounds; Yotam decides | orchestrator |
 
 ## 2. Who owns which code
@@ -169,6 +169,7 @@ Yotam asks ──┘  `needs-triage`    └────────────�
         ▲     changes requested (up to 3 rounds)   └────┬─────┘                ▲
         └───────────────────────────────────────────────┘                     │
                          after round 3 without approval: stop, label `review-unresolved`, show Yotam anyway
+         no "Needs your OK" + QA passed + reviewer approved + CI green → the loop squash-merges into dev itself
  question only Yotam can answer? → open a `needs-decision` issue (§5), take the next task
 ```
 
@@ -199,16 +200,19 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 ### What gets worked on, in order
 
-1. **S1** bugs, immediately (no triage needed), unless Yotam has given the issue a priority, which then wins.
-2. Triaged issues by priority: **P1**, then **P2**, then **P3**, in the order of the work queue in [BACKLOG.md](BACKLOG.md). Within a priority, bugs before features, and tasks whose question Yotam just answered first.
+1. Anything Yotam put under **"Do first"** in [BACKLOG.md](BACKLOG.md).
+2. **S1** bugs, immediately (no triage needed), unless Yotam has given the issue a priority, which then wins.
+3. Triaged issues by priority: **P1**, then **P2**, then **P3**, in the order of the work queue in [BACKLOG.md](BACKLOG.md). Within a priority, bugs before features, and tasks whose question Yotam just answered first.
 
 Never anything labelled `needs-triage` or `needs-decision`.
 
-**One bug and one feature per pair of PRs.** The 2 PRs waiting for Yotam should be one bug fix and one feature (Yotam, 5 Dec): after building a bug, the next build is the top feature, and the other way round. If there are no triaged bugs (or no triaged features) left, take two of whatever there is. An S1 bug is still built immediately, whatever the pair holds.
+**Alternate bug and feature.** The loop alternates: after a bug, the top feature; after a feature, the top bug (Yotam, 5 Dec). If one kind has nothing triaged left, take the other. An S1 without a priority label is still built immediately.
 
 ### Limits
 
-- **At most 2 agent PRs waiting for Yotam.** When 2 are waiting, no new code is built, not even on an unpushed branch: a cloud session's copy is wiped when it ends, and code built ahead goes stale as `main` moves. Instead the loop keeps doing useful work that doesn't pile up: QA testing and filing issues, opening question issues for tasks that can't be built yet, and keeping the waiting PRs up to date (rebase, answer Yotam's comments).
+- **Agents merge into `dev` when nothing needs Yotam (Yotam, 5 Dec).** A PR that passed QA, got `Review: approve`, has green CI and a passing chatbot check, and has **no "Needs your OK"** items is squash-merged into `dev` by the loop (with the PR title as the commit message), and lands on staging. It shows up in the cycle report with short notes (what changed, how it was tested, the reviewer's unapplied suggestions and follow-ups, what to try on staging) and in the next release PR, which Yotam merges into `main`.
+- **At most 2 PRs waiting for Yotam** (with "Needs your OK", or `review-unresolved`). When 2 are waiting, the loop doesn't start another task that would need Yotam's OK, but it keeps building tasks that don't, and merging them. Code is never built ahead without a PR: a cloud session's copy is wiped when it ends.
+- **Always on the latest `dev`.** Agents merge into `dev` during a cycle, so before any update to a PR (new commits, answering a review, re-testing, merging), the branch is first brought up to date with the latest `dev` (rebase, or merge `dev` in if a rebase is messy), the checks rerun, and only then is the PR updated or merged. A PR whose branch is behind `dev` is never merged.
 - **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved`, puts the reviewer's open points at the top of the PR, and marks it ready for Yotam anyway. Yotam decides: merge, ask for specific changes, or close.
 - **Nothing lives only in a session.** Issues, questions, plans and code are always on GitHub, so any later session (or Yotam) can pick up where the last one stopped.
 
@@ -237,7 +241,7 @@ Yotam wants plan **and** code, with the questions collected for him after the cy
 The cycle report lists every open question in one place. Yotam answers on the PR (or in any session), and the PR is changed on his command.
 
 A separate **question issue** (label `needs-decision`, template `.github/ISSUE_TEMPLATE/decision.md`) is used only when there's no PR to put it in:
-- the 2-PR limit is reached, so the task can't be built yet;
+- 2 PRs already wait for Yotam's OK, so a task that needs his OK can't be built yet;
 - the fix needs a change to the chatbot's logic (agents don't change it);
 - a choice would cost money (never built without Yotam's yes);
 - something found during QA might be intended behaviour rather than a bug.
@@ -365,7 +369,7 @@ Closes #<issue>
 - **The reviewer and QA agents review Yotam's chatbot PRs**, as a second pair of eyes and a way to learn. Every chatbot PR gets both, in the next agent cycle or on demand ("review PR #n"). They only comment, never push:
   - **Reviewer:** the same checklist (§6), with each point explained: why it matters, the concept behind it (e.g. retrieval recall, prompt injection, leakage between eval and training data), and a link to read more. Must-fix separated from suggestions.
   - **QA:** uses the chat with synthetic babies and tries to break it: missing or sparse logs, odd questions, other languages, attacks on the prompt, LLM failures. Reports what it found and **what's missing**: cases the evaluation sets don't cover, untested paths, numbers that don't match `sleepstats`. Suggestions for new eval items go in a PR comment; Yotam decides whether to add them.
-  - These reviews don't count toward the 2-PR limit, and Yotam still decides everything.
+  - These reviews don't count toward the PRs waiting for Yotam, and agents **never merge Yotam's own PRs**: he decides everything on them.
 - **Otherwise agents help Track B only when asked**, for example to write tests for a module Yotam designed. They never change prompts, safety rules or evaluation sets on their own.
 
 ## 9. Interfaces between the tracks
