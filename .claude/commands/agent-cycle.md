@@ -24,7 +24,12 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
    6. Repeat from 5.1.
 6. **When nothing buildable is left** (no triaged tasks, or only tasks needing Yotam's OK while 2 PRs already wait for it): keep doing work that doesn't pile up: more QA, question issues for tasks that can't be built yet. Never build code without a PR.
 7. **Report** (the last message of the session; Yotam reads it in the Claude app):
-   - **Merged into `dev` by the agents:** link + one line each, and what to try on staging.
+   - **Merged into `dev` by the agents:** for each merged PR, short notes:
+     - what changed and why (2–3 lines, plain words), with the issue it closed;
+     - how it was tested (levels: unit / API / smoke / e2e) and QA's re-test result;
+     - the reviewer's **suggestions that weren't applied**, and anything QA or the developer noted for later (follow-up issues filed, with links);
+     - shared files touched, new dependencies, steps after release (e.g. `recompute-stats`), if any;
+     - what to try on staging (from the PR's "How to try it").
    - **PRs waiting for you:** link, one line, the "Needs your OK" items; mark `review-unresolved` ones.
    - **New issues to triage:** one line each, with severity. If there are any: "Say *priorities* to go through them."
    - **Questions for you:** every question from the PRs' "Needs your OK" sections and any question issues, one line each with the option the agent chose. "Answer on the PR, or tell me, and the PR will be changed."
