@@ -47,3 +47,28 @@ def test_hebrew_is_actually_hebrew() -> None:
     for key in untranslated:
         bare = re.sub(r"\{\w+\}|<[^>]+>", "", he[key])
         assert not re.search("[A-Za-z]{3}", bare), key
+
+
+def test_app_js_never_hides_the_translate_function() -> None:
+    """No local variable or parameter in app.js may be named `t` (issue #9).
+
+    app.js imports the translation function `t()` from i18n.js. A local
+    `const t = await token()` hides it, so a later `t("some.key")` inside the
+    same function throws "t is not a function". That broke accepting an invite
+    and the Excel export. There is no browser test harness yet (backlog S0.8),
+    so this reads the source and rejects every declaration that would shadow `t`.
+    """
+    js = (STATIC / "app.js").read_text("utf-8")
+    shadowing = [
+        r"\b(?:const|let|var)\s+t\b",  # const t = ...
+        r"\(\s*t\s*(?:,|\)\s*=>)",  # (t) => ... and (t, r) => ...
+        r"(?<![\w.])t\s*=>",  # t => ...
+        r"function\s*\w*\s*\(\s*t\s*[,)]",  # function f(t) / function f(t, x)
+        r"function\s*\w*\s*\([^)]*,\s*t\s*[,)]",  # function f(x, t)
+    ]
+    found = [
+        f"line {js.count(chr(10), 0, m.start()) + 1}: {m.group(0)}"
+        for pattern in shadowing
+        for m in re.finditer(pattern, js)
+    ]
+    assert not found, f"Rename these so they don't hide t(): {found}"
