@@ -218,9 +218,9 @@ Never anything labelled `needs-triage` or `needs-decision`.
 
 ### When it runs and where the report goes
 
-- **Nightly** as a scheduled task (around 02:00 Israel time, while Claude's usage limit is fresh), and **on demand** whenever Yotam asks for a cycle.
+- **Nightly** as a scheduled task ("Baby Sleep nightly agent cycle", 01:42 Israel time, in the cloud environment `baby-sleep-app`, while Claude's usage limit is fresh), and **on demand** whenever Yotam asks for a cycle.
 - **Each cycle keeps going** (next task, next PR) until 2 PRs are waiting, nothing triaged is left, or the usage limit is reached.
-- **The report:** each nightly run is its own session in the Claude app, with a phone notification when it finishes. The report waits there, and Yotam can answer in that session ("#14: option B", "priorities"). Everything it mentions is also on GitHub, so it can equally be picked up in any other session.
+- **The report:** each nightly run continues in Yotam's Claude Code session for this project (no phone notification). The report waits there, and Yotam can answer in that session ("#14: option B", "priorities"). Everything it mentions is also on GitHub, so it can equally be picked up in any other session.
 
 ### Severity (QA uses this in every bug)
 
