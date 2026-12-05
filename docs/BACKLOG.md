@@ -4,10 +4,13 @@
 
 ## Work queue
 
+### Do first
+**#54** demo account with daily data (Yotam, 5 Dec: the first task of the next cycle). Remove it from here once it's merged.
+
 ### P1: next
 **Bugs**, in order: #9 accepting an invite fails · #10 night = fixed 19:00–07:00 window · #28 installed app logs people out · #11 times in the future accepted
 
-**Features**, in order: #14 sleep day across the app (after #10) · #17 start/stop "X minutes ago" · #29 automatic stop for a forgotten sleep · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · #31 dashboards: stats API · #32 "last night" card (after #31) · #34 this week vs last week (after #31) · #21 where/how the baby fell asleep · #42 browser tests, test families, smoke tests · #43 free-tier usage report
+**Features**, in order: #54 demo account (do first) · #14 sleep day across the app (after #10) · #17 start/stop "X minutes ago" · #29 automatic stop for a forgotten sleep · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · #31 dashboards: stats API · #32 "last night" card (after #31) · #34 this week vs last week (after #31) · #21 where/how the baby fell asleep · #42 browser tests, test families, smoke tests · #43 free-tier usage report
 
 ### P2: soon
 **Bugs:** #12 manual add uses the phone's timezone · #13 three inputs crash the server
