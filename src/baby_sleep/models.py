@@ -145,6 +145,10 @@ class Baby(TimestampMixin, Base):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    # The demo account's synthetic baby (#54). Only babies marked here may be refreshed
+    # (and their old data deleted) by `baby-sleep demo-refresh`; leave them out of any
+    # analysis of real families' data. The server default fills existing rows with false.
+    is_demo: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     members: Mapped[list["BabyMember"]] = relationship(
         back_populates="baby", cascade="all, delete-orphan"

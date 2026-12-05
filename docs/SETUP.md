@@ -165,6 +165,37 @@ From now on it runs every night at about 03:17 and each backup is kept for 90 da
 
 Everyone signs up in the app. Parents add their baby and invite their partner and consultant; consultants add families and invite the parents. See [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 5–6.
 
+### Demo account
+
+A login for showing the app to families and consultants: **Demo Baby**, a synthetic 8-month-old whose log always runs up to last night (60 days of realistic fake sleeps: mostly ordinary days, now and then a bad night, short naps or an early morning). There's also a demo consultant who follows Demo Baby, to show the consultant's view.
+
+| Login | Sees |
+|---|---|
+| `baby.sleep.log.app+demo@gmail.com` | Demo Baby as a parent |
+| `baby.sleep.log.app+demo-consultant@gmail.com` | Demo Baby as a consultant (no end date) |
+
+Both addresses arrive in the app's own Gmail inbox (Gmail ignores what follows `+`).
+
+**How it stays current:** the GitHub Actions workflow **Daily demo refresh** (`.github/workflows/demo-refresh.yml`) runs `baby-sleep demo-refresh` against production every morning at about 07:23 Israel time. It adds the days since the last run up to last night, deletes Demo Baby's days older than 60 (and anything typed in by hand during a demo, so each morning starts clean), and recomputes Demo Baby's stats. It uses the `SUPABASE_DB_URL` secret that the backup already uses, and main's code.
+
+**Safety:** Demo Baby is marked in the database (`babies.is_demo = true`). The refresh refuses any baby that isn't marked, so it can't touch a real family. `uv run baby-sleep list` shows `[DEMO]` next to it. Leave demo babies out of any analysis of real data.
+
+**One-time setup** (after the release that adds it reaches production; needs `SUPABASE_URL` and `SUPABASE_SECRET_KEY` in your local `.env`, like `seed-test-user`):
+```powershell
+$env:DATABASE_URL = "<DATABASE_URL>"        # production
+uv run baby-sleep demo-setup                # creates both logins + Demo Baby, prints the passwords once
+uv run baby-sleep demo-refresh              # fills the 60 days now (or wait for the morning run)
+Remove-Item Env:DATABASE_URL
+```
+Save both passwords in your password manager. Add `--no-consultant` to skip the consultant login.
+
+**Reset it:**
+- *Forgot a password:* run `uv run baby-sleep demo-setup` again (same `DATABASE_URL`): it sets new passwords and changes nothing else.
+- *The log looks wrong, or you want it current right now:* GitHub → **Actions → Daily demo refresh → Run workflow**. Running it twice is harmless.
+- *Start the log from scratch:* `uv run baby-sleep remove-fake-days --email baby.sleep.log.app+demo@gmail.com`, then **Run workflow** (or `uv run baby-sleep demo-refresh`).
+
+Locally (SQLite) you can try the same with `uv run baby-sleep demo-setup --no-login` and `uv run baby-sleep demo-refresh`.
+
 ## 6. Install on the phones
 
 On each Android phone:

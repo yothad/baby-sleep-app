@@ -47,8 +47,13 @@ def _admin(s: Settings) -> httpx.Client:
     )
 
 
-def ensure_auth_user(s: Settings, email: str, password: str, name: str) -> uuid.UUID:
-    """Create the Supabase Auth user (email already confirmed), or reset its password."""
+def ensure_auth_user(
+    s: Settings, email: str, password: str, name: str, account_type: str = "parent"
+) -> uuid.UUID:
+    """Create the Supabase Auth user (email already confirmed), or reset its password.
+
+    ``account_type`` ("parent" / "consultant") goes into the user metadata, where the
+    app reads it on the first sign-in."""
     with _admin(s) as c:
         r = c.post(
             "/admin/users",
@@ -56,7 +61,7 @@ def ensure_auth_user(s: Settings, email: str, password: str, name: str) -> uuid.
                 "email": email,
                 "password": password,
                 "email_confirm": True,
-                "user_metadata": {"display_name": name, "account_type": "parent"},
+                "user_metadata": {"display_name": name, "account_type": account_type},
             },
         )
         if r.status_code in (200, 201):
@@ -80,8 +85,18 @@ def ensure_auth_user(s: Settings, email: str, password: str, name: str) -> uuid.
 
 
 def ensure_app_user(
-    db: Session, email: str, name: str, auth_id: uuid.UUID | None, birth: date
+    db: Session,
+    email: str,
+    name: str,
+    auth_id: uuid.UUID | None,
+    birth: date,
+    baby_name: str = TEST_BABY,
+    is_demo: bool = False,
 ) -> tuple[User, Baby]:
+    """Find or create the app user ``email`` and their baby called ``baby_name``.
+
+    ``is_demo`` marks a newly created baby as the demo baby (#54). Doesn't commit.
+    """
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
         user = User(email=email, display_name=name, account_type=AccountType.PARENT)
@@ -92,14 +107,15 @@ def ensure_app_user(
     baby = db.scalar(
         select(Baby)
         .join(BabyMember, BabyMember.baby_id == Baby.id)
-        .where(BabyMember.user_id == user.id, Baby.name == TEST_BABY)
+        .where(BabyMember.user_id == user.id, Baby.name == baby_name)
     )
     if baby is None:
         baby = Baby(
-            name=TEST_BABY,
+            name=baby_name,
             birth_date=datetime.combine(birth, datetime.min.time(), tzinfo=UTC),
             timezone="Asia/Jerusalem",
             created_by_id=user.id,
+            is_demo=is_demo,
         )
         db.add(baby)
         db.flush()
@@ -123,6 +139,31 @@ def baby_for(db: Session, email: str) -> tuple[User, Baby]:
     return user, baby
 
 
+def next_fake_day(db: Session, baby: Baby) -> tuple[date, datetime | None] | None:
+    """Where fake data would continue after the baby's last logged sleep.
+
+    Returns (the next sleep day to generate, its morning wake-up if the last sleep was a
+    night that ended that morning), or None when nothing is logged yet.
+    """
+    tz = ZoneInfo(baby.timezone)
+    last = db.scalar(
+        select(SleepSession)
+        .where(SleepSession.baby_id == baby.id)
+        .order_by(SleepSession.start_at.desc())
+        .limit(1)
+    )
+    if last is None:
+        return None
+    if last.end_at is None:
+        raise DevError("The baby is marked as sleeping right now; stop that sleep first")
+    # A morning wake starts the day it falls on (calendar date), even before the
+    # 07:00 sleep-day cut: a night ending at 06:15 is followed by that day's naps.
+    first_day = last.end_at.astimezone(tz).date()
+    if last.end_at.astimezone(tz).hour >= 12:  # last sleep was a nap/evening: next day
+        return first_day + timedelta(days=1), None
+    return first_day, last.end_at
+
+
 def add_fake_days(
     db: Session,
     baby: Baby,
@@ -131,34 +172,22 @@ def add_fake_days(
     profile: Profile = Profile.NORMAL,
     seed: int | None = None,
     now: datetime | None = None,
+    recompute: bool = True,
 ) -> tuple[int, date | None, date | None]:
     """Append fake sleep days after the last logged sleep (or ending last night).
 
-    Never overlaps existing sleeps and never goes into the future. Returns
-    (sleeps added, first sleep day, last sleep day).
+    Never overlaps existing sleeps and never goes into the future. ``recompute=False``
+    skips rebuilding the baby's stats, for callers that add many days and recompute
+    once at the end. Returns (sleeps added, first sleep day, last sleep day).
     """
     now = now or datetime.now(UTC)
     tz = ZoneInfo(baby.timezone)
     today = sleep_day_of(now.astimezone(tz))
-    last = db.scalar(
-        select(SleepSession)
-        .where(SleepSession.baby_id == baby.id)
-        .order_by(SleepSession.start_at.desc())
-        .limit(1)
-    )
-    if last is not None and last.end_at is None:
-        raise DevError("The baby is marked as sleeping right now; stop that sleep first")
-    if last is not None and last.end_at is not None:
-        # A morning wake starts the day it falls on (calendar date), even before the
-        # 07:00 sleep-day cut: a night ending at 06:15 is followed by that day's naps.
-        first_day = last.end_at.astimezone(tz).date()
-        morning: datetime | None = last.end_at
-        if last.end_at.astimezone(tz).hour >= 12:  # last sleep was a nap/evening: next day
-            first_day += timedelta(days=1)
-            morning = None
+    resume = next_fake_day(db, baby)
+    if resume is not None:
+        first_day, morning = resume
     else:
-        first_day = today - timedelta(days=days)
-        morning = None
+        first_day, morning = today - timedelta(days=days), None
     # Leave today (not finished) alone: the last generated night is last night.
     days = min(days, (today - first_day).days)
     if days <= 0:
@@ -186,7 +215,8 @@ def add_fake_days(
         )
         added += 1
     db.flush()
-    recompute_all(db, baby)
+    if recompute:
+        recompute_all(db, baby)
     return added, first_day, first_day + timedelta(days=days - 1)
 
 

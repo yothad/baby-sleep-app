@@ -14,6 +14,10 @@ Test user and fake data (needs SUPABASE_SECRET_KEY in your local .env for the lo
     uv run baby-sleep remove-fake-days
     uv run baby-sleep recompute-stats                # rebuild sleep_daily_stats
 
+Demo account (#54, docs/SETUP.md "Demo account"):
+    uv run baby-sleep demo-setup                     # once: logins + "Demo Baby"
+    uv run baby-sleep demo-refresh                   # daily (GitHub Actions): up to last night
+
 A user created here has no password: they sign up in the app with the same email and
 are linked to this account automatically.
 """
@@ -38,6 +42,16 @@ from baby_sleep.devtools import (
     remove_fake,
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
+from baby_sleep.services.demo import (
+    DEMO_AGE_MONTHS,
+    DEMO_CONSULTANT_EMAIL,
+    DEMO_CONSULTANT_NAME,
+    DEMO_EMAIL,
+    DEMO_PARENT_NAME,
+    WINDOW_DAYS,
+    DemoError,
+    DemoService,
+)
 from baby_sleep.services.family import active_members
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
@@ -129,7 +143,8 @@ def list_all() -> None:
     """Show babies and who can access them."""
     with get_sessionmaker()() as db:
         for baby in db.scalars(select(Baby).order_by(Baby.name)):
-            typer.echo(f"{baby.name}  id={baby.id}")
+            demo = "  [DEMO]" if baby.is_demo else ""
+            typer.echo(f"{baby.name}  id={baby.id}{demo}")
             for m in baby.members:
                 extra = ""
                 if m.access_until:
@@ -214,6 +229,84 @@ def remove_fake_days(email: str = TEST_EMAIL) -> None:
         n = remove_fake(db, baby)
         db.commit()
     typer.echo(f"{baby.name}: removed {n} fake sleeps")
+
+
+@app.command()
+def demo_setup(
+    consultant: Annotated[
+        bool, typer.Option(help="Also create a demo consultant following the baby")
+    ] = True,
+    no_login: Annotated[
+        bool, typer.Option("--no-login", help="Skip Supabase (local SQLite testing)")
+    ] = False,
+) -> None:
+    """Create (or reset the passwords of) the demo logins and the "Demo Baby".
+
+    Run once, locally, with SUPABASE_SECRET_KEY and DATABASE_URL in your .env. Then
+    `demo-refresh` fills the log. New random passwords are shown once.
+    """
+    s = get_settings()
+    passwords = {DEMO_EMAIL: new_password(), DEMO_CONSULTANT_EMAIL: new_password()}
+    try:
+        parent_id = cons_id = None
+        if not no_login:
+            parent_id = ensure_auth_user(s, DEMO_EMAIL, passwords[DEMO_EMAIL], DEMO_PARENT_NAME)
+            if consultant:
+                cons_id = ensure_auth_user(
+                    s,
+                    DEMO_CONSULTANT_EMAIL,
+                    passwords[DEMO_CONSULTANT_EMAIL],
+                    DEMO_CONSULTANT_NAME,
+                    account_type=AccountType.CONSULTANT.value,
+                )
+        birth = date.today() - timedelta(days=round(DEMO_AGE_MONTHS * 30.4375))
+        with get_sessionmaker()() as db:
+            baby = DemoService(db).setup(birth, parent_id, cons_id, with_consultant=consultant)
+            db.commit()
+    except DevError as e:
+        raise typer.BadParameter(str(e)) from e
+    typer.echo(f"Demo baby: {baby.name}  id={baby.id}  (is_demo=true)")
+    if not no_login:
+        for email in [DEMO_EMAIL] + ([DEMO_CONSULTANT_EMAIL] if consultant else []):
+            typer.echo(f"Login: {email}  Password: {passwords[email]}")
+        typer.echo("(shown once; save them in your password manager; rerun to reset)")
+    typer.echo("Next: uv run baby-sleep demo-refresh")
+
+
+@app.command()
+def demo_refresh(
+    window_days: Annotated[int, typer.Option(min=1, help="Days of log to keep")] = WINDOW_DAYS,
+    baby_id: Annotated[
+        uuid.UUID | None, typer.Option(help="Only this baby (it must be marked demo)")
+    ] = None,
+) -> None:
+    """Bring every demo baby's log up to last night, keeping the last WINDOW_DAYS days.
+
+    Only touches babies marked as demo; refuses anything else. Safe to run again.
+    """
+    with get_sessionmaker()() as db:
+        svc = DemoService(db, window_days=window_days)
+        try:
+            if baby_id is not None:
+                one = db.get(Baby, baby_id)
+                if one is None:
+                    raise DemoError(f"No baby {baby_id}")
+                babies = [one]
+            else:
+                babies = svc.demo_babies()
+                if not babies:
+                    raise DemoError("No demo baby; run `baby-sleep demo-setup` first")
+            results = [svc.refresh(b) for b in babies]
+        except (DemoError, DevError) as e:
+            db.rollback()
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(1) from e
+        db.commit()
+    for r in results:
+        typer.echo(
+            f"{r.baby_name}: +{r.added} sleeps, -{r.removed} removed; "
+            f"log now covers {r.first_day} .. {r.last_day}"
+        )
 
 
 if __name__ == "__main__":
