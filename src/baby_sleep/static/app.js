@@ -22,8 +22,8 @@ function escapeHtml(s) {
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 function toast(msg) {
-  const t = $("toast"); t.textContent = msg; t.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), 3200);
+  const box = $("toast"); box.textContent = msg; box.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), 3200);
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
@@ -60,11 +60,12 @@ async function token() {
 }
 async function api(path, { method = "GET", body, retry = true } = {}) {
   const headers = {};
-  const t = await token();
-  if (t) headers.Authorization = `Bearer ${t}`;
+  // Never name a local `t`: it would hide the translation function t() (issue #9).
+  const accessToken = await token();
+  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (res.status === 401 && t) {
+  if (res.status === 401 && accessToken) {
     if (retry) { await state.sb.auth.refreshSession(); return api(path, { method, body, retry: false }); }
     await state.sb.auth.signOut();
     throw new Error(t("auth.err.loginAgain"));
@@ -92,9 +93,9 @@ function captureInviteFromUrl() {
   }
 }
 async function pendingInviteInfo() {
-  const t = store.get("pendingInvite");
-  if (!t) return null;
-  try { return { token: t, ...(await api(`/api/invitations/${encodeURIComponent(t)}`)) }; }
+  const inviteToken = store.get("pendingInvite");
+  if (!inviteToken) return null;
+  try { return { token: inviteToken, ...(await api(`/api/invitations/${encodeURIComponent(inviteToken)}`)) }; }
   catch { store.del("pendingInvite"); return null; }
 }
 function roleWords(role) { return t(role === "consultant" ? "role.consultantWord" : "role.parentWord"); }
@@ -278,10 +279,10 @@ function showInvite(inv) {
   $("invite-text").textContent = text;
 }
 async function onAcceptInvite() {
-  const t = store.get("pendingInvite");
+  const inviteToken = store.get("pendingInvite");
   busy($("invite-accept"), true);
   try {
-    const baby = await api(`/api/invitations/${encodeURIComponent(t)}/accept`, { method: "POST" });
+    const baby = await api(`/api/invitations/${encodeURIComponent(inviteToken)}/accept`, { method: "POST" });
     store.del("pendingInvite");
     store.set("babyId", baby.id);
     toast(t("invite.joined", { baby: baby.name }));
@@ -475,7 +476,7 @@ async function openLog() {
   for (const r of rows) { const k = dayKey(r.start_at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(r); }
   const now = Date.now();
   list.innerHTML = [...byDay.values()].map((items) => {
-    const total = items.reduce((t, r) => t + (r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4), 0);
+    const total = items.reduce((sum, r) => sum + (r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4), 0);
     return `<section class="day"><h4><span>${fmtDay(items[0].start_at)}</span><span>${t("log.total", { dur: fmtDur(total) })}</span></h4>
       <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
   }).join("");
@@ -745,8 +746,8 @@ async function onExport() {
   const btn = $("export-btn");
   busy(btn, true);
   try {
-    const t = await token();
-    const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+    const accessToken = await token();
+    const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
     if (!res.ok) throw new Error(res.status === 404 ? t("log.notAvailable") : t("log.exportFailed", { status: res.status }));
     const blob = await res.blob();
     const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
