@@ -13,7 +13,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
 3. **Review Yotam's chatbot PRs:** any open PR labelled `track:chatbot` or on a `*/chat-*` branch, without a review of its latest commit gets `qa` then `reviewer` (comments only; see their Track B sections). Doesn't count toward the 2-PR limit.
 4. **Update waiting PRs:** answer Yotam's comments, rebase on `dev` if behind, rerun checks.
 5. **Build, while fewer than 2 agent PRs are waiting:**
-   1. Pick the next task: S1 first, then P1 → P2 → P3; within a priority, bugs before features and just-answered questions first. Never `needs-triage` or `needs-decision`.
+   1. Pick the next task: an S1 without a priority label first. Otherwise keep the waiting PRs as **one bug + one feature**: if a bug PR is already waiting (or was just built), take the top triaged feature; if a feature PR is, take the top triaged bug; if none is waiting, take the top bug. Within each kind, P1 → P2 → P3, in the order of the work queue in `docs/BACKLOG.md`, skipping items whose dependency isn't merged yet; just-answered questions first. If one kind has nothing triaged, take the other kind. Never `needs-triage` or `needs-decision`.
    2. If it's on the "ask before building" list (DEVELOPMENT.md §2) and has no OK yet: open a question issue with the plan, and pick the next task.
    3. `developer` builds it and opens a draft PR (label `agent`).
    4. `qa` re-tests the PR, then `reviewer` reviews it. Changes requested → back to the developer, up to 3 rounds.

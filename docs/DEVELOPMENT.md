@@ -194,10 +194,12 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 ### What gets worked on, in order
 
-1. **S1** bugs, immediately (no triage needed).
-2. Triaged issues by priority: **P1**, then **P2**, then **P3**. Within a priority, bugs before features, and tasks whose question Yotam just answered first.
+1. **S1** bugs, immediately (no triage needed), unless Yotam has given the issue a priority, which then wins.
+2. Triaged issues by priority: **P1**, then **P2**, then **P3**, in the order of the work queue in [BACKLOG.md](BACKLOG.md). Within a priority, bugs before features, and tasks whose question Yotam just answered first.
 
 Never anything labelled `needs-triage` or `needs-decision`.
+
+**One bug and one feature per pair of PRs.** The 2 PRs waiting for Yotam should be one bug fix and one feature (Yotam, 5 Dec): after building a bug, the next build is the top feature, and the other way round. If there are no triaged bugs (or no triaged features) left, take two of whatever there is. An S1 bug is still built immediately, whatever the pair holds.
 
 ### Limits
 
