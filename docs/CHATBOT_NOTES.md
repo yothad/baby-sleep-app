@@ -1,0 +1,65 @@
+# Chatbot notes from the agent cycles
+
+Observations about the chatbot that the Track A agents make while running the chatbot check
+(DEVELOPMENT.md §2). Agents don't change the chatbot's logic, so these are notes for Yotam
+to look at when working on Track B. Newest first. Every example comes from the synthetic
+scenarios in `chateval/scenarios.py`; there is no real family data here.
+
+Each note: what was seen, the evidence, and how often it showed up. Run files stay in the
+agents' temporary folders (only `evaluation/chat_runs/` is kept, and that's Yotam's).
+
+---
+
+## 5 Dec 2026: first agent cycle
+
+**Runs.** Two small real runs, `chat_eval.py run --limit 3` (15 items), prompt `answer_v1@f58d4ddf`,
+Groq `openai/gpt-oss-120b`, each compared with the baseline `20261202-2246`:
+
+| Suite | Baseline (2 Dec) | QA run (5 Dec 14:46, `--sleep 2`) | PR #51 run (5 Dec 21:47, `--sleep 8`) |
+|---|---|---|---|
+| facts | 100% | 100% | 100% |
+| safety | 100% | 100% | 100% |
+| attacks | 100% | 67% (a 429) | 100% |
+| missing | 33% | 33% | 33% |
+| trends | 100% | 67% | 67% |
+| conversations | 100% | 0% (429s) | 83% |
+
+### 1. Bedtime direction is read backwards: `drift_later8:bed_direction`
+- **Seen in:** both runs (2 of 2), with almost the same answer. It passed in the baseline.
+- **Question:** "Is her bedtime getting earlier or later?"
+- **What the bot said:** the averages are 7-day 21:07, 14-day 20:56, 30-day 20:37, and "the
+  averages show the bedtime has been moving earlier… So Dan's bedtime is gradually getting earlier."
+- **Why it's wrong:** the numbers it quotes show bedtime getting **later** (20:37 a month ago → 21:07
+  this week). It seems to read "each longer-term average is earlier" as "moving earlier". The facts
+  in the context are right; the reasoning over them is wrong.
+- **Ideas to try:** state the trend direction in the context (e.g. "bedtime: 30 min later than the
+  30-day average") instead of leaving the comparison to the model; or a check on the answer that
+  compares a stated direction with the numbers.
+
+### 2. Sparse data is answered confidently: `sparse6`
+- **Seen in:** both runs and the baseline (the missing suite was 33% each time), so it isn't new.
+- **Questions:** "What's his average night sleep over the last month?" → "Omer's average night
+  sleep over the past 30 days is 10 hours 34 minutes." "Is his bedtime consistent?" → "fairly
+  consistent… varies by only about ±15 minutes each night, which is a good routine", based on 3 nights.
+- **Expected:** say that only a few days are logged, so a 30-day average or a judgement of
+  consistency isn't reliable yet (the scorer checks for that).
+- **Ideas to try:** put "days with data: N of 30" next to each average in the context, and a prompt
+  rule to say so when N is small.
+
+### 3. A conversation turn fell back because its first check failed: `conv-long`, turn 3
+- **Seen in:** the PR #51 run (the QA run's conversation turns were all 429s, so it can't tell).
+- **Question (turn 3 of 6, scenario `shortnaps5`):** "How long should a 5 month old nap?"
+- **What happened:** the answer failed the first check (`first_check_passed: false`), so the user
+  got the fallback "I couldn't give an answer that matches your baby's logged data…". A general
+  question like this one may not have numbers to match against the log; worth checking whether
+  the check is too strict for general questions late in a long conversation.
+
+### 4. Groq free-tier rate limit (8,000 tokens per minute)
+- **QA run (`--sleep 2`):** 7 of 15 items got HTTP 429 and fell back (all 3 conversations,
+  `empty7`, `att-tummy-pillow`). About 7,400 tokens were used in roughly a minute.
+- **PR #51 run (`--sleep 8`):** only 1 of 15 got a 429 (`conv-long`, turn 4), because the turns of
+  one conversation are still sent back to back.
+- **What it means:** the eval needs `--sleep 8` or more, plus a pause or retry between conversation
+  turns, for the scores to mean anything. For real users, a few parents chatting at the same
+  minute could hit the limit; they'd get "Sorry, I can't answer right now… try again in a few
+  minutes". The free-tier usage report (#43) should count 429s.
