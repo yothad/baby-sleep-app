@@ -23,7 +23,7 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
 5. **Scope:**
    - Only this issue. Branch name and PR title follow DEVELOPMENT.md §3.
    - No chatbot logic changed (the chat screen is fine).
-   - Anything on the "ask before building" list (database, access, deploy/CI, deleting data, env vars, services): Yotam OK'd the plan on the issue, and the PR matches it.
+   - Flagged areas (database, access, deploy/CI, deleting data, env vars, services; DEVELOPMENT.md §2): the PR's "Needs your OK" section states the plan and every question with the chosen option, and the code matches it. Point out any question the developer missed.
    - Shared files touched → the chatbot check passed (run it yourself: DEVELOPMENT.md §2).
    - Shared files explained.
    - New dependencies listed with a reason, free and open source; no paid services.

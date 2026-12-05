@@ -75,7 +75,7 @@ services:
       - key: SUPABASE_PUBLISHABLE_KEY
         sync: false      # sb_publishable_... (public by design)
       - key: APP_BASE_URL
-        sync: false      # https://baby-sleep-staging.onrender.com (or the URL Render gives)
+        sync: false      # https://baby-sleep-staging-pons.onrender.com (or the URL Render gives)
       # --- Invitation emails (Gmail for now) ---
       - key: SMTP_HOST
         value: smtp.gmail.com

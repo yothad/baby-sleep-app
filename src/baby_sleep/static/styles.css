@@ -111,7 +111,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .status-label { color: var(--muted); margin: 0; font-size: 1rem; }
 .status-timer { font-size: 2.6rem; font-variant-numeric: tabular-nums; margin: 6px 0 0; font-weight: 300; }
 
-.big-wrap { flex: 1; display: grid; place-items: center; }
+/* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
+.big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
+.earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
 .big-btn {
   width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
   display: grid; place-content: center; gap: 10px; justify-items: center;
@@ -131,6 +133,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 @media (prefers-reduced-motion: reduce) { .big-btn.sleeping { animation: none; } }
 .big-text { font-size: 1.6rem; font-weight: 700; letter-spacing: .03em; }
 .big-icon { font-size: 2.6rem; line-height: 1; }
+/* After .big-btn so it wins. */
+/* Very short phones (e.g. 360x568): a slightly smaller big button pays for the link's height,
+   so the bottom buttons stay on screen as before the link was added (#17). */
+@media (max-height: 600px) { .big-btn { width: min(60vw, 320px); } }
 
 .bottom-actions { display: flex; gap: 12px; justify-content: center; padding-bottom: 8px; }
 
@@ -177,6 +183,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .sheet h3 { margin: 0; }
 .sheet-body { display: grid; gap: 14px; }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+/* "Earlier…" sheet: quick "N min ago" buttons, two or three per row at 360 px. */
+.when-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.btn-option { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 8px; color: var(--text); font-size: .95rem; }
+.btn-option[disabled] { opacity: .35; }
 .section-label { margin: 6px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .inline-form { display: flex !important; gap: 8px; align-items: end; }
 .grow { flex: 1; }

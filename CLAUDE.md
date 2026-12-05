@@ -11,7 +11,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 
 ## Two tracks
 - **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`.
-- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2). Database, access, deploy/CI, deleting data, env vars and outside services need Yotam's OK on a plan before building (§2).
+- **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2). Database, access, deploy/CI, deleting data, env vars and outside services are flagged: plan and build, with the plan and questions under "Needs your OK" in the PR (§2).
 
 ## Commands
 ```
@@ -26,7 +26,7 @@ uv run baby-sleep recompute-stats         # every agent run, before testing; and
 ```
 
 ## Rules that matter most
-1. Branch from `dev` and open PRs into `dev`. Never push to or merge into `dev` or `main`. Never deploy. Never touch production data or settings.
+1. Branch from `dev` and open PRs into `dev`. The agent loop may squash-merge a PR into `dev` only when QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and there's no "Needs your OK" (DEVELOPMENT.md §4). Always bring the branch up to date with the latest `dev` before updating or merging a PR. Never push directly to `dev` or `main`, never merge into `main`, never deploy, never touch production data or settings.
 2. Write a test first. Run every check before saying something works.
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
@@ -35,7 +35,7 @@ uv run baby-sleep recompute-stats         # every agent run, before testing; and
 7. No paid services or paid API calls.
 8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
 9. **Fresh stats first:** every agent, before testing or building, runs `uv run baby-sleep recompute-stats` on its working database (after migrations and loading synthetic data), so the `sleep_daily_stats` table matches the sleep logs. Run it again after changing `sleepstats/` or loading more data.
-10. Unsure, blocked, or about to make a big call? Open a question issue (label `needs-decision`) and move on (DEVELOPMENT.md §5).
+10. Unsure, or about to make a big call? Choose the option you recommend, build it, and write the question in the PR under "Needs your OK" (label `needs-decision`); Yotam answers after the cycle (DEVELOPMENT.md §5).
 
 ## Where things are
 | What | Where |

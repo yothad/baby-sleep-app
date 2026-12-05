@@ -12,7 +12,9 @@ function detect() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (SUPPORTED.includes(saved)) return saved;
   } catch { /* private mode */ }
-  return (navigator.language || "").toLowerCase().startsWith("he") ? "he" : "en";
+  // English by default for everyone (decided 3 Dec: English only for now). Hebrew only when
+  // the user picks it with the language button; that choice is remembered above.
+  return "en";
 }
 
 async function load(lang) {
