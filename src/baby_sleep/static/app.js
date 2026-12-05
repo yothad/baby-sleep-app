@@ -382,6 +382,7 @@ function renderStatus() {
   $("big-text").textContent = t(s.is_sleeping ? "main.wakeUp" : "main.sleep");
   $("big-icon").textContent = s.is_sleeping ? "☀" : "☾";
   btn.setAttribute("aria-label", t(s.is_sleeping ? "main.ariaStop" : "main.ariaStart"));
+  $("earlier-btn").textContent = t(s.is_sleeping ? "main.earlierWake" : "main.earlierSleep");
   stopTimer();
   const since = s.is_sleeping ? s.current.start_at : s.last_woke_at;
   $("status-label").textContent = s.is_sleeping ? t("main.asleepSince", { time: fmtTime(since) })
@@ -392,15 +393,125 @@ function renderStatus() {
   } else $("status-timer").innerHTML = "&nbsp;";
 }
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
+/** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
+ *  null for "now": then the server's clock decides, so a phone whose clock runs fast can't log
+ *  a time in the future. Throws the server's message (e.g. an overlap) for the caller to show. */
+async function logStartOrStop(isSleeping, at = null) {
+  const body = at ? { at } : undefined;
+  if (isSleeping) { await api(babyPath("/sleep/stop"), { method: "POST", body }); toast(t("main.wokeLogged")); }
+  else { await api(babyPath("/sleep/start"), { method: "POST", body }); toast(t("main.sleepStarted")); }
+}
 async function onBigButton() {
   const btn = $("big-btn");
   btn.disabled = true;
   navigator.vibrate?.(40);
-  try {
-    if (state.status.is_sleeping) { await api(babyPath("/sleep/stop"), { method: "POST" }); toast(t("main.wokeLogged")); }
-    else { await api(babyPath("/sleep/start"), { method: "POST" }); toast(t("main.sleepStarted")); }
-  } catch (e) { toast(e.message); }
+  try { await logStartOrStop(state.status.is_sleeping); } catch (e) { toast(e.message); }
   await refreshStatus();
+}
+
+// ---------------- "Earlier…": fell asleep / woke up X min ago, fix an ongoing start (#17) ----------------
+// Parents often notice late ("she fell asleep 20 minutes ago and I forgot to press").
+// One sheet, three uses, decided when it opens:
+//   "start"     – baby awake: start a sleep in the past     (POST /sleep/start, at)
+//   "stop"      – baby asleep: end it in the past           (POST /sleep/stop, at)
+//   "editStart" – "Edit start time" on an ongoing sleep     (PATCH /sleep/{id}, start_at only, stays open)
+const EARLIER_MINUTES = [5, 10, 15, 30];
+// earliest: the first allowed time (ms) or null if unknown; strict: the time must be *after* it.
+const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false };
+
+/** Open the sheet. Pass the ongoing sleep to edit its start; nothing to log a start/stop. */
+async function openWhen(sleepToEdit = null) {
+  // Fresh status: the other parent may have pressed the button since this screen loaded.
+  let st;
+  try { st = await api(babyPath("/sleep/status")); } catch (e) { toast(e.message); return; }
+  state.status = st;
+  if (!$("view-main").hidden) renderStatus();
+  when.mode = sleepToEdit ? "editStart" : st.is_sleeping ? "stop" : "start";
+  when.sleep = sleepToEdit || st.current;
+  when.busy = false;
+  // Bounds, so we can grey out options and explain the problem before asking the server
+  // (which still checks everything: overlaps, start in the future).
+  if (when.mode === "stop") {
+    when.earliest = new Date(st.current.start_at).getTime(); when.strict = true;
+  } else {
+    // A start may touch the last wake-up but not go before it. When editing a sleep that
+    // isn't the current one any more, we don't know its neighbour: the server decides.
+    const known = when.mode === "start" || st.current?.id === sleepToEdit.id;
+    when.earliest = known && st.last_woke_at ? new Date(st.last_woke_at).getTime() : null;
+    when.strict = false;
+  }
+
+  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-error").textContent = "";
+  // "Now" is only offered for start/stop: moving a running sleep's start to "now" would
+  // wipe out the sleep so far, which is never the fix a parent is after.
+  const minutes = (when.mode === "editStart" ? [] : [0]).concat(EARLIER_MINUTES);
+  $("when-options").innerHTML = minutes.map((n) => {
+    const ok = whenProblem(Date.now() - n * 6e4) === null;
+    return `<button type="button" class="btn-option" data-min="${n}"${ok ? "" : " disabled"}>${n ? t("when.minAgo", { n }) : t("when.now")}</button>`;
+  }).join("");
+  $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => onWhenQuick(Number(b.dataset.min))));
+
+  // The picker uses the phone's timezone, like "Add manually" (see issue #12).
+  const f = $("when-form");
+  f.at.value = toLocalInput(when.mode === "editStart" ? sleepToEdit.start_at : new Date());
+  f.at.max = toLocalInput(new Date());
+  f.at.min = when.earliest !== null ? toLocalInput(when.earliest) : "";
+  $("when-dialog").showModal();
+}
+
+/** Why time `ms` can't be used (a message), or null if it's fine. */
+function whenProblem(ms) {
+  if (ms > Date.now()) return t("when.err.future");
+  if (when.earliest === null) return null;
+  if (when.strict ? ms <= when.earliest : ms < when.earliest) {
+    const key = when.mode === "stop" ? "when.err.beforeStart" : "when.err.beforeLastWake";
+    return t(key, { time: fmtTime(when.earliest) });
+  }
+  return null;
+}
+
+function onWhenQuick(minutesAgo) {
+  if (minutesAgo === 0) return saveWhen(null); // "now": the server's clock
+  const ms = Date.now() - minutesAgo * 6e4;
+  const problem = whenProblem(ms);
+  if (problem) { $("when-error").textContent = problem; return; }
+  saveWhen(new Date(ms).toISOString());
+}
+
+function onWhenSubmit(ev) {
+  ev.preventDefault();
+  const value = $("when-form").at.value;
+  // The form has `novalidate`, so these messages (from the locale files) show instead of
+  // the browser's own tooltips, which aren't translated and can't explain an overlap.
+  if (!value) { $("when-error").textContent = t("when.err.pickTime"); return; }
+  let ms = new Date(fromLocalInput(value)).getTime();
+  // The picker only has whole minutes, the last wake-up has seconds: picking that same
+  // minute means "right when the baby woke", so use the exact wake-up time.
+  if (when.earliest !== null && !when.strict && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {
+    ms = Math.max(ms, when.earliest);
+  }
+  const problem = whenProblem(ms);
+  if (problem) { $("when-error").textContent = problem; return; }
+  saveWhen(new Date(ms).toISOString());
+}
+
+/** Send the chosen time (ISO, or null for "now"); show the server's message if it refuses. */
+async function saveWhen(at) {
+  if (when.busy) return; // a double tap must not log twice
+  when.busy = true;
+  $("when-error").textContent = "";
+  try {
+    if (when.mode === "editStart") {
+      await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { start_at: at } });
+      toast(t("when.startUpdated"));
+    } else {
+      await logStartOrStop(when.mode === "stop", at);
+    }
+  } catch (e) { $("when-error").textContent = e.message; return; }
+  finally { when.busy = false; }
+  $("when-dialog").close();
+  $("view-log").hidden ? refreshStatus() : openLog();
 }
 async function refreshInviteCard() {
   const card = $("invite-card");
@@ -501,6 +612,8 @@ async function openSleep(entry) {
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
   $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes), entry.notes].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
+  // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
+  $("sleep-edit-start").hidden = !isParent() || !ongoing;
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
   $("sleep-dialog").showModal();
@@ -818,6 +931,9 @@ $("add-family-btn").addEventListener("click", openAddFamily);
 $("add-family-back").addEventListener("click", openClients);
 $("add-family-form").addEventListener("submit", onAddFamily);
 $("big-btn").addEventListener("click", onBigButton);
+$("earlier-btn").addEventListener("click", () => openWhen());
+$("when-form").addEventListener("submit", onWhenSubmit);
+$("when-cancel").addEventListener("click", () => $("when-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", openLog);
 $("chat-btn").addEventListener("click", openChat);
@@ -832,6 +948,7 @@ $("manual-cancel").addEventListener("click", () => $("manual-dialog").close());
 $("manual-delete").addEventListener("click", onDeleteManual);
 $("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog(); });
 $("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
+$("sleep-edit-start").addEventListener("click", () => { $("sleep-dialog").close(); openWhen(state.openSleep); });
 $("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
 $("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("notes-error").textContent = ""; $("notes-dialog").showModal(); loadThread($("notes-thread"), { general: true }); });
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());
