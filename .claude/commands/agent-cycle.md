@@ -31,6 +31,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
      - shared files touched, new dependencies, steps after release (e.g. `recompute-stats`), if any;
      - what to try on staging (from the PR's "How to try it").
    - **PRs waiting for you:** link, one line, the "Needs your OK" items; mark `review-unresolved` ones.
+   - **Screenshots:** for every PR in the report that changes the screen (merged or waiting), show its 360 px screenshots right in the report with the session's file-sharing tool (English; Hebrew too if the layout changed), each set with a one-line caption. Use the latest version of the PR. They come from the developer's and QA's reports (agents can't attach images to a PR on GitHub).
    - **New issues to triage:** one line each, with severity. If there are any: "Say *priorities* to go through them."
    - **Questions for you:** every question from the PRs' "Needs your OK" sections and any question issues, one line each with the option the agent chose. "Answer on the PR, or tell me, and the PR will be changed."
    - **S1 found:** at the very top, if any.

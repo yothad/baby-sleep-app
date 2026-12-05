@@ -32,6 +32,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
   - **Steps:** numbered, starting from a fresh database.
   - **Expected / Actual.**
   - **Evidence:** test output, a screenshot path, or a log excerpt. Never real family data.
+  - **Screenshots when re-testing a PR that changes the screen:** save the key screens at 360 px (English, and Hebrew if the layout changed) in the session's scratchpad, and list their full paths in your report, so the orchestrator can show them to Yotam.
   - **Suspected area:** files, if obvious.
   - **A failing test**, if you can write one: put it in the issue body as a code block. Don't commit it.
 - **Check for duplicates first.** If the issue already exists, add your findings as a comment.
