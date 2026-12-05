@@ -149,6 +149,7 @@
   "when.err.beforeStart": "The wake-up must be after the sleep started ({time}).",
   "when.err.beforeLastWake": "That's before the last wake-up ({time}). Pick {time} or later.",
   "when.err.pickTime": "Pick a time.",
+  "when.err.pickPast": "Pick a time before now.",
   "comments.placeholder": "Add a comment…",
   "comments.empty": "No comments yet.",
   "comments.you": "You",

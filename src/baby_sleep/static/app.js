@@ -455,9 +455,12 @@ async function openWhen(sleepToEdit = null) {
   $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => onWhenQuick(Number(b.dataset.min))));
 
   // The picker uses the phone's timezone, like "Add manually" (see issue #12).
+  // Only minutes before the current one can be picked (Yotam, 5 Dec): "now" has its own
+  // button, and anything later is the future. So the picker starts one minute ago.
   const f = $("when-form");
-  f.at.value = toLocalInput(when.mode === "editStart" ? sleepToEdit.start_at : new Date());
-  f.at.max = toLocalInput(new Date());
+  const lastPickable = new Date(Date.now() - 6e4);
+  f.at.value = toLocalInput(when.mode === "editStart" ? sleepToEdit.start_at : lastPickable);
+  f.at.max = toLocalInput(lastPickable);
   f.at.min = when.earliest !== null ? toLocalInput(when.earliest) : "";
   $("when-dialog").showModal();
 }
@@ -490,6 +493,8 @@ function onWhenSubmit(ev) {
   // the browser's own tooltips, which aren't translated and can't explain an overlap.
   if (!value) { $("when-error").textContent = t("when.err.pickTime"); return; }
   let ms = new Date(fromLocalInput(value)).getTime();
+  // A picked time must be before the current minute (phone clock): not now, not later.
+  if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) { $("when-error").textContent = t("when.err.pickPast"); return; }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
   // minute means "right when the baby woke", so use the exact wake-up time.
   if (when.earliest !== null && !when.strict && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {

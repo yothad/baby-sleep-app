@@ -149,6 +149,7 @@
   "when.err.beforeStart": "ההתעוררות חייבת להיות אחרי תחילת השינה ({time}).",
   "when.err.beforeLastWake": "זה לפני ההתעוררות האחרונה ({time}). בחרו {time} או מאוחר יותר.",
   "when.err.pickTime": "בחרו שעה.",
+  "when.err.pickPast": "בחרו שעה לפני עכשיו.",
   "comments.placeholder": "הוספת תגובה…",
   "comments.empty": "עדיין אין תגובות.",
   "comments.you": "את/ה",
