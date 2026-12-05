@@ -429,8 +429,10 @@ async function openWhen(sleepToEdit = null) {
   when.mode = sleepToEdit ? "editStart" : st.is_sleeping ? "stop" : "start";
   when.sleep = sleepToEdit || st.current;
   when.busy = false;
-  // Bounds, so we can grey out options and explain the problem before asking the server
-  // (which still checks everything: overlaps, start in the future).
+  // Bounds, so we can grey out options and explain the problem before asking the server.
+  // The server still checks overlaps and refuses a future *start*, but it doesn't yet refuse
+  // a future stop or edited start (#11). Our own future check uses the phone's clock, so a
+  // phone whose clock runs fast can still send one until #11 is fixed on the server.
   if (when.mode === "stop") {
     when.earliest = new Date(st.current.start_at).getTime(); when.strict = true;
   } else {
@@ -471,6 +473,7 @@ function whenProblem(ms) {
   return null;
 }
 
+/** A quick button: log "minutesAgo" minutes before now (phone clock); 0 means the server's "now". */
 function onWhenQuick(minutesAgo) {
   if (minutesAgo === 0) return saveWhen(null); // "now": the server's clock
   const ms = Date.now() - minutesAgo * 6e4;
@@ -479,6 +482,7 @@ function onWhenQuick(minutesAgo) {
   saveWhen(new Date(ms).toISOString());
 }
 
+/** "Save" with a picked time (phone timezone, see #12): check it, then send it. */
 function onWhenSubmit(ev) {
   ev.preventDefault();
   const value = $("when-form").at.value;
