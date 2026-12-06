@@ -15,7 +15,7 @@ from sqlalchemy import text
 from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
-from baby_sleep.routers import babies, chat, comments, invitations, me, sleep
+from baby_sleep.routers import babies, chat, comments, invitations, me, sleep, stats
 
 STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger("baby_sleep")
@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         babies.router,
         invitations.router,
         sleep.router,
+        stats.router,
         comments.router,
         chat.router,
     ):
