@@ -214,8 +214,8 @@ def label_sleeps(
     Night/nap can depend on the sleeps that follow (rule 3, and catnaps can chain:
     17:00-17:30, 17:50-18:30, bed at 19:00), so pass every sleep up to the end of the last
     sleep's night window. It also depends on the sleeps before (rule 4a: a 04:00-07:00
-    sleep is a nap after 60+ min awake since the night's last sleep), so pass every sleep
-    back to the start (19:00) of the first sleep's sleep day too. An ongoing sleep can be
+    sleep is a nap after 60+ min awake since the night's last sleep), so also pass every
+    sleep that ends after 19:00 of the first sleep's sleep day. An ongoing sleep can be
     passed with ``end`` = now (rule 9).
     """
     in_night = _night_sleeps(intervals, tz, rules)

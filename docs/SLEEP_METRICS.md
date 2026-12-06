@@ -16,8 +16,8 @@ sleep_sessions ──compute_daily()──► sleep_daily_stats ──summarize(
 ## 1. The sleep day
 
 **Decision:** a *sleep day* D = the naps of D (sleeps between 07:00 and 19:00 of D, plus
-an early-morning nap from 04:00, §2) + the night that **starts on the evening of D**. "The night of Sun 29 Nov" is Sunday evening to
-Monday morning.
+an early-morning nap from 04:00, §2) + the night that **starts on the evening of D**. "The
+night of Sun 29 Nov" is Sunday evening to Monday morning.
 
 * Why: a baby's day runs morning wake → naps → bedtime → night. Midnight cuts a night in
   two, which makes "night sleep" meaningless.
@@ -27,9 +27,10 @@ Monday morning.
   early-morning nap (§2): a nap always belongs to its own calendar day.
 * **A day across the app = the sleep day** (Yotam, 5 Dec 2026, #14). The log screen and
   the Excel export group sleeps by it, with naps and night shown apart: a 02:30 sleep is
-  listed under the evening before, with a hint "part of Fri's night". Each sleep's day
-  and night/nap come from `label_sleeps` in `sleepstats/daily.py` (built on
-  `sleep_day_of` and `find_nights`), never from a second implementation.
+  listed under the evening before, with a hint "part of Fri's night". An early-morning
+  nap at 06:20 is listed as a nap of its own day, with no hint. Each sleep's day and
+  night/nap come from `label_sleeps` in `sleepstats/daily.py` (night sleeps by
+  `sleep_day_of`, naps by the date they start), never from a second implementation.
 * Alternative: split at the morning wake instead of a fixed clock time. More accurate for
   babies who wake at 05:00 for the day, but circular (you need the night to find the day).
 
@@ -75,8 +76,9 @@ Notes:
   only if the last one leads to bed within 30 min. Rule 5 comes first: a sleep starting
   before 17:00 is always a nap.
 * **Early-morning nap details (4a):** the 60 minutes count from the end of the night's
-  last night sleep (also one that started before 19:00, rule 3), even if part of them was before 04:00 (awake 03:30, asleep 04:40 →
-  70 min → a nap; that night also ended before 04:00, so it is flagged `unusual`).
+  last night sleep (also one that started before 19:00, rule 3), even if part of them
+  was before 04:00 (awake 03:30, asleep 04:40 → 70 min → a nap; that night also ended
+  before 04:00, so it is flagged `unusual`).
   Exactly 60 min is a nap. After an early nap, another sleep before 07:00 is a nap too
   (still 60+ min since the night ended). A sleep before 04:00 is always night, however
   long the waking (rule 2). If the night has no earlier sleep logged (e.g. the very

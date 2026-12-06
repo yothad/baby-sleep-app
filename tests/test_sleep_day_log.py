@@ -1,7 +1,8 @@
 """The log groups sleeps by sleep day (#14), using ``sleepstats`` (SLEEP_METRICS §1).
 
 A sleep day D = the naps of D (07:00-19:00) + the night that starts on the evening of D.
-A sleep that starts before 07:00 belongs to the previous evening's night. These tests
+A sleep that starts before 07:00 belongs to the previous evening's night, unless it is an
+early-morning nap (rule 4a), which belongs to its own calendar day. These tests
 check ``label_sleeps`` (the one place that labels a sleep with its day and night/nap) on
 hand-worked examples, and that the log endpoint and the Excel export expose it.
 """
@@ -55,10 +56,10 @@ def test_night_crossing_midnight_and_a_0230_waking_belong_to_the_evening_before(
 
 
 def test_early_sleep_before_0700_is_the_previous_night_and_0700_starts_the_day() -> None:
-    # Rule 4: up at 05:15, asleep again 06:30-07:40 -> still the night of 9 Nov. A sleep
-    # starting at 07:00 exactly is the first nap of 10 Nov.
+    # Rule 4: up at 05:45, asleep again 06:30-06:55 (45 min awake, under rule 4a's 60) ->
+    # still the night of 9 Nov. A sleep starting at 07:00 exactly is the first nap of 10 Nov.
     log = [
-        iv(IL, "2026-11-09", "19:00", "2026-11-10", "05:15"),
+        iv(IL, "2026-11-09", "19:00", "2026-11-10", "05:45"),
         iv(IL, "2026-11-10", "06:30", "2026-11-10", "06:55"),
         iv(IL, "2026-11-10", "07:00", "2026-11-10", "07:40"),
     ]
@@ -66,6 +67,24 @@ def test_early_sleep_before_0700_is_the_previous_night_and_0700_starts_the_day()
         ("2026-11-09", "night"),
         ("2026-11-09", "night"),
         ("2026-11-10", "nap"),
+    ]
+
+
+def test_early_morning_nap_is_a_nap_of_its_own_calendar_day() -> None:
+    # Rule 4a (Yotam, 6 Dec): up at 04:48, asleep 06:20-06:50 (92 min awake) -> the first
+    # nap of 11 Nov, not part of the night of 10 Nov. So the log shows it under 11 Nov,
+    # without the "part of Tue's night" hint (that hint is for night sleeps only).
+    log = [
+        iv(IL, "2026-11-10", "19:00", "2026-11-11", "04:48"),
+        iv(IL, "2026-11-11", "06:20", "2026-11-11", "06:50"),
+        iv(IL, "2026-11-11", "09:30", "2026-11-11", "10:30"),
+        iv(IL, "2026-11-11", "19:00", "2026-11-12", "06:00"),
+    ]
+    assert labels(log, IL) == [
+        ("2026-11-10", "night"),
+        ("2026-11-11", "nap"),
+        ("2026-11-11", "nap"),
+        ("2026-11-11", "night"),
     ]
 
 
@@ -112,8 +131,8 @@ def test_dst_days_use_the_clock_time_cut() -> None:
     # 29 Mar 2026. The 07:00 cut is clock time on both days (rule 8).
     lon = ZoneInfo("Europe/London")
     autumn = [
-        iv(lon, "2026-10-24", "19:00", "2026-10-25", "01:30"),  # night spans the change
-        iv(lon, "2026-10-25", "06:40", "2026-10-25", "06:59"),  # before 07:00: night
+        iv(lon, "2026-10-24", "19:00", "2026-10-25", "06:00"),  # night spans the change
+        iv(lon, "2026-10-25", "06:40", "2026-10-25", "06:59"),  # before 07:00, 40 min: night
         iv(lon, "2026-10-25", "07:00", "2026-10-25", "08:00"),  # 07:00: first nap
     ]
     assert labels(autumn, lon) == [
@@ -122,7 +141,7 @@ def test_dst_days_use_the_clock_time_cut() -> None:
         ("2026-10-25", "nap"),
     ]
     spring = [
-        iv(lon, "2026-03-28", "19:30", "2026-03-29", "03:30"),
+        iv(lon, "2026-03-28", "19:30", "2026-03-29", "06:10"),
         iv(lon, "2026-03-29", "06:50", "2026-03-29", "07:30"),
         iv(lon, "2026-03-29", "09:00", "2026-03-29", "10:00"),
     ]
@@ -138,6 +157,8 @@ def test_label_is_a_value_object() -> None:
 
 
 # ---------- the labels and the daily stats always agree ----------
+# Note: these can't catch a wrong label (the daily stats are built from the same labels),
+# only code that goes around the labels; the hand-worked examples above check the labels.
 
 
 def assert_labels_match_daily_stats(log: list[Interval], tz: ZoneInfo) -> int:
@@ -169,9 +190,14 @@ def test_labels_match_daily_stats_on_hand_built_days() -> None:
         iv(lon, "2026-10-25", "01:45", "2026-10-25", "06:30"),
         iv(lon, "2026-10-25", "09:00", "2026-10-25", "10:30"),
         iv(lon, "2026-10-25", "17:15", "2026-10-25", "17:45"),  # catnap, bed > 30 min later
-        iv(lon, "2026-10-25", "19:30", "2026-10-26", "06:45"),
+        iv(lon, "2026-10-25", "19:30", "2026-10-26", "04:45"),
+        iv(lon, "2026-10-26", "06:15", "2026-10-26", "06:50"),  # early-morning nap (4a)
+        iv(lon, "2026-10-26", "10:00", "2026-10-26", "11:00"),
+        iv(lon, "2026-10-26", "19:00", "2026-10-27", "06:30"),
     ]
-    assert assert_labels_match_daily_stats(log, lon) == 3
+    got = label_sleeps(log, lon)
+    assert got[log[12]] == SleepLabel(date(2026, 10, 26), night=False)
+    assert assert_labels_match_daily_stats(log, lon) == 4
 
 
 def test_labels_match_daily_stats_on_synthetic_babies() -> None:
@@ -282,6 +308,28 @@ def test_log_page_cut_by_until_still_sees_chained_catnaps(client, world) -> None
         page = r.json()
         assert page and all(row["night"] for row in page), (cut, page)
         assert all(row["sleep_day"] == f"{d}" for row in page)
+
+
+def test_log_page_cut_by_until_or_limit_keeps_an_early_nap_a_nap(client, world) -> None:
+    # Rule 4a: the 06:20 sleep is a nap only because the night ended at 04:48 (92 min
+    # before). A page whose oldest row is that nap must still read the night before it.
+    d0 = (datetime.now(IL) - timedelta(days=3)).date()
+    d1 = d0 + timedelta(days=1)
+    _add(client, world, at(IL, f"{d0}", "19:00"), at(IL, f"{d1}", "04:48"))
+    _add(client, world, at(IL, f"{d1}", "06:20"), at(IL, f"{d1}", "06:50"))
+    _add(client, world, at(IL, f"{d1}", "09:00"), at(IL, f"{d1}", "10:00"))
+    full = [(r["sleep_day"], r["night"]) for r in _log(client, world)]
+    assert full == [(f"{d1}", False), (f"{d1}", False), (f"{d0}", True)]
+    pages = [
+        {"limit": 2},  # 09:00 and the early nap
+        {"until": at(IL, f"{d1}", "06:30").isoformat(), "limit": 1},  # the early nap only
+    ]
+    for params in pages:
+        r = client.get(f"/api/babies/{world.baby_id}/sleep", params=params, headers=world.mom)
+        assert r.status_code == 200, r.text
+        page = r.json()
+        assert page[-1]["start_at"].startswith(at(IL, f"{d1}", "06:20").isoformat()[:16])
+        assert all((row["sleep_day"], row["night"]) == (f"{d1}", False) for row in page), page
 
 
 def test_ongoing_sleep_in_the_night_window_is_night(client, world, db_session_factory) -> None:
