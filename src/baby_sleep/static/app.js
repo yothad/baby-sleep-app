@@ -675,6 +675,13 @@ function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
   return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
 }
+/** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
+ * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
+ * grows with its messages, so setting its scrollTop did nothing (#70). The chat view is the last
+ * thing on the page, so its end is the page's end. */
+function scrollChatToEnd() {
+  window.scrollTo(0, document.documentElement.scrollHeight);
+}
 async function openChat() {
   // Forget the previous visit's (or another baby's) messages. Until the history loads we can't
   // tell an old saved question from a new one, so savedChatTurn() won't guess.
@@ -689,7 +696,7 @@ async function openChat() {
   // Messages already on screen, so a failed send can tell a new saved question from old ones.
   state.chatIds = new Set(rows.map((r) => r.id));
   list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
-  list.scrollTop = list.scrollHeight;
+  scrollChatToEnd();
 }
 
 /** Wait before resending or checking a failed question: long enough for a short network blip or
@@ -765,7 +772,7 @@ async function onChatSend(ev) {
   list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
   const bubble = list.lastElementChild;
   list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing" id="chat-typing">${t("chat.typing")}</div>`);
-  list.scrollTop = list.scrollHeight;
+  scrollChatToEnd();
   form.message.value = "";
   try {
     // "Try again" after an unclear failure: the first request may have been saved since (the
@@ -781,7 +788,7 @@ async function onChatSend(ev) {
     markChatFailed(bubble, text);
     $("chat-error").textContent = e instanceof ApiError && e.status === 429 ? t("chat.err.limit") : e.message;
     form.message.value = text;
-  } finally { busy(btn, false); list.scrollTop = list.scrollHeight; }
+  } finally { busy(btn, false); scrollChatToEnd(); }
 }
 /** "Try again" on a failed question: send its text again. */
 function onChatListClick(ev) {
