@@ -135,9 +135,9 @@ async function boot() {
   let cfg;
   // Offline or a server error: say "Please try again later", not that sign-in isn't set up (#48).
   try { cfg = await api("/api/config", { auth: false }); } catch (e) { cfg = { error: e.message }; }
-  if (!cfg.supabase_url) {
+  if (!cfg?.supabase_url) {
     show("auth");
-    $("config-error").textContent = cfg.error || t("auth.configError");
+    $("config-error").textContent = cfg?.error || t("auth.configError");
     return;
   }
   state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
@@ -669,6 +669,9 @@ function chatBubble(m) {
   return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
 }
 async function openChat() {
+  // Forget the previous visit's (or another baby's) messages. Until the history loads we can't
+  // tell an old saved question from a new one, so savedChatTurn() won't guess.
+  state.chatIds = null;
   show("chat");
   $("chat-error").textContent = "";
   const list = $("chat-list");
@@ -682,37 +685,54 @@ async function openChat() {
   list.scrollTop = list.scrollHeight;
 }
 
-/** Wait before checking and retrying a failed question: long enough for a short network blip or
+/** Wait before resending or checking a failed question: long enough for a short network blip or
  * a restarting server to come back, short enough that the parent is still waiting. */
 const CHAT_RETRY_DELAY_MS = 1500;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** If the server saved `text` although our request failed (e.g. the connection dropped after the
- * server got it), return that turn ({ question, answer }) so it is shown rather than asked again:
- * asking twice would count twice against the daily limit and log the question twice (issue #48).
- * Returns null if the question isn't there; throws if the conversation can't be loaded. */
+/** If the server has saved `text` since the chat opened, return that turn ({ question, answer }),
+ * so it is shown rather than asked again: asking twice counts twice against the daily limit,
+ * saves the question twice and pays for two answers (issue #48).
+ * The server saves the question and its answer together, only once the answer is ready. So this
+ * finds a request that already finished (the connection dropped on the way back), but not one
+ * the server is still answering: that one returns null here and is saved a few seconds later.
+ * Returns null if the question isn't there. Throws if the conversation can't be loaded, or if it
+ * never loaded when the chat opened (then an older identical question can't be told apart). */
 async function savedChatTurn(text) {
-  const fresh = (await api(babyPath("/chat"))).filter((r) => !state.chatIds?.has(r.id));
+  if (!state.chatIds) throw new Error("chat history not loaded");
+  const fresh = (await api(babyPath("/chat"))).filter((r) => !state.chatIds.has(r.id));
   const question = fresh.find((r) => r.role === "user" && r.content === text);
   const answer = fresh.filter((r) => r.role === "assistant").pop();
   return question ? { question, answer } : null;
 }
 
-/** Send a question and return the server's turn ({ question, answer }).
- * After a network error or a server error (5xx) it waits briefly, checks the server didn't save
- * the question anyway, and retries once. It never retries a 4xx (daily limit, signed out, invalid
- * message): the server refused before saving anything and would refuse again. If the check
- * itself fails it doesn't retry either: we can't be sure the question didn't arrive. */
+/** Errors from our own app that mean nothing was saved, so sending again is safe: 500 (the app
+ * crashed, and the save is its last step) and 503 (the chatbot isn't available). */
+const CHAT_RESEND_STATUSES = new Set([500, 503]);
+
+/** Send a question and return the server's turn ({ question, answer }) (issue #48: retry where
+ * it's safe, otherwise "Please try again later").
+ * - 500 / 503: nothing was saved, so it waits briefly and sends once more.
+ * - No response, 502, 504 (or another 5xx): the question may have arrived and the server may still
+ *   be answering it, so sending again could ask twice. It waits briefly and checks the history
+ *   instead: a saved turn is returned, otherwise the error is thrown and the parent can tap
+ *   "Try again". If the check itself fails, the error is thrown too.
+ * - 4xx (daily limit, signed out, invalid message): never resent; the server refused before
+ *   saving anything and would refuse again. */
 async function askChat(text) {
   for (let attempt = 1; ; attempt++) {
     try { return await api(babyPath("/chat"), { method: "POST", body: { message: text } }); }
     catch (e) {
       if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) throw e;
       await wait(CHAT_RETRY_DELAY_MS);
+      if (CHAT_RESEND_STATUSES.has(e.status)) {
+        if (attempt >= 2) throw e;
+        continue;
+      }
       let saved;
       try { saved = await savedChatTurn(text); } catch { throw e; }
       if (saved) return saved;
-      if (attempt >= 2) throw e;
+      throw e;
     }
   }
 }
@@ -732,14 +752,20 @@ async function onChatSend(ev) {
   busy(btn, true); $("chat-error").textContent = "";
   list.querySelector(".empty")?.remove();
   // Sending again replaces an earlier failed question, so it never shows twice.
-  list.querySelectorAll(".chat-msg.failed").forEach((el) => el.remove());
+  const failed = [...list.querySelectorAll(".chat-msg.failed")];
+  const resending = failed.some((el) => el.dataset.text === text);
+  failed.forEach((el) => el.remove());
   list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
   const bubble = list.lastElementChild;
   list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing" id="chat-typing">${t("chat.typing")}</div>`);
   list.scrollTop = list.scrollHeight;
   form.message.value = "";
   try {
-    const turn = await askChat(text);
+    // "Try again" after an unclear failure: the first request may have been saved since (the
+    // server was still answering it). Show that instead of asking twice. If the check fails
+    // (likely still offline), just send: the send will say so.
+    let turn = resending ? await savedChatTurn(text).catch(() => null) : null;
+    turn ??= await askChat(text);
     state.chatIds?.add(turn.question.id);
     if (turn.answer) { state.chatIds?.add(turn.answer.id); $("chat-typing").outerHTML = chatBubble(turn.answer); }
     else $("chat-typing").remove();
