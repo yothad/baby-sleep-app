@@ -15,6 +15,8 @@
   "common.now": "now",
   "common.someone": "Someone",
   "common.tapToConfirm": "Tap to confirm",
+  "common.err.network": "Couldn't connect. Please try again later.",
+  "common.err.server": "Something went wrong. Please try again later.",
   "dur.hm": "{h}h {m}m",
   "dur.m": "{m}m",
   "install.button": "Install",
@@ -153,7 +155,6 @@
   "log.stillAsleep": "still asleep",
   "log.excelDownloaded": "Excel file downloaded",
   "log.notAvailable": "Not available",
-  "log.exportFailed": "Export failed ({status})",
   "manual.addTitle": "Add sleep",
   "manual.editTitle": "Edit sleep",
   "manual.tapAgain": "Tap again to delete",
@@ -219,5 +220,8 @@
   "chat.disclaimer": "Answers come from your log and general guidance. Not medical advice. English only for now.",
   "chat.placeholder": "Ask about your baby's sleep…",
   "chat.empty": "Ask anything about your baby's sleep, for example: \"Why does she wake so early?\"",
-  "chat.typing": "Thinking…"
+  "chat.typing": "Thinking…",
+  "chat.notSent": "Not sent",
+  "chat.retry": "Try again",
+  "chat.err.limit": "You've reached today's question limit. Please try again tomorrow."
 }

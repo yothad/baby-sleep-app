@@ -270,4 +270,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .chat-msg.assistant { align-self: flex-start; background: var(--surface-2); border-end-start-radius: 4px; }
 .chat-msg.emergency { background: var(--red-deep); color: #fff; }
 .chat-msg.typing { color: var(--muted); font-style: italic; }
+.chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
+.chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
+.chat-retry { background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 .chat-form { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0; }

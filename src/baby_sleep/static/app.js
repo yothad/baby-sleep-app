@@ -66,25 +66,46 @@ async function token() {
   const { data } = await state.sb.auth.getSession();
   return data.session?.access_token || null;
 }
-async function api(path, { method = "GET", body, retry = true } = {}) {
+/** An API call that failed. `status` is the HTTP status, or 0 when no response arrived at all
+ * (offline, server unreachable, connection dropped). `message` is ready to show the user. */
+class ApiError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+/** Sends one request to our API and returns the Response when it succeeded (2xx).
+ * Throws an ApiError whose message is ready to show when it didn't: no connection, a server
+ * error, or the server's own text for a 4xx. api() (JSON) and the Excel export (a file) both use
+ * it, so every screen words failures the same way (issue #48).
+ * `auth: false` skips the sign-in token, for the one call made before sign-in (/api/config). */
+async function apiFetch(path, { method = "GET", body, retry = true, auth = true } = {}) {
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
-  const accessToken = await token();
+  const accessToken = auth ? await token() : null;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let res;
+  try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  // fetch only throws when no response arrived. Its own text ("Failed to fetch") means nothing
+  // to a parent (issue #48).
+  catch { throw new ApiError(t("common.err.network"), 0); }
   if (res.status === 401 && accessToken) {
-    if (retry) { await state.sb.auth.refreshSession(); return api(path, { method, body, retry: false }); }
+    if (retry) { await state.sb.auth.refreshSession(); return apiFetch(path, { method, body, retry: false, auth }); }
     await state.sb.auth.signOut();
-    throw new Error(t("auth.err.loginAgain"));
+    throw new ApiError(t("auth.err.loginAgain"), 401);
   }
-  if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  // A server error (a crash, Render restarting, a proxy error page) has no message meant for the
+  // user ("Internal Server Error", "Bad Gateway"): say so kindly instead (issue #48).
+  if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
-    const d = data.detail;
-    throw new Error(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText);
+    const d = (await res.json().catch(() => ({}))).detail;
+    throw new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
   }
-  return data;
+  return res;
+}
+/** apiFetch() for the usual JSON endpoints: returns the parsed body, or null for 204 No Content. */
+async function api(path, options = {}) {
+  const res = await apiFetch(path, options);
+  if (res.status === 204) return null;
+  return res.json().catch(() => ({}));
 }
 const babyPath = (p = "") => `/api/babies/${state.baby.id}${p}`;
 const isParent = () => state.baby?.role === "parent";
@@ -112,10 +133,11 @@ function roleWords(role) { return t(role === "consultant" ? "role.consultantWord
 async function boot() {
   captureInviteFromUrl();
   let cfg;
-  try { cfg = await (await fetch("/api/config")).json(); } catch { cfg = null; }
+  // Offline or a server error: say "Please try again later", not that sign-in isn't set up (#48).
+  try { cfg = await api("/api/config", { auth: false }); } catch (e) { cfg = { error: e.message }; }
   if (!cfg?.supabase_url) {
     show("auth");
-    $("config-error").textContent = t("auth.configError");
+    $("config-error").textContent = cfg?.error || t("auth.configError");
     return;
   }
   state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
@@ -647,6 +669,9 @@ function chatBubble(m) {
   return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
 }
 async function openChat() {
+  // Forget the previous visit's (or another baby's) messages. Until the history loads we can't
+  // tell an old saved question from a new one, so savedChatTurn() won't guess.
+  state.chatIds = null;
   show("chat");
   $("chat-error").textContent = "";
   const list = $("chat-list");
@@ -654,9 +679,71 @@ async function openChat() {
   let rows;
   try { rows = await api(babyPath("/chat")); }
   catch (e) { list.innerHTML = ""; $("chat-error").textContent = e.message; return; }
+  // Messages already on screen, so a failed send can tell a new saved question from old ones.
+  state.chatIds = new Set(rows.map((r) => r.id));
   list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
   list.scrollTop = list.scrollHeight;
 }
+
+/** Wait before resending or checking a failed question: long enough for a short network blip or
+ * a restarting server to come back, short enough that the parent is still waiting. */
+const CHAT_RETRY_DELAY_MS = 1500;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** If the server has saved `text` since the chat opened, return that turn ({ question, answer }),
+ * so it is shown rather than asked again: asking twice counts twice against the daily limit,
+ * saves the question twice and pays for two answers (issue #48).
+ * The server saves the question and its answer together, only once the answer is ready. So this
+ * finds a request that already finished (the connection dropped on the way back), but not one
+ * the server is still answering: that one returns null here and is saved a few seconds later.
+ * Returns null if the question isn't there. Throws if the conversation can't be loaded, or if it
+ * never loaded when the chat opened (then an older identical question can't be told apart). */
+async function savedChatTurn(text) {
+  if (!state.chatIds) throw new Error("chat history not loaded");
+  const fresh = (await api(babyPath("/chat"))).filter((r) => !state.chatIds.has(r.id));
+  const question = fresh.find((r) => r.role === "user" && r.content === text);
+  const answer = fresh.filter((r) => r.role === "assistant").pop();
+  return question ? { question, answer } : null;
+}
+
+/** Errors from our own app that mean nothing was saved, so sending again is safe: 500 (the app
+ * crashed, and the save is its last step) and 503 (the chatbot isn't available). */
+const CHAT_RESEND_STATUSES = new Set([500, 503]);
+
+/** Send a question and return the server's turn ({ question, answer }) (issue #48: retry where
+ * it's safe, otherwise "Please try again later").
+ * - 500 / 503: nothing was saved, so it waits briefly and sends once more.
+ * - No response, 502, 504 (or another 5xx): the question may have arrived and the server may still
+ *   be answering it, so sending again could ask twice. It waits briefly and checks the history
+ *   instead: a saved turn is returned, otherwise the error is thrown and the parent can tap
+ *   "Try again". If the check itself fails, the error is thrown too.
+ * - 4xx (daily limit, signed out, invalid message): never resent; the server refused before
+ *   saving anything and would refuse again. */
+async function askChat(text) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await api(babyPath("/chat"), { method: "POST", body: { message: text } }); }
+    catch (e) {
+      if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) throw e;
+      await wait(CHAT_RETRY_DELAY_MS);
+      if (CHAT_RESEND_STATUSES.has(e.status)) {
+        if (attempt >= 2) throw e;
+        continue;
+      }
+      let saved;
+      try { saved = await savedChatTurn(text); } catch { throw e; }
+      if (saved) return saved;
+      throw e;
+    }
+  }
+}
+
+/** Mark a question bubble as not sent, with a "Try again" button (issue #48). */
+function markChatFailed(bubble, text) {
+  bubble.classList.add("failed");
+  bubble.dataset.text = text;
+  bubble.insertAdjacentHTML("beforeend", `<span class="chat-failed">${t("chat.notSent")} · <button type="button" class="chat-retry">${t("chat.retry")}</button></span>`);
+}
+
 async function onChatSend(ev) {
   ev.preventDefault();
   const form = ev.target, text = form.message.value.trim();
@@ -664,18 +751,38 @@ async function onChatSend(ev) {
   const btn = form.querySelector("button"), list = $("chat-list");
   busy(btn, true); $("chat-error").textContent = "";
   list.querySelector(".empty")?.remove();
+  // Sending again replaces an earlier failed question, so it never shows twice.
+  const failed = [...list.querySelectorAll(".chat-msg.failed")];
+  const resending = failed.some((el) => el.dataset.text === text);
+  failed.forEach((el) => el.remove());
   list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
+  const bubble = list.lastElementChild;
   list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing" id="chat-typing">${t("chat.typing")}</div>`);
   list.scrollTop = list.scrollHeight;
   form.message.value = "";
   try {
-    const turn = await api(babyPath("/chat"), { method: "POST", body: { message: text } });
-    $("chat-typing").outerHTML = chatBubble(turn.answer);
+    // "Try again" after an unclear failure: the first request may have been saved since (the
+    // server was still answering it). Show that instead of asking twice. If the check fails
+    // (likely still offline), just send: the send will say so.
+    let turn = resending ? await savedChatTurn(text).catch(() => null) : null;
+    turn ??= await askChat(text);
+    state.chatIds?.add(turn.question.id);
+    if (turn.answer) { state.chatIds?.add(turn.answer.id); $("chat-typing").outerHTML = chatBubble(turn.answer); }
+    else $("chat-typing").remove();
   } catch (e) {
     $("chat-typing")?.remove();
-    $("chat-error").textContent = e.message;
+    markChatFailed(bubble, text);
+    $("chat-error").textContent = e instanceof ApiError && e.status === 429 ? t("chat.err.limit") : e.message;
     form.message.value = text;
   } finally { busy(btn, false); list.scrollTop = list.scrollHeight; }
+}
+/** "Try again" on a failed question: send its text again. */
+function onChatListClick(ev) {
+  const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed");
+  const form = $("chat-form");
+  if (!bubble || form.querySelector("button").disabled) return;
+  form.message.value = bubble.dataset.text;
+  form.requestSubmit();
 }
 
 // ---------------- log ----------------
@@ -971,9 +1078,8 @@ async function onExport() {
   const btn = $("export-btn");
   busy(btn, true);
   try {
-    const accessToken = await token();
-    const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
-    if (!res.ok) throw new Error(res.status === 404 ? t("log.notAvailable") : t("log.exportFailed", { status: res.status }));
+    // apiFetch() words "no connection" and server errors like every other screen (issue #48).
+    const res = await apiFetch(babyPath("/sleep/export.xlsx"));
     const blob = await res.blob();
     const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
     const url = URL.createObjectURL(blob);
@@ -981,7 +1087,7 @@ async function onExport() {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     toast(t("log.excelDownloaded"));
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.status === 404 ? t("log.notAvailable") : e.message); }
   finally { busy(btn, false); }
 }
 
@@ -1051,6 +1157,7 @@ $("log-btn").addEventListener("click", openLog);
 $("chat-btn").addEventListener("click", openChat);
 $("chat-back").addEventListener("click", openMain);
 $("chat-form").addEventListener("submit", onChatSend);
+$("chat-list").addEventListener("click", onChatListClick);
 $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); } });
 $("log-back").addEventListener("click", () => (isConsultantAccount() ? route() : openMain()));
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
