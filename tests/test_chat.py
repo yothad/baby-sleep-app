@@ -188,17 +188,51 @@ def chat(client):  # type: ignore[no-untyped-def]
     return _install
 
 
+def _week_of_nights(now: datetime) -> list[tuple[datetime, datetime]]:
+    """Eight 10-hour nights, 17:00 to 03:00 UTC (19:00/20:00 to 05:00/06:00 Israel).
+
+    The last night starts 17:00 UTC two days before `now`'s UTC date, so it ended at
+    03:00 UTC yesterday: always in the past, whatever the time of day (#65). Anchoring it
+    one day later made it end at 03:00 UTC *today*, which the server rightly refuses as a
+    future end between 00:00 and 03:00 UTC.
+    """
+    last = now.astimezone(UTC).replace(hour=17, minute=0, second=0, microsecond=0)
+    last -= timedelta(days=2)
+    starts = [last - timedelta(days=k) for k in range(7, -1, -1)]
+    return [(s, s + timedelta(hours=10)) for s in starts]
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        "2026-12-06T00:00:00+00:00",
+        "2026-12-06T00:30:00+00:00",
+        "2026-12-06T02:59:59+00:00",
+        "2026-12-06T03:00:00+00:00",
+        "2026-12-06T03:01:00+00:00",
+        "2026-12-06T12:00:00+00:00",
+        "2026-12-06T23:59:59+00:00",
+        "2027-03-26T03:30:00+03:00",  # 00:30 UTC, just after Israel moves its clocks forward
+        "2027-10-31T02:30:00+02:00",  # 00:30 UTC, just after Israel moves them back
+    ],
+)
+def test_week_of_nights_all_end_in_the_past(now: str) -> None:
+    """#65: the chat tests' synthetic week must never contain a night ending in the future."""
+    when = datetime.fromisoformat(now)
+    nights = _week_of_nights(when)
+    assert len(nights) == 8
+    assert all(end <= when for _, end in nights)
+    # still recent: the last night ended within the past 2 days
+    assert when - nights[-1][1] < timedelta(days=2)
+
+
 def _log_week(client, world) -> None:  # type: ignore[no-untyped-def]
-    base = datetime.now(UTC).replace(hour=17, minute=0, second=0, microsecond=0) - timedelta(days=8)
-    for d in range(8):
-        night = base + timedelta(days=d)  # 17:00 UTC = 19:00/20:00 Israel
+    """Log `_week_of_nights` through the manual-add endpoint, as a parent would."""
+    for start, end in _week_of_nights(datetime.now(UTC)):
         r = client.post(
             f"/api/babies/{world.baby_id}/sleep",
             headers=world.mom,
-            json={
-                "start_at": night.isoformat(),
-                "end_at": (night + timedelta(hours=10)).isoformat(),
-            },
+            json={"start_at": start.isoformat(), "end_at": end.isoformat()},
         )
         assert r.status_code == 201, r.text
 
