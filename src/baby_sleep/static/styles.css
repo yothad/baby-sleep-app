@@ -294,7 +294,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .lang-toggle { position: absolute; top: 0; inset-inline-end: 0; }
 
 /* ---- chat ---- */
-.chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding: 4px 0; }
+/* The list grows with its messages and the page scrolls (no overflow here): app.js scrolls the
+   page to the end so the newest message sits just above the sticky footer (#70). */
+.chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
 .chat-msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; }
 .chat-msg.user { align-self: flex-end; background: var(--accent); color: #17132b; border-end-end-radius: 4px; }
 .chat-msg.assistant { align-self: flex-start; background: var(--surface-2); border-end-start-radius: 4px; }
@@ -303,4 +305,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
 .chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
 .chat-retry { background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
-.chat-form { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0; }
+/* Send box and error line stay at the bottom of the screen together (#70). While the parent scrolls
+   up, the footer sits at the very bottom, so it keeps clear of the iPhone home indicator itself.
+   The view's own bottom padding is then a plain 16px (not the safe area again), so screens without
+   a home indicator look exactly as before. */
+.chat-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
+#view-chat { padding-bottom: 16px; }
+.chat-footer .error { margin-bottom: 6px; }
+.chat-footer .error:empty { display: none; }
