@@ -59,3 +59,23 @@ def test_comment_box_cannot_widen_the_sheet() -> None:
     """The textarea must not push Send / Edit / Close off screen (in Hebrew: off the left edge)."""
     assert _declarations(".sheet-body").get("grid-template-columns") == "minmax(0, 1fr)"
     assert _declarations(".comment-form textarea").get("min-width") == "0"
+
+
+def test_top_bar_links_never_wrap_and_middle_item_shrinks() -> None:
+    """320 px log bar (#73): "Families" and "Account" keep one line; the baby name gets "…"."""
+    links = _declarations(".topbar .link")
+    assert links.get("white-space") == "nowrap"
+    assert links.get("flex") == "none"
+    for selector in (".topbar select", ".topbar-title"):
+        rules = _declarations(selector)
+        assert rules.get("min-width") == "0", selector
+        assert rules.get("overflow") == "hidden", selector
+        assert rules.get("white-space") == "nowrap", selector
+        assert rules.get("text-overflow") == "ellipsis", selector
+        assert rules.get("flex") == "0 1 auto", selector
+
+
+def test_baby_options_cut_at_the_names_own_end() -> None:
+    """In Hebrew a Latin name must lose its end, not its start, when cut with "…" (#73)."""
+    app = (STATIC / "app.js").read_text("utf-8")
+    assert '<option value="${b.id}" dir="auto">' in app

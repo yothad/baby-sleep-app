@@ -241,7 +241,8 @@ function fillBabySelects() {
   const babies = state.me.babies.filter((b) => b.has_access);
   for (const id of ["baby-select", "baby-select-log"]) {
     const sel = $(id);
-    sel.innerHTML = babies.map((b) => `<option value="${b.id}">${escapeHtml(b.name)}</option>`).join("");
+    // dir="auto": a long name is cut with "…" at its own end, also a Latin name in Hebrew (#73).
+    sel.innerHTML = babies.map((b) => `<option value="${b.id}" dir="auto">${escapeHtml(b.name)}</option>`).join("");
     sel.value = state.baby.id;
     sel.disabled = babies.length < 2 || isConsultantAccount();
   }
