@@ -1,0 +1,133 @@
+"""Migrations on a database that has data: nothing may be lost going up or down.
+
+SQLite can't change most columns in place, so Alembic's batch mode copies a table,
+drops the old one and renames the copy. If foreign keys were on, that drop would
+cascade and delete every child row (members, sleeps, stats): QA found exactly that
+for c51da4fd6bed in PR #63.
+
+``test_every_migration_keeps_rows_going_down_and_up`` is generic: it fills a database
+at head with synthetic data, then steps down ONE revision at a time to the base, and at
+each step goes back up that one revision and down again, checking that every table
+that exists on both sides of the step keeps all its rows. Then it climbs back to head
+one revision at a time. Every future migration is covered without editing this file.
+
+Runs on SQLite by default, and on Postgres with TEST_DATABASE_URL (CI does both; that
+database's public schema is wiped, so only a local database is accepted).
+"""
+
+import os
+from collections.abc import Iterator
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import Engine, inspect, make_url, text
+from sqlalchemy.orm import Session
+
+from baby_sleep.config import Settings
+from baby_sleep.db import make_engine
+from baby_sleep.devtools import add_fake_days, ensure_app_user
+from baby_sleep.models import AccountType, BabyMember, Role, User
+from baby_sleep.sleepstats.fake import Profile
+
+ROOT = Path(__file__).resolve().parents[1]
+# Tables the synthetic data must fill at head, so the test really moves rows around.
+FILLED = ("users", "babies", "baby_members", "sleep_sessions", "sleep_daily_stats")
+
+
+def _alembic(url: str) -> Config:
+    """An Alembic config pointed at ``url`` (env.py reads ``-x url=...``), without
+    alembic.ini's logging setup, which would take over pytest's logging."""
+    cfg = Config()
+    cfg.set_main_option("script_location", str(ROOT / "migrations"))
+    cfg.cmd_opts = type("Opts", (), {"x": [f"url={url}"]})()  # type: ignore[assignment]
+    return cfg
+
+
+@pytest.fixture
+def db_url(tmp_path: Path) -> Iterator[str]:
+    pg = os.environ.get("TEST_DATABASE_URL")
+    if not pg:
+        yield f"sqlite:///{tmp_path}/m.db"
+        return
+    url = Settings(database_url=pg).database_url
+    # DROP SCHEMA wipes everything, so only ever on a local test database.
+    host = make_url(url).host
+    if host not in ("localhost", "127.0.0.1", "::1"):
+        pytest.fail(f"TEST_DATABASE_URL must be a local database, not {host}")
+    engine = make_engine(url)
+
+    def wipe() -> None:
+        with engine.begin() as c:
+            c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+
+    wipe()
+    yield url
+    wipe()  # leave it empty for the other tests, which create tables from the models
+    engine.dispose()
+
+
+def _counts(engine: Engine) -> dict[str, int]:
+    """Rows in every app table that exists right now (not Alembic's own bookkeeping)."""
+    tables = [t for t in inspect(engine).get_table_names() if t != "alembic_version"]
+    with engine.connect() as c:
+        return {t: c.execute(text(f'SELECT count(*) FROM "{t}"')).scalar_one() for t in tables}  # noqa: S608
+
+
+def _same_rows(before: dict[str, int], after: dict[str, int], step: str) -> None:
+    """Every table present before and after ``step`` has the same number of rows."""
+    lost = {t: (before[t], after[t]) for t in before.keys() & after.keys() if before[t] != after[t]}
+    assert not lost, f"{step} changed row counts (before, after): {lost}"
+
+
+def _fill(engine: Engine) -> None:
+    """Two families' worth of synthetic data at head: babies, members, sleeps, stats."""
+    with Session(engine) as db:
+        now = datetime.combine(date.today() - timedelta(days=1), time(9), tzinfo=UTC)
+        for i in range(2):
+            user, baby = ensure_app_user(
+                db, f"parent{i}@x.com", f"Parent {i}", None, date.today() - timedelta(days=200)
+            )
+            add_fake_days(db, baby, user, 5, Profile.NORMAL, seed=i, now=now)
+        cons = User(email="c@x.com", display_name="C", account_type=AccountType.CONSULTANT)
+        db.add(cons)
+        db.flush()
+        db.add(BabyMember(baby_id=baby.id, user_id=cons.id, role=Role.CONSULTANT))
+        db.commit()
+
+
+def test_every_migration_keeps_rows_going_down_and_up(db_url: str) -> None:
+    cfg = _alembic(db_url)
+    chain = list(ScriptDirectory.from_config(cfg).walk_revisions())  # head first
+    assert len({r.revision for r in chain if not r.nextrev}) == 1, "more than one head"
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        at_head = _counts(engine)
+        assert all(at_head[t] for t in FILLED), at_head  # the data really is there
+
+        with engine.connect() as c:  # c51da4fd6bed's column: false for existing babies
+            flags = c.execute(text("SELECT is_demo FROM babies")).scalars().all()
+        assert [bool(f) for f in flags] == [False, False]
+
+        for rev in chain:  # down one revision at a time, head -> base
+            below = rev.down_revision or "base"
+            assert isinstance(below, str), "merge revisions aren't expected here"
+            upper = _counts(engine)
+            command.downgrade(cfg, below)
+            lower = _counts(engine)
+            _same_rows(upper, lower, f"downgrade {rev.revision} -> {below}")
+            command.upgrade(cfg, rev.revision)  # and back up this one step, with data
+            _same_rows(lower, _counts(engine), f"upgrade {below} -> {rev.revision}")
+            command.downgrade(cfg, below)
+
+        assert _counts(engine) == {}  # at base: no app tables left
+        for rev in reversed(chain):  # and back to head one revision at a time
+            command.upgrade(cfg, rev.revision)
+        assert set(_counts(engine)) == set(at_head)  # the same tables as at the start
+    finally:
+        engine.dispose()

@@ -1,0 +1,62 @@
+# One-time setup of the demo account (#54) on STAGING: click "Run workflow".
+#
+# Creates the two demo logins in the staging Supabase project and "Demo Baby" (marked
+# is_demo) in the staging database, then fills its log. Nothing runs on your PC, and
+# production is never touched.
+#
+# No password is printed: the logins get long random passwords that nobody sees. Set
+# your own with "Forgot password?" on the staging app's login screen; both logins are
+# +demo aliases of the app's Gmail, so the reset email reaches its inbox. Running this
+# again changes no password and duplicates nothing.
+#
+# Needs three repository secrets (Settings -> Secrets and variables -> Actions); where
+# each value comes from is in docs/SETUP.md "Demo account":
+#   STAGING_DB_URL                the staging DATABASE_URL
+#   STAGING_SUPABASE_URL          the staging Project URL, https://<ref>.supabase.co
+#   STAGING_SUPABASE_SECRET_KEY   the staging secret key, sb_secret_...
+# Until they are set, the run fails at the first step and changes nothing.
+name: Demo setup (staging)
+
+on:
+  workflow_dispatch: # only by hand: Actions -> Demo setup (staging) -> Run workflow
+
+permissions:
+  contents: read
+
+# Shares a group with the daily refresh, so the two never run at the same time.
+concurrency:
+  group: demo-staging
+  cancel-in-progress: false
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Staging runs dev's code and migrations.
+      - uses: actions/checkout@v6
+        with:
+          ref: dev
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install the app (no dev tools)
+        run: uv sync --frozen --no-dev
+
+      # The secrets are given to this step only. It prints the login emails (already in
+      # the code) and Demo Baby's id, never a password or a key.
+      - name: Create the demo logins and Demo Baby, then fill its log
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DB_URL }}
+          SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.STAGING_SUPABASE_SECRET_KEY }}
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo "::error::Add STAGING_DB_URL, STAGING_SUPABASE_URL and STAGING_SUPABASE_SECRET_KEY (docs/SETUP.md, Demo account)"
+            exit 1
+          fi
+          uv run --no-sync baby-sleep demo-setup
+          uv run --no-sync baby-sleep demo-refresh

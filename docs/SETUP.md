@@ -165,6 +165,8 @@ From now on it runs every night at about 03:17 and each backup is kept for 90 da
 
 Everyone signs up in the app. Parents add their baby and invite their partner and consultant; consultants add families and invite the parents. See [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 5–6.
 
+The **demo account** (a login for showing the app) lives on staging: see [8.4 Demo account](#84-demo-account-on-staging).
+
 ## 6. Install on the phones
 
 On each Android phone:
@@ -235,6 +237,62 @@ After the release that adds it to `render.yaml` is merged into `main`:
 
 ### 8.3 GitHub: make `dev` the default branch (1 min)
 Repo → **Settings → General → Default branch** → switch to `dev` → **Update**. New PRs then target `dev` automatically, and Claude Code sessions start from `dev`.
+
+### 8.4 Demo account (on staging)
+
+A login for showing the app to families and consultants: **Demo Baby**, a synthetic 8-month-old whose log always runs up to last night (90 days of realistic fake sleeps: mostly ordinary days, now and then a bad night, short naps or an early morning). There's also a demo consultant who follows Demo Baby, to show the consultant's view.
+
+It lives on **staging** (the `dev` app, `https://baby-sleep-staging-pons.onrender.com`, and the staging Supabase project), **never production**. Do 8.1–8.3 first.
+
+| Login | Sees |
+|---|---|
+| `baby.sleep.log.app+demo@gmail.com` | Demo Baby as a parent |
+| `baby.sleep.log.app+demo-consultant@gmail.com` | Demo Baby as a consultant (no end date) |
+
+Both addresses arrive in the app's own Gmail inbox (Gmail ignores what follows `+`).
+
+**1. Add three repository secrets (5 min).** GitHub repo → **Settings → Secrets and variables → Actions → New repository secret**, all from the **staging** Supabase project (`baby-sleep-staging`):
+
+| Secret name | Value | Where to find it |
+|---|---|---|
+| `STAGING_DB_URL` | the staging `DATABASE_URL` (`postgresql://…pooler.supabase.com:5432/postgres?sslmode=require`) | 8.1 step 2: **Connect → Session pooler** URI, with the staging DB password put in and `?sslmode=require` added; the same value as `DATABASE_URL` on Render's `baby-sleep-staging` |
+| `STAGING_SUPABASE_URL` | `https://<ref>.supabase.co` | 8.1 step 6: the staging **Project URL** (also under **Project Settings → Data API**); the same as `SUPABASE_URL` on Render's `baby-sleep-staging` |
+| `STAGING_SUPABASE_SECRET_KEY` | `sb_secret_…` | **Project Settings → API Keys → Secret keys**: reveal and copy the `default` key (or **+ New secret key**). It can create and change logins: only ever in GitHub secrets (and your local `.env` if you use the CLI), never in Render or the repo |
+
+Until these are set, both demo workflows fail at their first step and change nothing (you may get a failed-run email).
+
+Right after this change is merged into `dev`, a scheduled **Daily demo refresh** can run before Render has redeployed staging with the new database column (`is_demo`). That run fails harmlessly (it changes nothing); it's fine once staging has redeployed (a few minutes after CI passes on `dev`). If you see a red run then, just run it again later.
+
+**2. Create the demo (one click).** GitHub → **Actions → Demo setup (staging) → Run workflow** (branch `dev`). It creates both logins and Demo Baby, and fills the 90 days. No password is shown anywhere: each login gets a long random password that nobody ever sees.
+
+**3. Set your own passwords.** For each login, either:
+- on the staging app's login screen, click **Forgot password?**, enter the demo address, and open the link in the email that arrives in the app's Gmail; or
+- Supabase → the staging project → **Authentication → Users** → the demo user → **Send password recovery**.
+
+Choose a password and save it in your password manager. Running the setup workflow again never changes it.
+
+**How it stays current:** the workflow **Daily demo refresh (staging)** (`.github/workflows/demo-refresh.yml`) runs `baby-sleep demo-refresh` against staging every morning at about 07:23 Israel time, with `dev`'s code (what staging runs). It adds the days since the last run up to last night, deletes Demo Baby's days older than 90 and any sleep added by hand during a demo, and recomputes Demo Baby's stats. A generated sleep that was deleted or edited during a demo is not restored; for a completely fresh log, use *Start the log from scratch* below. A day is added only once its night is over, so a run while Demo Baby is still asleep (before about 07:00) leaves last night for the next run. Bonus: the daily run keeps the free staging project from pausing after a week without activity.
+
+**The 90 days are for the demo baby only.** Nothing in the app limits or trims real families' data; the refresh refuses any baby that isn't marked demo.
+
+**Safety:** Demo Baby is marked in the database (`babies.is_demo = true`). The refresh (and `--from-scratch`) refuses any baby that isn't marked, before deleting anything, so it can't touch a real family. `uv run baby-sleep list` shows `[DEMO]` next to it. Leave demo babies out of any analysis of real data. The demo workflows only have staging secrets; they never see production's.
+
+**Reset it:**
+- *Forgot a password:* step 3 again.
+- *The log looks wrong, or you want it current right now:* GitHub → **Actions → Daily demo refresh (staging) → Run workflow**. Running it twice is harmless.
+- *Start the log from scratch* (undoes every edit made during demos): `uv run baby-sleep demo-refresh --from-scratch` with the staging `DATABASE_URL` (see the CLI path below). It deletes all of Demo Baby's sleeps, and only Demo Baby's, then rebuilds the 90 days.
+
+**After a database downgrade:** going down past the migration `c51da4fd6bed` removes the `is_demo` column, so after going back up Demo Baby is no longer marked. The refresh then stops safely with "No demo baby". Run **Demo setup (staging)** again to mark it again (passwords are kept).
+
+**Without GitHub (the command line, optional).** With `SUPABASE_URL` and `SUPABASE_SECRET_KEY` of the **staging** project in your local `.env`:
+```powershell
+$env:DATABASE_URL = "<staging DATABASE_URL>"
+uv run baby-sleep demo-setup                     # logins + Demo Baby; prints no password
+uv run baby-sleep demo-refresh                   # fills the 90 days now
+uv run baby-sleep demo-refresh --from-scratch    # only to start the log from scratch
+Remove-Item Env:DATABASE_URL
+```
+Add `--no-consultant` to `demo-setup` to skip the consultant login. Locally (SQLite) you can try the same with `uv run baby-sleep demo-setup --no-login` and `uv run baby-sleep demo-refresh`.
 
 # Day-to-day
 
@@ -309,6 +367,9 @@ The backup includes the migration version, so the next deploy carries on from th
 | App Gmail account + backup codes | ✅ | – | – | – |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | `BACKUP_PASSPHRASE` | ✅ **critical** | – | ✅ | – |
+| Staging `DATABASE_URL` | ✅ | ✅ staging service | ✅ `STAGING_DB_URL` | only typed in when needed |
+| Staging `SUPABASE_URL` | public, no need | ✅ staging service | ✅ `STAGING_SUPABASE_URL` | – |
+| Staging Supabase secret key | in Supabase | – | ✅ `STAGING_SUPABASE_SECRET_KEY` | optional, local `.env` |
 | `SENTRY_DSN` | optional | ✅ | – | – |
 
 Never commit `.env`. It's in `.gitignore`.
