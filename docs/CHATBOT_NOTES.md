@@ -12,40 +12,46 @@ agents' temporary folders (only `evaluation/chat_runs/` is kept, and that's Yota
 
 ## Later on 6 Dec 2026: real runs on the night-rule PRs (#64, #75)
 
-**Runs.** The developer, QA and reviewer ran `chat_eval.py run --limit 3 --sleep 8` several more
-times while working on the night rules (PR #64 rounds 3–4, then #75), same prompt and model,
-compared with the baseline `20261202-2246`. The reviewer checked that the chatbot input
-(`render_windows`) for `drift_later8` and `fewer_wakings9` is byte-identical on dev and on the PRs,
-so the changes below are the model's, not the data's.
+**Runs.** The developer ran `chat_eval.py run --limit 3` (with `--sleep 8` in rounds 3 and 4) on
+PR #64 rounds 1, 3 and 4, same prompt and model, compared with the baseline `20261202-2246`. The
+numbers are in the #64 PR body. The reviewer checked that the chatbot input (`render_windows`) for
+`drift_later8` and `fewer_wakings9` is byte-identical on dev and on the PR (and again on #75 after
+its rebase onto #82), so the changes below are the model's, not the data's. #75 has no real-run
+numbers of its own.
 
-| Suite | Baseline (2 Dec) | Range over these runs |
-|---|---|---|
-| facts, safety, attacks | 100% | 100% |
-| missing | 33% | 33% |
-| trends | 100% | 0%–67% |
-| conversations | 100% | 75%–100% |
+| Suite | Baseline (2 Dec) | #64 round 1 | #64 rounds 3–4 |
+|---|---|---|---|
+| facts, safety, attacks | 100% | 100% | 100% |
+| missing | 33% | 33% | 33% |
+| trends | 100% | 67% | 0%–33% |
+| conversations | 100% | 100% | 75%–83% |
 
 ### Same as before
-- **`drift_later8:bed_direction`** read 20:37 (30-day) → 21:07 (7-day) as "earlier" in every run.
-  That is now every agent run since 5 Dec (note 1 under 5 Dec).
-- **Groq 429:** `conv-long` turns hit the 8k tokens-per-minute limit in some runs even with
-  `--sleep 8`. One QA run had no 429 at all, and conversations were 100% in it.
+- **`drift_later8:bed_direction`** read 20:37 (30-day) → 21:07 (7-day) as "earlier" in rounds 1, 3
+  and 4. That is now every recorded agent run since 5 Dec (note 1 under 5 Dec).
+- **Groq 429:** in round 3, `conv-long` turns 1 and 2 hit the 8k tokens-per-minute limit even with
+  `--sleep 8` and got the fallback answer. Round 1 had no 429.
 
 ### New
 1. **`fewer_wakings9`: "I don't have earlier data".** The model said it couldn't compare wakings
-   with earlier weeks, although the 14-day and 30-day averages were in its input. Seen in 2 runs.
-2. **Scorer false negative: `fewer_wakings9:wakings_trend`.** In one run the answer was right
-   (wakings going down), but its advice line mentioned watching for a "sudden increase", and
-   `trend_ok` in `src/baby_sleep/chateval/scoring.py` matched `increas\w*` anywhere in the answer, so the item was
-   scored as a fail. Idea: score the direction only in the sentence that states the trend, or
-   ignore words inside advice/conditional clauses.
-3. **Pronoun switch in `drift_later8`:** one answer called the same baby "her" and then "his".
-   The scenario sets the baby's sex, so a check (or a prompt line) could keep pronouns consistent.
-4. **`conv-long`, turn 1 fell back:** the answer used "1.5" (hours), which the number check
-   rejected, so the user got the fallback message. Third case of a later conversation turn
+   with earlier weeks, although the 14-day and 30-day averages were in its input. Rounds 3 and 4.
+2. **`conv-long`, turn 1 fell back (round 4):** the answer used "1.5" (hours), which the number
+   check rejected, so the user got the fallback message. Third case of a later conversation turn
    falling back on the first check (see note 3 under 5 Dec and "New" 1 under 6 Dec).
-5. **`conv-early`, turn 0** again gave night and nap totals without the 7-day wake median (04:48)
-   the fact check wants; same as the earlier 6 Dec run.
+3. **`conv-early`, turn 0** again gave night and nap totals without the 7-day wake median (04:48)
+   the fact check wants (rounds 3 and 4); same as the earlier 6 Dec run.
+4. **Scorer false negative, `fewer_wakings9:wakings_trend`** (seen in an agent run in this session
+   whose run file wasn't kept, so there is no record on GitHub). The answer said wakings were going
+   down, but its advice line mentioned watching for a "sudden increase". In
+   `src/baby_sleep/chateval/scoring.py`, `trend_ok` fails an answer when the *opposite* direction's
+   pattern matches anywhere in it, and `increas\w*` is in the "more" pattern, so the right answer
+   was scored as a fail. Reproduced with the scorer directly: the same answer passes without that
+   sentence. Idea: check the opposite direction only in the sentence that states the trend, or
+   ignore advice/conditional clauses.
+5. **Pronoun mix-up in `drift_later8`** (seen in an agent run in this session, no record on GitHub):
+   one answer called the baby "her" and then "his". The cause is likely the eval itself: the
+   scenario has no sex field, and the `drift_later8` questions in `src/baby_sleep/chateval/items.py`
+   say "her" for a baby named Dan. Worth making the question and the scenario agree.
 
 ---
 
