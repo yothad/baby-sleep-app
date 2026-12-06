@@ -15,8 +15,8 @@ agents' temporary folders (only `evaluation/chat_runs/` is kept, and that's Yota
 **Runs.** The developer ran `chat_eval.py run --limit 3` (with `--sleep 8` in rounds 3 and 4) on
 PR #64 rounds 1, 3 and 4, same prompt and model, compared with the baseline `20261202-2246`. The
 numbers are in the #64 PR body. The reviewer checked that the chatbot input (`render_windows`) for
-`drift_later8` and `fewer_wakings9` is byte-identical on dev and on the PR (and again on #75 after
-its rebase onto #82), so the changes below are the model's, not the data's. #75 has no real-run
+`drift_later8` and `fewer_wakings9` is byte-identical on dev and on the PR (and on #75 after its
+rebase onto #82, only windows with an early nap change), so the changes below are the model's, not the data's. #75 has no real-run
 numbers of its own.
 
 | Suite | Baseline (2 Dec) | #64 round 1 | #64 rounds 3–4 |
