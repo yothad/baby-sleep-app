@@ -242,7 +242,8 @@ def demo_setup(
 ) -> None:
     """Create (or reset the passwords of) the demo logins and the "Demo Baby".
 
-    Run once, locally, with SUPABASE_SECRET_KEY and DATABASE_URL in your .env. Then
+    Run once, locally, with SUPABASE_URL and SUPABASE_SECRET_KEY in your .env and
+    DATABASE_URL set for this shell only (docs/SETUP.md "Demo account"). Then
     `demo-refresh` fills the log. New random passwords are shown once.
     """
     s = get_settings()

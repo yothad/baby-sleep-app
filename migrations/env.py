@@ -59,12 +59,22 @@ def _sqlite_foreign_keys_off(connection: Connection) -> None:
 
 
 def _sqlite_check_foreign_keys(connection: Connection) -> None:
-    """SQLite only: after migrating with foreign keys off, make sure no row points at
-    a row that no longer exists (what enforcement would have caught)."""
+    """SQLite only: after migrating with foreign keys off, report rows that point at a
+    parent row that doesn't exist (what enforcement would have refused).
+
+    This is a warning light, not a safety net: it runs after the revision is applied,
+    and SQLite DDL isn't transactional here, so nothing is rolled back. It also reports
+    rows that were already broken before this migration ran.
+    """
     if connection.dialect.name == "sqlite":
         broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
         if broken:
-            raise RuntimeError(f"Migration left broken foreign keys: {broken[:5]}")
+            raise RuntimeError(
+                "Foreign-key check after migrating found rows pointing at missing parents "
+                "(the migration is already applied; these rows may be older). "
+                f"First ones (table, rowid, parent table, fk index): {broken[:5]}. "
+                "See them all with: sqlite3 <db file> 'PRAGMA foreign_key_check'"
+            )
 
 
 def run_migrations_online() -> None:

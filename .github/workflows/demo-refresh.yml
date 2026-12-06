@@ -49,6 +49,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: main
+          # Don't leave the GitHub token in .git/config: this job runs app code with
+          # the production DB secret and never needs git credentials.
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v7
         with:

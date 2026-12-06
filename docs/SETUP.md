@@ -194,6 +194,8 @@ Save both passwords in your password manager. Add `--no-consultant` to skip the 
 - *The log looks wrong, or you want it current right now:* GitHub → **Actions → Daily demo refresh → Run workflow**. Running it twice is harmless.
 - *Start the log from scratch:* `uv run baby-sleep remove-fake-days --email baby.sleep.log.app+demo@gmail.com`, then **Run workflow** (or `uv run baby-sleep demo-refresh`).
 
+**After a database downgrade:** going down past the migration `c51da4fd6bed` removes the `is_demo` column, so after going back up Demo Baby is no longer marked. The refresh then stops safely with "No demo baby". Run `uv run baby-sleep demo-setup` again (same `DATABASE_URL`) to mark it again; this also sets new passwords.
+
 Locally (SQLite) you can try the same with `uv run baby-sleep demo-setup --no-login` and `uv run baby-sleep demo-refresh`.
 
 ## 6. Install on the phones

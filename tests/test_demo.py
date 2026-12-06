@@ -246,7 +246,14 @@ def test_cli_demo_setup_then_refresh(run_cli, db_session_factory) -> None:  # ty
     assert "Demo Baby" in r.output
     with db_session_factory() as s:
         baby = s.scalar(select(Baby).where(Baby.is_demo.is_(True)))
-        assert baby is not None and len(_sleep_days(s, baby)) == 5
+        assert baby is not None
+        days = _sleep_days(s, baby)
+    # The command uses the real clock. Between 04:00 and the demo baby's wake-up, last
+    # night isn't over yet, so it is left for the next run: 4 days instead of 5.
+    today = _today(datetime.now(UTC))
+    assert days[0] == today - timedelta(days=5)
+    assert days[-1] in (today - timedelta(days=1), today - timedelta(days=2))
+    assert days == [days[0] + timedelta(days=k) for k in range(len(days))]
 
 
 def test_cli_demo_refresh_without_a_demo_baby_fails(run_cli) -> None:  # type: ignore[no-untyped-def]

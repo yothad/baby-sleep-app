@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, make_url, text
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
@@ -49,6 +49,10 @@ def db_url(tmp_path: Path) -> Iterator[str]:
         yield f"sqlite:///{tmp_path}/m.db"
         return
     url = Settings(database_url=pg).database_url
+    # DROP SCHEMA wipes everything, so only ever on a local test database.
+    host = make_url(url).host
+    if host not in ("localhost", "127.0.0.1", "::1"):
+        pytest.fail(f"TEST_DATABASE_URL must be a local database, not {host}")
     engine = make_engine(url)
 
     def wipe() -> None:
