@@ -8,7 +8,7 @@
 **#54** demo account with daily data (Yotam, 5 Dec: the first task of the next cycle). Remove it from here once it's merged.
 
 ### P1: next
-**Bugs**, in order: #10 night = fixed 19:00–07:00 window · #28 installed app logs people out · #11 times in the future accepted · #48 chat: failed send shows a raw error (retry, else "Please try again later") · #49 360 px: buttons wrap, Family sheet cut off
+**Bugs**, in order: #10 night = fixed 19:00–07:00 window · #28 installed app logs people out · #48 chat: failed send shows a raw error (retry, else "Please try again later") · #49 360 px: buttons wrap, Family sheet cut off
 
 **Features**, in order: #54 demo account (do first) · #14 sleep day across the app (after #10) · #29 automatic stop for a forgotten sleep · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · #31 dashboards: stats API · #32 "last night" card (after #31) · #34 this week vs last week (after #31) · #21 where/how the baby fell asleep · #42 browser tests, test families, smoke tests · #43 free-tier usage report · #50 "Show older" in the log (past 30 days)
 

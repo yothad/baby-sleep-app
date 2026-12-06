@@ -23,6 +23,23 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# The same messages for the same mistake on every path (start, stop, edit), so the app
+# can show them as they are in the "Earlier…" sheet.
+START_IN_FUTURE = "Start time cannot be in the future"
+END_IN_FUTURE = "Wake-up time cannot be in the future"
+
+
+def _reject_future(at: datetime | None, message: str) -> None:
+    """Refuse a time later than the server's clock (UTC); ``None`` means "now" and passes.
+
+    Strict, with no tolerance for a phone clock that runs fast: a wake-up in the future
+    would block the main button until then (issue #11). Manual add has the same rule in
+    ``SleepManualCreate``.
+    """
+    if at is not None and at > _now():
+        raise SleepError(message)
+
+
 def get_open_session(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
     return db.scalar(
         select(SleepSession).where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_(None))
@@ -65,9 +82,8 @@ def start_sleep(
 ) -> SleepSession:
     if get_open_session(db, baby.id) is not None:
         raise SleepError("Baby is already sleeping")
+    _reject_future(at, START_IN_FUTURE)
     start = at or _now()
-    if start > _now():
-        raise SleepError("Start time cannot be in the future")
     _check_overlap(db, baby.id, start, None)
     session = SleepSession(
         baby_id=baby.id,
@@ -90,6 +106,7 @@ def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) 
     session = get_open_session(db, baby.id)
     if session is None:
         raise SleepError("Baby is not sleeping")
+    _reject_future(at, END_IN_FUTURE)
     end = at or _now()
     if end <= session.start_at:
         raise SleepError("Wake-up time must be after the sleep start")
@@ -129,6 +146,10 @@ def update_session(
     end: datetime | None,
     notes: str | None,
 ) -> SleepSession:
+    # Only the times sent in this request are checked, so editing the notes of an older
+    # entry still works even if it was saved with a future time before this rule.
+    _reject_future(start, START_IN_FUTURE)
+    _reject_future(end, END_IN_FUTURE)
     new_start = start or session.start_at
     new_end = end if end is not None else session.end_at
     if new_end is not None and new_end <= new_start:
