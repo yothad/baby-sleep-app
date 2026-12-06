@@ -225,6 +225,17 @@ class SleepOut(ORMModel):
     comment_count: int = 0
 
 
+class SleepLogOut(SleepOut):
+    """One row of the log screen: a sleep plus where it belongs (#14).
+
+    ``sleep_day`` and ``night`` come from ``sleepstats.label_sleeps``, so the log groups
+    sleeps into the same sleep days as the dashboard and the chatbot (SLEEP_METRICS §1).
+    """
+
+    sleep_day: date  # local date of the sleep day; a 02:30 sleep belongs to the day before
+    night: bool  # True = part of that day's night, False = a nap
+
+
 class SleepStatus(BaseModel):
     """What the main screen needs: is the baby asleep right now, and since when."""
 

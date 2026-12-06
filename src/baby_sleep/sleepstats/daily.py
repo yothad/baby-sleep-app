@@ -162,6 +162,31 @@ def find_nights(
     return nights
 
 
+@dataclass(frozen=True)
+class SleepLabel:
+    """Where one sleep belongs: its sleep day (local date) and whether it is night sleep."""
+
+    sleep_day: date
+    night: bool
+
+
+def label_sleeps(
+    intervals: list[Interval], tz: ZoneInfo, rules: DayNightRules = RULES
+) -> dict[Interval, SleepLabel]:
+    """Label each sleep with its sleep day and night/nap, for screens that list sleeps.
+
+    The log and the Excel export group by these labels (#14), so "a day" there is exactly
+    the sleep day the daily stats use (SLEEP_METRICS §1): the day comes from
+    ``sleep_day_of`` and night/nap from ``find_nights``. Night/nap can depend on the next
+    sleep (rule 3), so pass the sleep after the last one too when there is one. An
+    ongoing sleep can be passed with ``end`` = now (rule 9).
+    """
+    in_night = {s for segs in find_nights(intervals, tz, rules).values() for s in segs}
+    return {
+        s: SleepLabel(sleep_day_of(s.start.astimezone(tz), rules), s in in_night) for s in intervals
+    }
+
+
 def compute_daily(
     intervals: list[Interval],
     tz: ZoneInfo,

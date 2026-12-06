@@ -1,9 +1,11 @@
 """Export a baby's sleep log to Excel (.xlsx).
 
 Three sheets:
-* **Sleep log**: one row per sleep, times in the baby's timezone.
-* **Daily totals**: per day (by the day the sleep started): number of sleeps, total,
-  longest stretch.
+* **Sleep log**: one row per sleep, times in the baby's timezone, with its sleep day and
+  whether it is night or a nap.
+* **Daily totals**: per sleep day (SLEEP_METRICS §1, #14: the naps of D + the night that
+  starts on the evening of D, so a 02:30 sleep counts for the day before): number of
+  sleeps, naps, night, total, longest stretch.
 * **Comments**: everything parents and the consultant wrote.
 
 Values are written as real numbers/dates (not formulas), so the file shows correctly
@@ -13,7 +15,7 @@ in previews (Gmail, WhatsApp, phone viewers) as well as in Excel and Google Shee
 import io
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
@@ -24,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, BabyMember, Comment, SleepSession, User, utcnow
+from baby_sleep.services.sleep import sleep_labels
 
 HEADER_FILL = PatternFill("solid", fgColor="2A2640")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -81,6 +84,10 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
         if c.sleep_session_id:
             comment_count[c.sleep_session_id] += 1
 
+    now = utcnow()
+    # Sleep day and night/nap from sleepstats (#14), the same as the log screen.
+    labels = sleep_labels(db, baby, sessions, now)
+
     wb = Workbook()
 
     # ---- Sleep log ----
@@ -90,7 +97,8 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     _sheet(
         ws,
         [
-            "Date",
+            "Sleep day",
+            "Night or nap",
             "Fell asleep",
             "Woke up",
             "Duration",
@@ -100,15 +108,15 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
             "Logged by",
             "Comments",
         ],
-        [12, 17, 17, 10, 9, 13, 40, 14, 10],
+        [12, 12, 17, 17, 10, 9, 13, 40, 14, 10],
     )
-    now = utcnow()
     for s in sessions:
         start = s.start_at.astimezone(tz).replace(tzinfo=None)
         minutes = s.duration_minutes
         ws.append(
             [
-                start.date(),
+                labels[s.id].sleep_day,
+                "night" if labels[s.id].night else "nap",
                 start,
                 _local(s.end_at, tz) if s.end_at else "still asleep",
                 (minutes / 1440) if minutes is not None else None,
@@ -121,31 +129,50 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
         )
         r = ws.max_row
         ws.cell(r, 1).number_format = DATE_FMT
-        ws.cell(r, 2).number_format = DT_FMT
         ws.cell(r, 3).number_format = DT_FMT
-        ws.cell(r, 4).number_format = DUR_FMT
+        ws.cell(r, 4).number_format = DT_FMT
+        ws.cell(r, 5).number_format = DUR_FMT
     _finish(ws)
 
     # ---- Daily totals ----
-    days: dict[datetime, list[float]] = defaultdict(list)
+    # Finished sleeps only, as before: (minutes, is night) per sleep day.
+    days: dict[date, list[tuple[float, bool]]] = defaultdict(list)
     for s in sessions:
         if s.end_at is None or s.duration_minutes is None:
             continue
-        start = s.start_at.astimezone(tz).replace(tzinfo=None)
-        days[start.replace(hour=0, minute=0, second=0, microsecond=0)].append(s.duration_minutes)
+        days[labels[s.id].sleep_day].append((s.duration_minutes, labels[s.id].night))
     wd = wb.create_sheet("Daily totals")
     _sheet(
         wd,
-        ["Date", "Sleeps", "Total sleep", "Total minutes", "Longest stretch"],
-        [12, 8, 12, 13, 15],
+        [
+            "Sleep day",
+            "Sleeps",
+            "Naps (minutes)",
+            "Night (minutes)",
+            "Total sleep",
+            "Total minutes",
+            "Longest stretch",
+        ],
+        [12, 8, 15, 16, 12, 13, 15],
     )
     for day in sorted(days):
-        mins = days[day]
-        wd.append([day.date(), len(mins), sum(mins) / 1440, round(sum(mins), 1), max(mins) / 1440])
+        mins = [m for m, _ in days[day]]
+        night = sum(m for m, is_night in days[day] if is_night)
+        wd.append(
+            [
+                day,
+                len(mins),
+                round(sum(mins) - night, 1),
+                round(night, 1),
+                sum(mins) / 1440,
+                round(sum(mins), 1),
+                max(mins) / 1440,
+            ]
+        )
         r = wd.max_row
         wd.cell(r, 1).number_format = DATE_FMT
-        wd.cell(r, 3).number_format = DUR_FMT
         wd.cell(r, 5).number_format = DUR_FMT
+        wd.cell(r, 7).number_format = DUR_FMT
     _finish(wd)
 
     # ---- Comments ----

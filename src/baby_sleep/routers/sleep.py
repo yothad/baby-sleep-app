@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from baby_sleep.deps import DB, ReadAccess, WriteAccess
 from baby_sleep.models import SleepSession
 from baby_sleep.schemas import (
+    SleepLogOut,
     SleepManualCreate,
     SleepOut,
     SleepStart,
@@ -84,15 +85,23 @@ def list_log(
     since: datetime | None = Query(default=None),
     until: datetime | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
-) -> list[SleepOut]:
+) -> list[SleepLogOut]:
+    """The log, newest first. Each sleep says which sleep day it belongs to and whether it
+    is night or a nap (#14), so the app groups by sleep day, never by calendar date."""
     rows = svc.list_sessions(db, access.baby.id, since=since, until=until, limit=limit)
     counts = svc.comment_counts(db, [r.id for r in rows])
-    out = []
-    for r in rows:
-        item = SleepOut.model_validate(r)
-        item.comment_count = counts.get(r.id, 0)
-        out.append(item)
-    return out
+    labels = svc.sleep_labels(db, access.baby, rows)
+    return [
+        SleepLogOut.model_validate(
+            {
+                **SleepOut.model_validate(r).model_dump(),
+                "comment_count": counts.get(r.id, 0),
+                "sleep_day": labels[r.id].sleep_day,
+                "night": labels[r.id].night,
+            }
+        )
+        for r in rows
+    ]
 
 
 @router.get("/export.xlsx", response_class=Response)

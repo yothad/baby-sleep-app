@@ -6,12 +6,14 @@ in the same transaction (see baby_sleep.sleepstats).
 
 import uuid
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, Comment, SleepSession, SleepSource, User
+from baby_sleep.sleepstats.daily import Interval, SleepLabel, label_sleeps
 from baby_sleep.sleepstats.store import refresh_for_change
 
 
@@ -193,6 +195,32 @@ def list_sessions(
         q = q.where(SleepSession.start_at < until)
     q = q.order_by(SleepSession.start_at.desc()).limit(limit)
     return list(db.scalars(q))
+
+
+def sleep_labels(
+    db: Session, baby: Baby, rows: list[SleepSession], now: datetime | None = None
+) -> dict[uuid.UUID, SleepLabel]:
+    """Sleep day and night/nap of each sleep in ``rows``, keyed by sleep id (#14).
+
+    The labels come from ``sleepstats.label_sleeps``, never a second definition. Whether a
+    late catnap is night depends on the sleep after it (SLEEP_METRICS §2, rule 3), so the
+    sleep that follows the newest row is read as context too (it may be outside the page).
+    An ongoing sleep is labelled as if it ended ``now`` (rule 9).
+    """
+    if not rows:
+        return {}
+    now = now or _now()
+    newest = max(rows, key=lambda r: r.start_at)
+    after = db.scalar(
+        select(SleepSession)
+        .where(SleepSession.baby_id == baby.id, SleepSession.start_at > newest.start_at)
+        .order_by(SleepSession.start_at)
+        .limit(1)
+    )
+    context = [*rows, after] if after is not None else list(rows)
+    intervals = {r.id: Interval(r.start_at, r.end_at or max(now, r.start_at)) for r in context}
+    labels = label_sleeps(list(intervals.values()), ZoneInfo(baby.timezone))
+    return {r.id: labels[intervals[r.id]] for r in rows}
 
 
 def comment_counts(db: Session, sleep_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:

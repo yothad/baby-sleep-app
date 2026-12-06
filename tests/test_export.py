@@ -43,18 +43,31 @@ def test_export_contents(client, world):
     assert wb.sheetnames == ["Sleep log", "Daily totals", "Comments"]
 
     log = list(wb["Sleep log"].iter_rows(values_only=True))
-    assert log[0][:5] == ("Date", "Fell asleep", "Woke up", "Duration", "Minutes")
+    assert log[0][:6] == (
+        "Sleep day",
+        "Night or nap",
+        "Fell asleep",
+        "Woke up",
+        "Duration",
+        "Minutes",
+    )
     first = log[1]
-    assert first[1] == datetime(2026, 11, 1, 1, 30)  # Israel local time, no tz
-    assert first[2] == datetime(2026, 11, 1, 7, 0)
-    assert first[4] == 330
-    assert first[3] == timedelta(minutes=330)  # shown as 5:30 in Excel
-    assert first[6] == "woke once" and first[7] == "mom" and first[8] == 1
+    # 01:30 local belongs to the night of 31 Oct (the sleep day, #14).
+    assert first[0] == datetime(2026, 10, 31) and first[1] == "night"
+    assert first[2] == datetime(2026, 11, 1, 1, 30)  # Israel local time, no tz
+    assert first[3] == datetime(2026, 11, 1, 7, 0)
+    assert first[5] == 330
+    assert first[4] == timedelta(minutes=330)  # shown as 5:30 in Excel
+    assert first[7] == "woke once" and first[8] == "mom" and first[9] == 1
+    assert log[2][0] == datetime(2026, 11, 1) and log[2][1] == "nap"
     assert len(log) == 3
 
     totals = list(wb["Daily totals"].iter_rows(values_only=True))
-    assert totals[1][1:2] == (2,)  # both sleeps started on 1 Nov (local)
-    assert totals[1][3] == 420.0
+    # Per sleep day: the 01:30 night sleep counts for 31 Oct, the nap for 1 Nov.
+    assert [(t[0], t[1], t[5]) for t in totals[1:]] == [
+        (datetime(2026, 10, 31), 1, 330.0),
+        (datetime(2026, 11, 1), 1, 90.0),
+    ]
 
     comments = list(wb["Comments"].iter_rows(values_only=True))
     assert [(c[1], c[3]) for c in comments[1:]] == [
@@ -71,7 +84,7 @@ def test_export_ongoing_sleep_and_empty_log(client, world):
     client.post(f"/api/babies/{world.baby_id}/sleep/start", headers=world.mom)
     wb = load_workbook(io.BytesIO(_export(client, world, world.mom).content))
     row = next(wb["Sleep log"].iter_rows(min_row=2, values_only=True))
-    assert row[2] == "still asleep" and row[4] is None
+    assert row[3] == "still asleep" and row[5] is None
 
 
 def test_export_access(client, world):

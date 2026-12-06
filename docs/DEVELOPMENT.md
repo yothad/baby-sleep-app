@@ -377,6 +377,7 @@ Closes #<issue>
 ## 9. Interfaces between the tracks
 
 - **Sleep numbers:** `sleepstats.summarize()` and `sleep_daily_stats` are the single source for both the dashboards and the chatbot. Neither track computes its own version.
+- **A day = the sleep day** (SLEEP_METRICS §1); never group by calendar date. Screens that list sleeps take each sleep's day and night/nap from `sleepstats.daily.label_sleeps` (#14).
 - **Database:** one migration head. Whoever merges second rebases and renumbers nothing; Alembic handles the order.
 - **Translations:** app strings in `static/locales/`. The chatbot answers in English (Hebrew via translation later, per the plan).
 - **Synthetic data:** both tracks use `devtools` (fake days) and `chateval/scenarios.py` (babies with known numbers). The QA agent checks dashboard numbers against these known values.
