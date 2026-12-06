@@ -5,7 +5,9 @@ Three sheets:
   whether it is night or a nap.
 * **Daily totals**: per sleep day (SLEEP_METRICS §1, #14: the naps of D + the night that
   starts on the evening of D, so a 02:30 sleep counts for the day before): number of
-  sleeps, naps, night, total, longest stretch.
+  sleeps, naps, night, total, longest stretch. Minutes here are rounded per sleep to
+  whole minutes, as in the daily stats, so they match the dashboard; the "Sleep log"
+  sheet keeps each sleep's minutes to 0.1.
 * **Comments**: everything parents and the consultant wrote.
 
 Values are written as real numbers/dates (not formulas), so the file shows correctly
@@ -27,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, BabyMember, Comment, SleepSession, User, utcnow
 from baby_sleep.services.sleep import sleep_labels
+from baby_sleep.sleepstats.daily import Interval
 
 HEADER_FILL = PatternFill("solid", fgColor="2A2640")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -135,12 +138,14 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     _finish(ws)
 
     # ---- Daily totals ----
-    # Finished sleeps only, as before: (minutes, is night) per sleep day.
-    days: dict[date, list[tuple[float, bool]]] = defaultdict(list)
+    # Finished sleeps only, as before: (whole minutes, is night) per sleep day. Rounded
+    # per sleep like DailyStats (Interval.minutes), so the totals match the dashboard.
+    days: dict[date, list[tuple[int, bool]]] = defaultdict(list)
     for s in sessions:
         if s.end_at is None or s.duration_minutes is None:
             continue
-        days[labels[s.id].sleep_day].append((s.duration_minutes, labels[s.id].night))
+        minutes = Interval(s.start_at, s.end_at).minutes
+        days[labels[s.id].sleep_day].append((minutes, labels[s.id].night))
     wd = wb.create_sheet("Daily totals")
     _sheet(
         wd,
@@ -162,10 +167,10 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
             [
                 day,
                 len(mins),
-                round(sum(mins) - night, 1),
-                round(night, 1),
+                sum(mins) - night,
+                night,
                 sum(mins) / 1440,
-                round(sum(mins), 1),
+                sum(mins),
                 max(mins) / 1440,
             ]
         )

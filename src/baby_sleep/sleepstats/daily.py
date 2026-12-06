@@ -136,30 +136,21 @@ def is_night_sleep(
     )
 
 
-def find_nights(
+def _night_sleeps(
     intervals: list[Interval], tz: ZoneInfo, rules: DayNightRules = RULES
-) -> dict[date, list[Interval]]:
-    """Group sleeps into nights. Returns {sleep day: the night's sleeps in order}.
-
-    Every night sleep (``is_night_sleep``) joins the night of its sleep day, however long
-    the baby was awake in between (rule 2: no gap ends a night early). A sleep day with no
-    night sleep has no night (rule 6).
-    """
+) -> set[Interval]:
+    """The sleeps that count as night (``is_night_sleep``), deciding rule 3's link."""
     items = sorted(intervals, key=lambda iv: iv.start)
-    night_sleeps: list[Interval] = []
+    night: set[Interval] = set()
     # Backwards, so each sleep knows whether the one after it is night (rule 3's link).
     next_night_start: datetime | None = None
-    for i in range(len(items) - 1, -1, -1):
-        s = items[i]
+    for s in reversed(items):
         if is_night_sleep(s, next_night_start, tz, rules):
-            night_sleeps.append(s)
+            night.add(s)
             next_night_start = s.start
         else:
             next_night_start = None
-    nights: dict[date, list[Interval]] = {}
-    for s in reversed(night_sleeps):
-        nights.setdefault(sleep_day_of(s.start.astimezone(tz), rules), []).append(s)
-    return nights
+    return night
 
 
 @dataclass(frozen=True)
@@ -173,18 +164,42 @@ class SleepLabel:
 def label_sleeps(
     intervals: list[Interval], tz: ZoneInfo, rules: DayNightRules = RULES
 ) -> dict[Interval, SleepLabel]:
-    """Label each sleep with its sleep day and night/nap, for screens that list sleeps.
+    """Label each sleep with its sleep day and night/nap. **The one place that decides
+    which day a sleep belongs to** (SLEEP_METRICS §1, #14).
 
-    The log and the Excel export group by these labels (#14), so "a day" there is exactly
-    the sleep day the daily stats use (SLEEP_METRICS §1): the day comes from
-    ``sleep_day_of`` and night/nap from ``find_nights``. Night/nap can depend on the next
-    sleep (rule 3), so pass the sleep after the last one too when there is one. An
-    ongoing sleep can be passed with ``end`` = now (rule 9).
+    ``compute_daily`` (so the dashboard and the chatbot), ``find_nights``, the log, the
+    Excel export and the demo all group sleeps by these labels, so they can't disagree.
+    Change the day rule here only.
+
+    Night/nap can depend on the sleeps that follow (rule 3, and catnaps can chain:
+    17:00-17:30, 17:50-18:30, bed at 19:00), so pass every sleep up to the end of the last
+    sleep's night window. An ongoing sleep can be passed with ``end`` = now (rule 9).
     """
-    in_night = {s for segs in find_nights(intervals, tz, rules).values() for s in segs}
+    in_night = _night_sleeps(intervals, tz, rules)
     return {
         s: SleepLabel(sleep_day_of(s.start.astimezone(tz), rules), s in in_night) for s in intervals
     }
+
+
+def _group(labels: dict[Interval, SleepLabel], night: bool) -> dict[date, list[Interval]]:
+    """{sleep day: its night sleeps (or its naps), in time order}."""
+    out: dict[date, list[Interval]] = {}
+    for s in sorted(labels, key=lambda iv: iv.start):
+        if labels[s].night == night:
+            out.setdefault(labels[s].sleep_day, []).append(s)
+    return out
+
+
+def find_nights(
+    intervals: list[Interval], tz: ZoneInfo, rules: DayNightRules = RULES
+) -> dict[date, list[Interval]]:
+    """Group sleeps into nights. Returns {sleep day: the night's sleeps in order}.
+
+    Every night sleep (``is_night_sleep``) joins the night of its sleep day, however long
+    the baby was awake in between (rule 2: no gap ends a night early). A sleep day with no
+    night sleep has no night (rule 6).
+    """
+    return _group(label_sleeps(intervals, tz, rules), night=True)
 
 
 def compute_daily(
@@ -197,14 +212,12 @@ def compute_daily(
     """DailyStats for every sleep day in [first, last] that has any sleep data.
 
     ``intervals`` must cover from the evening before ``first`` to the morning after
-    ``last`` (finished sleeps only; an ongoing sleep is left out).
+    ``last`` (finished sleeps only; an ongoing sleep is left out). Days come from
+    ``label_sleeps``, the same labels the log shows.
     """
-    nights = find_nights(intervals, tz, rules)
-    in_night = {iv for segs in nights.values() for iv in segs}
-    naps_by_day: dict[date, list[Interval]] = {}
-    for iv in sorted(intervals, key=lambda x: x.start):
-        if iv not in in_night:
-            naps_by_day.setdefault(sleep_day_of(iv.start.astimezone(tz), rules), []).append(iv)
+    labels = label_sleeps(intervals, tz, rules)
+    nights = _group(labels, night=True)
+    naps_by_day = _group(labels, night=False)
 
     out: list[DailyStats] = []
     d = first

@@ -7,14 +7,17 @@ hand-worked examples, and that the log endpoint and the Excel export expose it.
 """
 
 import io
+import random
 import uuid
+from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
 
 from baby_sleep.models import Baby
-from baby_sleep.sleepstats.daily import Interval, SleepLabel, label_sleeps
+from baby_sleep.sleepstats.daily import Interval, SleepLabel, compute_daily, label_sleeps
+from baby_sleep.sleepstats.fake import Profile, generate
 
 IL = ZoneInfo("Asia/Jerusalem")
 
@@ -134,6 +137,70 @@ def test_label_is_a_value_object() -> None:
     assert SleepLabel(date(2026, 11, 9), True) == SleepLabel(date(2026, 11, 9), True)
 
 
+# ---------- the labels and the daily stats always agree ----------
+
+
+def assert_labels_match_daily_stats(log: list[Interval], tz: ZoneInfo) -> int:
+    """For every sleep day, the night and nap minutes of the labelled sleeps equal the
+    daily stats' ``night_sleep_min`` and ``nap_min_total``. Returns the days checked."""
+    got = label_sleeps(log, tz)
+    night: dict[date, int] = defaultdict(int)
+    nap: dict[date, int] = defaultdict(int)
+    for s, lab in got.items():
+        (night if lab.night else nap)[lab.sleep_day] += s.minutes
+    days = sorted({lab.sleep_day for lab in got.values()})
+    rows = {r.date: r for r in compute_daily(log, tz, days[0], days[-1])}
+    for d in days:
+        assert d in rows, d
+        assert (rows[d].night_sleep_min or 0, rows[d].nap_min_total) == (night[d], nap[d]), d
+    return len(days)
+
+
+def test_labels_match_daily_stats_on_hand_built_days() -> None:
+    lon = ZoneInfo("Europe/London")
+    log = [
+        iv(lon, "2026-10-23", "19:00", "2026-10-24", "02:00"),
+        iv(lon, "2026-10-24", "02:30", "2026-10-24", "06:20"),  # 02:30 waking
+        iv(lon, "2026-10-24", "06:40", "2026-10-24", "07:30"),  # early sleep before 07:00
+        iv(lon, "2026-10-24", "10:00", "2026-10-24", "11:00"),
+        iv(lon, "2026-10-24", "17:00", "2026-10-24", "17:30"),  # chained catnaps -> night
+        iv(lon, "2026-10-24", "17:50", "2026-10-24", "18:30"),
+        iv(lon, "2026-10-24", "19:00", "2026-10-25", "01:30"),  # DST night (clocks go back)
+        iv(lon, "2026-10-25", "01:45", "2026-10-25", "06:30"),
+        iv(lon, "2026-10-25", "09:00", "2026-10-25", "10:30"),
+        iv(lon, "2026-10-25", "17:15", "2026-10-25", "17:45"),  # catnap, bed > 30 min later
+        iv(lon, "2026-10-25", "19:30", "2026-10-26", "06:45"),
+    ]
+    assert assert_labels_match_daily_stats(log, lon) == 3
+
+
+def test_labels_match_daily_stats_on_synthetic_babies() -> None:
+    for i, profile in enumerate(Profile):
+        sleeps = generate(date(2026, 10, 1), 30, 7.0, IL, profile, seed=i)
+        log = [Interval(s.start, s.end) for s in sleeps]
+        assert assert_labels_match_daily_stats(log, IL) >= 30
+
+
+def test_labels_match_daily_stats_on_random_logs_with_evening_catnaps() -> None:
+    rng = random.Random(14)  # noqa: S311 - a seeded fuzz, not security
+    for _ in range(200):
+        t = at(IL, "2026-11-01", "17:00")
+        log = []
+        for _ in range(40):
+            t += timedelta(minutes=rng.randint(10, 300))
+            # Every few sleeps, jump to a 17:00-19:00 start so rule 3 is exercised often.
+            if rng.random() < 0.2:
+                local = t.astimezone(IL)
+                t = at(
+                    IL, local.date().isoformat(), f"{rng.randint(17, 18)}:{rng.randint(0, 59):02d}"
+                )
+                t = max(t, log[-1].end + timedelta(minutes=5)) if log else t
+            end = t + timedelta(minutes=rng.randint(10, 400))
+            log.append(Interval(t, end))
+            t = end
+        assert_labels_match_daily_stats(log, IL)
+
+
 # ---------- the log endpoint ----------
 
 
@@ -196,6 +263,27 @@ def test_log_uses_the_babys_timezone(client, world, db_session_factory) -> None:
     assert [(r["sleep_day"], r["night"]) for r in rows] == [(f"{d0}", True), (f"{d0}", True)]
 
 
+def test_log_page_cut_by_until_still_sees_chained_catnaps(client, world) -> None:
+    # Rule 3 chains: 17:00 is night only because 17:50 is, and 17:50 only because bed is
+    # at 19:00. A page that ends before 17:50 (``until``) must still label 17:00 night.
+    d = (datetime.now(IL) - timedelta(days=3)).date()
+    _add(client, world, at(IL, f"{d}", "17:00"), at(IL, f"{d}", "17:30"))
+    _add(client, world, at(IL, f"{d}", "17:50"), at(IL, f"{d}", "18:30"))
+    _add(client, world, at(IL, f"{d}", "19:00"), at(IL, f"{d + timedelta(days=1)}", "06:00"))
+    full = {r["start_at"]: r["night"] for r in _log(client, world)}
+    assert list(full.values()) == [True, True, True]
+    for cut in ("17:45", "18:45"):  # pages holding one and two of the catnaps
+        r = client.get(
+            f"/api/babies/{world.baby_id}/sleep",
+            params={"until": at(IL, f"{d}", cut).isoformat()},
+            headers=world.mom,
+        )
+        assert r.status_code == 200, r.text
+        page = r.json()
+        assert page and all(row["night"] for row in page), (cut, page)
+        assert all(row["sleep_day"] == f"{d}" for row in page)
+
+
 def test_ongoing_sleep_in_the_night_window_is_night(client, world, db_session_factory) -> None:
     # Rule 9: an open sleep counts as night once it touches the window. Use a zone where
     # it is night right now, so the test passes at any hour.
@@ -248,3 +336,19 @@ def test_export_daily_totals_are_per_sleep_day(client, world) -> None:
         "2026-11-01": (2, 0, 630, 630),  # 6h30 + 4h00, both in the night of 1 Nov
         "2026-11-02": (2, 60, 660, 720),
     }
+
+
+def test_export_minutes_are_rounded_per_sleep_like_the_daily_stats(client, world) -> None:
+    # 10 min 40 s + 10 min 40 s: the daily stats count 11 + 11 = 22 whole minutes, not 21.3.
+    night = Interval(at(IL, "2026-11-01", "19:00:00"), at(IL, "2026-11-02", "06:00:00"))
+    naps = [
+        Interval(at(IL, "2026-11-02", "09:00:00"), at(IL, "2026-11-02", "09:10:40")),
+        Interval(at(IL, "2026-11-02", "12:00:00"), at(IL, "2026-11-02", "12:10:40")),
+    ]
+    for s in [night, *naps]:
+        _add(client, world, s.start, s.end)
+    (row,) = [r for r in compute_daily([night, *naps], IL, date(2026, 11, 2), date(2026, 11, 2))]
+    r = client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx", headers=world.mom)
+    totals = list(load_workbook(io.BytesIO(r.content))["Daily totals"].iter_rows(values_only=True))
+    nov2 = next(t for t in totals[1:] if t[0].date() == date(2026, 11, 2))
+    assert nov2[2] == row.nap_min_total == 22

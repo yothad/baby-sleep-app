@@ -29,7 +29,7 @@ from baby_sleep.models import (
     SleepSession,
     User,
 )
-from baby_sleep.sleepstats.daily import Interval, find_nights, sleep_day_of
+from baby_sleep.sleepstats.daily import Interval, label_sleeps, sleep_day_of
 from baby_sleep.sleepstats.fake import FAKE_NOTE, Profile
 from baby_sleep.sleepstats.rules import RULES
 from baby_sleep.sleepstats.store import recompute_all
@@ -267,11 +267,8 @@ class DemoService:
             )
         )
         ivs = [Interval(r.start_at, r.end_at) for r in rows if r.end_at is not None]
-        night_of = {iv: d for d, segs in find_nights(ivs, tz, RULES).items() for iv in segs}
-        return {
-            r.id: night_of.get(iv, sleep_day_of(iv.start.astimezone(tz), RULES))
-            for r, iv in zip(rows, ivs, strict=True)
-        }
+        labels = label_sleeps(ivs, tz, RULES)  # the one day rule (#14)
+        return {r.id: labels[iv].sleep_day for r, iv in zip(rows, ivs, strict=True)}
 
     def _logged_days(self, baby: Baby, tz: ZoneInfo) -> tuple[date, date] | None:
         days = self._day_of_each_sleep(baby, tz).values()
