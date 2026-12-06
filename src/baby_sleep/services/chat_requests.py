@@ -9,7 +9,8 @@ remembers each id in ``chat_requests``:
 
 * no row yet: the request goes ahead ("in progress" until the chatbot answers);
 * done: the saved question and answer are returned, without asking again;
-* in progress: 409 "still answering"; the phone waits and sends again;
+* in progress: 409 "still answering"; the phone waits and sends again (from
+  ``STALE_AFTER`` = 3 minutes on, a stuck one may be asked again);
 * failed (the chatbot crashed): it goes ahead again. When the LLM providers fail, the
   chatbot still saves its fallback answer ("please try again later"), so that request
   is done, not failed: the same id gets that fallback back; a new question gets a new id;
@@ -37,9 +38,12 @@ from baby_sleep.models import ChatMessage, ChatRequest, ChatRequestStatus, utcno
 FORGET_AFTER = timedelta(days=1)
 # An "in progress" row this old belongs to a request whose server died mid-answer (a
 # restart or deploy), so it can never finish. Answering takes at most about 2 minutes
-# (a 30 s timeout per LLM call, a fallback provider and one retry); after this the same id
-# may be sent again, instead of getting 409 until the row is forgotten a day later.
-STALE_AFTER = timedelta(minutes=10)
+# (a 30 s timeout per LLM call, a fallback provider and one retry); from 3 minutes on
+# (Yotam, 6 Dec) the same id may be sent again, instead of getting 409 until the row is
+# forgotten a day later. The phone's 409 wait (CHAT_ANSWERING_MAX_WAIT_MS in app.js) gives
+# up after 2 minutes, before this, so a "Try again" between 2 and 3 minutes still gets
+# 409 (and waits), and one from 3 minutes on asks again.
+STALE_AFTER = timedelta(minutes=3)
 
 
 def question_hash(question: str) -> str:
@@ -196,7 +200,7 @@ class ChatRequestService:
         if row.status == ChatRequestStatus.FAILED:
             return True
         if row.status == ChatRequestStatus.IN_PROGRESS:
-            if age > STALE_AFTER:
+            if age >= STALE_AFTER:  # its server died mid-answer: ask again
                 return True
             raise ChatRequestError("Still answering this question", 409)
         return row.message_id is None  # done; no answer only if it was deleted

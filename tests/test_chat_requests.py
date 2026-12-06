@@ -14,9 +14,11 @@ again on an automatic retry or "Try again". The chat router records each id in
 Requests without an id (older app versions) work as before.
 """
 
+import re
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -159,33 +161,94 @@ def test_same_request_id_while_still_answering_gets_409(
     assert llm.calls == 1
 
 
-def test_a_request_stuck_in_progress_can_be_retried_after_a_while(
-    client, world, chat, db_session_factory
+def _stuck_row(factory: sessionmaker[Session], world: Any, rid: uuid.UUID, age: timedelta) -> None:
+    """Mom's request ``rid`` for "q", left "in progress" ``age`` ago (its server died)."""
+    with factory() as db:
+        db.add(
+            ChatRequest(
+                user_id=_user_id(factory, "mom@x.com"),
+                baby_id=uuid.UUID(world.baby_id),
+                request_id=rid,
+                question_hash=question_hash("q"),
+                status=ChatRequestStatus.IN_PROGRESS,
+                created_at=utcnow() - age,
+            )
+        )
+        db.commit()
+
+
+def test_a_stuck_request_may_be_asked_again_after_3_minutes() -> None:
+    """Yotam (6 Dec): 3 minutes, as an answer takes at most ~2 (not the 10 first built)."""
+    assert timedelta(minutes=3) == STALE_AFTER
+
+
+@pytest.mark.parametrize(
+    ("age", "status"),
+    [
+        (timedelta(seconds=30), 409),
+        (timedelta(minutes=2), 409),  # the phone gives up waiting here; Try again still waits
+        (timedelta(minutes=2, seconds=59), 409),
+        (timedelta(minutes=3, seconds=1), 200),
+        (timedelta(minutes=10), 200),
+    ],
+)
+def test_a_request_stuck_in_progress_can_be_retried_after_3_minutes(
+    client, world, chat, db_session_factory, age: timedelta, status: int
 ) -> None:  # type: ignore[no-untyped-def]
     """A request whose server died mid-answer (a restart) stays "in progress". Once it is
-    clearly dead (STALE_AFTER), the same id may be asked again instead of 409 forever."""
+    clearly dead (STALE_AFTER, 3 minutes), the same id may be asked again instead of 409."""
     fake = chat(REPLY)
-    mom = _user_id(db_session_factory, "mom@x.com")
-    fresh, stale = uuid.uuid4(), uuid.uuid4()
-    with db_session_factory() as db:
-        for rid, age in (
-            (fresh, timedelta(seconds=30)),
-            (stale, STALE_AFTER + timedelta(minutes=1)),
-        ):
-            db.add(
-                ChatRequest(
-                    user_id=mom,
-                    baby_id=uuid.UUID(world.baby_id),
-                    request_id=rid,
-                    question_hash=question_hash("q"),
-                    status=ChatRequestStatus.IN_PROGRESS,
-                    created_at=utcnow() - age,
-                )
-            )
-        db.commit()
-    assert _ask(client, world, "q", fresh).status_code == 409
-    assert _ask(client, world, "q", stale).status_code == 200
-    assert len(fake.calls) == 1
+    rid = uuid.uuid4()
+    _stuck_row(db_session_factory, world, rid, age)
+    r = _ask(client, world, "q", rid)
+    assert r.status_code == status, r.text
+    assert len(fake.calls) == (1 if status == 200 else 0)
+    if status == 200:  # asked once, and now done: the same id replays it
+        assert _ask(client, world, "q", rid).json() == r.json()
+        assert len(fake.calls) == 1
+    else:
+        assert "still answering" in r.json()["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    ("age", "may_start"),
+    [
+        (STALE_AFTER - timedelta(seconds=1), False),  # 2:59
+        (STALE_AFTER - timedelta(microseconds=1), False),
+        (STALE_AFTER, True),  # exactly 3:00
+        (STALE_AFTER + timedelta(seconds=1), True),  # 3:01
+    ],
+)
+def test_the_3_minute_edge_exactly(age: timedelta, may_start: bool) -> None:
+    """At exactly 3:00 the stuck request may be asked again; a moment before, 409."""
+    baby = uuid.uuid4()
+    now = utcnow()
+    row = ChatRequest(
+        user_id=uuid.uuid4(),
+        baby_id=baby,
+        request_id=uuid.uuid4(),
+        question_hash=question_hash("q"),
+        status=ChatRequestStatus.IN_PROGRESS,
+        created_at=now - age,
+    )
+    if may_start:
+        assert ChatRequestService._may_start(row, baby, "q", now) is True
+    else:
+        with pytest.raises(ChatRequestError) as err:
+            ChatRequestService._may_start(row, baby, "q", now)
+        assert err.value.status == 409
+
+
+def test_the_phone_stops_waiting_before_the_server_allows_a_retry() -> None:
+    """app.js polls a 409 for 2 minutes; the server lets a stuck id ask again at 3. The wait
+    must end first, so a "Try again" after it is answered (at 3 min) rather than refused."""
+    js = (Path(__file__).resolve().parents[1] / "src/baby_sleep/static/app.js").read_text("utf-8")
+    poll = re.search(r"const CHAT_ANSWERING_POLL_MS = (\d+);", js)
+    wait = re.search(r"const CHAT_ANSWERING_MAX_WAIT_MS = (\d+);", js)
+    assert poll and wait
+    assert int(poll.group(1)) == 3000
+    assert int(wait.group(1)) == 120000
+    assert timedelta(milliseconds=int(wait.group(1))) < STALE_AFTER
 
 
 # ---------------- the same id for a different question ----------------
@@ -252,6 +315,20 @@ def test_another_users_same_request_id_does_not_collide(
     assert [m["id"] for m in dad_hist] == [dad.json()["question"]["id"], dad.json()["answer"]["id"]]
 
 
+def test_ids_are_per_user_even_for_a_different_question(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+    """Mom's id says nothing about dad's: the same id with other text is fine for him (only
+    the same user reusing an id for another question is refused), and he gets his own answer."""
+    chat(REPLY)
+    rid = uuid.uuid4()
+    assert _ask(client, world, "Any tips for bedtime?", rid).status_code == 200
+    dad = _ask(client, world, "When does she wake?", rid, headers=world.dad)
+    assert dad.status_code == 200, dad.text
+    assert dad.json()["question"]["content"] == "When does she wake?"
+    # ... but dad reusing his own id for yet another question is refused.
+    again = _ask(client, world, "Naps?", rid, headers=world.dad)
+    assert again.status_code == 422, again.text
+
+
 # ---------------- failures ----------------
 
 
@@ -310,7 +387,16 @@ def test_requests_without_an_id_work_as_before(client, world, chat, db_session_f
         "1",
         "",
         "00000000-0000-0000-0000-000000000001",  # a counter, not random
+        "00000000-0000-0000-0000-000000000000",  # the nil UUID
         "6ba7b810-9dad-11d1-80b4-00c04fd430c8",  # a version 1 (time-based) UUID
+        "a3bb189e-8bf9-3888-9912-ace4e6543002",  # version 3 (made from a name)
+        "886313e1-3b8a-5372-9b90-0c9aee199e5d",  # version 5 (made from a name)
+        "017f22e2-79b0-7cc3-98c4-dc0c0c07398f",  # version 7 (made from the time)
+        "1b4e28ba-2fa1-41d2-883f-0016d3cca42",  # one digit short
+        "1b4e28ba-2fa1-41d2-883f-0016d3cca427a",  # one digit too many
+        "1b4e28ba-2fa1-41d2-883f-0016d3cca42z",  # not hex
+        "Any tips for bedtime?",  # the question text itself
+        "2026-12-06T10:00:00Z",  # a time
     ],
 )
 def test_request_id_must_be_a_random_uuid(client, world, chat, bad: str) -> None:  # type: ignore[no-untyped-def]
@@ -320,6 +406,19 @@ def test_request_id_must_be_a_random_uuid(client, world, chat, bad: str) -> None
     )
     assert r.status_code == 422, r.text
     assert fake.calls == []
+
+
+@pytest.mark.parametrize("bad", [12345, 1.5, True, ["1b4e28ba-2fa1-41d2-883f-0016d3cca427"], {}])
+def test_request_id_must_be_a_string(client, world, chat, db_session_factory, bad: object) -> None:  # type: ignore[no-untyped-def]
+    """A number, a boolean, a list or an object is refused too, and nothing is recorded."""
+    fake = chat(REPLY)
+    r = client.post(
+        _url(world.baby_id), headers=world.mom, json={"message": "hi", "request_id": bad}
+    )
+    assert r.status_code == 422, r.text
+    assert fake.calls == []
+    assert _count(db_session_factory, ChatRequest) == 0
+    assert _count(db_session_factory, ChatMessage) == 0
 
 
 def test_an_old_request_id_is_ignored_after_a_day(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]

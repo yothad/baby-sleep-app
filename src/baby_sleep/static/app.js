@@ -846,8 +846,11 @@ async function savedChatTurn(text) {
 const CHAT_RESEND_STATUSES = new Set([500, 503]);
 
 /** 409: the server is still answering an earlier send of this question (same request id, #71).
- * Check again every few seconds, for about as long as an answer can take (the server allows
- * up to ~2 minutes), then stop and let the parent tap "Try again". */
+ * Check again every few seconds, for about as long as an answer can take (at most ~2 minutes),
+ * then stop and let the parent tap "Try again". The server treats a request still "in progress"
+ * after 3 minutes as dead (its server restarted) and lets the same id ask again (STALE_AFTER in
+ * services/chat_requests.py), so it must stay longer than this wait: a "Try again" between 2 and
+ * 3 minutes waits again, and one from 3 minutes on is answered. */
 const CHAT_ANSWERING_POLL_MS = 3000;
 const CHAT_ANSWERING_MAX_WAIT_MS = 120000;
 
