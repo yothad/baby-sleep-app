@@ -36,6 +36,7 @@ uv run baby-sleep recompute-stats         # every agent run, before testing; and
 8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
 9. **Fresh stats first:** every agent, before testing or building, runs `uv run baby-sleep recompute-stats` on its working database (after migrations and loading synthetic data), so the `sleep_daily_stats` table matches the sleep logs. Run it again after changing `sleepstats/` or loading more data.
 10. Unsure, or about to make a big call? Choose the option you recommend, build it, and write the question in the PR under "Needs your OK" (label `needs-decision`); Yotam answers after the cycle (DEVELOPMENT.md §5).
+11. **A day = the sleep day** (`docs/SLEEP_METRICS.md` §1, 07:00 cut); never group by calendar date (#14).
 
 ## Where things are
 | What | Where |

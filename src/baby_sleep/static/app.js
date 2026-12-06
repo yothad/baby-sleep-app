@@ -50,6 +50,8 @@ const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric
 const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 /** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
 const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+/** "2026-12-04" (a sleep day) -> "Fri". */
+const fmtWeekday = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
 const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
@@ -807,12 +809,21 @@ async function openLog() {
   if (!rows.length) {
     list.innerHTML = `<p class="empty">${t("log.empty")}</p>`; return;
   }
+  // Group by sleep day (#14): the API labels each sleep with its sleep_day and night/nap
+  // (from sleepstats, SLEEP_METRICS §1), so a 02:30 sleep sits under the evening before,
+  // exactly as on the dashboard. Rows come newest first, so the days do too.
   const byDay = new Map();
-  for (const r of rows) { const k = dayKey(r.start_at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(r); }
+  for (const r of rows) { if (!byDay.has(r.sleep_day)) byDay.set(r.sleep_day, []); byDay.get(r.sleep_day).push(r); }
   const now = Date.now();
-  list.innerHTML = [...byDay.values()].map((items) => {
-    const total = items.reduce((sum, r) => sum + (r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4), 0);
-    return `<section class="day"><h4><span>${fmtDay(items[0].start_at)}</span><span>${t("log.total", { dur: fmtDur(total) })}</span></h4>
+  const minutes = (r) => r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4;
+  const sum = (items) => items.reduce((acc, r) => acc + minutes(r), 0);
+  list.innerHTML = [...byDay.entries()].map(([day, items]) => {
+    const naps = items.filter((r) => !r.night), night = items.filter((r) => r.night);
+    const totals = [
+      naps.length ? t("log.dayNaps", { dur: fmtDur(sum(naps)) }) : null,
+      night.length ? t("log.dayNight", { dur: fmtDur(sum(night)) }) : null,
+    ].filter(Boolean).join(" · ");
+    return `<section class="day"><h4><span>${fmtSleepDay(day)}</span><span>${totals}</span></h4>
       <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
   }).join("");
   list.querySelectorAll(".entry").forEach((li) =>
@@ -821,7 +832,10 @@ async function openLog() {
 function entryHtml(r, now) {
   const ongoing = !r.end_at;
   const dur = ongoing ? (now - new Date(r.start_at)) / 6e4 : r.duration_minutes;
-  const meta = [r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  // A night sleep that starts after midnight belongs to the evening before (#14): say so.
+  const partOf = r.night && dayKey(r.start_at) !== r.sleep_day
+    ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
+  const meta = [partOf, r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>

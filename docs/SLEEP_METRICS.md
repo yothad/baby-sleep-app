@@ -23,8 +23,11 @@ Monday morning.
 * Boundary: `night_end = 07:00` (Yotam, 5 Dec 2026, #10; it was 04:00). A sleep that
   *starts* before 07:00 belongs to the previous evening's night (a 00:30 bedtime or a
   06:30 back-to-sleep is still "the night of" the evening before).
-* The app-wide sleep day (what the log screen shows as "a day") follows in #14; this page
-  only covers the numbers.
+* **A day across the app = the sleep day** (Yotam, 5 Dec 2026, #14). The log screen and
+  the Excel export group sleeps by it, with naps and night shown apart: a 02:30 sleep is
+  listed under the evening before, with a hint "part of Fri's night". Each sleep's day
+  and night/nap come from `label_sleeps` in `sleepstats/daily.py` (built on
+  `sleep_day_of` and `find_nights`), never from a second implementation.
 * Alternative: split at the morning wake instead of a fixed clock time. More accurate for
   babies who wake at 05:00 for the day, but circular (you need the night to find the day).
 

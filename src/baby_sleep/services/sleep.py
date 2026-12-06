@@ -6,12 +6,20 @@ in the same transaction (see baby_sleep.sleepstats).
 
 import uuid
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, Comment, SleepSession, SleepSource, User
+from baby_sleep.sleepstats.daily import (
+    Interval,
+    SleepLabel,
+    label_sleeps,
+    night_window,
+    sleep_day_of,
+)
 from baby_sleep.sleepstats.store import refresh_for_change
 
 
@@ -193,6 +201,40 @@ def list_sessions(
         q = q.where(SleepSession.start_at < until)
     q = q.order_by(SleepSession.start_at.desc()).limit(limit)
     return list(db.scalars(q))
+
+
+def sleep_labels(
+    db: Session, baby: Baby, rows: list[SleepSession], now: datetime | None = None
+) -> dict[uuid.UUID, SleepLabel]:
+    """Sleep day and night/nap of each sleep in ``rows``, keyed by sleep id (#14).
+
+    The labels come from ``sleepstats.label_sleeps``, never a second definition. Whether a
+    late catnap is night depends on the sleeps after it (SLEEP_METRICS §2, rule 3), and
+    catnaps can chain, so every sleep after the newest row up to the end of its night
+    window is read as context too, in one query (a page cut by ``until`` may leave them
+    out).
+
+    An ongoing sleep is labelled as if it ended ``now`` (rule 9). Accepted gap: an ongoing
+    sleep that started 17:00-19:00 reads as a nap until it lasts past 19:30 (rule 3),
+    although rule 9 would call it night from 19:00; it corrects itself within 30 minutes.
+    """
+    if not rows:
+        return {}
+    now = now or _now()
+    tz = ZoneInfo(baby.timezone)
+    newest = max(rows, key=lambda r: r.start_at)
+    _, window_end = night_window(sleep_day_of(newest.start_at.astimezone(tz)), tz)
+    after = db.scalars(
+        select(SleepSession).where(
+            SleepSession.baby_id == baby.id,
+            SleepSession.start_at > newest.start_at,
+            SleepSession.start_at < window_end,
+        )
+    )
+    context = [*rows, *after]
+    intervals = {r.id: Interval(r.start_at, r.end_at or max(now, r.start_at)) for r in context}
+    labels = label_sleeps(list(intervals.values()), tz)
+    return {r.id: labels[intervals[r.id]] for r in rows}
 
 
 def comment_counts(db: Session, sleep_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
