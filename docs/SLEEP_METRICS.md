@@ -144,8 +144,9 @@ Until 07:00 another sleep can still join the night (rule 4), so the night stays 
 progress" even if the baby is awake. If the baby fell asleep again after the night's last
 wake and before 07:00 and that sleep is still open, the night is still in progress (rule
 9) until it ends, unless that sleep is an early-morning nap (rule 4a: from 04:00, after
-60+ min awake); then the night is over at 07:00 as usual. Windows end with the **last completed night**: at 06:30, "last night" is
-still the night before; from 07:00 it is the night that just ended.
+60+ min awake); then the night is over at 07:00 as usual. Windows end with the **last
+completed night**: at 06:30, "last night" is still the night before; from 07:00 it is the
+night that just ended.
 
 ## 7. Windows: 1, 2, 3, 7, 14, 30 days
 

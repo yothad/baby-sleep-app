@@ -11,7 +11,7 @@ import io
 import random
 import uuid
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
@@ -150,6 +150,29 @@ def test_dst_days_use_the_clock_time_cut() -> None:
         ("2026-03-28", "night"),
         ("2026-03-29", "nap"),
     ]
+
+
+def test_early_nap_counts_real_minutes_across_a_clock_change() -> None:
+    # Rule 4a counts the 60 min in real minutes, like every duration (rule 8).
+    # Europe/London falls back at 02:00 on 25 Oct 2026: awake 01:30-06:40 (6 h 10 m real),
+    # so the 06:40 sleep is an early nap of 25 Oct and the morning wake is 01:30.
+    lon = ZoneInfo("Europe/London")
+    autumn = [
+        iv(lon, "2026-10-24", "19:00", "2026-10-25", "01:30"),
+        iv(lon, "2026-10-25", "06:40", "2026-10-25", "06:59"),
+    ]
+    assert labels(autumn, lon) == [("2026-10-24", "night"), ("2026-10-25", "nap")]
+    row = compute_daily(autumn, lon, date(2026, 10, 25), date(2026, 10, 25))[0]
+    assert row.morning_wake == time(1, 30) and row.nap_lengths_min == [19]
+    # Europe/Helsinki falls back at 04:00 EEST to 03:00 EET on 25 Oct 2026: awake from
+    # 03:30 EEST to 04:10 EET is 40 minutes on the clock but 100 real minutes -> a nap.
+    hel = ZoneInfo("Europe/Helsinki")
+    fall_back = [
+        iv(hel, "2026-10-24", "19:00", "2026-10-25", "03:30"),  # 03:30 EEST (before the change)
+        iv(hel, "2026-10-25", "04:10", "2026-10-25", "05:00"),  # 04:10 EET (after it)
+    ]
+    assert fall_back[1].start - fall_back[0].end == timedelta(minutes=100)
+    assert labels(fall_back, hel) == [("2026-10-24", "night"), ("2026-10-25", "nap")]
 
 
 def test_label_is_a_value_object() -> None:
