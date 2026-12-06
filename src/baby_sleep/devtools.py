@@ -173,12 +173,16 @@ def add_fake_days(
     seed: int | None = None,
     now: datetime | None = None,
     recompute: bool = True,
+    whole_days_only: bool = False,
 ) -> tuple[int, date | None, date | None]:
     """Append fake sleep days after the last logged sleep (or ending last night).
 
     Never overlaps existing sleeps and never goes into the future. ``recompute=False``
     skips rebuilding the baby's stats, for callers that add many days and recompute
-    once at the end. Returns (sleeps added, first sleep day, last sleep day).
+    once at the end. ``whole_days_only=True`` adds nothing at all if any generated sleep
+    would end after ``now`` (e.g. the baby is still asleep at 04:30): otherwise the day's
+    naps would go in without its night, and the next call would skip that night for good
+    (QA, PR #63). Returns (sleeps added, first sleep day, last sleep day).
     """
     now = now or datetime.now(UTC)
     tz = ZoneInfo(baby.timezone)
@@ -199,6 +203,8 @@ def add_fake_days(
     )
     months = max(0.5, (first_day - birth).days / 30.4375)
     sleeps = generate(first_day, days, months, tz, profile, seed, morning)
+    if whole_days_only and any(sl.end > now for sl in sleeps):
+        return 0, None, None
     added = 0
     for sl in sleeps:
         if sl.end > now:

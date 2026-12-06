@@ -26,13 +26,17 @@ def upgrade() -> None:
     """Upgrade schema."""
     # sa.false() renders as false on Postgres and 0 on SQLite (a plain '0' is an integer,
     # which Postgres refuses as a boolean default).
-    with op.batch_alter_table('babies', schema=None) as batch_op:
-        batch_op.add_column(
-            sa.Column('is_demo', sa.Boolean(), server_default=sa.false(), nullable=False)
-        )
+    # A plain add_column, not batch mode: both databases can ADD COLUMN in place, while
+    # batch mode on SQLite would copy and drop the whole babies table (PR #63, QA).
+    op.add_column(
+        'babies',
+        sa.Column('is_demo', sa.Boolean(), server_default=sa.false(), nullable=False),
+    )
 
 
 def downgrade() -> None:
     """Downgrade schema."""
+    # SQLite needs batch mode (a table copy) to drop a column; env.py turns foreign keys
+    # off while migrating, so dropping the old table doesn't cascade to its children.
     with op.batch_alter_table('babies', schema=None) as batch_op:
         batch_op.drop_column('is_demo')

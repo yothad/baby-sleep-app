@@ -176,7 +176,7 @@ A login for showing the app to families and consultants: **Demo Baby**, a synthe
 
 Both addresses arrive in the app's own Gmail inbox (Gmail ignores what follows `+`).
 
-**How it stays current:** the GitHub Actions workflow **Daily demo refresh** (`.github/workflows/demo-refresh.yml`) runs `baby-sleep demo-refresh` against production every morning at about 07:23 Israel time. It adds the days since the last run up to last night, deletes Demo Baby's days older than 60 (and anything typed in by hand during a demo, so each morning starts clean), and recomputes Demo Baby's stats. It uses the `SUPABASE_DB_URL` secret that the backup already uses, and main's code.
+**How it stays current:** the GitHub Actions workflow **Daily demo refresh** (`.github/workflows/demo-refresh.yml`) runs `baby-sleep demo-refresh` against production every morning at about 07:23 Israel time. It adds the days since the last run up to last night, deletes Demo Baby's days older than 60 and any sleep added by hand during a demo, and recomputes Demo Baby's stats. A generated sleep that was deleted or edited during a demo is not restored; for a completely fresh log, use *Start the log from scratch* below. A day is added only once its night is over, so a run while Demo Baby is still asleep (before about 07:00) leaves last night for the next run. It uses the `SUPABASE_DB_URL` secret that the backup already uses, and main's code.
 
 **Safety:** Demo Baby is marked in the database (`babies.is_demo = true`). The refresh refuses any baby that isn't marked, so it can't touch a real family. `uv run baby-sleep list` shows `[DEMO]` next to it. Leave demo babies out of any analysis of real data.
 

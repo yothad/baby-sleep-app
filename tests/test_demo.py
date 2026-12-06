@@ -263,3 +263,26 @@ def test_cli_demo_refresh_refuses_a_real_baby(run_cli, db_session_factory) -> No
     r = run_cli("demo-refresh", "--baby-id", baby_id)
     assert r.exit_code != 0
     assert "not a demo baby" in r.output
+
+
+@pytest.mark.parametrize("early_at", [time(4, 5), time(4, 30), time(5, 30), time(6, 25)])
+def test_refresh_while_the_baby_is_still_asleep_does_not_lose_last_night(
+    db: Session, demo: Baby, early_at: time
+) -> None:
+    """QA, PR #63: a run at 04:30 (after the 04:00 day boundary, before the wake-up)
+    used to add the day's naps, drop its night, and never add that night later."""
+    svc = DemoService(db, window_days=WINDOW)
+    svc.refresh(demo, now=_morning(3))
+    early = datetime.combine(_morning(2).astimezone(TZ).date(), early_at, tzinfo=TZ)
+    svc.refresh(demo, now=early.astimezone(UTC))  # the baby may still be asleep
+    # Whatever that run added, no sleep may end after it ran (nothing half-added).
+    latest = db.scalar(select(func.max(SleepSession.end_at)).where(SleepSession.baby_id == demo.id))
+    assert latest is not None and latest <= early.astimezone(UTC)
+    svc.refresh(demo, now=_morning(2))
+    svc.refresh(demo, now=_morning(1))
+    last_night = early.date() - timedelta(days=1)
+    rows = db.scalars(select(SleepSession).where(SleepSession.baby_id == demo.id)).all()
+    nights = {
+        r.start_at.astimezone(TZ).date() for r in rows if r.start_at.astimezone(TZ).hour >= 17
+    }
+    assert last_night in nights

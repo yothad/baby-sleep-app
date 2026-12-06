@@ -38,7 +38,7 @@ DEMO_CONSULTANT_EMAIL = "baby.sleep.log.app+demo-consultant@gmail.com"
 DEMO_PARENT_NAME = "Demo Parent"
 DEMO_CONSULTANT_NAME = "Demo Consultant"
 DEMO_BABY = "Demo Baby"
-DEMO_AGE_MONTHS = 8.0  # two naps a day, the odd night waking: a typical consultant client
+DEMO_AGE_MONTHS = 8.0  # three naps a day, the odd night waking: a typical consultant client
 WINDOW_DAYS = 60  # enough for the 7/14/30-day windows, small enough to stay tiny
 
 # How often each kind of day appears. Mostly ordinary days, with the problems a
@@ -215,7 +215,17 @@ class DemoService:
                 break
             profile, seed = self.day_plan(day)
             n, _, _ = add_fake_days(
-                self.db, baby, user, 1, profile, seed, now=day_now, recompute=False
+                self.db,
+                baby,
+                user,
+                1,
+                profile,
+                seed,
+                now=day_now,
+                recompute=False,
+                # A day whose night hasn't ended yet is left out whole; a later run adds
+                # it (same date, same seed, so the same sleeps).
+                whole_days_only=True,
             )
             if n == 0:
                 break

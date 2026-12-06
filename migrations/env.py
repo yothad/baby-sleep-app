@@ -4,6 +4,7 @@ from logging.config import fileConfig
 from typing import Any
 
 from alembic import context
+from sqlalchemy import Connection
 
 from baby_sleep.config import get_settings
 from baby_sleep.db import make_engine
@@ -42,9 +43,34 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _sqlite_foreign_keys_off(connection: Connection) -> None:
+    """SQLite only: switch foreign-key enforcement off while migrations run.
+
+    The app's engine turns it on (db.py), but SQLite can't alter most columns in place:
+    batch mode copies the table, DROPs the old one and renames the copy. With foreign
+    keys on, that DROP cascades and deletes every child row (members, sleeps, stats);
+    QA caught this in PR #63. Alembic's docs recommend turning them off for batch mode.
+    The PRAGMA is ignored inside a transaction, so it runs before Alembic starts one,
+    and it only affects this migration connection (the app opens its own).
+    """
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.commit()
+
+
+def _sqlite_check_foreign_keys(connection: Connection) -> None:
+    """SQLite only: after migrating with foreign keys off, make sure no row points at
+    a row that no longer exists (what enforcement would have caught)."""
+    if connection.dialect.name == "sqlite":
+        broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+        if broken:
+            raise RuntimeError(f"Migration left broken foreign keys: {broken[:5]}")
+
+
 def run_migrations_online() -> None:
     engine = make_engine(_url())
     with engine.connect() as connection:
+        _sqlite_foreign_keys_off(connection)
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
@@ -55,6 +81,8 @@ def run_migrations_online() -> None:
         )
         with context.begin_transaction():
             context.run_migrations()
+        _sqlite_check_foreign_keys(connection)
+    engine.dispose()
 
 
 if context.is_offline_mode():
