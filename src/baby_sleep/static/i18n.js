@@ -3,6 +3,7 @@
 //
 // In HTML:  data-i18n="key" (text), data-i18n-placeholder, data-i18n-aria, data-i18n-title.
 // In JS:    t("key", { name: "value" }) fills {name} placeholders. Escape HTML in values first.
+//           tn("key", count, vars) for a sentence about a count: "key.one" etc. (see tn).
 
 const SUPPORTED = ["he", "en"];
 const STORAGE_KEY = "lang";
@@ -37,6 +38,19 @@ export const locale = () => (current === "he" ? "he-IL" : undefined);
 export function t(key, vars = {}) {
   const s = strings[key] ?? fallback[key] ?? key;
   return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+}
+
+/** Like t(), for a sentence about a count: "1 more waking" but "2 more wakings".
+ *  Uses "<key>.<form>" when the language has that string, where <form> is the count's
+ *  plural form from Intl.PluralRules ("one", "two", "other", ...; rounded to one decimal,
+ *  as the app shows counts), and the key itself otherwise. So only the forms that differ
+ *  need a string: English and Hebrew add "<key>.one". */
+export function tn(key, count, vars = {}) {
+  const form = new Intl.PluralRules(current, { maximumFractionDigits: 1 }).select(count);
+  const formKey = `${key}.${form}`;
+  // Never mix languages: the English form only when this language lacks the whole key.
+  const has = formKey in strings || (!(key in strings) && formKey in fallback);
+  return t(has ? formKey : key, vars);
 }
 
 /** Translate every marked element under root and set the page direction. */
