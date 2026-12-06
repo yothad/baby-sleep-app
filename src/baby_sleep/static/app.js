@@ -14,12 +14,17 @@ const store = {
 const VIEWS = ["loading", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
-  members: null, openSleep: null };
+  members: null, openSleep: null, dashTimer: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+/** An email address as HTML for narrow lists: escaped, kept left-to-right inside Hebrew text (<bdi>),
+ *  and allowed to break before the "@" rather than mid-word when it doesn't fit (#49). */
+function emailHtml(email) {
+  return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
 }
 function toast(msg) {
   const box = $("toast"); box.textContent = msg; box.hidden = false;
@@ -27,7 +32,7 @@ function toast(msg) {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
-  if (view !== "main") stopTimer();
+  if (view !== "main") { stopTimer(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
@@ -38,6 +43,14 @@ const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
 const fmtDate = (iso) => new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// fmtHm / fmtSleepDay format values the API already gives in the baby's local time (a
+// clock time or a sleep date, no zone), so they use UTC to print them unchanged; fmtTime
+// and fmtDay convert UTC instants into the baby's zone with tz().
+/** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
+const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+/** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
+const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
   return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
@@ -58,25 +71,46 @@ async function token() {
   const { data } = await state.sb.auth.getSession();
   return data.session?.access_token || null;
 }
-async function api(path, { method = "GET", body, retry = true } = {}) {
+/** An API call that failed. `status` is the HTTP status, or 0 when no response arrived at all
+ * (offline, server unreachable, connection dropped). `message` is ready to show the user. */
+class ApiError extends Error {
+  constructor(message, status) { super(message); this.status = status; }
+}
+/** Sends one request to our API and returns the Response when it succeeded (2xx).
+ * Throws an ApiError whose message is ready to show when it didn't: no connection, a server
+ * error, or the server's own text for a 4xx. api() (JSON) and the Excel export (a file) both use
+ * it, so every screen words failures the same way (issue #48).
+ * `auth: false` skips the sign-in token, for the one call made before sign-in (/api/config). */
+async function apiFetch(path, { method = "GET", body, retry = true, auth = true } = {}) {
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
-  const accessToken = await token();
+  const accessToken = auth ? await token() : null;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let res;
+  try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
+  // fetch only throws when no response arrived. Its own text ("Failed to fetch") means nothing
+  // to a parent (issue #48).
+  catch { throw new ApiError(t("common.err.network"), 0); }
   if (res.status === 401 && accessToken) {
-    if (retry) { await state.sb.auth.refreshSession(); return api(path, { method, body, retry: false }); }
+    if (retry) { await state.sb.auth.refreshSession(); return apiFetch(path, { method, body, retry: false, auth }); }
     await state.sb.auth.signOut();
-    throw new Error(t("auth.err.loginAgain"));
+    throw new ApiError(t("auth.err.loginAgain"), 401);
   }
-  if (res.status === 204) return null;
-  const data = await res.json().catch(() => ({}));
+  // A server error (a crash, Render restarting, a proxy error page) has no message meant for the
+  // user ("Internal Server Error", "Bad Gateway"): say so kindly instead (issue #48).
+  if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
-    const d = data.detail;
-    throw new Error(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText);
+    const d = (await res.json().catch(() => ({}))).detail;
+    throw new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
   }
-  return data;
+  return res;
+}
+/** apiFetch() for the usual JSON endpoints: returns the parsed body, or null for 204 No Content. */
+async function api(path, options = {}) {
+  const res = await apiFetch(path, options);
+  if (res.status === 204) return null;
+  return res.json().catch(() => ({}));
 }
 const babyPath = (p = "") => `/api/babies/${state.baby.id}${p}`;
 const isParent = () => state.baby?.role === "parent";
@@ -104,10 +138,11 @@ function roleWords(role) { return t(role === "consultant" ? "role.consultantWord
 async function boot() {
   captureInviteFromUrl();
   let cfg;
-  try { cfg = await (await fetch("/api/config")).json(); } catch { cfg = null; }
+  // Offline or a server error: say "Please try again later", not that sign-in isn't set up (#48).
+  try { cfg = await api("/api/config", { auth: false }); } catch (e) { cfg = { error: e.message }; }
   if (!cfg?.supabase_url) {
     show("auth");
-    $("config-error").textContent = t("auth.configError");
+    $("config-error").textContent = cfg?.error || t("auth.configError");
     return;
   }
   state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
@@ -369,11 +404,15 @@ async function openMain() {
   show("main");
   await refreshStatus();
   refreshInviteCard();
+  // The card's wake window is "as of" the server's clock: refresh it every minute.
+  clearInterval(state.dashTimer);
+  state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
 }
 async function refreshStatus() {
   try { state.status = await api(babyPath("/sleep/status")); }
   catch (e) { toast(e.message); return; }
   renderStatus();
+  renderDashboard($("dash-main"));
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
@@ -540,12 +579,104 @@ async function refreshInviteCard() {
   }
 }
 
+// ---------------- "Last night" card + "today so far" (#32) ----------------
+// Every number comes from GET /stats (sleepstats, docs/SLEEP_METRICS.md); this code only
+// picks which ones to show and formats them. Read-only, so the consultant sees it too.
+const DASH_DAYS = 7;
+// Below this many complete days in the window, show "n of 7 days complete" instead of an
+// average that would mostly reflect one or two days (shared dashboard rule).
+const DASH_MIN_COMPLETE = 3;
+const dashCenter = () => (store.get("dashCenter") === "mean" ? "mean" : "median"); // default: median
+
+/** The baby's calendar date today and yesterday, as "YYYY-MM-DD". */
+function calendarDays() {
+  const today = dayKey(new Date().toISOString());
+  const y = new Date(`${today}T12:00:00Z`); y.setUTCDate(y.getUTCDate() - 1);
+  return { today, yesterday: y.toISOString().slice(0, 10) };
+}
+
+async function renderDashboard(el) {
+  let data;
+  try { data = await api(babyPath(`/stats?days=${DASH_DAYS}`)); }
+  catch { el.hidden = true; return; } // the card is extra: never block the screen on it
+  fillDashboard(el, data);
+}
+function fillDashboard(el, data) {
+  const html = dashboardHtml(data);
+  el.hidden = !html;
+  el.innerHTML = html;
+  // Mean / median: remembered on this phone; re-renders without fetching again.
+  el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
+    store.set("dashCenter", b.dataset.center);
+    fillDashboard(el, data);
+  }));
+}
+
+function dashStat(label, value, typical) {
+  return `<div class="dash-stat"><dt>${label}</dt><dd>${value}${typical ? `<span class="typical">${typical}</span>` : ""}</dd></div>`;
+}
+
+/** The card's HTML, or "" when there's nothing to show (then the card is hidden). */
+function dashboardHtml(data) {
+  const { summary: sum, centers, today } = data;
+  const { today: calToday, yesterday } = calendarDays();
+  const center = dashCenter();
+  const showTypical = !!sum && sum.complete_days >= DASH_MIN_COMPLETE;
+  // "7-day median: …" / "7-day mean: …" under a number.
+  const typicalLine = (value) => t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days, value });
+  const typ = (key, fmt) => {
+    const v = showTypical ? centers[key][center] : null;
+    return v == null ? "" : typicalLine(fmt(v));
+  };
+  const parts = [];
+
+  const night = sum && data.daily.find((d) => d.date === sum.end);
+  if (night) {
+    // "Last night" = the night that started yesterday evening. Until that night is over
+    // (SLEEP_METRICS §6) the newest completed night is older, so it's shown with its date.
+    const title = sum.end === yesterday ? t("card.lastNight") : t("card.nightOf", { day: fmtSleepDay(sum.end) });
+    const toggle = showTypical ? `<div class="dash-toggle" role="group" aria-label="${t("card.toggleAria")}">${
+      ["median", "mean"].map((c) => `<button type="button" data-center="${c}" aria-pressed="${c === center}">${t(c === "mean" ? "card.mean" : "card.median")}</button>`).join("")}</div>` : "";
+    const val = (v, fmt) => (v == null ? "–" : fmt(v));
+    parts.push(`<div class="dash-head"><h3>${title}</h3>${toggle}</div>
+      <dl class="dash-grid">
+        ${dashStat(t("card.bedtime"), val(night.bedtime, fmtHm), typ("bedtime", fmtHm))}
+        ${dashStat(t("card.wokeUp"), val(night.wake_time, fmtHm), typ("wake_time", fmtHm))}
+        ${dashStat(t("card.nightSleep"), val(night.night_sleep_min, fmtDur), typ("night_sleep_min", fmtDur))}
+        ${dashStat(t("card.wakings"), val(night.night_wakings, fmtNum), typ("night_wakings", fmtNum))}
+        ${dashStat(t("card.longest"), val(night.longest_stretch_min, fmtDur), typ("longest_stretch_min", fmtDur))}
+      </dl>`);
+    const notes = [t("card.complete", { n: sum.complete_days, days: sum.days })];
+    if (!showTypical) notes.push(t("card.tooFew"));
+    if (today.night_pending) notes.push(t("card.pending"));
+    parts.push(`<p class="dash-note">${notes.join(" · ")}</p>`);
+  }
+
+  const day = today.day;
+  if (day && (day.naps_count || today.awake_since)) {
+    const title = today.date === calToday ? t("card.todaySoFar") : t("card.daySoFar", { day: fmtSleepDay(today.date) });
+    const naps = day.naps_count ? t("card.napsValue", { n: day.naps_count, dur: fmtDur(day.nap_min_total) }) : t("card.noNaps");
+    const napsTyp = showTypical && centers.naps_count[center] != null
+      ? typicalLine(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
+      : "";
+    const stats = [dashStat(t("card.naps"), naps, napsTyp)];
+    if (today.awake_since) {
+      stats.push(dashStat(t("card.awakeNow"), fmtDur(today.current_wake_window_min), t("card.since", { time: fmtTime(today.awake_since) })));
+    }
+    parts.push(`<div class="dash-today"><h4>${title}</h4><dl class="dash-grid">${stats.join("")}</dl></div>`);
+  }
+  return parts.join("");
+}
+
 // ---------------- chat (sleep assistant) ----------------
 function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
   return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
 }
 async function openChat() {
+  // Forget the previous visit's (or another baby's) messages. Until the history loads we can't
+  // tell an old saved question from a new one, so savedChatTurn() won't guess.
+  state.chatIds = null;
   show("chat");
   $("chat-error").textContent = "";
   const list = $("chat-list");
@@ -553,9 +684,71 @@ async function openChat() {
   let rows;
   try { rows = await api(babyPath("/chat")); }
   catch (e) { list.innerHTML = ""; $("chat-error").textContent = e.message; return; }
+  // Messages already on screen, so a failed send can tell a new saved question from old ones.
+  state.chatIds = new Set(rows.map((r) => r.id));
   list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
   list.scrollTop = list.scrollHeight;
 }
+
+/** Wait before resending or checking a failed question: long enough for a short network blip or
+ * a restarting server to come back, short enough that the parent is still waiting. */
+const CHAT_RETRY_DELAY_MS = 1500;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** If the server has saved `text` since the chat opened, return that turn ({ question, answer }),
+ * so it is shown rather than asked again: asking twice counts twice against the daily limit,
+ * saves the question twice and pays for two answers (issue #48).
+ * The server saves the question and its answer together, only once the answer is ready. So this
+ * finds a request that already finished (the connection dropped on the way back), but not one
+ * the server is still answering: that one returns null here and is saved a few seconds later.
+ * Returns null if the question isn't there. Throws if the conversation can't be loaded, or if it
+ * never loaded when the chat opened (then an older identical question can't be told apart). */
+async function savedChatTurn(text) {
+  if (!state.chatIds) throw new Error("chat history not loaded");
+  const fresh = (await api(babyPath("/chat"))).filter((r) => !state.chatIds.has(r.id));
+  const question = fresh.find((r) => r.role === "user" && r.content === text);
+  const answer = fresh.filter((r) => r.role === "assistant").pop();
+  return question ? { question, answer } : null;
+}
+
+/** Errors from our own app that mean nothing was saved, so sending again is safe: 500 (the app
+ * crashed, and the save is its last step) and 503 (the chatbot isn't available). */
+const CHAT_RESEND_STATUSES = new Set([500, 503]);
+
+/** Send a question and return the server's turn ({ question, answer }) (issue #48: retry where
+ * it's safe, otherwise "Please try again later").
+ * - 500 / 503: nothing was saved, so it waits briefly and sends once more.
+ * - No response, 502, 504 (or another 5xx): the question may have arrived and the server may still
+ *   be answering it, so sending again could ask twice. It waits briefly and checks the history
+ *   instead: a saved turn is returned, otherwise the error is thrown and the parent can tap
+ *   "Try again". If the check itself fails, the error is thrown too.
+ * - 4xx (daily limit, signed out, invalid message): never resent; the server refused before
+ *   saving anything and would refuse again. */
+async function askChat(text) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await api(babyPath("/chat"), { method: "POST", body: { message: text } }); }
+    catch (e) {
+      if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) throw e;
+      await wait(CHAT_RETRY_DELAY_MS);
+      if (CHAT_RESEND_STATUSES.has(e.status)) {
+        if (attempt >= 2) throw e;
+        continue;
+      }
+      let saved;
+      try { saved = await savedChatTurn(text); } catch { throw e; }
+      if (saved) return saved;
+      throw e;
+    }
+  }
+}
+
+/** Mark a question bubble as not sent, with a "Try again" button (issue #48). */
+function markChatFailed(bubble, text) {
+  bubble.classList.add("failed");
+  bubble.dataset.text = text;
+  bubble.insertAdjacentHTML("beforeend", `<span class="chat-failed">${t("chat.notSent")} · <button type="button" class="chat-retry">${t("chat.retry")}</button></span>`);
+}
+
 async function onChatSend(ev) {
   ev.preventDefault();
   const form = ev.target, text = form.message.value.trim();
@@ -563,18 +756,38 @@ async function onChatSend(ev) {
   const btn = form.querySelector("button"), list = $("chat-list");
   busy(btn, true); $("chat-error").textContent = "";
   list.querySelector(".empty")?.remove();
+  // Sending again replaces an earlier failed question, so it never shows twice.
+  const failed = [...list.querySelectorAll(".chat-msg.failed")];
+  const resending = failed.some((el) => el.dataset.text === text);
+  failed.forEach((el) => el.remove());
   list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
+  const bubble = list.lastElementChild;
   list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing" id="chat-typing">${t("chat.typing")}</div>`);
   list.scrollTop = list.scrollHeight;
   form.message.value = "";
   try {
-    const turn = await api(babyPath("/chat"), { method: "POST", body: { message: text } });
-    $("chat-typing").outerHTML = chatBubble(turn.answer);
+    // "Try again" after an unclear failure: the first request may have been saved since (the
+    // server was still answering it). Show that instead of asking twice. If the check fails
+    // (likely still offline), just send: the send will say so.
+    let turn = resending ? await savedChatTurn(text).catch(() => null) : null;
+    turn ??= await askChat(text);
+    state.chatIds?.add(turn.question.id);
+    if (turn.answer) { state.chatIds?.add(turn.answer.id); $("chat-typing").outerHTML = chatBubble(turn.answer); }
+    else $("chat-typing").remove();
   } catch (e) {
     $("chat-typing")?.remove();
-    $("chat-error").textContent = e.message;
+    markChatFailed(bubble, text);
+    $("chat-error").textContent = e instanceof ApiError && e.status === 429 ? t("chat.err.limit") : e.message;
     form.message.value = text;
   } finally { busy(btn, false); list.scrollTop = list.scrollHeight; }
+}
+/** "Try again" on a failed question: send its text again. */
+function onChatListClick(ev) {
+  const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed");
+  const form = $("chat-form");
+  if (!bubble || form.querySelector("button").disabled) return;
+  form.message.value = bubble.dataset.text;
+  form.requestSubmit();
 }
 
 // ---------------- log ----------------
@@ -582,6 +795,8 @@ async function openLog() {
   show("log");
   $("log-back").hidden = false;
   $("log-back").textContent = t(isConsultantAccount() ? "nav.families" : "nav.back");
+  // Parents have the card on the main screen; the consultant lands here instead (#32).
+  if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
   const list = $("log-list");
   list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -717,7 +932,7 @@ async function renderFamily(preselectRole) {
   catch (e) { $("family-error").textContent = e.message; return; }
   const me = m.members.find((x) => x.is_me);
   $("member-list").innerHTML = m.members.map((x) => {
-    let sub = escapeHtml(x.email);
+    let sub = emailHtml(x.email);
     if (x.role === "consultant") {
       sub += x.has_access
         ? ` · ${x.access_until ? t("family.until", { date: fmtDate(x.access_until) }) : t("family.noEndDate")}`
@@ -731,7 +946,7 @@ async function renderFamily(preselectRole) {
   }).join("");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${escapeHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
 
   const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
   const f = $("invite-form");
@@ -868,9 +1083,8 @@ async function onExport() {
   const btn = $("export-btn");
   busy(btn, true);
   try {
-    const accessToken = await token();
-    const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
-    if (!res.ok) throw new Error(res.status === 404 ? t("log.notAvailable") : t("log.exportFailed", { status: res.status }));
+    // apiFetch() words "no connection" and server errors like every other screen (issue #48).
+    const res = await apiFetch(babyPath("/sleep/export.xlsx"));
     const blob = await res.blob();
     const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
     const url = URL.createObjectURL(blob);
@@ -878,7 +1092,7 @@ async function onExport() {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     toast(t("log.excelDownloaded"));
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.status === 404 ? t("log.notAvailable") : e.message); }
   finally { busy(btn, false); }
 }
 
@@ -948,6 +1162,7 @@ $("log-btn").addEventListener("click", openLog);
 $("chat-btn").addEventListener("click", openChat);
 $("chat-back").addEventListener("click", openMain);
 $("chat-form").addEventListener("submit", onChatSend);
+$("chat-list").addEventListener("click", onChatListClick);
 $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); } });
 $("log-back").addEventListener("click", () => (isConsultantAccount() ? route() : openMain()));
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));

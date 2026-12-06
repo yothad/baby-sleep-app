@@ -14,7 +14,7 @@ from baby_sleep.sleepstats.daily import (
 )
 from baby_sleep.sleepstats.fake import Profile, generate
 from baby_sleep.sleepstats.render import render_windows
-from baby_sleep.sleepstats.windows import median_time, summarize, summarize_all
+from baby_sleep.sleepstats.windows import centers, median_time, summarize, summarize_all
 
 TZ = ZoneInfo("Asia/Jerusalem")
 
@@ -341,3 +341,73 @@ def test_add_fake_days_after_a_night_ending_before_0700_does_not_overlap(
             assert a.end_at is not None and a.end_at <= b.start_at
         # The first fake sleep is a nap on 10 Nov, after the logged 06:15 wake.
         assert sleeps[1].start_at.astimezone(TZ).date() == date(2026, 11, 10)
+
+
+def _row(
+    day: int,
+    bed: str,
+    wake: str,
+    sleep: int,
+    wakings: int,
+    longest: int,
+    naps: int,
+    nap_total: int,
+    complete: bool = True,
+) -> DailyStats:
+    return DailyStats(
+        date=date(2026, 11, day),
+        complete=complete,
+        bedtime=time.fromisoformat(bed),
+        wake_time=time.fromisoformat(wake),
+        night_sleep_min=sleep,
+        night_wakings=wakings,
+        longest_stretch_min=longest,
+        naps_count=naps,
+        nap_min_total=nap_total,
+    )
+
+
+def test_centers_mean_and_median_hand_worked() -> None:
+    """Worked by hand (SLEEP_METRICS §7). Bedtimes in minutes after noon: 710, 730, 450
+    -> mean 630 (22:30), median 710 (23:50). Wake times after midnight: 360, 390, 300 ->
+    mean 350 (05:50), median 360 (06:00). The incomplete day is ignored."""
+    rows = [
+        _row(1, "23:50", "06:00", 600, 1, 300, 2, 120),
+        _row(2, "00:10", "06:30", 540, 2, 240, 3, 150),
+        _row(3, "19:30", "05:00", 690, 4, 400, 2, 60),
+        _row(4, "12:00", "12:00", 10, 9, 10, 9, 900, complete=False),
+    ]
+    c = centers(rows)
+    assert (c.bedtime_mean, c.bedtime_median) == (time(22, 30), time(23, 50))
+    assert (c.wake_mean, c.wake_median) == (time(5, 50), time(6, 0))
+    assert (c.night_sleep_mean_min, c.night_sleep_median_min) == (610, 600)
+    assert (c.wakings_mean, c.wakings_median) == (2.3, 2.0)  # 7/3; middle of 1, 2, 4
+    assert (c.longest_stretch_mean_min, c.longest_stretch_median_min) == (313, 300)
+    assert (c.naps_mean, c.naps_median) == (2.3, 2.0)
+    assert (c.nap_total_mean_min, c.nap_total_median_min) == (110, 120)
+
+
+def test_centers_mean_bedtime_wraps_around_midnight() -> None:
+    """23:50 and 00:10 average to midnight, not noon."""
+    rows = [
+        _row(1, "23:50", "06:00", 600, 1, 300, 2, 120),
+        _row(2, "00:10", "06:00", 600, 1, 300, 2, 120),
+    ]
+    c = centers(rows)
+    assert c.bedtime_mean == time(0, 0) and c.bedtime_median == time(0, 0)
+
+
+def test_centers_agree_with_summarize_and_empty_is_none() -> None:
+    sleeps = generate(date(2026, 10, 1), 40, 7.0, TZ, Profile.EARLY_WAKING, seed=3)
+    rows = compute_daily(
+        [Interval(s.start, s.end) for s in sleeps], TZ, date(2026, 10, 1), date(2026, 11, 9)
+    )
+    s = summarize(rows, date(2026, 11, 9), 7)
+    c = centers([r for r in rows if s.start <= r.date <= s.end])
+    assert (c.bedtime_median, c.wake_median) == (s.bedtime_median, s.wake_median)
+    assert c.night_sleep_mean_min == s.night_sleep_mean_min
+    assert c.wakings_mean == s.wakings_mean and c.naps_mean == s.naps_mean
+    assert c.longest_stretch_median_min == s.longest_stretch_median_min
+    assert c.nap_total_mean_min == s.nap_total_mean_min
+    empty = centers([])
+    assert empty.bedtime_mean is None and empty.wakings_median is None

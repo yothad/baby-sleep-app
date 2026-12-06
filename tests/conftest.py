@@ -1,8 +1,10 @@
 import os
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 
 # Tests sign Supabase-style tokens with a shared secret (HS256). Must be set before the
 # app reads its settings.
@@ -21,6 +23,7 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
+from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
 from baby_sleep.config import Settings, get_settings  # noqa: E402
 from baby_sleep.db import get_db, make_engine  # noqa: E402
 from baby_sleep.main import create_app  # noqa: E402
@@ -162,3 +165,13 @@ def world(client, db_session_factory) -> World:
         stranger=auth_headers(ids["stranger@x.com"], "stranger@x.com"),
         consultant_member_id=cm_id,
     )
+
+
+@pytest.fixture(scope="module")
+def scenarios() -> Iterator[ScenarioWorld]:
+    """The chatbot's synthetic babies (chateval/scenarios.py), in their own throwaway
+    database. Shared by the stats API tests (#31, #32)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        w = ScenarioWorld(str(Path(tmp) / "scenarios.db"))
+        yield w
+        w.close()

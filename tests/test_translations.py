@@ -113,3 +113,64 @@ def test_bare_t_rule_catches_every_way_of_hiding_t(line: str) -> None:
 def test_bare_t_rule_allows_calls_and_unrelated_names(line: str) -> None:
     """Calls to t(), the import, strings and other names are not flagged."""
     assert not _bare_t_lines(line)
+
+
+# A call to the browser's fetch: `fetch(`, `window.fetch(`, `globalThis.fetch(` or `self.fetch(`;
+# not `cache.fetch(` on another object, nor a longer name such as `prefetch(`.
+FETCH_CALL = re.compile(r"(?:(?<![\w$.])|(?<=\bwindow\.)|(?<=\bglobalThis\.)|(?<=\bself\.))fetch\(")
+
+
+def _fetch_calls(js: str) -> list[int]:
+    """Character offsets of every call to the browser's fetch in `js`."""
+    return [m.start() for m in FETCH_CALL.finditer(js)]
+
+
+def _function_span(js: str, name: str) -> range:
+    """Offsets of the top-level function `name` in `js`, from its first line to its closing `}`.
+
+    app.js starts top-level functions at the beginning of a line and closes them with a `}`
+    at the beginning of a line, so the first such `}` after the start ends the function.
+    """
+    start = re.search(rf"^(?:async\s+)?function\s+{name}\(", js, re.MULTILINE)
+    assert start, f"{name}() not found"
+    end = re.compile(r"^\}", re.MULTILINE).search(js, start.end())
+    assert end, f"end of {name}() not found"
+    return range(start.start(), end.end())
+
+
+def test_only_the_shared_api_helper_calls_fetch() -> None:
+    """app.js calls fetch exactly once, inside apiFetch() (issue #48).
+
+    When there is no connection, the browser's own error says "Failed to fetch",
+    which means nothing to a parent. apiFetch() turns that, and server errors,
+    into "Please try again later" messages. A screen that calls fetch() itself
+    skips that and shows the raw text again: the Excel export did (QA on PR #68).
+    There is no browser test harness yet (#42), so this reads the source.
+    """
+    js = (STATIC / "app.js").read_text("utf-8")
+    calls = _fetch_calls(js)
+    lines = [js.count("\n", 0, at) + 1 for at in calls]
+    assert len(calls) == 1, f"Use apiFetch() or api() instead of fetch (lines {lines})"
+    assert calls[0] in _function_span(js, "apiFetch"), f"fetch outside apiFetch (line {lines[0]})"
+
+
+def test_fetch_rule_finds_every_way_of_calling_fetch() -> None:
+    """The rule counts window./globalThis./self. calls, and ignores `.fetch(` and `prefetch(`."""
+    js = (
+        "fetch(a); window.fetch(b); globalThis.fetch(c); self.fetch(d);"
+        " cache.fetch(e); prefetch(f);"
+    )
+    assert len(_fetch_calls(js)) == 4
+
+
+def test_function_span_ends_at_the_function_closing_brace() -> None:
+    """A call placed after apiFetch(), e.g. in an arrow function, is outside its span."""
+    js = (
+        "async function apiFetch(path) {\n"
+        "  return fetch(path);\n"
+        "}\n"
+        "const load = async () => fetch(url);\n"
+    )
+    first, second = _fetch_calls(js)
+    span = _function_span(js, "apiFetch")
+    assert first in span and second not in span

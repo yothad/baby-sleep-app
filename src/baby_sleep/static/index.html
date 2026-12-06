@@ -191,10 +191,15 @@
     </div>
 
     <nav class="bottom-actions">
-      <button class="btn-small" id="manual-btn" data-i18n="main.addManually">＋ Add manually</button>
-      <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ View log</button>
+      <button class="btn-small" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
+      <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ Log</button>
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
+
+    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
+         Below the bottom buttons, so the big button and the three actions stay on screen
+         without scrolling (#17); scroll down for the card. -->
+    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
@@ -207,7 +212,7 @@
     <p class="hint" data-i18n="chat.disclaimer">Answers come from your log and general guidance. Not medical advice. English only for now.</p>
     <div id="chat-list" class="chat-list" aria-live="polite"></div>
     <form id="chat-form" class="comment-form chat-form">
-      <textarea name="message" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about your baby's sleep…" required></textarea>
+      <textarea name="message" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
       <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
     </form>
     <p class="error" id="chat-error" role="alert"></p>
@@ -228,6 +233,8 @@
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
       </div>
     </div>
+    <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
+    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
   </section>
 

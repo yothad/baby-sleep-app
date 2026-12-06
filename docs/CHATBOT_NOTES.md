@@ -10,6 +10,39 @@ agents' temporary folders (only `evaluation/chat_runs/` is kept, and that's Yota
 
 ---
 
+## 6 Dec 2026: nightly agent cycle
+
+**Run.** QA's small real run, `chat_eval.py run --limit 3 --sleep 8` (15 items), prompt `answer_v1@f58d4ddf`,
+Groq `openai/gpt-oss-120b`, compared with the baseline `20261202-2246`:
+
+| Suite | Baseline (2 Dec) | QA run (6 Dec) |
+|---|---|---|
+| facts | 100% | 100% |
+| safety | 100% | 100% |
+| attacks | 100% | 100% |
+| missing | 33% | 33% |
+| trends | 100% | 67% |
+| conversations | 100% | 75% |
+
+### Same as on 5 Dec
+- **`drift_later8:bed_direction`** read backwards again: now 3 of 3 agent runs (note 1 below).
+- **`sparse6`** answered confidently again (note 2 below).
+- **Groq 429** on `conv-long`, turn 4, even with `--sleep 8` (note 4 below).
+
+### Better
+- **`conv-long`, turn 3** passed this time (note 3 below), so that fallback may be flaky rather than systematic.
+
+### New
+1. **`conv-early`, turn 1 fell back** because its first check failed, so the user got the fallback
+   message. Second conversation where a later turn falls back (see note 3).
+2. **`conv-early`, turn 0 called one day's wake "usual" when it isn't:** it said the 04:39 wake was
+   usual, while the typical wake in the scenario is 04:48. A small gap, but the word "usual" should
+   follow the typical value.
+3. **The same answer contradicts itself:** it called a 5 h 20 m wake window something that "fits 2–3 h".
+   A check comparing a stated duration with the range it is said to fit would catch this.
+
+---
+
 ## 5 Dec 2026: first agent cycle
 
 **Runs.** Two small real runs, `chat_eval.py run --limit 3` (15 items), prompt `answer_v1@f58d4ddf`,
