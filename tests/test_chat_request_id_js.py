@@ -24,7 +24,12 @@ TEST = Path(__file__).resolve().parent / "js" / "chat_request_id.test.cjs"
 def test_chat_request_id_in_app_js() -> None:
     assert NODE is not None
     run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", str(TEST)], capture_output=True, text=True, timeout=60, check=False
+        # TAP output whatever node's default reporter is (CI's node defaults to "spec").
+        [NODE, "--test", "--test-reporter=tap", str(TEST)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
     )
     assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout
+    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
