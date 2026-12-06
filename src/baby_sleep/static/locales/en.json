@@ -260,5 +260,6 @@
   "chat.typing": "Thinking…",
   "chat.notSent": "Not sent",
   "chat.retry": "Try again",
-  "chat.err.limit": "You've reached today's question limit. Please try again tomorrow."
+  "chat.err.limit": "You've reached today's question limit. Please try again tomorrow.",
+  "chat.err.stillAnswering": "Still working on your answer. Please tap Try again in a moment."
 }

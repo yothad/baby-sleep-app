@@ -7,6 +7,8 @@ users ──< baby_members >── babies ──< sleep_sessions
                               ├──< invitations
                               ├──< comments
                               └──< chat_messages ──< chat_traces
+chat_requests: one row per chat request id the phone sent (#71), so a question sent twice
+    (automatic retry, "Try again") is asked once
 llm_calls: one row per chatbot answer (cost tracking, no question text)
 chat_traces: everything the LLM saw and said, for accuracy analysis (has text)
 
@@ -413,3 +415,44 @@ class ChatTrace(Base):
     # Filled later: a parent's thumbs up/down, and labels from you or an LLM judge.
     feedback: Mapped[int | None]
     label: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class ChatRequestStatus(enum.StrEnum):
+    IN_PROGRESS = "in_progress"  # the chatbot is answering it right now
+    DONE = "done"  # answered; ``message_id`` is the saved answer
+    FAILED = "failed"  # the chatbot crashed; the same id may be sent again
+
+
+class ChatRequest(Base):
+    """One chat request id sent by the phone, so the same question is never asked twice (#71).
+
+    The phone makes a random id for each question (``crypto.randomUUID()``) and sends it
+    again on an automatic retry or "Try again". The chat router writes this row before
+    calling the chatbot and updates it afterwards; see ``services/chat_requests.py``.
+
+    The id belongs to one question only: the row keeps the baby and a SHA-256 hash of the
+    question (never the text), and the same id with another baby or text is refused.
+    """
+
+    __tablename__ = "chat_requests"
+    __table_args__ = (
+        # Ids are per user: another parent's identical id is a different request.
+        UniqueConstraint("user_id", "request_id", name="uq_chat_requests_user_request"),
+        CheckConstraint("status IN ('in_progress', 'done', 'failed')", name="status_valid"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # When the current attempt started (reset when a failed request is sent again). Rows
+    # older than a day are ignored.
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    baby_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("babies.id", ondelete="CASCADE"), index=True
+    )
+    request_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # made on the phone
+    question_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 hex of the question
+    status: Mapped[str] = mapped_column(String(16), default=ChatRequestStatus.IN_PROGRESS)
+    # The saved answer, once done. Its question is found from it (see the service).
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="SET NULL")
+    )

@@ -3,6 +3,7 @@
 Parents only (WriteAccess). Each parent has their own conversation per baby.
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -15,6 +16,7 @@ from baby_sleep.config import get_settings
 from baby_sleep.deps import DB, WriteAccess
 from baby_sleep.models import ChatMessage
 from baby_sleep.schemas import ChatAsk, ChatMessageOut, ChatTurnOut
+from baby_sleep.services.chat_requests import ChatRequestError, ChatRequestService, question_for
 
 router = APIRouter(prefix="/api/babies/{baby_id}/chat", tags=["chat"])
 
@@ -36,36 +38,63 @@ def history(
     return [ChatMessageOut.model_validate(r) for r in rows]
 
 
-@router.post("")
-def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
-    if not deps.chain:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The chatbot is not configured")
+def _check_daily_limit(db: DB, user_id: uuid.UUID, deps: ChatDeps) -> None:
+    """429 once the parent has asked ``chat_messages_per_day`` questions in 24 hours.
+
+    Counts saved questions, so a request id sent again (#71) never counts twice: its
+    question is saved once."""
     since = datetime.now(UTC) - timedelta(days=1)
     sent = db.scalar(
         select(func.count())
         .select_from(ChatMessage)
         .where(
-            ChatMessage.user_id == access.user.id,
+            ChatMessage.user_id == user_id,
             ChatMessage.role == "user",
             ChatMessage.created_at >= since,
         )
     )
     if (sent or 0) >= deps.settings.chat_messages_per_day:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Daily chat limit reached")
-    reply = answer(db, access.baby, access.user, body.message, deps)
-    question = db.scalar(
-        select(ChatMessage)
-        .where(
-            ChatMessage.baby_id == access.baby.id,
-            ChatMessage.user_id == access.user.id,
-            ChatMessage.role == "user",
-        )
-        .order_by(ChatMessage.created_at.desc())
-        .limit(1)
-    )
+
+
+def _turn(question: ChatMessage | None, reply: ChatMessage) -> ChatTurnOut:
     if question is None:  # pragma: no cover - answer() always saves it
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Question was not saved")
     return ChatTurnOut(
         question=ChatMessageOut.model_validate(question),
         answer=ChatMessageOut.model_validate(reply),
     )
+
+
+@router.post("")
+def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
+    """Ask the chatbot a question and return the saved question and answer.
+
+    With a ``request_id`` (#71), the same question sent again (an automatic retry or
+    "Try again") is answered once: a finished one returns its saved turn, one still being
+    answered gets 409, and the id can't be reused for another question (422). Without one
+    (older app versions), every request is a new question."""
+    if not deps.chain:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The chatbot is not configured")
+    user, baby, rid = access.user, access.baby, body.request_id
+    requests = ChatRequestService(db)
+    tracked = None
+    try:
+        if rid is not None:
+            saved = requests.saved_turn(user.id, baby.id, rid, body.message)
+            if saved is not None:  # already answered: no second LLM call, no second count
+                return _turn(saved.question, saved.answer)
+        _check_daily_limit(db, user.id, deps)
+        if rid is not None:
+            tracked = requests.claim(user.id, baby.id, rid, body.message)
+    except ChatRequestError as e:
+        raise HTTPException(e.status, str(e)) from None
+    try:
+        reply = answer(db, baby, user, body.message, deps)
+    except Exception:
+        if tracked is not None:
+            requests.fail(tracked)  # so the same id may be sent again
+        raise
+    if tracked is not None:
+        requests.finish(tracked, reply)
+    return _turn(question_for(db, reply), reply)

@@ -845,8 +845,28 @@ async function savedChatTurn(text) {
  * crashed, and the save is its last step) and 503 (the chatbot isn't available). */
 const CHAT_RESEND_STATUSES = new Set([500, 503]);
 
+/** 409: the server is still answering an earlier send of this question (same request id, #71).
+ * Check again every few seconds, for about as long as an answer can take (at most ~2 minutes),
+ * then stop and let the parent tap "Try again". The server treats a request still "in progress"
+ * after 3 minutes as dead (its server restarted) and lets the same id ask again (STALE_AFTER in
+ * services/chat_requests.py), so it must stay longer than this wait: a "Try again" between 2 and
+ * 3 minutes waits again, and one from 3 minutes on is answered. */
+const CHAT_ANSWERING_POLL_MS = 3000;
+const CHAT_ANSWERING_MAX_WAIT_MS = 120000;
+
+/** A new id for one question (#71): 122 random bits from the browser's secure random source,
+ * never made from the text, the time or a counter, so it can't match another question's.
+ * Undefined where the browser has no crypto.randomUUID (a page over plain http, not the app):
+ * the question is then sent without an id, as older app versions do. */
+const newChatRequestId = () => globalThis.crypto?.randomUUID?.();
+
 /** Send a question and return the server's turn ({ question, answer }) (issue #48: retry where
  * it's safe, otherwise "Please try again later").
+ * `requestId` is the question's id (#71). Every send of this question, here and on "Try again",
+ * uses the same id, so the server answers it once: a send that arrives after the answer is saved
+ * gets the saved turn back, and one that arrives while it is still answering gets 409.
+ * - 409: still answering. It waits and checks again by sending the same id, until the saved
+ *   turn comes back (or about 2 minutes have passed: then the parent can tap "Try again").
  * - 500 / 503: nothing was saved, so it waits briefly and sends once more.
  * - No response, 502, 504 (or another 5xx): the question may have arrived and the server may still
  *   be answering it, so sending again could ask twice. It waits briefly and checks the history
@@ -854,14 +874,23 @@ const CHAT_RESEND_STATUSES = new Set([500, 503]);
  *   "Try again". If the check itself fails, the error is thrown too.
  * - 4xx (daily limit, signed out, invalid message): never resent; the server refused before
  *   saving anything and would refuse again. */
-async function askChat(text) {
-  for (let attempt = 1; ; attempt++) {
-    try { return await api(babyPath("/chat"), { method: "POST", body: { message: text } }); }
+async function askChat(text, requestId) {
+  const body = { message: text, request_id: requestId };
+  let resent = false, answeringSince = null;
+  for (;;) {
+    try { return await api(babyPath("/chat"), { method: "POST", body }); }
     catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        answeringSince ??= Date.now();
+        if (Date.now() - answeringSince >= CHAT_ANSWERING_MAX_WAIT_MS) throw new ApiError(t("chat.err.stillAnswering"), 409);
+        await wait(CHAT_ANSWERING_POLL_MS);
+        continue;
+      }
       if (!(e instanceof ApiError) || (e.status !== 0 && e.status < 500)) throw e;
       await wait(CHAT_RETRY_DELAY_MS);
       if (CHAT_RESEND_STATUSES.has(e.status)) {
-        if (attempt >= 2) throw e;
+        if (resent) throw e;
+        resent = true;
         continue;
       }
       let saved;
@@ -872,10 +901,12 @@ async function askChat(text) {
   }
 }
 
-/** Mark a question bubble as not sent, with a "Try again" button (issue #48). */
-function markChatFailed(bubble, text) {
+/** Mark a question bubble as not sent, with a "Try again" button (issue #48). It keeps the
+ * question's request id, so "Try again" sends the same id (#71). */
+function markChatFailed(bubble, text, requestId) {
   bubble.classList.add("failed");
   bubble.dataset.text = text;
+  if (requestId) bubble.dataset.requestId = requestId;
   bubble.insertAdjacentHTML("beforeend", `<span class="chat-failed">${t("chat.notSent")} · <button type="button" class="chat-retry">${t("chat.retry")}</button></span>`);
 }
 
@@ -888,7 +919,11 @@ async function onChatSend(ev) {
   list.querySelector(".empty")?.remove();
   // Sending again replaces an earlier failed question, so it never shows twice.
   const failed = [...list.querySelectorAll(".chat-msg.failed")];
-  const resending = failed.some((el) => el.dataset.text === text);
+  const earlier = failed.find((el) => el.dataset.text === text);
+  const resending = Boolean(earlier);
+  // One id per question (#71): sending a failed question again ("Try again") reuses its id, so
+  // the server answers it once; a new question always gets a new id.
+  const requestId = earlier?.dataset.requestId || newChatRequestId();
   failed.forEach((el) => el.remove());
   list.insertAdjacentHTML("beforeend", chatBubble({ role: "user", content: text }));
   const bubble = list.lastElementChild;
@@ -900,13 +935,13 @@ async function onChatSend(ev) {
     // server was still answering it). Show that instead of asking twice. If the check fails
     // (likely still offline), just send: the send will say so.
     let turn = resending ? await savedChatTurn(text).catch(() => null) : null;
-    turn ??= await askChat(text);
+    turn ??= await askChat(text, requestId);
     state.chatIds?.add(turn.question.id);
     if (turn.answer) { state.chatIds?.add(turn.answer.id); $("chat-typing").outerHTML = chatBubble(turn.answer); }
     else $("chat-typing").remove();
   } catch (e) {
     $("chat-typing")?.remove();
-    markChatFailed(bubble, text);
+    markChatFailed(bubble, text, requestId);
     $("chat-error").textContent = e instanceof ApiError && e.status === 429 ? t("chat.err.limit") : e.message;
     form.message.value = text;
   } finally { busy(btn, false); scrollChatToEnd(); }

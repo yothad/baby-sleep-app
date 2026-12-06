@@ -8,7 +8,15 @@ import uuid
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    UUID4,
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    model_validator,
+)
 
 from baby_sleep.models import AccountType, Role, SleepSource
 from baby_sleep.sleepstats.compare import WeekComparison
@@ -360,6 +368,10 @@ class StatsCompareOut(BaseModel):
 
 class ChatAsk(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    # Made on the phone with crypto.randomUUID() for each question, and sent again with
+    # every retry of it, so the question is answered once (#71). Must be a random
+    # (version 4) UUID; optional so older app versions keep working.
+    request_id: UUID4 | None = None
 
 
 class ChatMessageOut(ORMModel):
