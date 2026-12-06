@@ -7,14 +7,12 @@ definitions in docs/SLEEP_METRICS.md can't drift apart.
 
 For the main-screen card (#32) it adds two things:
 
-* ``centers``: the mean *and* the median of the card's numbers. ``summarize()`` gives one
-  of the two per number; the other is taken over the same complete-day rows with
-  ``sleepstats``' own helpers (same rounding, same clock-time circles).
+* ``centers``: the mean *and* the median of the card's numbers, from
+  ``sleepstats.windows.centers()`` over the same window's rows.
 * ``today``: the current sleep day's row so far and the wake window running now.
 """
 
-import statistics
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
@@ -30,73 +28,23 @@ from baby_sleep.schemas import (
     StatsTodayOut,
 )
 from baby_sleep.services.sleep import get_last_finished, get_open_session
-from baby_sleep.sleepstats.daily import DailyStats, sleep_day_of
+from baby_sleep.sleepstats.daily import sleep_day_of
 from baby_sleep.sleepstats.store import load_daily, window_summaries
-
-# The clock-time circles and rounding helpers summarize() uses (SLEEP_METRICS §7), so a
-# mean here is rounded exactly like summarize()'s means. They're module-private in
-# sleepstats; a follow-up can move "both mean and median" into summarize() itself once
-# the night-window change (#10) has landed.
-from baby_sleep.sleepstats.windows import (
-    BEDTIME_CUT,
-    MORNING_CUT,
-    WindowSummary,
-    _from_min,
-    _mean,
-    _median,
-    _to_min,
-)
+from baby_sleep.sleepstats.windows import WindowCenters, centers
 
 
-def _mean_time(times: list[time], cut: time) -> time | None:
-    """Mean clock time on the circle cut at ``cut`` (23:50 and 00:10 give 00:00)."""
-    if not times:
-        return None
-    return _from_min(statistics.mean(_to_min(t, cut) for t in times), cut)
-
-
-def _one_decimal(values: list[int], how: str) -> float | None:
-    """Mean or median with one decimal, like summarize()'s wakings and naps per day."""
-    if not values:
-        return None
-    fn = statistics.mean if how == "mean" else statistics.median
-    return round(fn(values), 1)
-
-
-def build_centers(summary: WindowSummary, rows: list[DailyStats]) -> StatsCentersOut:
-    """Mean and median of the card's numbers over the complete days in ``rows``.
-
-    ``rows`` are the window's daily rows; ``summary`` is ``summarize()`` for the same
-    window, whose value is used wherever it already has the mean or the median.
-    """
-    done = [r for r in rows if r.complete]
-
-    def ints(attr: str) -> list[int]:
-        return [v for r in done if (v := getattr(r, attr)) is not None]
-
-    def times(attr: str) -> list[time]:
-        return [v for r in done if (v := getattr(r, attr)) is not None]
-
-    naps = [r.naps_count for r in done]
-    nap_total = [r.nap_min_total for r in done]
+def build_centers(c: WindowCenters) -> StatsCentersOut:
+    """Map ``sleepstats``' window centers to the API shape (no numbers computed here)."""
     return StatsCentersOut(
-        bedtime=MeanMedian(
-            mean=_mean_time(times("bedtime"), BEDTIME_CUT), median=summary.bedtime_median
-        ),
-        wake_time=MeanMedian(
-            mean=_mean_time(times("wake_time"), MORNING_CUT), median=summary.wake_median
-        ),
-        night_sleep_min=MeanMedian(
-            mean=summary.night_sleep_mean_min, median=_median(ints("night_sleep_min"))
-        ),
-        night_wakings=MeanMedian(
-            mean=summary.wakings_mean, median=_one_decimal(ints("night_wakings"), "median")
-        ),
+        bedtime=MeanMedian(mean=c.bedtime_mean, median=c.bedtime_median),
+        wake_time=MeanMedian(mean=c.wake_mean, median=c.wake_median),
+        night_sleep_min=MeanMedian(mean=c.night_sleep_mean_min, median=c.night_sleep_median_min),
+        night_wakings=MeanMedian(mean=c.wakings_mean, median=c.wakings_median),
         longest_stretch_min=MeanMedian(
-            mean=_mean(ints("longest_stretch_min")), median=summary.longest_stretch_median_min
+            mean=c.longest_stretch_mean_min, median=c.longest_stretch_median_min
         ),
-        naps_count=MeanMedian(mean=summary.naps_mean, median=_one_decimal(naps, "median")),
-        nap_min_total=MeanMedian(mean=summary.nap_total_mean_min, median=_median(nap_total)),
+        naps_count=MeanMedian(mean=c.naps_mean, median=c.naps_median),
+        nap_min_total=MeanMedian(mean=c.nap_total_mean_min, median=c.nap_total_median_min),
     )
 
 
@@ -121,7 +69,7 @@ class StatsService:
         return StatsOut(
             days=days,
             summary=StatsSummaryOut.model_validate(summary.model_dump()),
-            centers=build_centers(summary, rows),
+            centers=build_centers(centers(rows)),
             daily=[StatsDayOut.model_validate(r.model_dump()) for r in rows],
             today=today,
         )
@@ -146,11 +94,13 @@ class StatsService:
         if row is not None and not pending and get_open_session(self.db, baby.id) is None:
             last = get_last_finished(self.db, baby.id)
             awake_since = last.end_at if last else None
-        window = max(0, round((now - awake_since).total_seconds() / 60)) if awake_since else None
+        wake_window_min = (
+            max(0, round((now - awake_since).total_seconds() / 60)) if awake_since else None
+        )
         return StatsTodayOut(
             date=today,
             day=StatsDayOut.model_validate(row.model_dump()) if row else None,
             night_pending=pending,
             awake_since=awake_since,
-            current_wake_window_min=window,
+            current_wake_window_min=wake_window_min,
         )

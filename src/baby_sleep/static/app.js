@@ -38,6 +38,14 @@ const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
 const fmtDate = (iso) => new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// fmtHm / fmtSleepDay format values the API already gives in the baby's local time (a
+// clock time or a sleep date, no zone), so they use UTC to print them unchanged; fmtTime
+// and fmtDay convert UTC instants into the baby's zone with tz().
+/** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
+const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+/** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
+const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
   return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
@@ -553,11 +561,6 @@ const DASH_DAYS = 7;
 const DASH_MIN_COMPLETE = 3;
 const dashCenter = () => (store.get("dashCenter") === "mean" ? "mean" : "median"); // default: median
 
-/** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
-const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
-/** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
-const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 /** The baby's calendar date today and yesterday, as "YYYY-MM-DD". */
 function calendarDays() {
   const today = dayKey(new Date().toISOString());
@@ -592,9 +595,11 @@ function dashboardHtml(data) {
   const { today: calToday, yesterday } = calendarDays();
   const center = dashCenter();
   const showTypical = !!sum && sum.complete_days >= DASH_MIN_COMPLETE;
+  // "7-day median: …" / "7-day mean: …" under a number.
+  const typicalLine = (value) => t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days, value });
   const typ = (key, fmt) => {
     const v = showTypical ? centers[key][center] : null;
-    return v == null ? "" : t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days, value: fmt(v) });
+    return v == null ? "" : typicalLine(fmt(v));
   };
   const parts = [];
 
@@ -625,8 +630,7 @@ function dashboardHtml(data) {
     const title = today.date === calToday ? t("card.todaySoFar") : t("card.daySoFar", { day: fmtSleepDay(today.date) });
     const naps = day.naps_count ? t("card.napsValue", { n: day.naps_count, dur: fmtDur(day.nap_min_total) }) : t("card.noNaps");
     const napsTyp = showTypical && centers.naps_count[center] != null
-      ? t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days,
-        value: t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }) })
+      ? typicalLine(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
       : "";
     const stats = [dashStat(t("card.naps"), naps, napsTyp)];
     if (today.awake_since) {
