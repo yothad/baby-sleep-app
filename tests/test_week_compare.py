@@ -68,6 +68,7 @@ def _changes(cmp, against: str) -> dict[str, object]:
 # ---------- thresholds: just below / at / just above ----------
 
 
+@pytest.mark.parametrize("metric", ["bedtime", "wake_time"])
 @pytest.mark.parametrize(
     ("diff", "want"),
     [
@@ -80,8 +81,8 @@ def _changes(cmp, against: str) -> dict[str, object]:
         (0, "same"),
     ],
 )
-def test_clock_threshold_is_15_min(diff, want):
-    assert classify("clock", diff, None) == want
+def test_clock_threshold_is_15_min(metric, diff, want):
+    assert classify(metric, diff, None) == want
 
 
 @pytest.mark.parametrize(
@@ -89,7 +90,7 @@ def test_clock_threshold_is_15_min(diff, want):
     [(0.4, "same"), (0.5, "up"), (0.6, "up"), (-0.4, "same"), (-0.5, "down"), (-0.6, "down")],
 )
 def test_wakings_threshold_is_half_a_night(diff, want):
-    assert classify("count", diff, 2.0) == want
+    assert classify("night_wakings", diff, 2.0) == want
 
 
 @pytest.mark.parametrize(
@@ -101,12 +102,12 @@ def test_wakings_threshold_is_half_a_night(diff, want):
         (16, 120, "up"),
         (-15, 120, "down"),
         (-14, 120, "same"),
-        # Long baseline (600 min night): 15 min is only 2.5%, so the 10% rule decides.
-        (59, 600, "same"),
-        (60, 600, "up"),
-        (61, 600, "up"),
-        (-59, 600, "same"),
-        (-60, 600, "down"),
+        # Long baseline (300 min of naps): 15 min is only 5%, so the 10% rule decides.
+        (29, 300, "same"),
+        (30, 300, "up"),
+        (31, 300, "up"),
+        (-29, 300, "same"),
+        (-30, 300, "down"),
         # Exactly 150 min: both edges meet at 15 min.
         (15, 150, "up"),
         (14, 150, "same"),
@@ -115,20 +116,44 @@ def test_wakings_threshold_is_half_a_night(diff, want):
         (14, 0, "same"),
     ],
 )
-def test_duration_needs_15_min_and_10_percent(diff, baseline, want):
-    assert classify("duration", diff, baseline) == want
+def test_daytime_sleep_needs_15_min_and_10_percent(diff, baseline, want):
+    assert classify("nap_min_total", diff, baseline) == want
+
+
+@pytest.mark.parametrize("metric", ["night_sleep_min", "total_sleep_min"])
+@pytest.mark.parametrize("baseline", [0, 120, 600, 780])
+@pytest.mark.parametrize(
+    ("diff", "want"),
+    [
+        (29, "same"),
+        (30, "up"),
+        (31, "up"),
+        (-29, "same"),
+        (-30, "down"),
+        (-31, "down"),
+        (0, "same"),
+    ],
+)
+def test_night_and_total_sleep_need_a_fixed_30_min(metric, baseline, diff, want):
+    """#97: 30 min whatever the earlier value; no percentage (10% of 600 would be 60)."""
+    assert classify(metric, diff, baseline) == want
 
 
 def test_thresholds_can_be_changed_in_one_place():
-    loose = StableThresholds(clock_min=30, wakings_per_night=1.0, duration_min=5, duration_pct=0)
-    assert classify("clock", 20, None, loose) == "same"
-    assert classify("count", 0.9, 2.0, loose) == "same"
-    assert classify("duration", 5, 600, loose) == "up"
+    loose = StableThresholds(
+        clock_min=30, wakings_per_night=1.0, night_total_min=5, daytime_min=5, daytime_pct=0
+    )
+    assert classify("bedtime", 20, None, loose) == "same"
+    assert classify("night_wakings", 0.9, 2.0, loose) == "same"
+    assert classify("night_sleep_min", 5, 600, loose) == "up"
+    assert classify("total_sleep_min", 5, 720, loose) == "up"
+    assert classify("nap_min_total", 5, 600, loose) == "up"
 
 
-def test_defaults_match_the_issue():
-    """The defaults from #34 (Yotam, 5 Dec) until the analysis gives real ones."""
-    assert (STABLE.duration_min, STABLE.duration_pct, STABLE.clock_min) == (15, 10, 15)
+def test_defaults_match_the_decisions():
+    """#34 (Yotam, 5 Dec) and #97 (Yotam, 6 Dec), until the analysis (#37) gives real ones."""
+    assert STABLE.night_total_min == 30
+    assert (STABLE.daytime_min, STABLE.daytime_pct, STABLE.clock_min) == (15, 10, 15)
     assert STABLE.wakings_per_night == 0.5
 
 
@@ -154,8 +179,7 @@ def test_sizes_are_the_differences_between_the_summaries():
     assert (ch["night_sleep_min"].diff, ch["night_sleep_min"].direction) == (60, "up")
     assert (ch["night_wakings"].diff, ch["night_wakings"].direction) == (-1.0, "down")
     assert (ch["nap_min_total"].diff, ch["nap_min_total"].direction) == (-30, "down")
-    assert ch["total_sleep_min"].diff == 30  # 750 vs 720: 30 min but only 4% -> same
-    assert ch["total_sleep_min"].direction == "same"
+    assert (ch["total_sleep_min"].diff, ch["total_sleep_min"].direction) == (30, "up")
     assert [c.metric for c in cmp.comparisons[0].changes] == [m.metric for m in METRICS]
 
 
@@ -177,13 +201,20 @@ def test_bedtimes_across_midnight_compare_on_the_circle():
     assert (bed.diff, bed.direction) == (20, "up")
 
 
-def test_threshold_edges_through_the_whole_comparison():
-    """Night sleep 600 -> 660 (exactly 10%), 600 -> 659 (just below)."""
-    at = _changes(compare_week(_month({"night": 660}, {"night": 600}), END), "previous_week")
-    below = _changes(compare_week(_month({"night": 659}, {"night": 600}), END), "previous_week")
-    assert at["night_sleep_min"].direction == "up"
-    assert below["night_sleep_min"].direction == "same"
-    assert below["night_sleep_min"].diff == 59  # the size is still given
+@pytest.mark.parametrize(("extra", "want"), [(29, "same"), (30, "up"), (31, "up")])
+def test_night_and_total_edges_through_the_whole_comparison(extra, want):
+    """Night sleep 600 -> 629 / 630 / 631 (naps unchanged, so total sleep moves the same)."""
+    rows = _month({"night": 600 + extra}, {"night": 600})
+    ch = _changes(compare_week(rows, END), "previous_week")
+    for metric in ("night_sleep_min", "total_sleep_min"):
+        assert (ch[metric].diff, ch[metric].direction) == (extra, want)  # size always given
+    assert ch["nap_min_total"].direction == "same"
+
+
+def test_night_change_of_35_min_is_reported():
+    """The QA case behind #97: 35 min more night sleep on a 10.5 h night is reported now."""
+    ch = _changes(compare_week(_month({"night": 665}, {"night": 630}), END), "previous_week")
+    assert (ch["night_sleep_min"].diff, ch["night_sleep_min"].direction) == (35, "up")
 
 
 def test_everything_about_the_same():

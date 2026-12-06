@@ -63,6 +63,7 @@ METRICS: tuple[MetricSpec, ...] = (
     MetricSpec("nap_min_total", "duration", "nap_total_mean_min"),
     MetricSpec("total_sleep_min", "duration", "total_sleep_mean_min"),
 )
+KIND: dict[Metric, Kind] = {m.metric: m.kind for m in METRICS}
 
 
 class Change(Contract):
@@ -117,27 +118,31 @@ def min_complete_days(days: int, thresholds: StableThresholds = STABLE) -> int:
 
 
 def classify(
-    kind: Kind,
+    metric: Metric,
     diff: float,
     baseline: float | None,
     thresholds: StableThresholds = STABLE,
 ) -> Direction:
-    """ "up", "down" or "same" for a change of ``diff`` (current minus baseline).
+    """ "up", "down" or "same" for a change of ``diff`` (current minus baseline) in ``metric``.
 
-    Reaching a threshold counts ("at least", #34). Durations need both the minutes and
-    the percentage of ``baseline``; with no baseline duration (0 min) the minutes decide.
-    Compared in whole numbers where possible so 10% of 600 is exactly 60.
+    Reaching a threshold counts ("at least", #34). Night and total sleep need a fixed
+    number of minutes (#97). Daytime sleep needs both the minutes and the percentage of
+    ``baseline``; with no baseline (0 min of naps) the minutes decide. Compared in whole
+    numbers where possible so 10% of 150 is exactly 15.
     """
     size = abs(diff)
+    kind = KIND[metric]
     if kind == "clock":
         big = size >= thresholds.clock_min
     elif kind == "count":
         # Wakings are means with one decimal; round the difference too, so 2.3 - 1.8
         # (0.49999... in floating point) counts as the 0.5 it is.
         big = round(size, 1) >= thresholds.wakings_per_night
-    else:
+    elif metric == "nap_min_total":
         base = abs(baseline or 0)
-        big = size >= thresholds.duration_min and size * 100 >= thresholds.duration_pct * base
+        big = size >= thresholds.daytime_min and size * 100 >= thresholds.daytime_pct * base
+    else:  # night_sleep_min, total_sleep_min
+        big = size >= thresholds.night_total_min
     if not big:
         return "same"
     return "up" if diff > 0 else "down"
@@ -157,7 +162,7 @@ def _change(
             diff = round(a - b, 1)
         else:
             diff = a - b
-        direction = classify(spec.kind, diff, None if spec.kind == "clock" else b, th)
+        direction = classify(spec.metric, diff, None if spec.kind == "clock" else b, th)
     return Change(
         metric=spec.metric, kind=spec.kind, current=a, baseline=b, diff=diff, direction=direction
     )
