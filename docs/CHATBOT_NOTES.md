@@ -41,6 +41,13 @@ Groq `openai/gpt-oss-120b`, compared with the baseline `20261202-2246`:
 3. **The same answer contradicts itself:** it called a 5 h 20 m wake window something that "fits 2–3 h".
    A check comparing a stated duration with the range it is said to fit would catch this.
 
+### Later on 6 Dec: PR #64 round 3 real run (`--limit 3 --sleep 8`)
+Inputs for these items were identical to `dev`, so these come from the model, not the PR:
+- **`drift_later8:bed_direction`** read backwards again (20:37 → 21:07 called "earlier"): 4 of 4 agent runs now.
+- **New: `fewer_wakings9`** said it had no earlier data, although the 14- and 30-day averages were in its input. Trends 33% in this run.
+- **`conv-early`** quoted one night's 04:39 again and left out the 7-day median the check wants.
+- **Groq 429** on `conv-long` turns 1 and 2, even with `--sleep 8`.
+
 ---
 
 ## 5 Dec 2026: first agent cycle
