@@ -130,7 +130,11 @@ still the night before; from 07:00 it is the night that just ended.
 
 ## 7. Windows: 1, 2, 3, 7, 14, 30 days
 
-* Every window ends with the last completed night and goes back N sleep days.
+* Every window ends with the last completed night and goes back N sleep days, always all
+  N of them, however many days ago that night was: a window covers the same days, with
+  the same numbers, whenever you look at it (#59). The last completed night is looked for
+  in the last 33 sleep days (`LAST_NIGHT_SEARCH_DAYS`, the longest window + 3); if the
+  baby has no completed night in that time, there are no windows ("no data yet").
 * **1-3 days are shown day by day** (a median of 2 days hides more than it shows). The
   three newest rows cover the 1-, 2- and 3-day windows.
 * **7, 14, 30 days** are aggregated over complete days:

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from baby_sleep.models import Baby, SleepDailyStats, SleepSession
 from baby_sleep.sleepstats.daily import DailyStats, Interval, compute_daily, sleep_day_of
 from baby_sleep.sleepstats.daily import night_settled as _settled
-from baby_sleep.sleepstats.rules import RULES, WINDOWS
+from baby_sleep.sleepstats.rules import LAST_NIGHT_SEARCH_DAYS, RULES, WINDOWS
 from baby_sleep.sleepstats.windows import WindowSummary, last_completed_night, summarize_all
 
 _FIELDS = [f for f in DailyStats.model_fields if f != "date"]
@@ -105,17 +105,24 @@ def load_daily(db: Session, baby_id: uuid.UUID, first: date, last: date) -> list
 def window_summaries(
     db: Session, baby: Baby, now: datetime | None = None, windows: tuple[int, ...] = WINDOWS
 ) -> list[WindowSummary]:
-    """Summaries for each window, ending with the last completed night. [] if none yet."""
+    """Summaries for each window, ending with the last completed night. [] if none yet.
+
+    Two steps (#59): first find the last completed night among the recent rows (the last
+    ``LAST_NIGHT_SEARCH_DAYS`` days, whatever ``windows`` is), then load the rows the
+    windows need, counted back from that night rather than from today. Otherwise a
+    window's first days drop out when the last logged night is a few days old.
+    """
     now = now or datetime.now(UTC)
     tz = ZoneInfo(baby.timezone)
     today = now.astimezone(tz).date()
-    rows = load_daily(db, baby.id, today - timedelta(days=max(windows) + 3), today)
+    recent = load_daily(db, baby.id, today - timedelta(days=LAST_NIGHT_SEARCH_DAYS), today)
     open_since = db.scalar(
         select(SleepSession.start_at).where(
             SleepSession.baby_id == baby.id, SleepSession.end_at.is_(None)
         )
     )
-    end = last_completed_night(rows, lambda r: _settled(r, now, open_since, tz))
+    end = last_completed_night(recent, lambda r: _settled(r, now, open_since, tz))
     if end is None:
         return []
+    rows = load_daily(db, baby.id, end - timedelta(days=max(windows) - 1), end)
     return summarize_all(rows, end, windows)

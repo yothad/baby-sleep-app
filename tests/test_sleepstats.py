@@ -1,9 +1,11 @@
 """Daily sleep stats: day/night separation, wakings, wake windows, windows, timezones."""
 
 import itertools
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from baby_sleep.chateval.scenarios import LAST_NIGHT, NOW, SCENARIOS
+from baby_sleep.chateval.scenarios import World as ScenarioWorld
 from baby_sleep.sleepstats.daily import (
     DailyStats,
     Interval,
@@ -14,6 +16,8 @@ from baby_sleep.sleepstats.daily import (
 )
 from baby_sleep.sleepstats.fake import Profile, generate
 from baby_sleep.sleepstats.render import render_windows
+from baby_sleep.sleepstats.rules import LAST_NIGHT_SEARCH_DAYS
+from baby_sleep.sleepstats.store import window_summaries
 from baby_sleep.sleepstats.windows import centers, median_time, summarize, summarize_all
 
 TZ = ZoneInfo("Asia/Jerusalem")
@@ -485,3 +489,50 @@ def test_unusual_is_stored_by_the_stats_update_and_recompute(db_session_factory)
         db.flush()
         recompute_all(db, baby)
         assert stored(db, baby) is True
+
+
+# ---------- windows when the last logged night is a few days old (#59) ----------
+
+
+def test_window_keeps_all_its_days_when_the_last_night_is_days_old(
+    scenarios: ScenarioWorld,
+) -> None:
+    """The same window gives the same numbers whenever you look (#59).
+
+    Synthetic baby normal14's log ends with the night of LAST_NIGHT. Six days later
+    nothing new was logged, so every window still ends with LAST_NIGHT and must contain
+    all its days, as it does at NOW.
+    """
+    baby = scenarios.baby(SCENARIOS["normal14"])
+    at_now = window_summaries(scenarios.db, baby, NOW)
+    six_days_later = window_summaries(scenarios.db, baby, NOW + timedelta(days=6))
+
+    assert [w.end for w in at_now] == [LAST_NIGHT] * len(at_now)
+    assert six_days_later == at_now
+
+
+def test_window_does_not_depend_on_which_windows_are_asked_for(
+    scenarios: ScenarioWorld,
+) -> None:
+    """Asking only for the 7-day window gives the same 7-day window as asking for all (#59).
+
+    Before the fix, ``windows=(7,)`` loaded only 10 days back from today, so the 7-day
+    window lost days once the last night was more than 3 days old, and vanished after 10.
+    """
+    baby = scenarios.baby(SCENARIOS["normal14"])
+    seven = next(w for w in window_summaries(scenarios.db, baby, NOW) if w.days == 7)
+    for later in (6, 20):
+        now = NOW + timedelta(days=later)
+        assert window_summaries(scenarios.db, baby, now, windows=(7,)) == [seven]
+
+
+def test_no_summaries_once_the_last_night_is_too_old(scenarios: ScenarioWorld) -> None:
+    """The last completed night is searched for in the last LAST_NIGHT_SEARCH_DAYS days
+    only (SLEEP_METRICS §7): beyond that there's nothing recent to summarise."""
+    baby = scenarios.baby(SCENARIOS["normal14"])
+    today = NOW.astimezone(ZoneInfo(baby.timezone)).date()
+    for windows in ((7,), (1, 2, 3, 7, 14, 30)):
+        just_in = NOW + timedelta(days=LAST_NIGHT_SEARCH_DAYS - (today - LAST_NIGHT).days)
+        assert window_summaries(scenarios.db, baby, just_in, windows=windows) != []
+        too_old = just_in + timedelta(days=1)
+        assert window_summaries(scenarios.db, baby, too_old, windows=windows) == []

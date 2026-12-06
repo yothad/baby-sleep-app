@@ -119,6 +119,22 @@ def test_summary_equals_the_scenario_babys_known_values(
     assert sum(d["complete"] for d in body["daily"]) == body["summary"]["complete_days"]
 
 
+@pytest.mark.parametrize("days", [7, 14, 30])
+def test_summary_and_daily_rows_agree_when_the_last_night_is_days_old(
+    client, world, db_session_factory, scenarios, days
+):
+    """Clock pinned 6 days after the last logged night (#59): ``summary`` still counts
+    every day of the window, so it agrees with ``daily`` and with the value at NOW."""
+    client.app.dependency_overrides[get_now] = lambda: NOW + timedelta(days=6)
+    _load_scenario("normal14", scenarios, world, db_session_factory)
+    known = next(w for w in scenarios.summaries(SCENARIOS["normal14"]) if w.days == days)
+    body = _get(client, world, days).json()
+
+    assert body["summary"] == known.model_dump(mode="json", exclude={"per_day"})
+    assert len(body["daily"]) == body["summary"]["days_with_data"]
+    assert sum(d["complete"] for d in body["daily"]) == body["summary"]["complete_days"]
+
+
 def test_response_shape(client, world, db_session_factory, scenarios, frozen_now):
     _load_scenario("normal14", scenarios, world, db_session_factory)
     body = _get(client, world, 7).json()
