@@ -169,16 +169,16 @@ def _night_sleeps(
     the early-morning nap rule (rule 4a)."""
     items = sorted(intervals, key=lambda iv: iv.start)
     # Forwards: the end of the night so far before each sleep (early-morning nap rule).
-    # Only sleeps starting inside the window count here; they don't depend on the next
-    # sleep, and a rule-3 catnap is always followed by one of them.
+    # Checked without the next sleep: that finds every sleep that is night on its own
+    # (in the window, or a 17:00-19:00 sleep running past 19:30). A catnap that is night
+    # only through rule 3's link is always followed by a night sleep that ends later.
     prev_night_end: dict[Interval, datetime | None] = {}
     night_so_far: dict[date, datetime] = {}
     for s in items:
         day = sleep_day_of(s.start.astimezone(tz), rules)
         prev = night_so_far.get(day)
         prev_night_end[s] = prev
-        w_start, w_end = night_window(day, tz, rules)
-        if w_start <= s.start < w_end and is_night_sleep(s, None, tz, rules, prev):
+        if is_night_sleep(s, None, tz, rules, prev):
             night_so_far[day] = s.end if prev is None else max(prev, s.end)
 
     night: set[Interval] = set()

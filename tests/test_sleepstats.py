@@ -310,6 +310,15 @@ def test_early_nap_rule_sleep_from_0400_after_60_min_awake_is_a_nap() -> None:
     two_naps = [*log[:2], iv("2026-11-11", "06:55", "2026-11-11", "07:20")]
     d = _rows(two_naps, "2026-11-10", "2026-11-11")
     assert d[date(2026, 11, 11)].nap_lengths_min == [30, 25]
+    # The night's only sleep may start before 19:00 (rule 3: 18:30, runs past 19:30); the
+    # 60 min still count from its end.
+    evening = [
+        iv("2026-11-10", "18:30", "2026-11-11", "04:48"),
+        iv("2026-11-11", "06:20", "2026-11-11", "06:50"),
+    ]
+    d = _rows(evening, "2026-11-10", "2026-11-11")
+    assert d[date(2026, 11, 10)].wake_time == time(4, 48)
+    assert d[date(2026, 11, 11)].nap_lengths_min == [30]
 
 
 def test_rule5_sleep_starting_before_1700_is_a_nap_even_past_1900() -> None:

@@ -75,7 +75,7 @@ Notes:
   only if the last one leads to bed within 30 min. Rule 5 comes first: a sleep starting
   before 17:00 is always a nap.
 * **Early-morning nap details (4a):** the 60 minutes count from the end of the night's
-  last night sleep, even if part of them was before 04:00 (awake 03:30, asleep 04:40 →
+  last night sleep (also one that started before 19:00, rule 3), even if part of them was before 04:00 (awake 03:30, asleep 04:40 →
   70 min → a nap; that night also ended before 04:00, so it is flagged `unusual`).
   Exactly 60 min is a nap. After an early nap, another sleep before 07:00 is a nap too
   (still 60+ min since the night ended). A sleep before 04:00 is always night, however
@@ -87,9 +87,10 @@ Notes:
 
 Known weak spots (worth questioning):
 
-* **Early riser's first nap before 07:00** (rule 4) is fixed by rule 4a, as long as the
-  baby was up for 60 minutes first. A baby up at 05:00 who naps at 05:40 still has that
-  nap counted as night, with a 40-minute waking.
+* ~~Early riser's first nap before 07:00 counted as night (rule 4).~~ **Fixed by rule 4a**
+  (Yotam, 6 Dec): up at 04:48, napping 06:20–06:50 now gives a 04:48 morning wake and a
+  first nap at 06:20. What is left by design: a nap less than 60 minutes after waking
+  (up 05:00, asleep 05:40) is still "back to sleep", with a 40-minute waking.
 * **Missing logs look like long wakings.** If a parent forgets to log 02:00-04:00, it looks
   like a 2-hour waking. We can't tell the difference.
 * **One window for every age.** A 2-month-old's 18:30 bedtime with a 19:40 wake is
