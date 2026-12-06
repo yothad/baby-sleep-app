@@ -63,10 +63,15 @@ async function token() {
 class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
-async function api(path, { method = "GET", body, retry = true } = {}) {
+/** Sends one request to our API and returns the Response when it succeeded (2xx).
+ * Throws an ApiError whose message is ready to show when it didn't: no connection, a server
+ * error, or the server's own text for a 4xx. api() (JSON) and the Excel export (a file) both use
+ * it, so every screen words failures the same way (issue #48).
+ * `auth: false` skips the sign-in token, for the one call made before sign-in (/api/config). */
+async function apiFetch(path, { method = "GET", body, retry = true, auth = true } = {}) {
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
-  const accessToken = await token();
+  const accessToken = auth ? await token() : null;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
@@ -75,20 +80,24 @@ async function api(path, { method = "GET", body, retry = true } = {}) {
   // to a parent (issue #48).
   catch { throw new ApiError(t("common.err.network"), 0); }
   if (res.status === 401 && accessToken) {
-    if (retry) { await state.sb.auth.refreshSession(); return api(path, { method, body, retry: false }); }
+    if (retry) { await state.sb.auth.refreshSession(); return apiFetch(path, { method, body, retry: false, auth }); }
     await state.sb.auth.signOut();
     throw new ApiError(t("auth.err.loginAgain"), 401);
   }
-  if (res.status === 204) return null;
   // A server error (a crash, Render restarting, a proxy error page) has no message meant for the
   // user ("Internal Server Error", "Bad Gateway"): say so kindly instead (issue #48).
   if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const d = data.detail;
+    const d = (await res.json().catch(() => ({}))).detail;
     throw new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
   }
-  return data;
+  return res;
+}
+/** apiFetch() for the usual JSON endpoints: returns the parsed body, or null for 204 No Content. */
+async function api(path, options = {}) {
+  const res = await apiFetch(path, options);
+  if (res.status === 204) return null;
+  return res.json().catch(() => ({}));
 }
 const babyPath = (p = "") => `/api/babies/${state.baby.id}${p}`;
 const isParent = () => state.baby?.role === "parent";
@@ -116,10 +125,11 @@ function roleWords(role) { return t(role === "consultant" ? "role.consultantWord
 async function boot() {
   captureInviteFromUrl();
   let cfg;
-  try { cfg = await (await fetch("/api/config")).json(); } catch { cfg = null; }
-  if (!cfg?.supabase_url) {
+  // Offline or a server error: say "Please try again later", not that sign-in isn't set up (#48).
+  try { cfg = await api("/api/config", { auth: false }); } catch (e) { cfg = { error: e.message }; }
+  if (!cfg.supabase_url) {
     show("auth");
-    $("config-error").textContent = t("auth.configError");
+    $("config-error").textContent = cfg.error || t("auth.configError");
     return;
   }
   state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
@@ -939,9 +949,8 @@ async function onExport() {
   const btn = $("export-btn");
   busy(btn, true);
   try {
-    const accessToken = await token();
-    const res = await fetch(babyPath("/sleep/export.xlsx"), { headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
-    if (!res.ok) throw new Error(res.status === 404 ? t("log.notAvailable") : t("log.exportFailed", { status: res.status }));
+    // apiFetch() words "no connection" and server errors like every other screen (issue #48).
+    const res = await apiFetch(babyPath("/sleep/export.xlsx"));
     const blob = await res.blob();
     const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
     const url = URL.createObjectURL(blob);
@@ -949,7 +958,7 @@ async function onExport() {
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     toast(t("log.excelDownloaded"));
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.status === 404 ? t("log.notAvailable") : e.message); }
   finally { busy(btn, false); }
 }
 

@@ -133,7 +133,6 @@
   "log.stillAsleep": "עדיין ישן/ה",
   "log.excelDownloaded": "קובץ האקסל הורד",
   "log.notAvailable": "לא זמין",
-  "log.exportFailed": "הייצוא נכשל ({status})",
   "manual.addTitle": "הוספת שינה",
   "manual.editTitle": "עריכת שינה",
   "manual.tapAgain": "הקישו שוב למחיקה",

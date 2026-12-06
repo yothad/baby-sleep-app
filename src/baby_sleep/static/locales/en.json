@@ -133,7 +133,6 @@
   "log.stillAsleep": "still asleep",
   "log.excelDownloaded": "Excel file downloaded",
   "log.notAvailable": "Not available",
-  "log.exportFailed": "Export failed ({status})",
   "manual.addTitle": "Add sleep",
   "manual.editTitle": "Edit sleep",
   "manual.tapAgain": "Tap again to delete",
