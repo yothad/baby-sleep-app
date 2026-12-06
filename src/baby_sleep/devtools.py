@@ -149,7 +149,9 @@ def add_fake_days(
     if last is not None and last.end_at is None:
         raise DevError("The baby is marked as sleeping right now; stop that sleep first")
     if last is not None and last.end_at is not None:
-        first_day = sleep_day_of(last.end_at.astimezone(tz))
+        # A morning wake starts the day it falls on (calendar date), even before the
+        # 07:00 sleep-day cut: a night ending at 06:15 is followed by that day's naps.
+        first_day = last.end_at.astimezone(tz).date()
         morning: datetime | None = last.end_at
         if last.end_at.astimezone(tz).hour >= 12:  # last sleep was a nap/evening: next day
             first_day += timedelta(days=1)
