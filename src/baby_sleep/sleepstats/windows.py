@@ -59,6 +59,14 @@ def _from_min(m: float, cut: time) -> time:
     return time(total // 60, total % 60)
 
 
+def clock_diff_min(a: time, b: time, cut: time) -> int:
+    """``a`` minus ``b`` in minutes, on the circle cut at ``cut`` (positive = ``a`` later).
+
+    With bedtimes cut at noon, 00:10 is 20 minutes after 23:50, not 23 h 40 min before.
+    """
+    return _to_min(a, cut) - _to_min(b, cut)
+
+
 def median_time(times: list[time], cut: time) -> time | None:
     if not times:
         return None

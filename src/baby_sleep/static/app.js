@@ -656,19 +656,24 @@ function calendarDays() {
 }
 
 async function renderDashboard(el) {
-  let data;
-  try { data = await api(babyPath(`/stats?days=${DASH_DAYS}`)); }
-  catch { el.hidden = true; return; } // the card is extra: never block the screen on it
-  fillDashboard(el, data);
+  let data, week;
+  try {
+    // The week comparison (#34) is optional: if only it fails, the card still shows.
+    [data, week] = await Promise.all([
+      api(babyPath(`/stats?days=${DASH_DAYS}`)),
+      api(babyPath("/stats/compare")).then((r) => r.week, () => null),
+    ]);
+  } catch { el.hidden = true; return; } // the card is extra: never block the screen on it
+  fillDashboard(el, data, week);
 }
-function fillDashboard(el, data) {
-  const html = dashboardHtml(data);
+function fillDashboard(el, data, week) {
+  const html = dashboardHtml(data) + (week ? weekHtml(week) : "");
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
   el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
     store.set("dashCenter", b.dataset.center);
-    fillDashboard(el, data);
+    fillDashboard(el, data, week);
   }));
 }
 
@@ -726,6 +731,40 @@ function dashboardHtml(data) {
     parts.push(`<div class="dash-today"><h4>${title}</h4><dl class="dash-grid">${stats.join("")}</dl></div>`);
   }
   return parts.join("");
+}
+
+// ---------------- this week vs last week, in plain words (#34) ----------------
+// GET /stats/compare (sleepstats.compare) gives every change and whether it is big enough
+// to report ("up" / "down") or "same" (below the thresholds in sleepstats/rules.py); this
+// code only turns them into words. Wording keys: week.<metric>.<up|down|same|none>.
+
+/** "25m" / "1h 05m" for clock times and durations; "0.7" for wakings per night. */
+const changeSize = (ch) => (ch.kind === "count" ? fmtNum(Math.abs(ch.diff)) : fmtDur(Math.abs(ch.diff)));
+
+/** One comparison: its plain-words lines, or "last week: 2 of 7 days complete" when the
+ * earlier period has too few complete days to compare with. */
+function comparisonHtml(c) {
+  const title = `<h4>${t(`week.vs.${c.against}`)}</h4>`;
+  if (!c.enough_data) {
+    const short = t(`week.baselineComplete.${c.against}`, { n: c.complete_days, days: c.days });
+    return `${title}<p class="dash-note">${short} · ${t("week.tooFew")}</p>`;
+  }
+  const lines = c.changes.map((ch) => {
+    const dir = ch.direction ?? "none"; // none: a number missing on one side
+    const size = dir === "up" || dir === "down" ? changeSize(ch) : "";
+    return `<li class="change-${dir}">${t(`week.${ch.metric}.${dir}`, { size })}</li>`;
+  });
+  return `${title}<ul class="dash-changes">${lines.join("")}</ul>`;
+}
+
+/** The comparison block under the card: this week vs last week, and vs the last 30 days.
+ * Too few complete days this week: one line saying so instead (shared dashboard rule). */
+function weekHtml(week) {
+  const complete = t("week.thisWeekComplete", { n: week.complete_days, days: week.days });
+  const body = week.complete_days < week.min_complete_days
+    ? `<h4>${t("week.title")}</h4><p class="dash-note">${t("card.complete", { n: week.complete_days, days: week.days })} · ${t("week.tooFew")}</p>`
+    : `${week.comparisons.map(comparisonHtml).join("")}<p class="dash-note">${complete}</p>`;
+  return `<div class="dash-week">${body}</div>`;
 }
 
 // ---------------- chat (sleep assistant) ----------------

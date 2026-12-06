@@ -1,4 +1,5 @@
-"""Day/night rules: every number that decides what counts as night, nap or waking.
+"""Day/night rules: every number that decides what counts as night, nap or waking, and
+the thresholds for "about the same" in the week comparison (#34).
 
 These are modelling decisions, not facts. Each one is explained (with alternatives) in
 docs/SLEEP_METRICS.md. After changing a value, rebuild the table:
@@ -50,3 +51,25 @@ PER_DAY_MAX_WINDOW = 3
 # this, there's nothing recent to summarise and there are no windows. The same for any
 # windows asked for, so asking only for the 7-day window doesn't change it (#59).
 LAST_NIGHT_SEARCH_DAYS = max(WINDOWS) + 3
+
+
+class StableThresholds(Contract):
+    """When a week-to-week change is big enough to report (#34); smaller is "about the same".
+
+    Defaults until the analysis gives real ones (Yotam, 5 Dec 2026). A change counts when
+    it reaches the threshold ("at least"), so exactly 15 min is reported. Durations need
+    *both* the minutes and the percentage, the percentage of the earlier period's value.
+    Explained in docs/SLEEP_METRICS.md §10.
+    """
+
+    duration_min: int = Field(default=15, ge=0)  # night sleep, naps, total sleep...
+    duration_pct: int = Field(default=10, ge=0)  # ...and at least this % of the baseline
+    clock_min: int = Field(default=15, ge=0)  # bedtime, wake time
+    wakings_per_night: float = Field(default=0.5, ge=0)
+    # A period is compared only when at least this share of its days is complete, so a
+    # week with 2 logged nights doesn't read as "bedtime 40 min later" (shared dashboard
+    # rule: sparse data says "3 of 7 days complete" instead). 0.5 -> 4 of 7, 15 of 30.
+    min_complete_share: float = Field(default=0.5, ge=0, le=1)
+
+
+STABLE = StableThresholds()
