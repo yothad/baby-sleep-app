@@ -111,6 +111,15 @@ again. Windows end with the **last completed night**. So at 06:30, if the baby w
   * bedtime spread → IQR (middle 50%) in minutes, from 4+ days.
 * "Last month" = last 30 days, not the calendar month, so it doesn't jump on the 1st.
 
+**Mean and median for the main-screen card (#32).** The card lets parents switch between
+the mean and the median, so `sleepstats.windows.centers()` gives both for its numbers,
+over the same complete days as above (the values the summary already has are the same):
+* bedtime and wake time: the **mean of clock times** is taken on the same circles as the
+  median (bedtimes as minutes after noon, `BEDTIME_CUT`; wake times as minutes after
+  midnight, `MORNING_CUT`), so 23:50 and 00:10 average to 00:00, not 12:00. Whole minutes.
+* night sleep, longest stretch and nap total: mean and **median** in whole minutes.
+* wakings and naps per day: mean and **median** with one decimal.
+
 Alternatives: mean vs median for durations (median is more robust to one bad night, mean
 is what "average sleep" usually means to parents); weighting recent days more.
 

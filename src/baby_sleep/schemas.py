@@ -5,7 +5,7 @@ Kept separate from the DB models so the API contract can evolve independently of
 
 import enum
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
@@ -268,16 +268,65 @@ class StatsSummaryOut(WindowSummary):
     per_day: list[DailyStats] = Field(default_factory=list, exclude=True)
 
 
+class MeanMedian[T](BaseModel):
+    """The mean and the median of one number over a window's complete days (null when
+    there are none), so the screen can switch between them (#32)."""
+
+    mean: T | None = None
+    median: T | None = None
+
+
+class StatsCentersOut(BaseModel):
+    """Mean and median of the numbers on the main-screen card (#32), over the window's
+    complete days. Where ``summary`` already has one of them (e.g. ``bedtime_median``,
+    ``night_sleep_mean_min``) the value here is the same number.
+
+    Clock times are local and averaged on the circles of docs/SLEEP_METRICS.md §7
+    (bedtimes from noon, morning times from midnight); durations are minutes; wakings and
+    naps per day have one decimal.
+    """
+
+    bedtime: MeanMedian[time]
+    wake_time: MeanMedian[time]
+    night_sleep_min: MeanMedian[int]
+    night_wakings: MeanMedian[float]
+    longest_stretch_min: MeanMedian[int]
+    naps_count: MeanMedian[float]
+    nap_min_total: MeanMedian[int]
+
+
+class StatsTodayOut(BaseModel):
+    """The current sleep day so far, for "today so far" on the main screen (#32).
+
+    * ``date``: the sleep day ``now`` belongs to (``sleepstats.daily.sleep_day_of``).
+    * ``day``: its ``sleep_daily_stats`` row so far (finished naps, morning wake), or null.
+    * ``night_pending``: a newer night than the window's last one is logged but not over
+      yet (docs/SLEEP_METRICS.md §6), so the card is still showing the night before.
+    * ``awake_since`` (UTC) and ``current_wake_window_min`` (as of the request): the wake
+      window running now. Null while asleep, while the night isn't over, and when the log
+      has no row for today (e.g. nothing logged for days).
+    """
+
+    date: date
+    day: StatsDayOut | None
+    night_pending: bool
+    awake_since: datetime | None
+    current_wake_window_min: int | None
+
+
 class StatsOut(BaseModel):
     """GET /api/babies/{id}/stats: one window (7, 14 or 30 sleep days).
 
-    ``summary`` is null and ``daily`` empty until the baby has a completed night.
-    ``daily`` holds the sleep days with any data inside the window, oldest first.
+    ``summary`` and ``centers`` are null and ``daily`` empty until the baby has a
+    completed night. ``daily`` holds the sleep days with any data inside the window,
+    oldest first. ``today`` is the current sleep day, whatever the window.
     """
 
     days: StatsDays
     summary: StatsSummaryOut | None
+    centers: StatsCentersOut | None
     daily: list[StatsDayOut]
+    today: StatsTodayOut
 
 
 # ---------- chat ----------

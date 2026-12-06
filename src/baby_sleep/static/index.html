@@ -195,6 +195,11 @@
       <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ View log</button>
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
+
+    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
+         Below the bottom buttons, so the big button and the three actions stay on screen
+         without scrolling (#17); scroll down for the card. -->
+    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
@@ -228,6 +233,8 @@
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
       </div>
     </div>
+    <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
+    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
   </section>
 
