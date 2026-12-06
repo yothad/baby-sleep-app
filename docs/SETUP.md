@@ -228,6 +228,7 @@ After the release that adds it to `render.yaml` is merged into `main`:
 | `APP_BASE_URL` | `https://baby-sleep-staging-pons.onrender.com` |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | same as production |
 | `LLM_API_KEY` | same Groq key as production is fine (free tier, shared limit), or a second free key |
+| `APP_VARIANT` | `staging` (set by `render.yaml`): orange STAGING icons and the name "Sleep Log (staging)", so it's never mistaken for the live app |
 | `LLM_FALLBACK_*`, `SENTRY_DSN` | optional; leave empty |
 
 3. **Apply.** The first deploy creates the tables in the staging database.
