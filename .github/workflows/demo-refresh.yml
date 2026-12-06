@@ -10,6 +10,8 @@
 # Needs one repository secret (Settings -> Secrets and variables -> Actions):
 #   STAGING_DB_URL   the staging DATABASE_URL (SETUP.md 8.1 step 2)
 # Until it is set, every run fails at the first step and changes nothing.
+# Right after merging, a run before Render has redeployed staging with the is_demo
+# migration also fails harmlessly; it works once staging has redeployed.
 #
 # It never runs migrations: Render applies dev's migrations to staging on deploy.
 # One-time setup: the "Demo setup (staging)" workflow (docs/SETUP.md "Demo account").

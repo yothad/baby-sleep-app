@@ -261,6 +261,8 @@ Both addresses arrive in the app's own Gmail inbox (Gmail ignores what follows `
 
 Until these are set, both demo workflows fail at their first step and change nothing (you may get a failed-run email).
 
+Right after this change is merged into `dev`, a scheduled **Daily demo refresh** can run before Render has redeployed staging with the new database column (`is_demo`). That run fails harmlessly (it changes nothing); it's fine once staging has redeployed (a few minutes after CI passes on `dev`). If you see a red run then, just run it again later.
+
 **2. Create the demo (one click).** GitHub → **Actions → Demo setup (staging) → Run workflow** (branch `dev`). It creates both logins and Demo Baby, and fills the 90 days. No password is shown anywhere: each login gets a long random password that nobody ever sees.
 
 **3. Set your own passwords.** For each login, either:

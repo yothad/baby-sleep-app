@@ -5,7 +5,7 @@ may be refreshed by `baby-sleep demo-refresh`. Existing rows get false from the 
 default, so no backfill is needed.
 
 Revision ID: c51da4fd6bed
-Revises: e85f47ec2211
+Revises: 486c45cb808b
 Create Date: 2026-12-05 23:47:03.142759
 
 """
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'c51da4fd6bed'
-down_revision: Union[str, Sequence[str], None] = 'e85f47ec2211'
+down_revision: Union[str, Sequence[str], None] = '486c45cb808b'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
