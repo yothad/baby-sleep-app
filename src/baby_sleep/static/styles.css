@@ -201,6 +201,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .log-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
+/* "Show older" under the oldest day (#50): full width, an easy target at 320 px. */
+.log-older { width: 100%; color: var(--text); }
+.log-older[disabled] { opacity: .6; }
 .day h4 { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
 .day ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); overflow: hidden; }
 .entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-top: 1px solid var(--line); }

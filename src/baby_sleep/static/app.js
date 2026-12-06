@@ -2,7 +2,7 @@
 // Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
-import { t, lang, locale, applyStatic, setLang } from "/i18n.js";
+import { t, tn, lang, locale, applyStatic, setLang } from "/i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -14,7 +14,7 @@ const store = {
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
-  members: null, openSleep: null, dashTimer: null };
+  members: null, openSleep: null, dashTimer: null, log: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -37,6 +37,20 @@ function show(view) {
   window.scrollTo(0, 0);
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
+
+// The newest request started for each kind of answer ("status", "log", a card element).
+const latestRequest = new Map();
+/** Note a new request of this kind before awaiting it. Returns ``stale()``: true once a
+ *  newer request of the same kind has started, or another baby has been selected. Answers
+ *  can arrive out of order (a slow request for the baby shown before a switch), so only
+ *  the newest one for the baby still selected may touch the screen, and that includes its
+ *  error path (#88, #89). */
+function startRequest(kind) {
+  const seq = (latestRequest.get(kind) ?? 0) + 1;
+  latestRequest.set(kind, seq);
+  const babyId = state.baby?.id;
+  return () => latestRequest.get(kind) !== seq || state.baby?.id !== babyId;
+}
 
 const tz = () => state.baby?.timezone || undefined;
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: tz() });
@@ -469,8 +483,13 @@ async function openMain() {
   state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
 }
 async function refreshStatus() {
-  try { state.status = await api(babyPath("/sleep/status")); }
-  catch (e) { toast(e.message); return; }
+  const stale = startRequest("status");
+  let status;
+  try { status = await api(babyPath("/sleep/status")); }
+  catch (e) { if (!stale()) toast(e.message); return; }
+  // Never keep another baby's status: the big button acts on state.status (#89).
+  if (stale()) return;
+  state.status = status;
   renderStatus();
   renderDashboard($("dash-main"));
 }
@@ -619,7 +638,7 @@ async function saveWhen(at) {
   } catch (e) { $("when-error").textContent = e.message; return; }
   finally { when.busy = false; }
   $("when-dialog").close();
-  $("view-log").hidden ? refreshStatus() : openLog();
+  $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
 async function refreshInviteCard() {
   const card = $("invite-card");
@@ -655,17 +674,10 @@ function calendarDays() {
   return { today, yesterday: y.toISOString().slice(0, 10) };
 }
 
-// The newest render started for each card element: an older answer that arrives later
-// is dropped (#88).
-const dashRenders = new WeakMap();
-
 async function renderDashboard(el) {
-  const seq = (dashRenders.get(el) ?? 0) + 1;
-  dashRenders.set(el, seq);
-  const babyId = state.baby?.id;
-  // Answers can arrive out of order (a slow request for the baby shown before a switch).
-  // Only the newest render for the baby still selected may touch the card (#88).
-  const stale = () => dashRenders.get(el) !== seq || state.baby?.id !== babyId;
+  // Only the newest render for the baby still selected may touch the card (#88): each
+  // card element is its own kind, so the main screen's and the log's don't cancel out.
+  const stale = startRequest(el);
   let data, week;
   try {
     // The week comparison (#34) is optional: if only it fails, the card still shows.
@@ -769,7 +781,10 @@ function comparisonHtml(c) {
   const lines = c.changes.map((ch) => {
     const dir = ch.direction ?? "none"; // none: a number missing on one side
     const size = dir === "up" || dir === "down" ? changeSize(ch) : "";
-    return `<li class="change-${dir}">${t(`week.${ch.metric}.${dir}`, { size })}</li>`;
+    // Wakings are counted: "1 more waking", "2 more wakings" (tn picks the plural form).
+    const key = `week.${ch.metric}.${dir}`;
+    const text = ch.kind === "count" && size ? tn(key, Math.abs(ch.diff), { size }) : t(key, { size });
+    return `<li class="change-${dir}">${text}</li>`;
   });
   return `${title}<ul class="dash-changes">${lines.join("")}</ul>`;
 }
@@ -956,27 +971,103 @@ function onChatListClick(ev) {
 }
 
 // ---------------- log ----------------
-async function openLog() {
-  show("log");
-  $("log-back").hidden = false;
-  $("log-back").textContent = t(isConsultantAccount() ? "nav.families" : "nav.back");
+// The log loads 30 days at a time; "Show older" adds the 30 days before (#50), with the
+// API's own `since` / `until`. A page holds every sleep that started after the oldest one
+// it returned (sleeps never overlap), so only its oldest sleep day can be cut, with its
+// earlier sleeps still to come. One extra request for the single sleep just before
+// (`limit=1`) tells whether it is: if that sleep has the same sleep day, the day is held
+// back until the next page brings the rest, so a day's group and totals are never shown
+// half-loaded. The same request decides whether "Show older" is shown at all.
+const LOG_PAGE_DAYS = 30;
+const LOG_PAGE_LIMIT = 500;
+// After an edit the log reloads everything already shown (up to the API's maximum).
+const LOG_RELOAD_LIMIT = 1000;
+const daysBefore = (ms, days) => new Date(ms - days * 864e5).toISOString();
+
+/** Open the log. ``keepRange``: reload what is already shown (after an edit, a comment or
+ *  coming back to the app) instead of starting again from the last 30 days, and keep the
+ *  scroll position. */
+async function openLog({ keepRange = false } = {}) {
+  const keep = keepRange && !$("view-log").hidden && state.log?.babyId === state.baby?.id;
+  if (!keep) {
+    show("log");
+    $("log-back").hidden = false;
+    $("log-back").textContent = t(isConsultantAccount() ? "nav.families" : "nav.back");
+    $("log-list").innerHTML = `<p class="empty">${t("common.loading")}</p>`;
+  }
   // Parents have the card on the main screen; the consultant lands here instead (#32).
   if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
-  const list = $("log-list");
-  list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
-  const since = new Date(Date.now() - 30 * 864e5).toISOString();
-  let rows;
-  try { rows = await api(babyPath(`/sleep?since=${encodeURIComponent(since)}&limit=500`)); }
-  catch (e) { list.innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
-  state.logRows = rows;
-  if (!rows.length) {
-    list.innerHTML = `<p class="empty">${t("log.empty")}</p>`; return;
+  await loadLogPage(keep
+    ? { since: state.log.since, limit: LOG_RELOAD_LIMIT, fresh: true }
+    : { since: daysBefore(Date.now(), LOG_PAGE_DAYS), limit: LOG_PAGE_LIMIT, fresh: true });
+}
+
+/** "Show older": the 30 days before the oldest sleep shown, counted back from the next
+ *  older sleep (so a gap of more than 30 days without sleeps still brings something). */
+async function loadOlder() {
+  const { rows, older, since } = state.log;
+  const btn = $("log-older");
+  if (btn) { btn.disabled = true; btn.textContent = t("common.loading"); }
+  await loadLogPage({
+    until: rows.length ? rows[rows.length - 1].start_at : since,
+    since: daysBefore(new Date(older.start_at).getTime(), LOG_PAGE_DAYS),
+    limit: LOG_PAGE_LIMIT,
+    fresh: false,
+  });
+}
+
+/** Fetch one page of the log (newest first) and the sleep just before it, then show it.
+ *  ``fresh``: replace what is loaded; otherwise add the page below it. */
+async function loadLogPage({ since, until = null, limit, fresh }) {
+  const stale = startRequest("log");
+  const babyId = state.baby.id;
+  const q = new URLSearchParams({ since, limit: String(limit) });
+  if (until) q.set("until", until);
+  let rows, older;
+  try {
+    rows = await api(babyPath(`/sleep?${q}`));
+    // Nothing in the page started before `since` without ending inside it, so with an
+    // empty page the next older sleep is the newest one before `since`.
+    const below = rows.length ? rows[rows.length - 1].start_at : (until ?? since);
+    [older] = await api(babyPath(`/sleep?${new URLSearchParams({ until: below, limit: "1" })}`));
+  } catch (e) {
+    if (stale()) return;
+    const btn = $("log-older");
+    if (fresh || !btn) { $("log-list").innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
+    toast(e.message); // keep what is shown; the button can be tried again
+    btn.disabled = false; btn.textContent = t("log.showOlder");
+    return;
   }
+  if (stale()) return;
+  const loaded = new Set(fresh ? [] : state.log.rows.map((r) => r.id));
+  const merged = fresh ? rows : [...state.log.rows, ...rows.filter((r) => !loaded.has(r.id))];
+  // `since`: the oldest point asked for so far, which a reload after an edit goes back to.
+  state.log = { babyId, rows: merged, since, older: older ?? null };
+  renderLog();
+}
+
+/** Show the loaded sleeps grouped by sleep day, without a day that may still be cut. */
+function renderLog() {
+  const list = $("log-list");
+  const { rows, older } = state.log;
+  if (!rows.length) {
+    list.innerHTML = `<p class="empty">${t("log.empty")}</p>${older ? showOlderHtml() : ""}`;
+    wireShowOlder(list);
+    return;
+  }
+  // Sleeps come newest first, and the sleep day only grows with the start time, so a day
+  // that may be cut is the last one; it waits for the next page (see the top of this part).
+  const cut = older && older.sleep_day === rows[rows.length - 1].sleep_day ? older.sleep_day : null;
+  const shown = cut ? rows.filter((r) => r.sleep_day !== cut) : rows;
+  // Only a cut day loaded (e.g. the 30 days began in the middle of the only day logged):
+  // fetch the rest of it rather than show nothing. Each page brings at least the sleep
+  // just before, so this ends.
+  if (!shown.length) { loadOlder(); return; }
   // Group by sleep day (#14): the API labels each sleep with its sleep_day and night/nap
   // (from sleepstats, SLEEP_METRICS §1), so a 02:30 sleep sits under the evening before,
   // exactly as on the dashboard. Rows come newest first, so the days do too.
   const byDay = new Map();
-  for (const r of rows) { if (!byDay.has(r.sleep_day)) byDay.set(r.sleep_day, []); byDay.get(r.sleep_day).push(r); }
+  for (const r of shown) { if (!byDay.has(r.sleep_day)) byDay.set(r.sleep_day, []); byDay.get(r.sleep_day).push(r); }
   const now = Date.now();
   const minutes = (r) => r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4;
   const sum = (items) => items.reduce((acc, r) => acc + minutes(r), 0);
@@ -986,11 +1077,17 @@ async function openLog() {
       naps.length ? t("log.dayNaps", { dur: fmtDur(sum(naps)) }) : null,
       night.length ? t("log.dayNight", { dur: fmtDur(sum(night)) }) : null,
     ].filter(Boolean).join(" · ");
-    return `<section class="day"><h4><span>${fmtSleepDay(day)}</span><span>${totals}</span></h4>
+    return `<section class="day" data-day="${day}"><h4><span>${fmtSleepDay(day)}</span><span>${totals}</span></h4>
       <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
-  }).join("");
+  }).join("") + (older ? showOlderHtml() : "");
   list.querySelectorAll(".entry").forEach((li) =>
     li.addEventListener("click", () => openSleep(rows.find((r) => r.id === li.dataset.id))));
+  wireShowOlder(list);
+}
+const showOlderHtml = () => `<button class="btn-ghost log-older" id="log-older" type="button">${t("log.showOlder")}</button>`;
+function wireShowOlder(list) {
+  const btn = list.querySelector("#log-older");
+  if (btn) btn.addEventListener("click", loadOlder);
 }
 function entryHtml(r, now) {
   const ongoing = !r.end_at;
@@ -1075,7 +1172,7 @@ async function onSaveManual(ev) {
   } catch (e) { $("manual-error").textContent = e.message; return; }
   $("manual-dialog").close();
   toast(t(editing ? "manual.updated" : "manual.added"));
-  $("view-log").hidden ? refreshStatus() : openLog();
+  $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
 async function onDeleteManual() {
   if (!editing) return;
@@ -1084,7 +1181,7 @@ async function onDeleteManual() {
   btn.dataset.confirm = ""; btn.textContent = t("common.delete");
   try { await api(babyPath(`/sleep/${editing.id}`), { method: "DELETE" }); }
   catch (e) { $("manual-error").textContent = e.message; return; }
-  $("manual-dialog").close(); toast(t("manual.deleted")); openLog();
+  $("manual-dialog").close(); toast(t("manual.deleted")); openLog({ keepRange: true });
 }
 
 // ---------------- family sheet ----------------
@@ -1337,7 +1434,7 @@ $("earlier-btn").addEventListener("click", () => openWhen());
 $("when-form").addEventListener("submit", onWhenSubmit);
 $("when-cancel").addEventListener("click", () => $("when-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
-$("log-btn").addEventListener("click", openLog);
+$("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);
 $("chat-back").addEventListener("click", openMain);
 $("chat-form").addEventListener("submit", onChatSend);
@@ -1349,7 +1446,7 @@ $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDi
 $("manual-form").addEventListener("submit", onSaveManual);
 $("manual-cancel").addEventListener("click", () => $("manual-dialog").close());
 $("manual-delete").addEventListener("click", onDeleteManual);
-$("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog(); });
+$("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog({ keepRange: true }); });
 $("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
 $("sleep-edit-start").addEventListener("click", () => { $("sleep-dialog").close(); openWhen(state.openSleep); });
 $("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
@@ -1379,7 +1476,7 @@ for (const id of ["baby-select", "baby-select-log"]) {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !state.baby) return;
   if (!$("view-main").hidden) refreshStatus();
-  else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog();
+  else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
