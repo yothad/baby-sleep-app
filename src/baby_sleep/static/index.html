@@ -181,9 +181,6 @@
       <button class="link earlier-link" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
     </div>
 
-    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only. -->
-    <section id="dash-main" class="dash" aria-live="polite" hidden></section>
-
     <div id="invite-card" class="nudge" hidden>
       <div class="nudge-text">
         <strong data-i18n="main.logTogether">Log together</strong>
@@ -198,6 +195,11 @@
       <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ View log</button>
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
+
+    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
+         Below the bottom buttons, so the big button and the three actions stay on screen
+         without scrolling (#17); scroll down for the card. -->
+    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->

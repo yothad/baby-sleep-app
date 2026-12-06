@@ -143,6 +143,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 12px 14px; margin: 4px auto 14px; width: 100%; max-width: 420px; display: grid; gap: 10px;
 }
+.dash-below { margin-top: 12px; }
 .dash-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .dash h3, .dash h4 { margin: 0; font-size: 1rem; font-weight: 600; }
 .dash h4 { color: var(--muted); font-size: .85rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
