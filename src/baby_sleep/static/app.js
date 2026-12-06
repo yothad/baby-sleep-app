@@ -11,7 +11,7 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 
-const VIEWS = ["loading", "auth", "check-email", "reset", "invite", "add-baby", "clients",
+const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null, dashTimer: null };
@@ -32,6 +32,7 @@ function toast(msg) {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  if (view !== "offline") stopOfflineRetry();
   if (view !== "main") { stopTimer(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
@@ -114,6 +115,11 @@ async function api(path, options = {}) {
   if (res.status === 204) return null;
   return res.json().catch(() => ({}));
 }
+/** True when the failure is likely to pass by itself: no response at all (offline, server
+ * unreachable) or a server error (Render restarting or deploying). A 4xx is a real answer. */
+function isTemporary(e) {
+  return e instanceof ApiError && (e.status === 0 || e.status >= 500);
+}
 const babyPath = (p = "") => `/api/babies/${state.baby.id}${p}`;
 const isParent = () => state.baby?.role === "parent";
 const isConsultantAccount = () => state.me?.account_type === "consultant";
@@ -128,20 +134,66 @@ function captureInviteFromUrl() {
     history.replaceState(null, "", url.pathname + url.search + url.hash);
   }
 }
+/** The stored invite and what it's for, or null when there's none.
+ * The token is deleted only when the server says the invite doesn't exist (404) or is gone (410).
+ * A temporary failure is thrown, so route() shows the "can't connect" screen and keeps the token
+ * for when the server answers (issue #62); any other error keeps it and carries on without it. */
 async function pendingInviteInfo() {
   const inviteToken = store.get("pendingInvite");
   if (!inviteToken) return null;
   try { return { token: inviteToken, ...(await api(`/api/invitations/${encodeURIComponent(inviteToken)}`)) }; }
-  catch { store.del("pendingInvite"); return null; }
+  catch (e) {
+    if (isTemporary(e)) throw e;
+    if (e instanceof ApiError && (e.status === 404 || e.status === 410)) store.del("pendingInvite");
+    return null;
+  }
 }
 function roleWords(role) { return t(role === "consultant" ? "role.consultantWord" : "role.parentWord"); }
+
+// ---------------- "can't reach the server" (issue #62) ----------------
+// When the server can't be reached at boot, a signed-in person used to land on the log-in
+// screen, as if signed out. Now they see this screen, which retries by itself (sooner and then
+// less often, up to every 30 s), when the phone comes back online, and on "Try again".
+const offline = { retry: null, timer: null, delayMs: 0 };
+/** Shows the "can't connect" screen; `retry` is the step to run again (connect or route). */
+function showOffline(retry) {
+  show("offline");
+  offline.retry = retry;
+  offline.delayMs = Math.min(Math.max(offline.delayMs * 2, 3000), 30000);
+  $("offline-status").textContent = "";
+  offline.timer = setTimeout(retryOffline, offline.delayMs);
+}
+async function retryOffline() {
+  const btn = $("offline-retry");
+  // A disabled button means a retry is already running (the timer, a tap and the online event
+  // can all fire at once).
+  if (!offline.retry || btn.disabled) return;
+  clearTimeout(offline.timer);
+  busy(btn, true); $("offline-status").textContent = t("offline.trying");
+  // The retried step shows the next screen itself: this one again (with a new timer) if the
+  // server still can't be reached.
+  try { await offline.retry(); } finally { busy(btn, false); }
+}
+/** Called by show() when any other screen opens: stop retrying and start the backoff afresh. */
+function stopOfflineRetry() {
+  clearTimeout(offline.timer);
+  offline.retry = null; offline.delayMs = 0;
+}
 
 // ---------------- boot / routing ----------------
 async function boot() {
   captureInviteFromUrl();
+  await connect();
+}
+
+/** Loads the sign-in settings from our server, starts Supabase Auth, then routes. */
+async function connect() {
   let cfg;
-  // Offline or a server error: say "Please try again later", not that sign-in isn't set up (#48).
-  try { cfg = await api("/api/config", { auth: false }); } catch (e) { cfg = { error: e.message }; }
+  try { cfg = await api("/api/config", { auth: false }); }
+  catch (e) {
+    if (isTemporary(e)) return showOffline(connect);
+    cfg = { error: e.message };
+  }
   if (!cfg?.supabase_url) {
     show("auth");
     $("config-error").textContent = cfg?.error || t("auth.configError");
@@ -166,9 +218,14 @@ async function boot() {
 async function route() {
   if (state.recovering) return show("reset");
   if (!(await token())) return showAuth();
-  try { state.me = await api("/api/me"); } catch (e) { toast(e.message); return showAuth(); }
+  try { state.me = await api("/api/me"); } catch (e) {
+    // Only a real "not signed in" answer leads to the log-in screen (apiFetch signs out on 401).
+    if (isTemporary(e)) return showOffline(route);
+    toast(e.message); return showAuth();
+  }
 
-  const inv = await pendingInviteInfo();
+  let inv;
+  try { inv = await pendingInviteInfo(); } catch { return showOffline(route); }
   if (inv) return showInvite(inv);
 
   const usable = state.me.babies.filter((b) => b.has_access);
@@ -1162,6 +1219,8 @@ $("forgot-form").addEventListener("submit", onForgot);
 $("reset-form").addEventListener("submit", onReset);
 $("check-email-back").addEventListener("click", () => { showAuth(); setAuthTab("login"); });
 $("invite-accept").addEventListener("click", onAcceptInvite);
+$("offline-retry").addEventListener("click", retryOffline);
+window.addEventListener("online", () => { if (!$("view-offline").hidden) retryOffline(); });
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("add-family-btn").addEventListener("click", openAddFamily);
