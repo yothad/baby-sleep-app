@@ -101,9 +101,18 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .error { color: #ff8b8f; min-height: 1.2em; margin: 0; font-size: .9rem; }
 
 /* ---------- top bar ---------- */
+/* At 320 px the log's bar ("‹ Families", baby, "Account") is tight (#73). The links keep their
+   width and stay on one line; only the middle item (baby select or title) shrinks, with "…". */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.topbar select { background: transparent; border: 0; font-size: 1.15rem; font-weight: 600; padding: 6px 0; max-width: 60%; }
-.topbar-title { font-size: 1.15rem; font-weight: 600; }
+.topbar .link { flex: none; white-space: nowrap; }
+.topbar select {
+  background: transparent; border: 0; font-size: 1.15rem; font-weight: 600; padding: 6px 0; max-width: 60%;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.topbar-title {
+  font-size: 1.15rem; font-weight: 600;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .topbar-spacer { width: 48px; }
 
 /* ---------- main ---------- */
