@@ -54,34 +54,58 @@ def _get(client, world, who: str = "mom", **params: object) -> list[dict]:
     return rows
 
 
-def _walk(client, world, who: str = "mom", limit: int = 500) -> list[list[dict]]:
+def _range(client, world, who: str, since: str, until: str | None, limit: int) -> list[dict]:
+    """Every sleep in [since, until), in requests of ``limit``: ``fetchLogRange`` in app.js."""
+    rows: list[dict] = []
+    while True:
+        params: dict[str, object] = {"since": since, "limit": limit}
+        below = rows[-1]["start_at"] if rows else until
+        if below:
+            params["until"] = below
+        part = _get(client, world, who, **params)
+        rows += part
+        if len(part) < limit:
+            return rows
+
+
+def _shown(loaded: list[dict], older: dict | None) -> list[dict]:
+    """What ``renderLog`` shows: everything but a sleep day the next older sleep continues."""
+    cut = (
+        older["sleep_day"]
+        if older and loaded and older["sleep_day"] == loaded[-1]["sleep_day"]
+        else None
+    )
+    return [r for r in loaded if r["sleep_day"] != cut]
+
+
+def _walk(
+    client, world, who: str = "mom", limit: int = 1000, reload_limit: int | None = None
+) -> list[list[dict]]:
     """The days the app shows after the first page and after each "Show older".
 
-    Mirrors ``openLog`` / ``loadOlder`` / ``loadLogPage`` / ``renderLog`` in app.js.
+    Mirrors ``openLog`` / ``loadOlder`` / ``loadLogPage`` / ``renderLog`` in app.js. With
+    ``reload_limit``, the last screen is instead what a reload after an edit shows
+    (``openLog({ keepRange: true })``: everything back to the oldest ``since`` asked for).
     """
     since = (datetime.now(UTC) - timedelta(days=30)).isoformat()
     until: str | None = None
     loaded: list[dict] = []
     screens: list[list[dict]] = []
     while True:
-        params: dict[str, object] = {"since": since, "limit": limit}
-        if until:
-            params["until"] = until
-        page = _get(client, world, who, **params)
+        page = _range(client, world, who, since, until, limit)
         below = page[-1]["start_at"] if page else (until or since)
         probe = _get(client, world, who, until=below, limit=1)
         ids = {r["id"] for r in loaded}
         loaded += [r for r in page if r["id"] not in ids]
         older = probe[0] if probe else None
-        cut = (
-            older["sleep_day"]
-            if older and loaded and older["sleep_day"] == loaded[-1]["sleep_day"]
-            else None
-        )
-        shown = [r for r in loaded if r["sleep_day"] != cut]
+        shown = _shown(loaded, older)
         if shown or not older:
             screens.append(shown)
         if not older:
+            if reload_limit:
+                again = _range(client, world, who, since, None, reload_limit)
+                probe = _get(client, world, who, until=again[-1]["start_at"], limit=1)
+                screens.append(_shown(again, probe[0] if probe else None))
             return screens
         assert len(screens) < 20, "the walk never ends"
         until = loaded[-1]["start_at"] if loaded else since
@@ -124,17 +148,28 @@ def test_pages_add_up_to_the_whole_log_with_the_same_day_labels(client, world) -
             ], day
 
 
-def test_a_small_page_limit_still_never_splits_a_day(client, world) -> None:
-    # A page cut by ``limit`` (a busy month) leaves only its oldest day short: held back.
+def test_a_range_bigger_than_one_request_is_fetched_in_parts(client, world) -> None:
+    # More sleeps than one request returns (the API's maximum is 1000): the app continues
+    # below the oldest sleep so far, so no day is dropped or split. Here 7 per request.
     _add_days(client, world, 12)
     whole = _get(client, world, limit=1000)
     screens = _walk(client, world, limit=7)
+    assert len(screens) == 1  # all 12 days fit in the first 30 days
     assert _labels(screens[-1]) == _labels(whole)
     for shown in screens:
         for day in {r["sleep_day"] for r in shown}:
             assert sum(r["sleep_day"] == day for r in shown) == sum(
                 r["sleep_day"] == day for r in whole
             )
+
+
+def test_reload_after_an_edit_keeps_every_day_already_shown(client, world) -> None:
+    # QA on PR #91: a reload capped at one request dropped the oldest days after many
+    # "Show older" presses. 75 days at 11 sleeps a request = many requests per reload.
+    _add_days(client, world, 75)
+    whole = _get(client, world, limit=1000)
+    screens = _walk(client, world, reload_limit=11)
+    assert _labels(screens[-1]) == _labels(screens[-2]) == _labels(whole)
 
 
 def test_a_gap_longer_than_30_days_still_reaches_the_oldest_sleeps(client, world) -> None:
@@ -164,8 +199,12 @@ def test_consultant_walks_the_same_pages_and_outsiders_get_404(client, world) ->
 
 def test_show_older_uses_until_since_and_one_sleep_probe() -> None:
     page = _function("loadLogPage")
-    assert 'q.set("until", until)' in page
+    assert "fetchLogRange(since, until)" in page
     assert 'limit: "1"' in page  # the sleep just before the page
+    fetch = _function("fetchLogRange")
+    # Keeps asking below the oldest sleep so far while a request comes back full.
+    assert 'q.set("until", below)' in fetch
+    assert "if (part.length < LOG_PAGE_LIMIT) return rows;" in fetch
     older = _function("loadOlder")
     assert "until:" in older and "since:" in older
     render = _function("renderLog")
@@ -184,6 +223,28 @@ def test_edits_reload_the_range_already_shown() -> None:
     # Closing a sleep (comment counts) and coming back to the app keep the range too.
     assert "close(); openLog({ keepRange: true }); });" in js
     assert '!$("sleep-dialog").open) openLog({ keepRange: true });' in js
+    # The reload goes all the way back to the oldest point asked for, with no cap.
+    assert "since: keep ? state.log.since" in _function("openLog")
+    assert "LOG_RELOAD_LIMIT" not in js
+
+
+def test_show_older_waits_for_a_running_reload() -> None:
+    """Review on PR #91: Show older tapped during a reload must not drop the edit."""
+    assert "logLoading = load;" in _function("openLog")
+    older = _function("loadOlder")
+    wait = older.index("while (logLoading) await logLoading")
+    assert wait < older.index("const { rows, older, since } = state.log;")
+
+
+def test_switching_baby_forgets_the_previous_status() -> None:
+    """Review on PR #91: the previous baby's button never shows for the new one."""
+    select = _function("selectBaby")
+    assert "state.status = null;" in select
+    assert '$("big-btn").disabled = true;' in select
+    assert '$("big-btn").classList.remove("sleeping");' in select
+    when = _function("openWhen")
+    assert 'startRequest("when")' in when
+    assert when.index("if (stale()) return;") < when.index("state.status = st;")
 
 
 def test_late_answers_are_dropped_in_status_and_log() -> None:

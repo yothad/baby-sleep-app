@@ -265,6 +265,16 @@ function selectBaby(id) {
   state.baby = state.me.babies.find((b) => b.id === id);
   store.set("babyId", id);
   fillBabySelects();
+  // Forget the previous baby's status, so its button never shows (or acts) for this baby
+  // while this baby's status loads, or if loading it fails (#89).
+  state.status = null;
+  stopTimer();
+  $("big-btn").disabled = true;
+  $("big-btn").classList.remove("sleeping");
+  $("big-text").textContent = t("common.loading");
+  $("big-icon").textContent = "";
+  $("status-label").textContent = t("common.loading");
+  $("status-timer").innerHTML = "&nbsp;";
 }
 
 // ---------------- auth screens ----------------
@@ -540,8 +550,12 @@ const when = { mode: null, sleep: null, earliest: null, strict: false, busy: fal
 /** Open the sheet. Pass the ongoing sleep to edit its start; nothing to log a start/stop. */
 async function openWhen(sleepToEdit = null) {
   // Fresh status: the other parent may have pressed the button since this screen loaded.
+  // Its own kind, so a status refresh meanwhile doesn't cancel the sheet; a baby switch
+  // does: the sheet would be for the wrong baby (#89).
+  const stale = startRequest("when");
   let st;
-  try { st = await api(babyPath("/sleep/status")); } catch (e) { toast(e.message); return; }
+  try { st = await api(babyPath("/sleep/status")); } catch (e) { if (!stale()) toast(e.message); return; }
+  if (stale()) return;
   state.status = st;
   if (!$("view-main").hidden) renderStatus();
   when.mode = sleepToEdit ? "editStart" : st.is_sleeping ? "stop" : "start";
@@ -978,10 +992,13 @@ function onChatListClick(ev) {
 // (`limit=1`) tells whether it is: if that sleep has the same sleep day, the day is held
 // back until the next page brings the rest, so a day's group and totals are never shown
 // half-loaded. The same request decides whether "Show older" is shown at all.
+// A range with more sleeps than one request may return (e.g. reloading 200 days after an
+// edit) is fetched in several requests, each continuing below the oldest sleep so far.
 const LOG_PAGE_DAYS = 30;
-const LOG_PAGE_LIMIT = 500;
-// After an edit the log reloads everything already shown (up to the API's maximum).
-const LOG_RELOAD_LIMIT = 1000;
+const LOG_PAGE_LIMIT = 1000; // the API's maximum per request
+// The running load of the log (first page, or a reload after an edit), so "Show older"
+// tapped meanwhile waits for it instead of cancelling it: an edit is never lost.
+let logLoading = null;
 const daysBefore = (ms, days) => new Date(ms - days * 864e5).toISOString();
 
 /** Open the log. ``keepRange``: reload what is already shown (after an edit, a comment or
@@ -997,35 +1014,53 @@ async function openLog({ keepRange = false } = {}) {
   }
   // Parents have the card on the main screen; the consultant lands here instead (#32).
   if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
-  await loadLogPage(keep
-    ? { since: state.log.since, limit: LOG_RELOAD_LIMIT, fresh: true }
-    : { since: daysBefore(Date.now(), LOG_PAGE_DAYS), limit: LOG_PAGE_LIMIT, fresh: true });
+  // A reload goes back to the oldest point already asked for, however many sleeps that is.
+  const load = loadLogPage({ since: keep ? state.log.since : daysBefore(Date.now(), LOG_PAGE_DAYS), fresh: true, reload: keep });
+  logLoading = load;
+  try { await load; } finally { if (logLoading === load) logLoading = null; }
 }
 
 /** "Show older": the 30 days before the oldest sleep shown, counted back from the next
  *  older sleep (so a gap of more than 30 days without sleeps still brings something). */
 async function loadOlder() {
-  const { rows, older, since } = state.log;
   const btn = $("log-older");
   if (btn) { btn.disabled = true; btn.textContent = t("common.loading"); }
+  const babyId = state.baby.id;
+  // A reload after an edit is still running: let it finish first, then continue below
+  // what it brought (otherwise one of the two answers would be dropped).
+  while (logLoading) await logLoading.catch(() => {});
+  if (state.baby.id !== babyId || state.log?.babyId !== babyId || !state.log.older) return;
+  const { rows, older, since } = state.log;
   await loadLogPage({
     until: rows.length ? rows[rows.length - 1].start_at : since,
     since: daysBefore(new Date(older.start_at).getTime(), LOG_PAGE_DAYS),
-    limit: LOG_PAGE_LIMIT,
     fresh: false,
   });
 }
 
+/** Every sleep in the range (newest first): those that end after ``since`` and start before
+ *  ``until`` (or now). More than one request when the range holds more than LOG_PAGE_LIMIT. */
+async function fetchLogRange(since, until) {
+  const rows = [];
+  for (;;) {
+    const q = new URLSearchParams({ since, limit: String(LOG_PAGE_LIMIT) });
+    const below = rows.length ? rows[rows.length - 1].start_at : until;
+    if (below) q.set("until", below);
+    const part = await api(babyPath(`/sleep?${q}`));
+    rows.push(...part);
+    if (part.length < LOG_PAGE_LIMIT) return rows;
+  }
+}
+
 /** Fetch one page of the log (newest first) and the sleep just before it, then show it.
- *  ``fresh``: replace what is loaded; otherwise add the page below it. */
-async function loadLogPage({ since, until = null, limit, fresh }) {
+ *  ``fresh``: replace what is loaded; otherwise add the page below it. ``reload``: a fresh
+ *  load of what is already shown, which keeps the list on screen if it fails. */
+async function loadLogPage({ since, until = null, fresh, reload = false }) {
   const stale = startRequest("log");
   const babyId = state.baby.id;
-  const q = new URLSearchParams({ since, limit: String(limit) });
-  if (until) q.set("until", until);
   let rows, older;
   try {
-    rows = await api(babyPath(`/sleep?${q}`));
+    rows = await fetchLogRange(since, until);
     // Nothing in the page started before `since` without ending inside it, so with an
     // empty page the next older sleep is the newest one before `since`.
     const below = rows.length ? rows[rows.length - 1].start_at : (until ?? since);
@@ -1033,6 +1068,7 @@ async function loadLogPage({ since, until = null, limit, fresh }) {
   } catch (e) {
     if (stale()) return;
     const btn = $("log-older");
+    if (reload) { toast(e.message); return; } // keep what is shown
     if (fresh || !btn) { $("log-list").innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
     toast(e.message); // keep what is shown; the button can be tried again
     btn.disabled = false; btn.textContent = t("log.showOlder");
@@ -1077,6 +1113,7 @@ function renderLog() {
       naps.length ? t("log.dayNaps", { dur: fmtDur(sum(naps)) }) : null,
       night.length ? t("log.dayNight", { dur: fmtDur(sum(night)) }) : null,
     ].filter(Boolean).join(" · ");
+    // data-day: the sleep day, for the browser checks that compare each group with /stats.
     return `<section class="day" data-day="${day}"><h4><span>${fmtSleepDay(day)}</span><span>${totals}</span></h4>
       <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
   }).join("") + (older ? showOlderHtml() : "");
