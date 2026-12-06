@@ -4,7 +4,8 @@ The chatbot, the coming dashboard and any analysis all read the same numbers, co
 by `src/baby_sleep/sleepstats/`. This page lists **every modelling decision**, why it was
 made, and the alternatives, so each one can be questioned and changed.
 
-All the tunable numbers live in one place: `sleepstats/rules.py` (`DayNightRules`).
+All the tunable numbers live in one place: `sleepstats/rules.py` (`DayNightRules`, and
+`StableThresholds` for the week comparison, §10).
 After changing one, rebuild the table: `uv run baby-sleep recompute-stats`.
 
 ```
@@ -178,6 +179,44 @@ is what "average sleep" usually means to parents); weighting recent days more.
 Times are stored in UTC; dates and clock times use the baby's time zone
 (`babies.timezone`, default Asia/Jerusalem). All durations are computed in UTC, so a
 daylight-saving night is counted correctly (the night clocks go back is an hour longer).
+
+## 10. This week vs last week, in plain words (#34)
+
+`sleepstats/compare.py` (`compare_week`) compares **this week** (the 7-day window of §7,
+ending with the last completed night) with **the previous week** (the 7 sleep days before
+it) and with **the last 30 days** (the 30-day window of §7, which includes this week).
+
+* Values are the windows' own numbers (§7): median bedtime and wake time, mean night
+  sleep, wakings per night, daytime (nap) sleep and total sleep, over complete days. A
+  change is the difference of two of them, so it always matches the summaries. Clock
+  times are compared on the same circles (00:10 is 20 minutes after 23:50).
+* **"About the same"** unless the change reaches the thresholds in
+  `rules.py` (`StableThresholds`, `STABLE`; defaults from Yotam, 5 Dec 2026, until the
+  analysis gives real ones):
+
+  | Numbers | Reported when the change is at least |
+  |---|---|
+  | night sleep, daytime sleep, total sleep | 15 min **and** 10% of the earlier value |
+  | bedtime, wake time | 15 min |
+  | wakings | 0.5 per night |
+
+  "At least" includes the edge: exactly 15 min is reported, 14 min is "about the same".
+* **Zero baseline:** when the earlier value is 0 (e.g. no naps last week), the 10% part
+  can't apply, so the minutes alone decide (15 min or more is a change).
+* **Missing value:** when a number has no value on one side (e.g. no wake time on any
+  complete day), it has no change and no direction; the screen says "not enough data"
+  for that line.
+* **Rounded values:** changes are taken between the windows' own rounded values (whole
+  minutes, wakings with one decimal), so the edge is judged on the numbers the summaries
+  show: 1.8 → 2.3 wakings is exactly 0.5, a change.
+* **Mean / median toggle:** the main-screen card can show the median or the mean
+  (§7), but the comparison doesn't change with it: clock times always use the median and
+  durations and wakings the mean, as in the summaries.
+* **Too few days:** a period is compared only when at least half its days are complete
+  (`min_complete_share`: 4 of 7, 15 of 30). Otherwise the screen says "3 of 7 days
+  complete" instead of a change.
+* Alternatives: compare medians of durations too (more robust to one bad night); compare
+  with the 30 days *before* this week instead of the 30 days including it.
 
 ## Open questions to revisit
 

@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from baby_sleep.models import AccountType, Role, SleepSource
+from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
 
@@ -338,6 +339,20 @@ class StatsOut(BaseModel):
     centers: StatsCentersOut | None
     daily: list[StatsDayOut]
     today: StatsTodayOut
+
+
+class StatsCompareOut(BaseModel):
+    """GET /api/babies/{id}/stats/compare: this week vs the previous week and vs the last
+    30 days (#34), exactly as ``sleepstats.compare.compare_week`` gives it.
+
+    ``week`` is null until the baby has a completed night. Each comparison says whether
+    there were enough complete days to compare (``enough_data``); when there were, each
+    number has its change (``diff``: minutes, or wakings per night) and a ``direction``:
+    "up", "down" or "same" ("about the same", below the thresholds in
+    ``sleepstats.rules.STABLE``). The screen turns these into plain words.
+    """
+
+    week: WeekComparison | None
 
 
 # ---------- chat ----------

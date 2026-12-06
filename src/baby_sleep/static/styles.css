@@ -163,6 +163,14 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .dash-stat .typical { display: block; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
 .dash-note { color: var(--muted); font-size: .8rem; margin: 0; }
 .dash-today { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }
+/* This week vs last week, in plain words (#34). Changes in normal text, "about the same"
+   muted, so what moved stands out; no colours, because later or shorter isn't bad. */
+.dash-week { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
+.dash-week h5 { margin: 6px 0 0; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.dash-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: .92rem; }
+.dash-changes li { overflow-wrap: anywhere; }
+.dash-changes .change-up, .dash-changes .change-down { font-weight: 600; }
+.dash-changes .change-same, .dash-changes .change-none { color: var(--muted); }
 .dash-toggle { display: inline-flex; background: var(--bg); border-radius: 999px; padding: 2px; }
 .dash-toggle button { background: none; border: 0; border-radius: 999px; padding: 5px 10px; font-size: .78rem; color: var(--muted); }
 .dash-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }

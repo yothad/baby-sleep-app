@@ -102,15 +102,11 @@ def load_daily(db: Session, baby_id: uuid.UUID, first: date, last: date) -> list
     return [DailyStats(date=r.date, **{f: getattr(r, f) for f in _FIELDS}) for r in rows]
 
 
-def window_summaries(
-    db: Session, baby: Baby, now: datetime | None = None, windows: tuple[int, ...] = WINDOWS
-) -> list[WindowSummary]:
-    """Summaries for each window, ending with the last completed night. [] if none yet.
+def find_last_night(db: Session, baby: Baby, now: datetime | None = None) -> date | None:
+    """The last completed night as of ``now`` (UTC), or None: where every window ends.
 
-    Two steps (#59): first find the last completed night among the recent rows (the last
-    ``LAST_NIGHT_SEARCH_DAYS`` days, whatever ``windows`` is), then load the rows the
-    windows need, counted back from that night rather than from today. Otherwise a
-    window's first days drop out when the last logged night is a few days old.
+    Looked for among the last ``LAST_NIGHT_SEARCH_DAYS`` sleep days, whatever window is
+    asked for (#59); a night is over by ``night_settled`` (SLEEP_METRICS §6).
     """
     now = now or datetime.now(UTC)
     tz = ZoneInfo(baby.timezone)
@@ -121,7 +117,20 @@ def window_summaries(
             SleepSession.baby_id == baby.id, SleepSession.end_at.is_(None)
         )
     )
-    end = last_completed_night(recent, lambda r: _settled(r, now, open_since, tz))
+    return last_completed_night(recent, lambda r: _settled(r, now, open_since, tz))
+
+
+def window_summaries(
+    db: Session, baby: Baby, now: datetime | None = None, windows: tuple[int, ...] = WINDOWS
+) -> list[WindowSummary]:
+    """Summaries for each window, ending with the last completed night. [] if none yet.
+
+    Two steps (#59): first find the last completed night among the recent rows
+    (``find_last_night``), then load the rows the windows need, counted back from that
+    night rather than from today. Otherwise a window's first days drop out when the last
+    logged night is a few days old.
+    """
+    end = find_last_night(db, baby, now)
     if end is None:
         return []
     rows = load_daily(db, baby.id, end - timedelta(days=max(windows) - 1), end)

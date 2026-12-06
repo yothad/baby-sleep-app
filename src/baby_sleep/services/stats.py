@@ -10,6 +10,9 @@ For the main-screen card (#32) it adds two things:
 * ``centers``: the mean *and* the median of the card's numbers, from
   ``sleepstats.windows.centers()`` over the same window's rows.
 * ``today``: the current sleep day's row so far and the wake window running now.
+
+For the week comparison (#34), ``compare`` hands the last 30 days' rows to
+``sleepstats.compare.compare_week``, which works out every change and its direction.
 """
 
 from datetime import date, datetime, timedelta
@@ -21,6 +24,7 @@ from baby_sleep.models import Baby
 from baby_sleep.schemas import (
     MeanMedian,
     StatsCentersOut,
+    StatsCompareOut,
     StatsDayOut,
     StatsDays,
     StatsOut,
@@ -28,8 +32,9 @@ from baby_sleep.schemas import (
     StatsTodayOut,
 )
 from baby_sleep.services.sleep import get_last_finished, get_open_session
+from baby_sleep.sleepstats.compare import MONTH, compare_week
 from baby_sleep.sleepstats.daily import sleep_day_of
-from baby_sleep.sleepstats.store import load_daily, window_summaries
+from baby_sleep.sleepstats.store import find_last_night, load_daily, window_summaries
 from baby_sleep.sleepstats.windows import WindowCenters, centers
 
 
@@ -73,6 +78,19 @@ class StatsService:
             daily=[StatsDayOut.model_validate(r.model_dump()) for r in rows],
             today=today,
         )
+
+    def compare(self, baby: Baby, now: datetime) -> StatsCompareOut:
+        """This week vs the previous week and vs the last 30 days, as of ``now`` (UTC).
+
+        The weeks end with the same last completed night as every other window
+        (``find_last_night``, which ``window_summaries`` uses too), so "this week" here
+        is the 7-day summary's window. The 30 days are loaded once.
+        """
+        end = find_last_night(self.db, baby, now)
+        if end is None:
+            return StatsCompareOut(week=None)
+        rows = load_daily(self.db, baby.id, end - timedelta(days=MONTH - 1), end)
+        return StatsCompareOut(week=compare_week(rows, end))
 
     def today(self, baby: Baby, now: datetime, last_night: date | None) -> StatsTodayOut:
         """The current sleep day so far (as of ``now``, UTC).
