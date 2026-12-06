@@ -173,6 +173,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);
 }
+/* Three equal pill buttons at 320-360 px leave ~70-100 px of text each, so the labels are short
+   ("＋ Add", "☰ Log") and never wrap: a longer translation is cut with "…" rather than making one
+   button taller than the others (#49). min-width: 0 lets flex shrink them below the text width. */
+.bottom-actions .btn-small { min-width: 0; padding-inline: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- log ---------- */
 .log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -221,20 +225,37 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble .del { background: none; border: 0; color: var(--muted); font-size: .75rem; padding: 0; margin-inline-start: auto; }
 .comment-form { display: flex !important; gap: 8px; align-items: end; }
-.comment-form textarea { flex: 1; resize: none; min-height: 46px; }
+/* A textarea's default width (about 20 columns) set the comment row's minimum width, which pushed
+   the sheet wider than the screen at 320-360 px; in Hebrew the extra width went off the left edge
+   and cut the Send / Edit / Close buttons (#49). The sheet column may now shrink below that
+   (minmax(0, 1fr)), and so may the textarea inside the row (min-width: 0). */
+.sheet-body { grid-template-columns: minmax(0, 1fr); }
+.comment-form textarea { flex: 1; min-width: 0; resize: none; min-height: 46px; }
+/* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
+   instead of wrapping to a half-hidden second line (#49). */
+.chat-form textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* members */
 .member-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 14px; overflow: hidden; }
 .member-list li { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); }
 .member-list li:first-child { border-top: 0; }
-.member-list .who { flex: 1; display: grid; min-width: 0; }
-.member-list .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.member-list .who .sub { white-space: normal; overflow-wrap: anywhere; }
+/* At 360 px a consultant row has two buttons (Change date, Remove) that left the name ~110 px,
+   cutting the role badge and breaking the email mid-word (#49). Now the name and email keep at
+   least 13rem; when the buttons don't fit beside them they wrap onto their own line, at the end. */
+.member-list li { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
+.member-list .who { flex: 1 1 13rem; display: grid; min-width: 0; }
+/* Name (or invited email) and badge may wrap rather than be cut with "…"; very long addresses
+   break anywhere so they never widen the sheet. */
+.member-list .who span { overflow-wrap: anywhere; }
 .member-list .sub { color: var(--muted); font-size: .8rem; }
 .member-list .sub.ended { color: #ff8b8f; }
 .act { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; font-size: .8rem; white-space: nowrap; color: var(--text); }
 .act.danger { color: #ff8b8f; border-color: #5a2a33; }
-.badge { font-size: .7rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+/* inline-block + nowrap keep "consultant" / "יועץ/ת" in one piece when the name line wraps (#49). */
+.badge {
+  display: inline-block; white-space: nowrap;
+  font-size: .7rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted);
+}
 .badge.consultant { color: var(--accent); }
 
 /* consultant client list */
