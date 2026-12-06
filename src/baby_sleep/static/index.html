@@ -27,6 +27,17 @@
     <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
   </section>
 
+  <!-- ===== Can't reach the server (issue #62): shown instead of log in, retries by itself ===== -->
+  <section id="view-offline" class="view center" hidden>
+    <div class="card-narrow text-center">
+      <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
+      <h2 data-i18n="offline.title">Can't reach the server</h2>
+      <p class="muted" data-i18n="offline.text">Your data is safe. Check your connection; we'll keep trying.</p>
+      <button class="btn-primary" id="offline-retry" data-i18n="offline.retry">Try again</button>
+      <p class="muted" id="offline-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
   <!-- ===== Log in / Sign up ===== -->
   <section id="view-auth" class="view center" hidden>
     <div class="card-narrow">
