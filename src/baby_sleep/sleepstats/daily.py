@@ -111,19 +111,22 @@ def is_early_morning_nap(
     tz: ZoneInfo,
     rules: DayNightRules = RULES,
 ) -> bool:
-    """Early-morning nap rule (Yotam, 6 Dec; SLEEP_METRICS §2): a sleep starting between
-    04:00 and 07:00 is a nap if the baby had been awake for at least 60 minutes since
-    ``prev_night_end``, the end of the night's last night sleep so far (UTC).
+    """Early-morning nap rule 4a (Yotam, 6 Dec; SLEEP_METRICS §2): a sleep starting
+    between 04:00 and 07:00 is a nap if the baby had been awake for at least 60 minutes,
+    counted from the later of ``prev_night_end`` (the end of the night's last night sleep
+    so far, UTC) and 04:00 that morning. Time awake before 04:00 doesn't count (option b):
+    up at 03:00 and asleep at 04:05 is one night with a waking, not a 3-hour nap.
 
     False when the night has no earlier sleep (then the sleep starts the night, rule 4).
-    The minutes awake count from the night's end even if part of them was before 04:00.
+    Real minutes, so a clock change inside the awake time is counted correctly (rule 8).
     """
     if prev_night_end is None:
         return False
-    clock = start.astimezone(tz).time()
-    if not (rules.early_nap_from <= clock < rules.night_end):
+    local = start.astimezone(tz)
+    if not (rules.early_nap_from <= local.time() < rules.night_end):
         return False
-    return _minutes(prev_night_end, start) >= rules.early_nap_min_awake_min
+    four = datetime.combine(local.date(), rules.early_nap_from, tzinfo=tz).astimezone(UTC)
+    return _minutes(max(prev_night_end, four), start) >= rules.early_nap_min_awake_min
 
 
 def is_night_sleep(
@@ -214,7 +217,8 @@ def label_sleeps(
     Night/nap can depend on the sleeps that follow (rule 3, and catnaps can chain:
     17:00-17:30, 17:50-18:30, bed at 19:00), so pass every sleep up to the end of the last
     sleep's night window. It also depends on the sleeps before (rule 4a: a 04:00-07:00
-    sleep is a nap after 60+ min awake since the night's last sleep), so also pass every
+    sleep is a nap after 60+ min awake since the night's last sleep, counted from 04:00 at
+    the earliest), so also pass every
     sleep that ends after 19:00 of the first sleep's sleep day. An ongoing sleep can be
     passed with ``end`` = now (rule 9).
     """
@@ -347,7 +351,7 @@ def night_settled(
     then may still join it, rule 4) and its last sleep has ended. An open sleep that
     started after the night's last wake but before 07:00 belongs to this night, so the
     night is still in progress and stays out of the averages until that sleep ends
-    (rule 9), unless it is an early-morning nap (awake 60+ min first, from 04:00).
+    (rule 9), unless it is an early-morning nap (awake 60+ min first, counted from 04:00).
     """
     if row.wake_at is None:
         return False

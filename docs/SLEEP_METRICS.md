@@ -47,7 +47,7 @@ window. Rules (`is_night_sleep`, `find_nights`; numbers in `rules.py`):
 | 2 | **Night wakings:** any awake time between night sleeps is a night waking, however long (no gap cut any more) | | |
 | 3 | **Late catnap at the edge:** a sleep that starts between 17:00 and 19:00 is night only if it lasts past 19:30, or the night's next sleep starts within 30 min of it ending (also when the catnap ends before 19:00: 18:00–18:50, then bed by 19:20); otherwise it's the day's last nap | `catnap_night_if_ends_after`, `catnap_link_gap_min` | 19:30, 30 min |
 | 4 | **Early wake, back to sleep:** a sleep that starts before 07:00 is night (awake 05:45–06:30, asleep 06:30–08:00 → night, with a 45 min waking), except an early-morning nap (4a). A sleep starting at 07:00 or later is a nap | `night_end` | 07:00 |
-| 4a | **Early-morning nap** (Yotam, 6 Dec): a sleep that starts between 04:00 and 07:00 is a nap if the baby had been awake for at least 60 min since the night's last sleep ended (up 04:48, asleep 06:20–06:50 → nap, morning wake 04:48). Under 60 min it's back to sleep (rule 4) | `early_nap_from`, `early_nap_min_awake_min` | 04:00, 60 min |
+| 4a | **Early-morning nap** (Yotam, 6 Dec): a sleep that starts between 04:00 and 07:00 is a nap if the baby had been awake for at least 60 min, counted from the later of the night's last sleep ending and 04:00 (up 04:48, asleep 06:20–06:50 → nap, morning wake 04:48; up 03:30, asleep 05:00 → 60 min from 04:00 → nap). Under 60 min it's back to sleep (rule 4) | `early_nap_from`, `early_nap_min_awake_min` | 04:00, 60 min |
 | 5 | **Long daytime sleep into the evening:** a sleep starting before 17:00 is a nap even if it runs past 19:00; the next sleep starts the night | `nap_if_starts_before` | 17:00 |
 | 6 | **No sleep in the window** (travel, hospital): that day has no night; it's incomplete and left out of averages (never counted as zero, §5) | | |
 | 7 | **Night ending early** (asleep 19:00–23:00, awake till morning): the night is 19:00–23:00 and the next day's morning wake is 23:00; the day is flagged `unusual` (still in averages) | `unusual_if_night_ends_before` | 04:00 |
@@ -76,10 +76,13 @@ Notes:
   only if the last one leads to bed within 30 min. Rule 5 comes first: a sleep starting
   before 17:00 is always a nap.
 * **Early-morning nap details (4a):** the 60 minutes count from the end of the night's
-  last night sleep (also one that started before 19:00, rule 3), even if part of them
-  was before 04:00 (awake 03:30, asleep 04:40 → 70 min → a nap; that night also ended
-  before 04:00, so it is flagged `unusual`).
-  Exactly 60 min is a nap. After an early nap, another sleep before 07:00 is a nap too
+  last night sleep (also one that started before 19:00, rule 3), but never from before
+  04:00 (Yotam, 6 Dec, option b): time awake before 04:00 doesn't count. Night 19:00–03:00,
+  asleep 04:05 → 5 min → one night with a 65-minute waking; awake from 03:30, asleep
+  04:40 → 40 min → night; night ends 03:30, asleep 05:00 → 60 min → a nap (that night
+  ended before 04:00, so it is also flagged `unusual`, and the morning wake is still
+  03:30); night ends 05:10, asleep 06:20 → 70 min → a nap. Exactly 60 min is a nap.
+  Minutes are real minutes (rule 8), from the real 04:00 on a clock-change morning. After an early nap, another sleep before 07:00 is a nap too
   (still 60+ min since the night ended). A sleep before 04:00 is always night, however
   long the waking (rule 2). If the night has no earlier sleep logged (e.g. the very
   first log is a 06:45 sleep), there is nothing to count from, so rule 4 applies and it
@@ -92,7 +95,9 @@ Known weak spots (worth questioning):
 * ~~Early riser's first nap before 07:00 counted as night (rule 4).~~ **Fixed by rule 4a**
   (Yotam, 6 Dec): up at 04:48, napping 06:20–06:50 now gives a 04:48 morning wake and a
   first nap at 06:20. What is left by design: a nap less than 60 minutes after waking
-  (up 05:00, asleep 05:40) is still "back to sleep", with a 40-minute waking.
+  (up 05:00, asleep 05:40) is still "back to sleep", with a 40-minute waking, and so is
+  a nap less than 60 minutes after 04:00 when the baby was up before then (up 03:00,
+  asleep 04:30).
 * **Missing logs look like long wakings.** If a parent forgets to log 02:00-04:00, it looks
   like a 2-hour waking. We can't tell the difference.
 * **One window for every age.** A 2-month-old's 18:30 bedtime with a 19:40 wake is
@@ -144,9 +149,9 @@ Until 07:00 another sleep can still join the night (rule 4), so the night stays 
 progress" even if the baby is awake. If the baby fell asleep again after the night's last
 wake and before 07:00 and that sleep is still open, the night is still in progress (rule
 9) until it ends, unless that sleep is an early-morning nap (rule 4a: from 04:00, after
-60+ min awake); then the night is over at 07:00 as usual. Windows end with the **last
-completed night**: at 06:30, "last night" is still the night before; from 07:00 it is the
-night that just ended.
+60+ min awake, counted from 04:00 at the earliest); then the night is over at 07:00 as
+usual. Windows end with the **last completed night**: at 06:30, "last night" is still the
+night before; from 07:00 it is the night that just ended.
 
 ## 7. Windows: 1, 2, 3, 7, 14, 30 days
 
@@ -236,7 +241,7 @@ it) and with **the last 30 days** (the 30-day window of §7, which includes this
 
 ## Open questions to revisit
 
-1. Early riser's nap before 07:00 within 60 min of waking still counted as night (§2, rule 4a).
+1. Early riser's nap before 07:00 within 60 min of waking (or of 04:00) still counted as night (§2, rule 4a).
 2. Minimum gap that counts as a night waking (§3).
 3. Mean vs median for night sleep (§7).
 4. Detecting days with forgotten naps (§5).

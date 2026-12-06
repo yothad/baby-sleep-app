@@ -216,7 +216,8 @@ def sleep_labels(
       night depends on the sleeps after it (SLEEP_METRICS §2, rule 3), and catnaps chain;
     * before the oldest row, back to 19:00 of its sleep day (every sleep that ends after
       then): a 04:00-07:00 sleep is a nap only after 60+ min awake since the night's last
-      sleep ended (rule 4a), so an early nap at the bottom of a page needs that night.
+      sleep ended, or since 04:00 if later (rule 4a), so an early nap at the bottom of a
+      page needs that night.
 
     An ongoing sleep is labelled as if it ended ``now`` (rule 9). Accepted gap: an ongoing
     sleep that started 17:00-19:00 reads as a nap until it lasts past 19:30 (rule 3),

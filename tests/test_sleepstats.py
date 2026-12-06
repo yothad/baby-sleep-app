@@ -254,7 +254,8 @@ def test_rule4_early_wake_then_back_to_sleep_before_0700_is_night() -> None:
 
 def test_early_nap_rule_sleep_from_0400_after_60_min_awake_is_a_nap() -> None:
     """Yotam, 6 Dec: a sleep starting 04:00-07:00 is a nap if the baby had been awake for
-    at least 60 min since the night's last sleep ended. The morning wake is that end."""
+    at least 60 min since the night's last sleep ended, counted from 04:00 at the earliest
+    (option b). The morning wake is the night's end."""
     # Up at 04:48, asleep 06:20-06:50 (92 min awake): the day's first nap.
     log = [
         iv("2026-11-10", "19:00", "2026-11-11", "04:48"),
@@ -295,16 +296,41 @@ def test_early_nap_rule_sleep_from_0400_after_60_min_awake_is_a_nap() -> None:
     ]
     n = _rows(early_hours, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
     assert n.wake_time == time(6, 0) and n.night_awake_min == 90
-    # Awake since 03:30, asleep at 04:40 (70 min): the wording counts the time awake since
-    # the night's last sleep ended, even though part of it was before 04:00, so it's a
-    # nap. The night ended at 03:30, before 04:00, so it is also flagged unusual (rule 7).
+    # Yotam, 6 Dec, option (b): the 60 min count only from 04:00, from the later of the
+    # night's end and 04:00. (Before his answer, awake 03:30 -> asleep 04:40 was a nap.)
+    # Awake since 03:30, asleep at 04:40: 40 min from 04:00 -> back to sleep, still night.
     straddle = [
         iv("2026-11-10", "19:00", "2026-11-11", "03:30"),
         iv("2026-11-11", "04:40", "2026-11-11", "06:30"),
     ]
-    d = _rows(straddle, "2026-11-10", "2026-11-11")
+    n = _rows(straddle, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n.wake_time == time(6, 30) and n.night_wakings == 1 and n.night_awake_min == 70
+    assert not n.unusual
+    # Night 19:00-03:00, asleep 04:05: 5 min from 04:00 -> one night with a 65 min waking.
+    three = [
+        iv("2026-11-10", "19:00", "2026-11-11", "03:00"),
+        iv("2026-11-11", "04:05", "2026-11-11", "07:30"),
+    ]
+    n = _rows(three, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n.wake_time == time(7, 30) and n.night_awake_min == 65
+    # Night ends before 04:00 (03:30): asleep at 05:00 is exactly 60 min from 04:00 -> a
+    # nap (and the night, ending 03:30, is flagged unusual, rule 7); 04:59 is 59 -> night.
+    from_four = [straddle[0], iv("2026-11-11", "05:00", "2026-11-11", "05:40")]
+    d = _rows(from_four, "2026-11-10", "2026-11-11")
     assert d[date(2026, 11, 10)].wake_time == time(3, 30) and d[date(2026, 11, 10)].unusual
-    assert d[date(2026, 11, 11)].first_nap_start == time(4, 40)
+    assert d[date(2026, 11, 11)].first_nap_start == time(5, 0)
+    assert d[date(2026, 11, 11)].first_wake_window_min == 90  # from the real wake, 03:30
+    from_four_59 = [straddle[0], iv("2026-11-11", "04:59", "2026-11-11", "05:40")]
+    n = _rows(from_four_59, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n.wake_time == time(5, 40) and n.night_wakings == 1
+    # Night ends after 04:00 (05:10): the 60 min count from 05:10. 06:20 is 70 -> a nap.
+    after_four = [
+        iv("2026-11-10", "19:00", "2026-11-11", "05:10"),
+        iv("2026-11-11", "06:20", "2026-11-11", "06:50"),
+    ]
+    d = _rows(after_four, "2026-11-10", "2026-11-11")
+    assert d[date(2026, 11, 10)].wake_time == time(5, 10)
+    assert d[date(2026, 11, 11)].nap_lengths_min == [30]
     # The 60 min count from the night's last *night* sleep: after an early nap, another
     # sleep before 07:00 is a nap too.
     two_naps = [*log[:2], iv("2026-11-11", "06:55", "2026-11-11", "07:20")]

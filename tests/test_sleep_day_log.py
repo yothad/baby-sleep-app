@@ -152,10 +152,12 @@ def test_dst_days_use_the_clock_time_cut() -> None:
     ]
 
 
-def test_early_nap_counts_real_minutes_across_a_clock_change() -> None:
-    # Rule 4a counts the 60 min in real minutes, like every duration (rule 8).
-    # Europe/London falls back at 02:00 on 25 Oct 2026: awake 01:30-06:40 (6 h 10 m real),
-    # so the 06:40 sleep is an early nap of 25 Oct and the morning wake is 01:30.
+def test_early_nap_counts_from_0400_across_a_clock_change() -> None:
+    # Rule 4a counts the 60 min in real minutes from the later of the night's end and
+    # 04:00 (Yotam, 6 Dec, option b). Clocks change at or before 04:00 in these zones, so
+    # the change falls before the count starts and clock and real minutes agree.
+    # Europe/London falls back at 02:00 on 25 Oct 2026: night ends 01:30, asleep 06:40 is
+    # 160 min from 04:00 -> an early nap of 25 Oct, and the morning wake is still 01:30.
     lon = ZoneInfo("Europe/London")
     autumn = [
         iv(lon, "2026-10-24", "19:00", "2026-10-25", "01:30"),
@@ -164,15 +166,19 @@ def test_early_nap_counts_real_minutes_across_a_clock_change() -> None:
     assert labels(autumn, lon) == [("2026-10-24", "night"), ("2026-10-25", "nap")]
     row = compute_daily(autumn, lon, date(2026, 10, 25), date(2026, 10, 25))[0]
     assert row.morning_wake == time(1, 30) and row.nap_lengths_min == [19]
-    # Europe/Helsinki falls back at 04:00 EEST to 03:00 EET on 25 Oct 2026: awake from
-    # 03:30 EEST to 04:10 EET is 40 minutes on the clock but 100 real minutes -> a nap.
+    # Europe/Helsinki falls back at 04:00 EEST to 03:00 EET on 25 Oct 2026, so 03:00-03:59
+    # happens twice and 04:00 means 04:00 EET. Night ends 03:30 EEST (the first 03:30).
+    # Asleep at 04:10 EET: 100 real minutes since the night ended, but only 10 since 04:00
+    # -> still night (before option b this was a nap). Asleep at 05:00 EET: 60 -> a nap.
     hel = ZoneInfo("Europe/Helsinki")
-    fall_back = [
-        iv(hel, "2026-10-24", "19:00", "2026-10-25", "03:30"),  # 03:30 EEST (before the change)
-        iv(hel, "2026-10-25", "04:10", "2026-10-25", "05:00"),  # 04:10 EET (after it)
-    ]
-    assert fall_back[1].start - fall_back[0].end == timedelta(minutes=100)
-    assert labels(fall_back, hel) == [("2026-10-24", "night"), ("2026-10-25", "nap")]
+    night = iv(hel, "2026-10-24", "19:00", "2026-10-25", "03:30")  # 03:30 EEST
+    back = iv(hel, "2026-10-25", "04:10", "2026-10-25", "05:00")  # 04:10 EET
+    assert back.start - night.end == timedelta(minutes=100)
+    assert labels([night, back], hel) == [("2026-10-24", "night"), ("2026-10-24", "night")]
+    nap = iv(hel, "2026-10-25", "05:00", "2026-10-25", "05:40")
+    assert labels([night, nap], hel) == [("2026-10-24", "night"), ("2026-10-25", "nap")]
+    nap_59 = iv(hel, "2026-10-25", "04:59", "2026-10-25", "05:40")
+    assert labels([night, nap_59], hel) == [("2026-10-24", "night"), ("2026-10-24", "night")]
 
 
 def test_label_is_a_value_object() -> None:

@@ -34,9 +34,10 @@ class DayNightRules(Contract):
     catnap_link_gap_min: int = Field(default=30, ge=0)
     # Early-morning nap (Yotam, 6 Dec): a sleep that starts between this time and 07:00
     # is a nap, not "back to sleep", if the baby had been awake for at least
-    # ``early_nap_min_awake_min`` since the night's last sleep ended. It narrows rule 4,
-    # so an early riser's 06:20 nap after waking at 04:48 is a nap and the morning wake
-    # stays 04:48. Before this time every sleep is night, however long the waking.
+    # ``early_nap_min_awake_min``, counted from the later of the night's last sleep ending
+    # and this time (Yotam, 6 Dec: time awake before 04:00 doesn't count). It narrows
+    # rule 4, so an early riser's 06:20 nap after waking at 04:48 is a nap and the morning
+    # wake stays 04:48. Before this time every sleep is night, however long the waking.
     early_nap_from: time = time(4, 0)
     early_nap_min_awake_min: int = Field(default=60, ge=0)
     # Rule 5: a sleep starting before this time is a nap, even if it runs past 19:00.
