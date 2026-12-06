@@ -181,6 +181,9 @@
       <button class="link earlier-link" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
     </div>
 
+    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only. -->
+    <section id="dash-main" class="dash" aria-live="polite" hidden></section>
+
     <div id="invite-card" class="nudge" hidden>
       <div class="nudge-text">
         <strong data-i18n="main.logTogether">Log together</strong>
@@ -228,6 +231,8 @@
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
       </div>
     </div>
+    <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
+    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
   </section>
 

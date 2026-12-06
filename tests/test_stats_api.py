@@ -7,11 +7,8 @@ with hard-coded sleep numbers. That keeps these tests valid when the sleep defin
 change (e.g. the fixed night window in #10).
 """
 
-import tempfile
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,15 +22,6 @@ from baby_sleep.models import Baby, BabyMember, SleepSession
 from baby_sleep.routers.stats import get_now
 from baby_sleep.sleepstats.store import load_daily, recompute_all, window_summaries
 from tests.conftest import World
-
-
-@pytest.fixture(scope="module")
-def scenarios() -> Iterator[ScenarioWorld]:
-    """The chatbot's synthetic babies, in their own throwaway database."""
-    with tempfile.TemporaryDirectory() as tmp:
-        w = ScenarioWorld(str(Path(tmp) / "scenarios.db"))
-        yield w
-        w.close()
 
 
 @pytest.fixture
@@ -134,7 +122,7 @@ def test_summary_equals_the_scenario_babys_known_values(
 def test_response_shape(client, world, db_session_factory, scenarios, frozen_now):
     _load_scenario("normal14", scenarios, world, db_session_factory)
     body = _get(client, world, 7).json()
-    assert set(body) == {"days", "summary", "daily"}
+    assert set(body) == {"days", "summary", "centers", "daily", "today"}  # centers/today: #32
     s = body["summary"]
     # medians and means, plus the complete-day counts the screen shows ("5 of 7 days complete")
     for key in (
@@ -162,7 +150,14 @@ def test_response_shape(client, world, db_session_factory, scenarios, frozen_now
 def test_empty_baby_has_no_summary(client, world, frozen_now):
     r = _get(client, world, 7)
     assert r.status_code == 200
-    assert r.json() == {"days": 7, "summary": None, "daily": []}
+    body = r.json()
+    assert {k: body[k] for k in ("days", "summary", "centers", "daily")} == {
+        "days": 7,
+        "summary": None,
+        "centers": None,
+        "daily": [],
+    }
+    assert body["today"]["day"] is None  # details in test_stats_card.py
 
 
 def test_sparse_baby_reports_complete_days(
