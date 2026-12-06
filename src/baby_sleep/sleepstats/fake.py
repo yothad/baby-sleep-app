@@ -12,7 +12,6 @@ from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from baby_sleep.planning.rules import band_for
-from baby_sleep.sleepstats.rules import RULES
 
 FAKE_NOTE = "[fake]"
 
@@ -79,11 +78,6 @@ def generate(
         # ---- naps ----
         for k in range(naps_n):
             start = awake_from + timedelta(minutes=max(30, rng.gauss(ww * weights[k], 10)))
-            if k == 0:
-                # A sleep starting before 07:00 counts as night (SLEEP_METRICS §2, rule 4),
-                # so a fake first nap never starts before then; otherwise an early riser's
-                # 06:40 nap would turn into "back to sleep" and hide the early waking.
-                start = max(start, datetime.combine(d, RULES.night_end, tzinfo=tz).astimezone(UTC))
             end = start + timedelta(minutes=lengths[k])
             out.append(FakeSleep(start, end))
             awake_from = end

@@ -208,11 +208,16 @@ def sleep_labels(
 ) -> dict[uuid.UUID, SleepLabel]:
     """Sleep day and night/nap of each sleep in ``rows``, keyed by sleep id (#14).
 
-    The labels come from ``sleepstats.label_sleeps``, never a second definition. Whether a
-    late catnap is night depends on the sleeps after it (SLEEP_METRICS §2, rule 3), and
-    catnaps can chain, so every sleep after the newest row up to the end of its night
-    window is read as context too, in one query (a page cut by ``until`` may leave them
-    out).
+    The labels come from ``sleepstats.label_sleeps``, never a second definition. A label
+    can depend on sleeps outside the page, so they are read as context too, in one query
+    (a page cut by ``until`` or ``limit`` may leave them out):
+
+    * after the newest row, up to the end of its night window: whether a late catnap is
+      night depends on the sleeps after it (SLEEP_METRICS §2, rule 3), and catnaps chain;
+    * before the oldest row, back to 19:00 of its sleep day (every sleep that ends after
+      then): a 04:00-07:00 sleep is a nap only after 60+ min awake since the night's last
+      sleep ended, or since 04:00 if later (rule 4a), so an early nap at the bottom of a
+      page needs that night.
 
     An ongoing sleep is labelled as if it ended ``now`` (rule 9). Accepted gap: an ongoing
     sleep that started 17:00-19:00 reads as a nap until it lasts past 19:30 (rule 3),
@@ -223,15 +228,18 @@ def sleep_labels(
     now = now or _now()
     tz = ZoneInfo(baby.timezone)
     newest = max(rows, key=lambda r: r.start_at)
+    oldest = min(rows, key=lambda r: r.start_at)
     _, window_end = night_window(sleep_day_of(newest.start_at.astimezone(tz)), tz)
-    after = db.scalars(
+    window_start, _ = night_window(sleep_day_of(oldest.start_at.astimezone(tz)), tz)
+    outside = db.scalars(
         select(SleepSession).where(
             SleepSession.baby_id == baby.id,
-            SleepSession.start_at > newest.start_at,
-            SleepSession.start_at < window_end,
+            ((SleepSession.start_at > newest.start_at) & (SleepSession.start_at < window_end))
+            | ((SleepSession.start_at < oldest.start_at) & (SleepSession.end_at > window_start)),
         )
     )
-    context = [*rows, *after]
+    in_page = {r.id for r in rows}
+    context = [*rows, *(r for r in outside if r.id not in in_page)]
     intervals = {r.id: Interval(r.start_at, r.end_at or max(now, r.start_at)) for r in context}
     labels = label_sleeps(list(intervals.values()), tz)
     return {r.id: labels[intervals[r.id]] for r in rows}
