@@ -655,7 +655,17 @@ function calendarDays() {
   return { today, yesterday: y.toISOString().slice(0, 10) };
 }
 
+// The newest render started for each card element: an older answer that arrives later
+// is dropped (#88).
+const dashRenders = new WeakMap();
+
 async function renderDashboard(el) {
+  const seq = (dashRenders.get(el) ?? 0) + 1;
+  dashRenders.set(el, seq);
+  const babyId = state.baby?.id;
+  // Answers can arrive out of order (a slow request for the baby shown before a switch).
+  // Only the newest render for the baby still selected may touch the card (#88).
+  const stale = () => dashRenders.get(el) !== seq || state.baby?.id !== babyId;
   let data, week;
   try {
     // The week comparison (#34) is optional: if only it fails, the card still shows.
@@ -663,11 +673,18 @@ async function renderDashboard(el) {
       api(babyPath(`/stats?days=${DASH_DAYS}`)),
       api(babyPath("/stats/compare")).then((r) => r.week, () => null),
     ]);
-  } catch { el.hidden = true; return; } // the card is extra: never block the screen on it
+  } catch {
+    if (!stale()) el.hidden = true; // the card is extra: never block the screen on it
+    return;
+  }
+  if (stale()) return;
   fillDashboard(el, data, week);
 }
 function fillDashboard(el, data, week) {
-  const html = dashboardHtml(data) + (week ? weekHtml(week) : "");
+  // The card already says "n of 7 days complete" for the same 7 days; the week block
+  // doesn't repeat it when it has nothing else to say (sparse data).
+  const cardCount = !!data.summary && data.summary.days === week?.days;
+  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "");
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
@@ -744,7 +761,7 @@ const changeSize = (ch) => (ch.kind === "count" ? fmtNum(Math.abs(ch.diff)) : fm
 /** One comparison: its plain-words lines, or "last week: 2 of 7 days complete" when the
  * earlier period has too few complete days to compare with. */
 function comparisonHtml(c) {
-  const title = `<h4>${t(`week.vs.${c.against}`)}</h4>`;
+  const title = `<h5>${t(`week.vs.${c.against}`)}</h5>`;
   if (!c.enough_data) {
     const short = t(`week.baselineComplete.${c.against}`, { n: c.complete_days, days: c.days });
     return `${title}<p class="dash-note">${short} · ${t("week.tooFew")}</p>`;
@@ -757,14 +774,18 @@ function comparisonHtml(c) {
   return `${title}<ul class="dash-changes">${lines.join("")}</ul>`;
 }
 
-/** The comparison block under the card: this week vs last week, and vs the last 30 days.
- * Too few complete days this week: one line saying so instead (shared dashboard rule). */
-function weekHtml(week) {
-  const complete = t("week.thisWeekComplete", { n: week.complete_days, days: week.days });
-  const body = week.complete_days < week.min_complete_days
-    ? `<h4>${t("week.title")}</h4><p class="dash-note">${t("card.complete", { n: week.complete_days, days: week.days })} · ${t("week.tooFew")}</p>`
-    : `${week.comparisons.map(comparisonHtml).join("")}<p class="dash-note">${complete}</p>`;
-  return `<div class="dash-week">${body}</div>`;
+/** The comparison block under the card: "This week" and how many of its days are
+ * complete, then vs last week and vs the last 30 days. With too few complete days this
+ * week, one line saying so instead (shared dashboard rule); ``cardCount``: the card above
+ * already shows the complete-day count, so it isn't repeated then. */
+function weekHtml(week, cardCount) {
+  const title = `<h4>${t("week.title")}</h4>`;
+  const complete = t("card.complete", { n: week.complete_days, days: week.days });
+  if (week.complete_days < week.min_complete_days) {
+    const note = cardCount ? t("week.tooFewAlone") : `${complete} · ${t("week.tooFew")}`;
+    return `<div class="dash-week">${title}<p class="dash-note">${note}</p></div>`;
+  }
+  return `<div class="dash-week">${title}<p class="dash-note">${complete}</p>${week.comparisons.map(comparisonHtml).join("")}</div>`;
 }
 
 // ---------------- chat (sleep assistant) ----------------

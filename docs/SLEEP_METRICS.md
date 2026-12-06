@@ -201,6 +201,17 @@ it) and with **the last 30 days** (the 30-day window of §7, which includes this
   | wakings | 0.5 per night |
 
   "At least" includes the edge: exactly 15 min is reported, 14 min is "about the same".
+* **Zero baseline:** when the earlier value is 0 (e.g. no naps last week), the 10% part
+  can't apply, so the minutes alone decide (15 min or more is a change).
+* **Missing value:** when a number has no value on one side (e.g. no wake time on any
+  complete day), it has no change and no direction; the screen says "not enough data"
+  for that line.
+* **Rounded values:** changes are taken between the windows' own rounded values (whole
+  minutes, wakings with one decimal), so the edge is judged on the numbers the summaries
+  show: 1.8 → 2.3 wakings is exactly 0.5, a change.
+* **Mean / median toggle:** the main-screen card can show the median or the mean
+  (§7), but the comparison doesn't change with it: clock times always use the median and
+  durations and wakings the mean, as in the summaries.
 * **Too few days:** a period is compared only when at least half its days are complete
   (`min_complete_share`: 4 of 7, 15 of 30). Otherwise the screen says "3 of 7 days
   complete" instead of a change.

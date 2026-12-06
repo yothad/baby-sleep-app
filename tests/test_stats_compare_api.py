@@ -15,10 +15,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from baby_sleep.chateval.scenarios import LAST_NIGHT, NOW
-from baby_sleep.models import BabyMember
+from baby_sleep.models import Baby, BabyMember
 from baby_sleep.routers.stats import get_now
 from baby_sleep.sleepstats.compare import compare_week
-from baby_sleep.sleepstats.store import load_daily
+from baby_sleep.sleepstats.store import find_last_night, load_daily, window_summaries
 from tests.conftest import World
 from tests.test_stats_api import _load_scenario
 
@@ -142,3 +142,15 @@ def test_other_babys_data_is_not_mixed_in(client, world, db_session_factory, sce
     r = client.get(f"/api/babies/{world.other_baby_id}/stats/compare", headers=world.stranger)
     assert r.status_code == 200
     assert r.json() == {"week": None}
+
+
+def test_weeks_end_where_every_window_ends(client, world, db_session_factory, scenarios):
+    """``find_last_night`` (used by the comparison) is where ``window_summaries`` end,
+    also when the last logged night is days old (#59)."""
+    _load_scenario("normal14", scenarios, world, db_session_factory)
+    for now in (NOW, NOW + timedelta(days=6)):
+        with db_session_factory() as db:
+            baby = db.get(Baby, uuid.UUID(world.baby_id))
+            assert baby is not None
+            assert find_last_night(db, baby, now) == window_summaries(db, baby, now)[0].end
+            assert find_last_night(db, baby, now) == LAST_NIGHT

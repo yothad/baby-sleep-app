@@ -34,7 +34,7 @@ from baby_sleep.schemas import (
 from baby_sleep.services.sleep import get_last_finished, get_open_session
 from baby_sleep.sleepstats.compare import MONTH, compare_week
 from baby_sleep.sleepstats.daily import sleep_day_of
-from baby_sleep.sleepstats.store import load_daily, window_summaries
+from baby_sleep.sleepstats.store import find_last_night, load_daily, window_summaries
 from baby_sleep.sleepstats.windows import WindowCenters, centers
 
 
@@ -83,12 +83,12 @@ class StatsService:
         """This week vs the previous week and vs the last 30 days, as of ``now`` (UTC).
 
         The weeks end with the same last completed night as every other window
-        (``window_summaries``), so "this week" here is the 7-day summary's window.
+        (``find_last_night``, which ``window_summaries`` uses too), so "this week" here
+        is the 7-day summary's window. The 30 days are loaded once.
         """
-        windows = window_summaries(self.db, baby, now, windows=(MONTH,))
-        if not windows:
+        end = find_last_night(self.db, baby, now)
+        if end is None:
             return StatsCompareOut(week=None)
-        end = windows[0].end
         rows = load_daily(self.db, baby.id, end - timedelta(days=MONTH - 1), end)
         return StatsCompareOut(week=compare_week(rows, end))
 
