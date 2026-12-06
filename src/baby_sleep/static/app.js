@@ -21,6 +21,11 @@ function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
+/** An email address as HTML for narrow lists: escaped, kept left-to-right inside Hebrew text (<bdi>),
+ *  and allowed to break before the "@" rather than mid-word when it doesn't fit (#49). */
+function emailHtml(email) {
+  return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
+}
 function toast(msg) {
   const box = $("toast"); box.textContent = msg; box.hidden = false;
   clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), 3200);
@@ -927,7 +932,7 @@ async function renderFamily(preselectRole) {
   catch (e) { $("family-error").textContent = e.message; return; }
   const me = m.members.find((x) => x.is_me);
   $("member-list").innerHTML = m.members.map((x) => {
-    let sub = escapeHtml(x.email);
+    let sub = emailHtml(x.email);
     if (x.role === "consultant") {
       sub += x.has_access
         ? ` · ${x.access_until ? t("family.until", { date: fmtDate(x.access_until) }) : t("family.noEndDate")}`
@@ -941,7 +946,7 @@ async function renderFamily(preselectRole) {
   }).join("");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${escapeHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
 
   const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
   const f = $("invite-form");
