@@ -15,6 +15,8 @@
   "common.now": "עכשיו",
   "common.someone": "מישהו",
   "common.tapToConfirm": "הקישו לאישור",
+  "common.err.network": "אין חיבור. נסו שוב מאוחר יותר.",
+  "common.err.server": "משהו השתבש. נסו שוב מאוחר יותר.",
   "dur.hm": "{h} ש׳ {m} ד׳",
   "dur.m": "{m} ד׳",
   "install.button": "התקנה",
@@ -197,5 +199,8 @@
   "chat.disclaimer": "התשובות מבוססות על היומן שלכם והנחיות כלליות. זה לא ייעוץ רפואי. כרגע באנגלית בלבד.",
   "chat.placeholder": "שאלו על השינה של התינוק (באנגלית)…",
   "chat.empty": "שאלו כל שאלה על השינה של התינוק, באנגלית. למשל: \"Why does she wake so early?\"",
-  "chat.typing": "חושב…"
+  "chat.typing": "חושב…",
+  "chat.notSent": "לא נשלח",
+  "chat.retry": "לנסות שוב",
+  "chat.err.limit": "הגעתם למגבלת השאלות להיום. נסו שוב מחר."
 }
