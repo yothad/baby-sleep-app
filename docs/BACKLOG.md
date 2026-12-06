@@ -46,6 +46,7 @@ Status on 5 Dec 2026:
 | S0.14 | Cloud environment `baby-sleep-app`: Groq key + `api.groq.com` allowed, nothing else (never production database or admin keys) | **done**: 3 Dec; real calls checked 5 Dec |
 | S0.15 | `dev` branch + staging app (Render + Supabase on the app's account; default branch `dev`) | **done**: 3 Dec ([SETUP.md §8](SETUP.md#8-staging-the-dev-app)) |
 | S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password + app password, Groq key, production DB password) | todo: postponed by Yotam |
+| S0.17 | Weekly release agent (`.claude/agents/release.md`): tidy `dev`, version bump, release PR; scheduled every Monday morning, plus on demand | **done**: 6 Dec |
 
 ## Already planned elsewhere
 - Predictions, sleep plans, recommendations, notifications: the roadmap table in the README.
