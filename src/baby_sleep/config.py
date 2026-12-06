@@ -13,6 +13,11 @@ class Settings(BaseSettings):
     # "prod" turns off the /docs pages and refuses to start with unsafe settings.
     environment: Literal["dev", "prod"] = "dev"
 
+    # Which copy of the app this is. "staging" serves app icons with an orange STAGING band
+    # and the name "Sleep Log (staging)", so the staging app is never mistaken for the live one
+    # on a phone's home screen. Production and local runs keep the normal icons.
+    app_variant: Literal["production", "staging"] = "production"
+
     database_url: str = "sqlite:///./data/baby_sleep.db"
 
     # Public address of the app; used to build links in emails.
