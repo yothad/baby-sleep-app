@@ -14,7 +14,7 @@ const store = {
 const VIEWS = ["loading", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
-  members: null, openSleep: null };
+  members: null, openSleep: null, dashTimer: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -27,7 +27,7 @@ function toast(msg) {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
-  if (view !== "main") stopTimer();
+  if (view !== "main") { stopTimer(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
@@ -38,6 +38,14 @@ const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
 const fmtDate = (iso) => new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// fmtHm / fmtSleepDay format values the API already gives in the baby's local time (a
+// clock time or a sleep date, no zone), so they use UTC to print them unchanged; fmtTime
+// and fmtDay convert UTC instants into the baby's zone with tz().
+/** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
+const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+/** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
+const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
   return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
@@ -369,11 +377,15 @@ async function openMain() {
   show("main");
   await refreshStatus();
   refreshInviteCard();
+  // The card's wake window is "as of" the server's clock: refresh it every minute.
+  clearInterval(state.dashTimer);
+  state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
 }
 async function refreshStatus() {
   try { state.status = await api(babyPath("/sleep/status")); }
   catch (e) { toast(e.message); return; }
   renderStatus();
+  renderDashboard($("dash-main"));
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
@@ -540,6 +552,95 @@ async function refreshInviteCard() {
   }
 }
 
+// ---------------- "Last night" card + "today so far" (#32) ----------------
+// Every number comes from GET /stats (sleepstats, docs/SLEEP_METRICS.md); this code only
+// picks which ones to show and formats them. Read-only, so the consultant sees it too.
+const DASH_DAYS = 7;
+// Below this many complete days in the window, show "n of 7 days complete" instead of an
+// average that would mostly reflect one or two days (shared dashboard rule).
+const DASH_MIN_COMPLETE = 3;
+const dashCenter = () => (store.get("dashCenter") === "mean" ? "mean" : "median"); // default: median
+
+/** The baby's calendar date today and yesterday, as "YYYY-MM-DD". */
+function calendarDays() {
+  const today = dayKey(new Date().toISOString());
+  const y = new Date(`${today}T12:00:00Z`); y.setUTCDate(y.getUTCDate() - 1);
+  return { today, yesterday: y.toISOString().slice(0, 10) };
+}
+
+async function renderDashboard(el) {
+  let data;
+  try { data = await api(babyPath(`/stats?days=${DASH_DAYS}`)); }
+  catch { el.hidden = true; return; } // the card is extra: never block the screen on it
+  fillDashboard(el, data);
+}
+function fillDashboard(el, data) {
+  const html = dashboardHtml(data);
+  el.hidden = !html;
+  el.innerHTML = html;
+  // Mean / median: remembered on this phone; re-renders without fetching again.
+  el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
+    store.set("dashCenter", b.dataset.center);
+    fillDashboard(el, data);
+  }));
+}
+
+function dashStat(label, value, typical) {
+  return `<div class="dash-stat"><dt>${label}</dt><dd>${value}${typical ? `<span class="typical">${typical}</span>` : ""}</dd></div>`;
+}
+
+/** The card's HTML, or "" when there's nothing to show (then the card is hidden). */
+function dashboardHtml(data) {
+  const { summary: sum, centers, today } = data;
+  const { today: calToday, yesterday } = calendarDays();
+  const center = dashCenter();
+  const showTypical = !!sum && sum.complete_days >= DASH_MIN_COMPLETE;
+  // "7-day median: …" / "7-day mean: …" under a number.
+  const typicalLine = (value) => t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days, value });
+  const typ = (key, fmt) => {
+    const v = showTypical ? centers[key][center] : null;
+    return v == null ? "" : typicalLine(fmt(v));
+  };
+  const parts = [];
+
+  const night = sum && data.daily.find((d) => d.date === sum.end);
+  if (night) {
+    // "Last night" = the night that started yesterday evening. Until that night is over
+    // (SLEEP_METRICS §6) the newest completed night is older, so it's shown with its date.
+    const title = sum.end === yesterday ? t("card.lastNight") : t("card.nightOf", { day: fmtSleepDay(sum.end) });
+    const toggle = showTypical ? `<div class="dash-toggle" role="group" aria-label="${t("card.toggleAria")}">${
+      ["median", "mean"].map((c) => `<button type="button" data-center="${c}" aria-pressed="${c === center}">${t(c === "mean" ? "card.mean" : "card.median")}</button>`).join("")}</div>` : "";
+    const val = (v, fmt) => (v == null ? "–" : fmt(v));
+    parts.push(`<div class="dash-head"><h3>${title}</h3>${toggle}</div>
+      <dl class="dash-grid">
+        ${dashStat(t("card.bedtime"), val(night.bedtime, fmtHm), typ("bedtime", fmtHm))}
+        ${dashStat(t("card.wokeUp"), val(night.wake_time, fmtHm), typ("wake_time", fmtHm))}
+        ${dashStat(t("card.nightSleep"), val(night.night_sleep_min, fmtDur), typ("night_sleep_min", fmtDur))}
+        ${dashStat(t("card.wakings"), val(night.night_wakings, fmtNum), typ("night_wakings", fmtNum))}
+        ${dashStat(t("card.longest"), val(night.longest_stretch_min, fmtDur), typ("longest_stretch_min", fmtDur))}
+      </dl>`);
+    const notes = [t("card.complete", { n: sum.complete_days, days: sum.days })];
+    if (!showTypical) notes.push(t("card.tooFew"));
+    if (today.night_pending) notes.push(t("card.pending"));
+    parts.push(`<p class="dash-note">${notes.join(" · ")}</p>`);
+  }
+
+  const day = today.day;
+  if (day && (day.naps_count || today.awake_since)) {
+    const title = today.date === calToday ? t("card.todaySoFar") : t("card.daySoFar", { day: fmtSleepDay(today.date) });
+    const naps = day.naps_count ? t("card.napsValue", { n: day.naps_count, dur: fmtDur(day.nap_min_total) }) : t("card.noNaps");
+    const napsTyp = showTypical && centers.naps_count[center] != null
+      ? typicalLine(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
+      : "";
+    const stats = [dashStat(t("card.naps"), naps, napsTyp)];
+    if (today.awake_since) {
+      stats.push(dashStat(t("card.awakeNow"), fmtDur(today.current_wake_window_min), t("card.since", { time: fmtTime(today.awake_since) })));
+    }
+    parts.push(`<div class="dash-today"><h4>${title}</h4><dl class="dash-grid">${stats.join("")}</dl></div>`);
+  }
+  return parts.join("");
+}
+
 // ---------------- chat (sleep assistant) ----------------
 function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
@@ -582,6 +683,8 @@ async function openLog() {
   show("log");
   $("log-back").hidden = false;
   $("log-back").textContent = t(isConsultantAccount() ? "nav.families" : "nav.back");
+  // Parents have the card on the main screen; the consultant lands here instead (#32).
+  if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
   const list = $("log-list");
   list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   const since = new Date(Date.now() - 30 * 864e5).toISOString();
