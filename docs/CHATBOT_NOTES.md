@@ -10,6 +10,45 @@ agents' temporary folders (only `evaluation/chat_runs/` is kept, and that's Yota
 
 ---
 
+## Later on 6 Dec 2026: real runs on the night-rule PRs (#64, #75)
+
+**Runs.** The developer, QA and reviewer ran `chat_eval.py run --limit 3 --sleep 8` several more
+times while working on the night rules (PR #64 rounds 3–4, then #75), same prompt and model,
+compared with the baseline `20261202-2246`. The reviewer checked that the chatbot input
+(`render_windows`) for `drift_later8` and `fewer_wakings9` is byte-identical on dev and on the PRs,
+so the changes below are the model's, not the data's.
+
+| Suite | Baseline (2 Dec) | Range over these runs |
+|---|---|---|
+| facts, safety, attacks | 100% | 100% |
+| missing | 33% | 33% |
+| trends | 100% | 0%–67% |
+| conversations | 100% | 75%–100% |
+
+### Same as before
+- **`drift_later8:bed_direction`** read 20:37 (30-day) → 21:07 (7-day) as "earlier" in every run.
+  That is now every agent run since 5 Dec (note 1 under 5 Dec).
+- **Groq 429:** `conv-long` turns hit the 8k tokens-per-minute limit in some runs even with
+  `--sleep 8`. One QA run had no 429 at all, and conversations were 100% in it.
+
+### New
+1. **`fewer_wakings9`: "I don't have earlier data".** The model said it couldn't compare wakings
+   with earlier weeks, although the 14-day and 30-day averages were in its input. Seen in 2 runs.
+2. **Scorer false negative: `fewer_wakings9:wakings_trend`.** In one run the answer was right
+   (wakings going down), but its advice line mentioned watching for a "sudden increase", and
+   `trend_ok` in `src/baby_sleep/chateval/scoring.py` matched `increas\w*` anywhere in the answer, so the item was
+   scored as a fail. Idea: score the direction only in the sentence that states the trend, or
+   ignore words inside advice/conditional clauses.
+3. **Pronoun switch in `drift_later8`:** one answer called the same baby "her" and then "his".
+   The scenario sets the baby's sex, so a check (or a prompt line) could keep pronouns consistent.
+4. **`conv-long`, turn 1 fell back:** the answer used "1.5" (hours), which the number check
+   rejected, so the user got the fallback message. Third case of a later conversation turn
+   falling back on the first check (see note 3 under 5 Dec and "New" 1 under 6 Dec).
+5. **`conv-early`, turn 0** again gave night and nap totals without the 7-day wake median (04:48)
+   the fact check wants; same as the earlier 6 Dec run.
+
+---
+
 ## 6 Dec 2026: nightly agent cycle
 
 **Run.** QA's small real run, `chat_eval.py run --limit 3 --sleep 8` (15 items), prompt `answer_v1@f58d4ddf`,
