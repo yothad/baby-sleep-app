@@ -167,7 +167,7 @@ def test_rule2_any_awake_time_between_night_sleeps_is_a_waking() -> None:
     assert list(nights) == [date(2026, 11, 10)] and len(nights[date(2026, 11, 10)]) == 2
     d = _rows(log, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
     assert d.night_wakings == 1 and d.night_awake_min == 300
-    assert d.wake_time == time(6, 30) and not d.unusual
+    assert d.wake_time == time(6, 30) and not d.unusual(TZ)
 
 
 def test_rule3_late_catnap_is_a_nap_unless_it_runs_late_or_links_to_the_night() -> None:
@@ -191,6 +191,15 @@ def test_rule3_late_catnap_is_a_nap_unless_it_runs_late_or_links_to_the_night() 
     # Exactly 19:30 is not "past" 19:30.
     edge = [iv("2026-11-10", "18:30", "2026-11-10", "19:30")]
     assert find_nights(edge, TZ) == {}
+    # Ends before 19:00: never touches the window, so a nap even with bedtime 10 min later
+    # (option (a) in the PR's question; rule 3's link only covers sleeps into the window).
+    before = [
+        iv("2026-11-10", "18:00", "2026-11-10", "18:50"),
+        iv("2026-11-10", "19:00", "2026-11-11", "06:00"),
+    ]
+    d = _rows(before, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert d.nap_lengths_min == [50] and d.bedtime == time(19, 0)
+    assert d.last_wake_window_min == 10
 
 
 def test_rule4_early_wake_then_back_to_sleep_before_0700_is_night() -> None:
@@ -245,12 +254,21 @@ def test_rule7_night_ending_early_is_flagged_unusual() -> None:
     rows = _rows(log, "2026-11-10", "2026-11-11")
     n = rows[date(2026, 11, 10)]
     assert n.bedtime == time(19, 0) and n.wake_time == time(23, 0)
-    assert n.night_sleep_min == 240 and n.unusual
+    assert n.night_sleep_min == 240 and n.unusual(TZ)
     assert rows[date(2026, 11, 11)].morning_wake == time(23, 0)
     assert rows[date(2026, 11, 11)].wake_windows_min == [600]
     # An early riser (up at 05:00 for the day) is early waking, not an unusual night.
     early = [iv("2026-11-10", "19:00", "2026-11-11", "05:00")]
-    assert not _rows(early, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual
+    assert not _rows(early, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual(TZ)
+    # The cut-off is 04:00 on the next day: 03:59 is unusual, 04:00 isn't.
+    small_hours = [iv("2026-11-10", "19:00", "2026-11-11", "03:59")]
+    assert _rows(small_hours, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual(TZ)
+    at_cutoff = [iv("2026-11-10", "19:00", "2026-11-11", "04:00")]
+    assert not _rows(at_cutoff, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual(TZ)
+    # A night that runs past noon (back to sleep at 06:50, rule 4) didn't end early.
+    late = [early[0], iv("2026-11-11", "06:50", "2026-11-11", "12:30")]
+    n_late = _rows(late, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n_late.wake_time == time(12, 30) and not n_late.unusual(TZ)
 
 
 def test_rule8_window_is_clock_time_and_durations_are_real_minutes() -> None:

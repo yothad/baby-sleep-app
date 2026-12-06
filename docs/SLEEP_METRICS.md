@@ -52,10 +52,16 @@ Notes:
 * "Touches" means overlaps: a sleep ending exactly at 19:00, or starting exactly at
   07:00, doesn't touch the window. A sleep ending exactly at 19:30 hasn't lasted *past*
   19:30 (rule 3).
-* `unusual` (rule 7) is worked out from the stored wake time when read
-  (`DailyStats.unusual`), so it needs no database column. The 04:00 line separates a
-  broken night (the baby's night ended in the evening or the small hours) from ordinary
-  early waking (up for the day between 04:00 and 07:00).
+* `unusual` (rule 7): the night's last sleep ended before 04:00 on the next calendar day,
+  i.e. in the evening or the small hours. Worked out when read from the stored wake
+  moment (`DailyStats.unusual(tz)`), so it needs no database column. The 04:00 line
+  separates a broken night from ordinary early waking (up for the day between 04:00 and
+  07:00); a night that runs on past 07:00 (rule 4) is never flagged. The flag sits on the
+  night's own sleep day D, and the day stays in the averages (both open questions in
+  #10's PR).
+* A catnap that **ends before 19:00** never touches the window, so it is a nap (rule 1),
+  even if bedtime follows a few minutes later (18:00–18:50, then 19:00: a 10-minute last
+  wake window). Rule 3's 30-minute link only applies to sleeps that run into the window.
 * Per-baby windows (a baby whose night is 20:00–08:00) come later (#24).
 
 Known weak spots (worth questioning):
@@ -73,7 +79,7 @@ Known weak spots (worth questioning):
 | Column | Definition |
 |---|---|
 | `bedtime` | Local start time of the night's first segment |
-| `wake_time` | Local end time of the night's last segment (next calendar day) |
+| `wake_time` | Local end time of the night's last segment: usually the next calendar day; the same evening if the night ended early (rule 7, e.g. 23:00) |
 | `night_sleep_min` | Sum of the night's segments (time actually asleep) |
 | `night_awake_min` | Sum of gaps between segments |
 | `night_wakings` | Number of gaps. A waking = any logged gap inside the night, however short or long |

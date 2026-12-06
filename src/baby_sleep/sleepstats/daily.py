@@ -41,7 +41,9 @@ class DailyStats(Contract):
 
     # ---- night: starts on the evening of `date` ----
     bedtime: time | None = None  # local clock time
-    wake_time: time | None = None  # local clock time (on the next calendar day)
+    # Local clock time: usually on the next calendar day, but the same evening if the
+    # night ended early (rule 7, e.g. asleep 19:00-23:00).
+    wake_time: time | None = None
     bedtime_at: datetime | None = None  # UTC
     wake_at: datetime | None = None  # UTC
     night_sleep_min: int | None = None
@@ -64,21 +66,21 @@ class DailyStats(Contract):
 
     total_sleep_min: int | None = None  # naps + night, only when complete
 
-    @property
-    def unusual(self) -> bool:
-        """Rule 7 (#10): the night ended early, e.g. asleep 19:00-23:00, then awake.
+    def unusual(self, tz: ZoneInfo, rules: DayNightRules = RULES) -> bool:
+        """Rule 7 (#10): did the night end early (e.g. asleep 19:00-23:00, then awake)?
 
-        Derived from ``wake_time`` (not stored), so it needs no column. The night's last
-        sleep always ends after its 19:00 window opened, so a wake clock time from noon on
-        means the same evening, and one before ``unusual_if_night_ends_before`` means the
-        small hours.
+        True when the night's last sleep ended before ``unusual_if_night_ends_before``
+        (04:00) on the next calendar day: in the evening or the small hours. Waking for
+        the day between 04:00 and 07:00 is early waking, and a night that runs on past
+        07:00 (rule 4) is not early at all. Worked out when read, from ``wake_at``, so it
+        needs no database column. The flag sits on the night's own sleep day.
         """
-        if self.wake_time is None:
+        if self.wake_at is None:
             return False
-        return self.wake_time >= _NOON or self.wake_time < RULES.unusual_if_night_ends_before
-
-
-_NOON = time(12, 0)
+        cutoff = datetime.combine(
+            self.date + timedelta(days=1), rules.unusual_if_night_ends_before, tzinfo=tz
+        )
+        return self.wake_at < cutoff.astimezone(UTC)
 
 
 def sleep_day_of(local: datetime, rules: DayNightRules = RULES) -> date:
