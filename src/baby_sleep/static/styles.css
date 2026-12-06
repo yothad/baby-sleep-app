@@ -296,7 +296,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
 .chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
 .chat-retry { background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
-/* Send box and error line stay at the bottom of the screen together (#70). */
-.chat-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0; }
+/* Send box and error line stay at the bottom of the screen together (#70). While the parent scrolls
+   up, the footer sits at the very bottom, so it keeps clear of the iPhone home indicator itself.
+   The view's own bottom padding is then a plain 16px (not the safe area again), so screens without
+   a home indicator look exactly as before. */
+.chat-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
+#view-chat { padding-bottom: 16px; }
 .chat-footer .error { margin-bottom: 6px; }
 .chat-footer .error:empty { display: none; }

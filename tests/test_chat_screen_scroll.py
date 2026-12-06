@@ -51,6 +51,8 @@ def test_error_line_sits_in_the_sticky_footer_with_the_send_box() -> None:
     assert any("chat-footer" in p for p in _parents("chat-form"))
     assert _declarations(".chat-footer").get("position") == "sticky"
     assert _declarations(".chat-footer").get("bottom") == "0"
+    # No empty line above the send box when there's no error.
+    assert _declarations(".chat-footer .error:empty").get("display") == "none"
 
 
 def test_chat_scrolls_the_page_not_the_list() -> None:
@@ -60,3 +62,10 @@ def test_chat_scrolls_the_page_not_the_list() -> None:
     for fn in ("openChat", "onChatSend"):
         body = re.search(rf"function {fn}\(.*?\n}}\n", js, flags=re.S)
         assert body and "scrollChatToEnd()" in body.group(0), fn
+
+
+def test_chat_scroll_does_nothing_after_leaving_the_chat() -> None:
+    """An answer arriving after the parent tapped Back must not scroll the screen they're on."""
+    js = (STATIC / "app.js").read_text("utf-8")
+    body = re.search(r"function scrollChatToEnd\(.*?\n}\n", js, flags=re.S)
+    assert body and 'if ($("view-chat").hidden) return;' in body.group(0)

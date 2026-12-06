@@ -677,9 +677,12 @@ function chatBubble(m) {
 }
 /** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
  * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
- * grows with its messages, so setting its scrollTop did nothing (#70). The chat view is the last
- * thing on the page, so its end is the page's end. */
+ * grows with its messages, so setting its scrollTop did nothing (#70). While the chat is shown,
+ * every other view is hidden (display: none), so the chat's end is the page's end.
+ * Does nothing once the parent has left the chat: the history or an answer can arrive after they
+ * tapped Back, and scrolling then would jump the screen they are on to its bottom. */
 function scrollChatToEnd() {
+  if ($("view-chat").hidden) return;
   window.scrollTo(0, document.documentElement.scrollHeight);
 }
 async function openChat() {
