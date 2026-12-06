@@ -42,6 +42,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
 from sqlalchemy.engine import Dialect
@@ -332,6 +333,9 @@ class SleepDailyStats(Base):
     night_awake_min: Mapped[int | None]
     night_wakings: Mapped[int | None]
     longest_stretch_min: Mapped[int | None]
+    # Rule 7 (#10): the night ended before 04:00 next day (``daily.night_ended_early``).
+    # The server default fills existing rows with false until recompute-stats runs.
+    unusual: Mapped[bool] = mapped_column(default=False, server_default=false())
     # day
     morning_wake: Mapped[time | None] = mapped_column(Time())
     naps_count: Mapped[int] = mapped_column(default=0)

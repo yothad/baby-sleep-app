@@ -25,17 +25,18 @@ class DayNightRules(Contract):
     # Also the sleep-day cut: a sleep starting before 07:00 belongs to the previous
     # evening's night (rule 4), and day D's naps are the sleeps between 07:00 and 19:00.
     night_end: time = time(7, 0)
-    # Rule 3: a sleep that starts before 19:00 and runs into the window is night only if
-    # it lasts past this time...
+    # Rule 3: a sleep that starts between 17:00 and 19:00 is night only if it lasts past
+    # this time...
     catnap_night_if_ends_after: time = time(19, 30)
-    # ...or the next sleep starts within this many minutes of it ending. Otherwise it is
-    # the day's last nap.
+    # ...or the night's next sleep starts within this many minutes of it ending, even when
+    # the catnap ends before 19:00 (Yotam, 6 Dec). Otherwise it is the day's last nap.
     catnap_link_gap_min: int = Field(default=30, ge=0)
     # Rule 5: a sleep starting before this time is a nap, even if it runs past 19:00.
     nap_if_starts_before: time = time(17, 0)
     # Rule 7: a night whose last sleep ends before this time (next morning) is flagged
-    # ``unusual`` (e.g. asleep 19:00-23:00, then awake until morning). Waking for the day
-    # between this time and 07:00 is ordinary early waking, not an unusual night.
+    # ``unusual``, a stored column (e.g. asleep 19:00-23:00, then awake until morning).
+    # Waking for the day between this time and 07:00 is ordinary early waking, not an
+    # unusual night.
     unusual_if_night_ends_before: time = time(4, 0)
 
 

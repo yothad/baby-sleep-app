@@ -167,7 +167,7 @@ def test_rule2_any_awake_time_between_night_sleeps_is_a_waking() -> None:
     assert list(nights) == [date(2026, 11, 10)] and len(nights[date(2026, 11, 10)]) == 2
     d = _rows(log, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
     assert d.night_wakings == 1 and d.night_awake_min == 300
-    assert d.wake_time == time(6, 30) and not d.unusual(TZ)
+    assert d.wake_time == time(6, 30) and not d.unusual
 
 
 def test_rule3_late_catnap_is_a_nap_unless_it_runs_late_or_links_to_the_night() -> None:
@@ -191,15 +191,43 @@ def test_rule3_late_catnap_is_a_nap_unless_it_runs_late_or_links_to_the_night() 
     # Exactly 19:30 is not "past" 19:30.
     edge = [iv("2026-11-10", "18:30", "2026-11-10", "19:30")]
     assert find_nights(edge, TZ) == {}
-    # Ends before 19:00: never touches the window, so a nap even with bedtime 10 min later
-    # (option (a) in the PR's question; rule 3's link only covers sleeps into the window).
+    # Ends before 19:00, and the night's first sleep starts within 30 min (by 19:20):
+    # the catnap is the start of the night, and the gap is a waking (Yotam, 6 Dec).
     before = [
         iv("2026-11-10", "18:00", "2026-11-10", "18:50"),
-        iv("2026-11-10", "19:00", "2026-11-11", "06:00"),
+        iv("2026-11-10", "19:20", "2026-11-11", "06:00"),
     ]
     d = _rows(before, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
-    assert d.nap_lengths_min == [50] and d.bedtime == time(19, 0)
-    assert d.last_wake_window_min == 10
+    assert d.naps_count == 0 and d.bedtime == time(18, 0)
+    assert d.night_wakings == 1 and d.night_awake_min == 30
+    assert d.night_sleep_min == 50 + 640
+    # Same catnap, but the night starts at 20:00 (70 min later): the day's last nap.
+    late_bed = [before[0], iv("2026-11-10", "20:00", "2026-11-11", "06:00")]
+    d = _rows(late_bed, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert d.nap_lengths_min == [50] and d.last_nap_end == time(18, 50)
+    assert d.bedtime == time(20, 0) and d.last_wake_window_min == 70
+    assert d.night_wakings == 0
+    # 31 min is past the link: still a nap.
+    gap31 = [before[0], iv("2026-11-10", "19:21", "2026-11-11", "06:00")]
+    assert _rows(gap31, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].naps_count == 1
+    # The link needs the next sleep to be night: two catnaps 20 min apart before a 20:00
+    # bedtime are both naps; before a 19:10 bedtime they chain into the night.
+    two = [
+        iv("2026-11-10", "17:30", "2026-11-10", "18:00"),
+        iv("2026-11-10", "18:20", "2026-11-10", "18:45"),
+    ]
+    d = _rows([*two, late_bed[1]], "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert d.nap_lengths_min == [30, 25] and d.bedtime == time(20, 0)
+    chained = [*two, iv("2026-11-10", "19:10", "2026-11-11", "06:00")]
+    d = _rows(chained, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert d.naps_count == 0 and d.bedtime == time(17, 30) and d.night_wakings == 2
+    # Rule 5 still wins: a sleep starting before 17:00 is a nap, even right before bed.
+    afternoon = [
+        iv("2026-11-10", "16:30", "2026-11-10", "18:50"),
+        iv("2026-11-10", "19:00", "2026-11-11", "06:00"),
+    ]
+    d = _rows(afternoon, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert d.nap_lengths_min == [140] and d.bedtime == time(19, 0)
 
 
 def test_rule4_early_wake_then_back_to_sleep_before_0700_is_night() -> None:
@@ -254,21 +282,21 @@ def test_rule7_night_ending_early_is_flagged_unusual() -> None:
     rows = _rows(log, "2026-11-10", "2026-11-11")
     n = rows[date(2026, 11, 10)]
     assert n.bedtime == time(19, 0) and n.wake_time == time(23, 0)
-    assert n.night_sleep_min == 240 and n.unusual(TZ)
+    assert n.night_sleep_min == 240 and n.unusual
     assert rows[date(2026, 11, 11)].morning_wake == time(23, 0)
     assert rows[date(2026, 11, 11)].wake_windows_min == [600]
     # An early riser (up at 05:00 for the day) is early waking, not an unusual night.
     early = [iv("2026-11-10", "19:00", "2026-11-11", "05:00")]
-    assert not _rows(early, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual(TZ)
+    assert not _rows(early, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual
     # The cut-off is 04:00 on the next day: 03:59 is unusual, 04:00 isn't.
     small_hours = [iv("2026-11-10", "19:00", "2026-11-11", "03:59")]
-    assert _rows(small_hours, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual(TZ)
+    assert _rows(small_hours, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual
     at_cutoff = [iv("2026-11-10", "19:00", "2026-11-11", "04:00")]
-    assert not _rows(at_cutoff, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual(TZ)
+    assert not _rows(at_cutoff, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual
     # A night that runs past noon (back to sleep at 06:50, rule 4) didn't end early.
     late = [early[0], iv("2026-11-11", "06:50", "2026-11-11", "12:30")]
     n_late = _rows(late, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
-    assert n_late.wake_time == time(12, 30) and not n_late.unusual(TZ)
+    assert n_late.wake_time == time(12, 30) and not n_late.unusual
 
 
 def test_rule8_window_is_clock_time_and_durations_are_real_minutes() -> None:
@@ -411,3 +439,49 @@ def test_centers_agree_with_summarize_and_empty_is_none() -> None:
     assert c.nap_total_mean_min == s.nap_total_mean_min
     empty = centers([])
     assert empty.bedtime_mean is None and empty.wakings_median is None
+
+
+def test_unusual_is_stored_by_the_stats_update_and_recompute(db_session_factory) -> None:
+    """Rule 7's flag is a column (Yotam, 6 Dec): written by the normal stats update after
+    a change and by recompute-stats, and read back by ``load_daily``."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from baby_sleep.models import Baby, SleepDailyStats, SleepSession, SleepSource
+    from baby_sleep.sleepstats.store import load_daily, recompute_all, refresh_for_change
+
+    def stored(db: Session, baby: Baby) -> bool | None:
+        return db.scalar(
+            select(SleepDailyStats.unusual).where(
+                SleepDailyStats.baby_id == baby.id, SleepDailyStats.date == date(2026, 11, 10)
+            )
+        )
+
+    with db_session_factory() as db:
+        baby = Baby(name="Synthetic", timezone=str(TZ))
+        db.add(baby)
+        db.flush()
+        s = SleepSession(
+            baby_id=baby.id,
+            start_at=L("2026-11-10", "19:00"),
+            end_at=L("2026-11-10", "23:00"),
+            source=SleepSource.MANUAL,
+        )
+        db.add(s)
+        db.flush()
+        refresh_for_change(db, baby, (s.start_at, s.end_at))
+        assert stored(db, baby) is True
+        [row] = load_daily(db, baby.id, date(2026, 11, 10), date(2026, 11, 10))
+        assert row.unusual and row.wake_time == time(23, 0)
+
+        # Edited to a full night: the update clears the flag.
+        old_end, s.end_at = s.end_at, L("2026-11-11", "06:00")
+        db.flush()
+        refresh_for_change(db, baby, (s.start_at, old_end), (s.start_at, s.end_at))
+        assert stored(db, baby) is False
+
+        # recompute-stats writes the same flag.
+        s.end_at = L("2026-11-11", "02:00")
+        db.flush()
+        recompute_all(db, baby)
+        assert stored(db, baby) is True

@@ -50,6 +50,10 @@ class DailyStats(Contract):
     night_awake_min: int | None = None  # total time awake between bedtime and wake
     night_wakings: int | None = None
     longest_stretch_min: int | None = None
+    # Rule 7 (#10): the night ended early (e.g. asleep 19:00-23:00, then awake). Set by
+    # ``night_ended_early`` when the row is computed and stored as a column, so every
+    # reader (dashboard, chatbot) gets the same flag. Still counted in the averages.
+    unusual: bool = False
 
     # ---- day: naps of `date` ----
     morning_wake: time | None = None  # end of the previous night (local)
@@ -66,21 +70,20 @@ class DailyStats(Contract):
 
     total_sleep_min: int | None = None  # naps + night, only when complete
 
-    def unusual(self, tz: ZoneInfo, rules: DayNightRules = RULES) -> bool:
-        """Rule 7 (#10): did the night end early (e.g. asleep 19:00-23:00, then awake)?
 
-        True when the night's last sleep ended before ``unusual_if_night_ends_before``
-        (04:00) on the next calendar day: in the evening or the small hours. Waking for
-        the day between 04:00 and 07:00 is early waking, and a night that runs on past
-        07:00 (rule 4) is not early at all. Worked out when read, from ``wake_at``, so it
-        needs no database column. The flag sits on the night's own sleep day.
-        """
-        if self.wake_at is None:
-            return False
-        cutoff = datetime.combine(
-            self.date + timedelta(days=1), rules.unusual_if_night_ends_before, tzinfo=tz
-        )
-        return self.wake_at < cutoff.astimezone(UTC)
+def night_ended_early(
+    d: date, wake_at: datetime, tz: ZoneInfo, rules: DayNightRules = RULES
+) -> bool:
+    """Rule 7 (#10): did the night of sleep day ``d`` end early?
+
+    ``wake_at`` is the end of the night's last sleep (UTC). True when it is before
+    ``unusual_if_night_ends_before`` (04:00) on the next calendar day: in the evening or
+    the small hours. Waking for the day between 04:00 and 07:00 is early waking, and a
+    night that runs on past 07:00 (rule 4) is not early at all. The flag sits on the
+    night's own sleep day ``d``.
+    """
+    cutoff = datetime.combine(d + timedelta(days=1), rules.unusual_if_night_ends_before, tzinfo=tz)
+    return wake_at < cutoff.astimezone(UTC)
 
 
 def sleep_day_of(local: datetime, rules: DayNightRules = RULES) -> date:
@@ -102,28 +105,35 @@ def night_window(d: date, tz: ZoneInfo, rules: DayNightRules = RULES) -> tuple[d
 
 
 def is_night_sleep(
-    s: Interval, next_start: datetime | None, tz: ZoneInfo, rules: DayNightRules = RULES
+    s: Interval,
+    next_night_start: datetime | None,
+    tz: ZoneInfo,
+    rules: DayNightRules = RULES,
 ) -> bool:
     """Does this sleep count as night? Rules 1, 3, 4 and 5 of issue #10.
 
-    ``next_start`` is the start of the following sleep (None if there is none yet).
+    ``next_night_start`` is the start of the following sleep if that sleep counts as
+    night, else None (``find_nights`` works backwards, so it already knows).
     """
     local_start = s.start.astimezone(tz)
     w_start, w_end = night_window(sleep_day_of(local_start, rules), tz, rules)
-    # Rule 1 (and 4): touching the window makes the whole sleep night. A sleep that starts
-    # before 07:00 is inside its window by construction.
-    if not (s.start < w_end and s.end > w_start):
-        return False
-    if s.start >= w_start:
+    # Rules 1 and 4: a sleep that starts inside the window is night. One that starts
+    # before 07:00 is inside the previous evening's window by construction.
+    if w_start <= s.start < w_end:
         return True
-    # Started before 19:00 and runs into the window: the edge cases.
+    # Started on day D between 07:00 and 19:00.
     if local_start.time() < rules.nap_if_starts_before:
-        return False  # rule 5: a long afternoon nap; the next sleep starts the night
-    # Rule 3: a late catnap is night only if it runs late or leads straight into bed.
+        return False  # rule 5: a nap, even a long one past 19:00; the next sleep starts the night
+    # Rule 3, a sleep starting 17:00-19:00: night if it lasts past 19:30, or if the night's
+    # next sleep starts within 30 min of it ending. That covers a catnap that ends before
+    # 19:00 too (18:00-18:50, bed by 19:20: Yotam, 6 Dec). Otherwise the day's last nap.
     late_end = datetime.combine(local_start.date(), rules.catnap_night_if_ends_after, tzinfo=tz)
     if s.end > late_end.astimezone(UTC):
         return True
-    return next_start is not None and _minutes(s.end, next_start) <= rules.catnap_link_gap_min
+    return (
+        next_night_start is not None
+        and _minutes(s.end, next_night_start) <= rules.catnap_link_gap_min
+    )
 
 
 def find_nights(
@@ -136,11 +146,19 @@ def find_nights(
     night sleep has no night (rule 6).
     """
     items = sorted(intervals, key=lambda iv: iv.start)
+    night_sleeps: list[Interval] = []
+    # Backwards, so each sleep knows whether the one after it is night (rule 3's link).
+    next_night_start: datetime | None = None
+    for i in range(len(items) - 1, -1, -1):
+        s = items[i]
+        if is_night_sleep(s, next_night_start, tz, rules):
+            night_sleeps.append(s)
+            next_night_start = s.start
+        else:
+            next_night_start = None
     nights: dict[date, list[Interval]] = {}
-    for i, s in enumerate(items):
-        next_start = items[i + 1].start if i + 1 < len(items) else None
-        if is_night_sleep(s, next_start, tz, rules):
-            nights.setdefault(sleep_day_of(s.start.astimezone(tz), rules), []).append(s)
+    for s in reversed(night_sleeps):
+        nights.setdefault(sleep_day_of(s.start.astimezone(tz), rules), []).append(s)
     return nights
 
 
@@ -193,6 +211,7 @@ def _day(
         row.night_awake_min = sum(gaps)
         row.night_wakings = len(gaps)
         row.longest_stretch_min = max(s.minutes for s in night)
+        row.unusual = night_ended_early(d, night[-1].end, tz)
 
     morning: datetime | None = prev_night[-1].end if prev_night else None
     if morning is not None:

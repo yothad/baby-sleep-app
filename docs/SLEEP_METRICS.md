@@ -37,9 +37,9 @@ window. Rules (`is_night_sleep`, `find_nights`; numbers in `rules.py`):
 
 | # | Rule | Setting | Default |
 |---|---|---|---|
-| 1 | **Night sleep:** any sleep that touches the window counts **entirely** as night, even if it started before 19:00 or ends after 07:00. All other sleeps are naps | `night_start`, `night_end` | 19:00, 07:00 |
+| 1 | **Night sleep:** any sleep that touches the window counts **entirely** as night, even if it started before 19:00 or ends after 07:00. All other sleeps are naps, except a catnap linked to the night (rule 3) | `night_start`, `night_end` | 19:00, 07:00 |
 | 2 | **Night wakings:** any awake time between night sleeps is a night waking, however long (no gap cut any more) | | |
-| 3 | **Late catnap at the edge:** a sleep that starts before 19:00 and runs into the window is night only if it lasts past 19:30, or the next sleep starts within 30 min of it ending; otherwise it's the day's last nap | `catnap_night_if_ends_after`, `catnap_link_gap_min` | 19:30, 30 min |
+| 3 | **Late catnap at the edge:** a sleep that starts between 17:00 and 19:00 is night only if it lasts past 19:30, or the night's next sleep starts within 30 min of it ending (also when the catnap ends before 19:00: 18:00–18:50, then bed by 19:20); otherwise it's the day's last nap | `catnap_night_if_ends_after`, `catnap_link_gap_min` | 19:30, 30 min |
 | 4 | **Early wake, back to sleep:** a sleep that starts before 07:00 is night (awake 05:15–06:30, asleep 06:30–08:00 → night, with a 75 min waking). A sleep starting at 07:00 or later is a nap | `night_end` | 07:00 |
 | 5 | **Long daytime sleep into the evening:** a sleep starting before 17:00 is a nap even if it runs past 19:00; the next sleep starts the night | `nap_if_starts_before` | 17:00 |
 | 6 | **No sleep in the window** (travel, hospital): that day has no night; it's incomplete and left out of averages (never counted as zero, §5) | | |
@@ -53,15 +53,21 @@ Notes:
   07:00, doesn't touch the window. A sleep ending exactly at 19:30 hasn't lasted *past*
   19:30 (rule 3).
 * `unusual` (rule 7): the night's last sleep ended before 04:00 on the next calendar day,
-  i.e. in the evening or the small hours. Worked out when read from the stored wake
-  moment (`DailyStats.unusual(tz)`), so it needs no database column. The 04:00 line
-  separates a broken night from ordinary early waking (up for the day between 04:00 and
-  07:00); a night that runs on past 07:00 (rule 4) is never flagged. The flag sits on the
-  night's own sleep day D, and the day stays in the averages (both open questions in
-  #10's PR).
-* A catnap that **ends before 19:00** never touches the window, so it is a nap (rule 1),
-  even if bedtime follows a few minutes later (18:00–18:50, then 19:00: a 10-minute last
-  wake window). Rule 3's 30-minute link only applies to sleeps that run into the window.
+  i.e. in the evening or the small hours. Computed once with the rest of the row
+  (`night_ended_early` in `daily.py`) and stored as the column `sleep_daily_stats.unusual`
+  (Yotam, 6 Dec), by the normal stats update after every change and by
+  `recompute-stats`. Rows that existed before the column read `false` until
+  `recompute-stats` runs. The 04:00 line separates a broken night from ordinary early
+  waking (up for the day between 04:00 and 07:00); a night that runs on past 07:00
+  (rule 4) is never flagged. The flag sits on the night's own sleep day D, and the day
+  stays in the averages (Yotam, 6 Dec).
+* **Catnap that ends before 19:00** (Yotam, 6 Dec): 18:00–18:50 followed by a sleep that
+  starts by 19:20 (within `catnap_link_gap_min`, 30 min) is the start of the night:
+  bedtime 18:00, and the 30 minutes awake are a night waking. Followed by a 20:00
+  bedtime, it stays the day's last nap (a 70-minute last wake window). The link needs
+  the next sleep to be night itself, so catnaps a few minutes apart chain into the night
+  only if the last one leads to bed within 30 min. Rule 5 comes first: a sleep starting
+  before 17:00 is always a nap.
 * Per-baby windows (a baby whose night is 20:00–08:00) come later (#24).
 
 Known weak spots (worth questioning):
@@ -84,6 +90,7 @@ Known weak spots (worth questioning):
 | `night_awake_min` | Sum of gaps between segments |
 | `night_wakings` | Number of gaps. A waking = any logged gap inside the night, however short or long |
 | `longest_stretch_min` | Longest single segment |
+| `unusual` | True when the night ended before 04:00 on the next day (rule 7, §2); stored, false by default |
 
 Alternative for wakings: only count gaps >= 5 min (brief stirs often aren't logged
 consistently anyway). Not done: v1 counts what was logged.
