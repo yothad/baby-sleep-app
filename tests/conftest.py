@@ -23,12 +23,16 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
+from baby_sleep.chat.llm import NamedProvider  # noqa: E402
+from baby_sleep.chat.pipeline import ChatDeps  # noqa: E402
 from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
 from baby_sleep.config import Settings, get_settings  # noqa: E402
 from baby_sleep.db import get_db, make_engine  # noqa: E402
+from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult  # noqa: E402
 from baby_sleep.main import create_app  # noqa: E402
 from baby_sleep.models import AccountType, Baby, BabyMember, Base, Role, User  # noqa: E402
 from baby_sleep.routers.babies import get_invite_limiter  # noqa: E402
+from baby_sleep.routers.chat import get_chat_deps  # noqa: E402
 
 get_settings.cache_clear()
 
@@ -165,6 +169,33 @@ def world(client, db_session_factory) -> World:
         stranger=auth_headers(ids["stranger@x.com"], "stranger@x.com"),
         consultant_member_id=cm_id,
     )
+
+
+class FailingProvider:
+    """An LLM provider that is always down (the chain moves on to the next one)."""
+
+    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:  # type: ignore[no-untyped-def]
+        raise LLMError("429 rate limit")
+
+
+@pytest.fixture
+def chat(client):  # type: ignore[no-untyped-def]
+    """Returns a function that installs fake LLM providers for the chat endpoint.
+
+    ``chat("reply 1", "reply 2")`` answers with those replies in order; ``fail_first`` puts a
+    provider that is down in front; ``provider=`` installs any object with ``complete()``.
+    Shared by test_chat.py and test_chat_requests.py."""
+
+    def _install(*replies: str, fail_first: bool = False, provider: object = None) -> FakeProvider:
+        fake = FakeProvider(list(replies) or ["Fine.\n<summary>Fine.</summary>"])
+        chain = [NamedProvider("fake", provider or fake, "fake-model")]  # type: ignore[arg-type]
+        if fail_first:
+            chain.insert(0, NamedProvider("down", FailingProvider(), "m"))
+        deps = ChatDeps(settings=get_settings(), chain=chain)
+        client.app.dependency_overrides[get_chat_deps] = lambda: deps
+        return fake
+
+    return _install
 
 
 @pytest.fixture(scope="module")

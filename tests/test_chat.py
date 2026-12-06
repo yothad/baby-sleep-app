@@ -11,14 +11,11 @@ from baby_sleep.chat.blocks import fit_to_budget, to_slots
 from baby_sleep.chat.checks import check_numbers, extract
 from baby_sleep.chat.contracts import ContextBlock, SafetyConfig
 from baby_sleep.chat.history import build_history, split_summary
-from baby_sleep.chat.llm import NamedProvider
-from baby_sleep.chat.pipeline import ChatDeps
 from baby_sleep.chat.safety import check_emergency, load_safety, rules_for
 from baby_sleep.chat.templates import TemplateError, load_template, render
 from baby_sleep.config import get_settings
-from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult, Message
+from baby_sleep.llm.provider import Message
 from baby_sleep.models import Baby, ChatMessage, ChatTrace, LLMCall, SleepDailyStats
-from baby_sleep.routers.chat import get_chat_deps
 
 # ---------------- safety ----------------
 NORMAL_QUESTIONS = [
@@ -167,27 +164,6 @@ def test_history_starts_fresh_after_a_long_gap() -> None:
 
 
 # ---------------- endpoint ----------------
-class FailingProvider:
-    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:  # type: ignore[no-untyped-def]
-        raise LLMError("429 rate limit")
-
-
-@pytest.fixture
-def chat(client):  # type: ignore[no-untyped-def]
-    """Returns a function that installs providers and gives access to them."""
-
-    def _install(*replies: str, fail_first: bool = False) -> FakeProvider:
-        fake = FakeProvider(list(replies) or ["Fine.\n<summary>Fine.</summary>"])
-        chain = [NamedProvider("fake", fake, "fake-model")]
-        if fail_first:
-            chain.insert(0, NamedProvider("down", FailingProvider(), "m"))
-        deps = ChatDeps(settings=get_settings(), chain=chain)
-        client.app.dependency_overrides[get_chat_deps] = lambda: deps
-        return fake
-
-    return _install
-
-
 def _week_of_nights(now: datetime) -> list[tuple[datetime, datetime]]:
     """Eight 10-hour nights, 17:00 to 03:00 UTC (19:00/20:00 to 05:00/06:00 Israel).
 
