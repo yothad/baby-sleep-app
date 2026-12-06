@@ -32,6 +32,13 @@ class DayNightRules(Contract):
     # ...or the night's next sleep starts within this many minutes of it ending, even when
     # the catnap ends before 19:00 (Yotam, 6 Dec). Otherwise it is the day's last nap.
     catnap_link_gap_min: int = Field(default=30, ge=0)
+    # Early-morning nap (Yotam, 6 Dec): a sleep that starts between this time and 07:00
+    # is a nap, not "back to sleep", if the baby had been awake for at least
+    # ``early_nap_min_awake_min`` since the night's last sleep ended. It narrows rule 4,
+    # so an early riser's 06:20 nap after waking at 04:48 is a nap and the morning wake
+    # stays 04:48. Before this time every sleep is night, however long the waking.
+    early_nap_from: time = time(4, 0)
+    early_nap_min_awake_min: int = Field(default=60, ge=0)
     # Rule 5: a sleep starting before this time is a nap, even if it runs past 19:00.
     nap_if_starts_before: time = time(17, 0)
     # Rule 7: a night whose last sleep ends before this time (next morning) is flagged

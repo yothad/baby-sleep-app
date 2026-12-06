@@ -235,20 +235,81 @@ def test_rule3_late_catnap_is_a_nap_unless_it_runs_late_or_links_to_the_night() 
 
 
 def test_rule4_early_wake_then_back_to_sleep_before_0700_is_night() -> None:
+    # Awake 05:45-06:30 (45 min, under the early-nap rule's 60): still the night.
     log = [
-        iv("2026-11-10", "19:00", "2026-11-11", "05:15"),
+        iv("2026-11-10", "19:00", "2026-11-11", "05:45"),
         iv("2026-11-11", "06:30", "2026-11-11", "08:00"),  # starts before 07:00
     ]
     d = _rows(log, "2026-11-10", "2026-11-11")
     n = d[date(2026, 11, 10)]
-    assert n.wake_time == time(8, 0) and n.night_wakings == 1 and n.night_awake_min == 75
+    assert n.wake_time == time(8, 0) and n.night_wakings == 1 and n.night_awake_min == 45
     assert d[date(2026, 11, 11)].morning_wake == time(8, 0)
     assert d[date(2026, 11, 11)].naps_count == 0
     # A sleep starting at 07:00 or later is the first nap of the day.
     log2 = [log[0], iv("2026-11-11", "07:00", "2026-11-11", "08:00")]
     d2 = _rows(log2, "2026-11-10", "2026-11-11")
-    assert d2[date(2026, 11, 10)].wake_time == time(5, 15)
+    assert d2[date(2026, 11, 10)].wake_time == time(5, 45)
     assert d2[date(2026, 11, 11)].nap_lengths_min == [60]
+
+
+def test_early_nap_rule_sleep_from_0400_after_60_min_awake_is_a_nap() -> None:
+    """Yotam, 6 Dec: a sleep starting 04:00-07:00 is a nap if the baby had been awake for
+    at least 60 min since the night's last sleep ended. The morning wake is that end."""
+    # Up at 04:48, asleep 06:20-06:50 (92 min awake): the day's first nap.
+    log = [
+        iv("2026-11-10", "19:00", "2026-11-11", "04:48"),
+        iv("2026-11-11", "06:20", "2026-11-11", "06:50"),
+        iv("2026-11-11", "19:00", "2026-11-12", "06:00"),
+    ]
+    d = _rows(log, "2026-11-10", "2026-11-11")
+    assert d[date(2026, 11, 10)].wake_time == time(4, 48)
+    assert d[date(2026, 11, 10)].night_wakings == 0
+    assert d[date(2026, 11, 11)].morning_wake == time(4, 48)
+    assert d[date(2026, 11, 11)].nap_lengths_min == [30]
+    assert d[date(2026, 11, 11)].first_nap_start == time(6, 20)
+    assert d[date(2026, 11, 11)].first_wake_window_min == 92
+    assert not d[date(2026, 11, 10)].unusual
+    # Up at 05:30, asleep again 06:10 (40 min awake): back to sleep, still the night.
+    back = [
+        iv("2026-11-10", "19:00", "2026-11-11", "05:30"),
+        iv("2026-11-11", "06:10", "2026-11-11", "07:30"),
+    ]
+    n = _rows(back, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n.wake_time == time(7, 30) and n.night_wakings == 1 and n.night_awake_min == 40
+    # Exactly 60 min awake is a nap.
+    sixty = [
+        iv("2026-11-10", "19:00", "2026-11-11", "05:00"),
+        iv("2026-11-11", "06:00", "2026-11-11", "06:40"),
+    ]
+    d = _rows(sixty, "2026-11-10", "2026-11-11")
+    assert d[date(2026, 11, 10)].wake_time == time(5, 0)
+    assert d[date(2026, 11, 11)].nap_lengths_min == [40]
+    # 59 min is still the night.
+    fifty_nine = [sixty[0], iv("2026-11-11", "05:59", "2026-11-11", "06:40")]
+    n = _rows(fifty_nine, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n.wake_time == time(6, 40) and n.night_wakings == 1
+    # A long waking before 04:00 never makes a nap: 01:00-02:30 awake, asleep from 02:30.
+    early_hours = [
+        iv("2026-11-10", "19:00", "2026-11-11", "01:00"),
+        iv("2026-11-11", "02:30", "2026-11-11", "06:00"),
+    ]
+    n = _rows(early_hours, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
+    assert n.wake_time == time(6, 0) and n.night_awake_min == 90
+    # Awake since 03:30, asleep at 04:40 (70 min): the wording counts the time awake since
+    # the night's last sleep ended, even though part of it was before 04:00, so it's a
+    # nap. The night ended at 03:30, before 04:00, so it is also flagged unusual (rule 7).
+    straddle = [
+        iv("2026-11-10", "19:00", "2026-11-11", "03:30"),
+        iv("2026-11-11", "04:40", "2026-11-11", "06:30"),
+    ]
+    d = _rows(straddle, "2026-11-10", "2026-11-11")
+    assert d[date(2026, 11, 10)].wake_time == time(3, 30) and d[date(2026, 11, 10)].unusual
+    assert d[date(2026, 11, 11)].first_nap_start == time(4, 40)
+    # The 60 min count from the night's last *night* sleep: after an early nap, another
+    # sleep before 07:00 is a nap too.
+    two_naps = [*log[:2], iv("2026-11-11", "06:55", "2026-11-11", "07:20")]
+    d = _rows(two_naps, "2026-11-10", "2026-11-11")
+    assert d[date(2026, 11, 11)].nap_lengths_min == [30, 25]
 
 
 def test_rule5_sleep_starting_before_1700_is_a_nap_even_past_1900() -> None:
@@ -297,8 +358,8 @@ def test_rule7_night_ending_early_is_flagged_unusual() -> None:
     assert _rows(small_hours, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual
     at_cutoff = [iv("2026-11-10", "19:00", "2026-11-11", "04:00")]
     assert not _rows(at_cutoff, "2026-11-10", "2026-11-10")[date(2026, 11, 10)].unusual
-    # A night that runs past noon (back to sleep at 06:50, rule 4) didn't end early.
-    late = [early[0], iv("2026-11-11", "06:50", "2026-11-11", "12:30")]
+    # A night that runs past noon (back to sleep at 05:40, rule 4) didn't end early.
+    late = [early[0], iv("2026-11-11", "05:40", "2026-11-11", "12:30")]
     n_late = _rows(late, "2026-11-10", "2026-11-10")[date(2026, 11, 10)]
     assert n_late.wake_time == time(12, 30) and not n_late.unusual
 
@@ -307,12 +368,12 @@ def test_rule8_window_is_clock_time_and_durations_are_real_minutes() -> None:
     # Israel leaves summer time on 2026-10-25 at 02:00 (clocks go back one hour).
     log = [
         iv("2026-10-24", "19:00", "2026-10-25", "05:00"),
-        iv("2026-10-25", "06:45", "2026-10-25", "07:30"),  # 06:45 on the clock: night
+        iv("2026-10-25", "05:45", "2026-10-25", "07:30"),  # 05:45 on the clock: night
     ]
     d = _rows(log, "2026-10-24", "2026-10-24")[date(2026, 10, 24)]
     assert d.wake_time == time(7, 30) and d.night_wakings == 1
-    assert d.night_sleep_min == 11 * 60 + 45  # 10 clock hours, 11 real hours, + 45 min
-    assert d.night_awake_min == 105
+    assert d.night_sleep_min == 11 * 60 + 105  # 10 clock hours, 11 real hours, + 105 min
+    assert d.night_awake_min == 45
 
 
 def test_rule9_open_sleep_in_the_window_keeps_the_night_in_progress() -> None:
@@ -321,8 +382,12 @@ def test_rule9_open_sleep_in_the_window_keeps_the_night_in_progress() -> None:
     # Before 07:00 the night may still go on (rule 4), even with the baby awake.
     assert not night_settled(r, L("2026-11-11", "06:45"), None, TZ)
     assert night_settled(r, L("2026-11-11", "07:00"), None, TZ)
-    # Asleep again since 06:50 (still open): the night is in progress, out of averages.
-    assert not night_settled(r, L("2026-11-11", "09:00"), L("2026-11-11", "06:50"), TZ)
+    # Asleep again since 05:40 (still open, 40 min awake): the night is in progress.
+    assert not night_settled(r, L("2026-11-11", "09:00"), L("2026-11-11", "05:40"), TZ)
+    # Asleep since 06:50 after 110 min awake: an early nap (Yotam, 6 Dec), so the night is
+    # over at 07:00 even though that sleep is still going.
+    assert not night_settled(r, L("2026-11-11", "06:55"), L("2026-11-11", "06:50"), TZ)
+    assert night_settled(r, L("2026-11-11", "09:00"), L("2026-11-11", "06:50"), TZ)
     # A nap that started after 07:00 doesn't hold the night open.
     assert night_settled(r, L("2026-11-11", "08:00"), L("2026-11-11", "07:30"), TZ)
 
@@ -332,15 +397,18 @@ def test_sleep_day_cut_is_0700() -> None:
     assert sleep_day_of(L("2026-11-11", "07:00").astimezone(TZ)) == date(2026, 11, 11)
 
 
-def test_fake_first_nap_never_starts_inside_the_night_window() -> None:
-    """Fake early risers stay early risers: no fake 'nap' that rule 4 would call night."""
+def test_fake_early_riser_first_nap_before_0700_stays_a_nap() -> None:
+    """Fake early risers stay early risers (#10): with the clamp gone, their first nap may
+    start before 07:00 again, and the early-nap rule keeps it a nap, not night."""
     sleeps = generate(date(2026, 10, 1), 40, 7.0, TZ, Profile.EARLY_WAKING, seed=3)
     ivs = [Interval(s.start, s.end) for s in sleeps]
     nights = find_nights(ivs, TZ)
     night_sleeps = {s for segs in nights.values() for s in segs}
     naps = [s for s in ivs if s not in night_sleeps]
-    assert naps and all(s.start.astimezone(TZ).time() >= time(7, 0) for s in naps)
+    assert any(s.start.astimezone(TZ).time() < time(7, 0) for s in naps)
     assert len(nights) == 40  # one night per generated day
+    # No first nap swallowed by the night: every fake night ends before 07:00.
+    assert all(segs[-1].end.astimezone(TZ).time() < time(7, 0) for segs in nights.values())
 
 
 def test_add_fake_days_after_a_night_ending_before_0700_does_not_overlap(
