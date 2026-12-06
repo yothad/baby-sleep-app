@@ -452,7 +452,13 @@ class ChatRequest(Base):
     request_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # made on the phone
     question_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 hex of the question
     status: Mapped[str] = mapped_column(String(16), default=ChatRequestStatus.IN_PROGRESS)
-    # The saved answer, once done. Its question is found from it (see the service).
+    # The saved answer, once done.
     message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="SET NULL")
+    )
+    # The parent's saved question, once done (#93), so a replay returns exactly this
+    # question/answer pair. Null on rows from before #93: their question is found from
+    # the answer by time instead (see the service).
+    question_message_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("chat_messages.id", ondelete="SET NULL")
     )

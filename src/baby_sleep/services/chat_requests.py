@@ -19,18 +19,26 @@ remembers each id in ``chat_requests``:
 Ids are per user (a unique constraint on user + request id). Rows older than a day are
 ignored, so an id starts afresh after that (plan agreed on #71, point 5).
 
+A done row keeps both the answer's and the question's message ids (#93), so the replay
+returns exactly that pair. Rows from before #93 have no question id; for them the
+question is found from the answer by time (``question_for``).
+
 The chatbot itself (``chat/``) knows nothing of this: the chat router calls ``claim()``
 before ``chat.pipeline.answer()`` and ``finish()`` / ``fail()`` after it.
+``chat.pipeline.answer()`` returns only the answer, so the router finds out which question
+it saved with ``QuestionWatch`` (it sees the question being written to the database).
 """
 
 import hashlib
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from types import TracebackType
+from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, UOWTransaction
 
 from baby_sleep.models import ChatMessage, ChatRequest, ChatRequestStatus, utcnow
 
@@ -70,11 +78,12 @@ class SavedTurn:
 
 
 def question_for(db: Session, answer: ChatMessage) -> ChatMessage | None:
-    """The parent's question that ``answer`` replies to.
+    """The parent's question that ``answer`` replies to, found by time.
 
-    The chatbot saves both together, the question 1 ms before its answer
-    (``chat.pipeline._finish``), so it is that parent's latest question for this baby
-    up to the answer's time."""
+    Only a fallback since #93, for rows saved before the question's id was stored. The
+    chatbot saves both together, the question 1 ms before its answer
+    (``chat.pipeline._finish``), so it is that parent's latest question for this baby up
+    to the answer's time."""
     return db.scalar(
         select(ChatMessage)
         .where(
@@ -86,6 +95,53 @@ def question_for(db: Session, answer: ChatMessage) -> ChatMessage | None:
         .order_by(ChatMessage.created_at.desc())
         .limit(1)
     )
+
+
+class QuestionWatch:
+    """Notes the parent's questions saved through one database session inside a ``with``.
+
+    Why: ``chat.pipeline.answer()`` saves the question and its answer but returns only the
+    answer, and the chatbot's code is Track B's (not changed here). Watching the session's
+    writes gives the exact question row it saved, so the router can return and store that
+    one (#93) instead of guessing it by time.
+
+    Usage::
+
+        with QuestionWatch(db) as watch:
+            reply = answer(db, baby, user, text, deps)
+        question = watch.question_for(reply)
+    """
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self.saved: list[ChatMessage] = []
+
+    def __enter__(self) -> "QuestionWatch":
+        event.listen(self.db, "after_flush", self._collect)
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        event.remove(self.db, "after_flush", self._collect)
+
+    def _collect(self, session: Session, _flush: UOWTransaction, *_: Any) -> None:
+        # after_flush still lists the rows this flush inserted in ``session.new``.
+        self.saved.extend(
+            obj for obj in session.new if isinstance(obj, ChatMessage) and obj.role == "user"
+        )
+
+    def question_for(self, answer: ChatMessage) -> ChatMessage | None:
+        """The question saved with ``answer`` inside the ``with``.
+
+        ``answer()`` saves exactly one; if that ever changed, fall back to the time-based
+        lookup rather than guess between several."""
+        if len(self.saved) == 1:
+            return self.saved[0]
+        return question_for(self.db, answer)  # pragma: no cover - answer() saves one
 
 
 class ChatRequestService:
@@ -106,7 +162,11 @@ class ChatRequestService:
             return None
         # Only a done row with its answer gets here (see _may_start).
         answer = self.db.get(ChatMessage, row.message_id)
-        q = question_for(self.db, answer) if answer else None
+        q = None
+        if row.question_message_id is not None:  # exactly the question asked (#93)
+            q = self.db.get(ChatMessage, row.question_message_id)
+        if q is None and answer is not None:  # a row from before #93: find it by time
+            q = question_for(self.db, answer)
         if answer is None or q is None:  # pragma: no cover - deleted only with the baby
             return None
         return SavedTurn(question=q, answer=answer)
@@ -154,6 +214,7 @@ class ChatRequestService:
                 question_hash=digest,
                 status=ChatRequestStatus.IN_PROGRESS,
                 message_id=None,
+                question_message_id=None,
                 created_at=now,
             )
             .execution_options(synchronize_session=False)
@@ -164,10 +225,13 @@ class ChatRequestService:
         self.db.refresh(row)
         return row
 
-    def finish(self, row: ChatRequest, answer: ChatMessage) -> None:
-        """The chatbot answered (and saved the turn): later requests with this id get it."""
+    def finish(self, row: ChatRequest, question: ChatMessage | None, answer: ChatMessage) -> None:
+        """The chatbot answered (and saved the turn): later requests with this id get
+        exactly this question and answer back. Without a question (never expected) the
+        replay finds it by time, like a row from before #93."""
         row.status = ChatRequestStatus.DONE
         row.message_id = answer.id
+        row.question_message_id = question.id if question is not None else None
         self.db.commit()
 
     def fail(self, row: ChatRequest) -> None:

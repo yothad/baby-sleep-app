@@ -16,7 +16,7 @@ from baby_sleep.config import get_settings
 from baby_sleep.deps import DB, WriteAccess
 from baby_sleep.models import ChatMessage
 from baby_sleep.schemas import ChatAsk, ChatMessageOut, ChatTurnOut
-from baby_sleep.services.chat_requests import ChatRequestError, ChatRequestService, question_for
+from baby_sleep.services.chat_requests import ChatRequestError, ChatRequestService, QuestionWatch
 
 router = APIRouter(prefix="/api/babies/{baby_id}/chat", tags=["chat"])
 
@@ -90,11 +90,13 @@ def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
     except ChatRequestError as e:
         raise HTTPException(e.status, str(e)) from None
     try:
-        reply = answer(db, baby, user, body.message, deps)
+        with QuestionWatch(db) as watch:  # which question answer() saves (#93)
+            reply = answer(db, baby, user, body.message, deps)
     except Exception:
         if tracked is not None:
             requests.fail(tracked)  # so the same id may be sent again
         raise
+    question = watch.question_for(reply)
     if tracked is not None:
-        requests.finish(tracked, reply)
-    return _turn(question_for(db, reply), reply)
+        requests.finish(tracked, question, reply)
+    return _turn(question, reply)
