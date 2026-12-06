@@ -46,3 +46,7 @@ RULES = DayNightRules()
 # completed night. 1-3 day windows are shown day by day; longer ones as medians/means.
 WINDOWS: tuple[int, ...] = (1, 2, 3, 7, 14, 30)
 PER_DAY_MAX_WINDOW = 3
+# How far back (sleep days before today) to look for the last completed night. Older than
+# this, there's nothing recent to summarise and there are no windows. The same for any
+# windows asked for, so asking only for the 7-day window doesn't change it (#59).
+LAST_NIGHT_SEARCH_DAYS = max(WINDOWS) + 3
