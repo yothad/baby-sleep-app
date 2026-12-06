@@ -15,8 +15,9 @@ Test user and fake data (needs SUPABASE_SECRET_KEY in your local .env for the lo
     uv run baby-sleep recompute-stats                # rebuild sleep_daily_stats
 
 Demo account (#54, docs/SETUP.md "Demo account"):
-    uv run baby-sleep demo-setup                     # once: logins + "Demo Baby"
+    uv run baby-sleep demo-setup                     # once (staging workflow): logins + "Demo Baby"
     uv run baby-sleep demo-refresh                   # daily (GitHub Actions): up to last night
+    uv run baby-sleep demo-refresh --from-scratch    # wipe the demo baby only, rebuild
 
 A user created here has no password: they sign up in the app with the same email and
 are linked to this account automatically.
@@ -40,6 +41,7 @@ from baby_sleep.devtools import (
     ensure_auth_user,
     new_password,
     remove_fake,
+    unknown_password,
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
 from baby_sleep.services.demo import (
@@ -240,25 +242,29 @@ def demo_setup(
         bool, typer.Option("--no-login", help="Skip Supabase (local SQLite testing)")
     ] = False,
 ) -> None:
-    """Create (or reset the passwords of) the demo logins and the "Demo Baby".
+    """Create the demo logins and the "Demo Baby" (once, on staging).
 
-    Run once, locally, with SUPABASE_URL and SUPABASE_SECRET_KEY in your .env and
-    DATABASE_URL set for this shell only (docs/SETUP.md "Demo account"). Then
-    `demo-refresh` fills the log. New random passwords are shown once.
+    Normally run by the GitHub workflow "Demo setup (staging)" (docs/SETUP.md "Demo
+    account"); it also works locally with SUPABASE_URL, SUPABASE_SECRET_KEY and
+    DATABASE_URL set. New logins get a long random password that is never printed: set
+    your own with "Forgot password?" (the reset email reaches the app's Gmail). Running
+    it again changes no password and duplicates nothing. Then `demo-refresh` fills the log.
     """
     s = get_settings()
-    passwords = {DEMO_EMAIL: new_password(), DEMO_CONSULTANT_EMAIL: new_password()}
     try:
         parent_id = cons_id = None
         if not no_login:
-            parent_id = ensure_auth_user(s, DEMO_EMAIL, passwords[DEMO_EMAIL], DEMO_PARENT_NAME)
+            parent_id = ensure_auth_user(
+                s, DEMO_EMAIL, unknown_password(), DEMO_PARENT_NAME, reset_password=False
+            )
             if consultant:
                 cons_id = ensure_auth_user(
                     s,
                     DEMO_CONSULTANT_EMAIL,
-                    passwords[DEMO_CONSULTANT_EMAIL],
+                    unknown_password(),
                     DEMO_CONSULTANT_NAME,
                     account_type=AccountType.CONSULTANT.value,
+                    reset_password=False,
                 )
         birth = date.today() - timedelta(days=round(DEMO_AGE_MONTHS * 30.4375))
         with get_sessionmaker()() as db:
@@ -269,21 +275,32 @@ def demo_setup(
     typer.echo(f"Demo baby: {baby.name}  id={baby.id}  (is_demo=true)")
     if not no_login:
         for email in [DEMO_EMAIL] + ([DEMO_CONSULTANT_EMAIL] if consultant else []):
-            typer.echo(f"Login: {email}  Password: {passwords[email]}")
-        typer.echo("(shown once; save them in your password manager; rerun to reset)")
+            typer.echo(f"Login ready: {email}")
+        typer.echo('Passwords are not shown: set one with "Forgot password?" on the login screen.')
     typer.echo("Next: uv run baby-sleep demo-refresh")
 
 
 @app.command()
 def demo_refresh(
-    window_days: Annotated[int, typer.Option(min=1, help="Days of log to keep")] = WINDOW_DAYS,
+    window_days: Annotated[
+        int, typer.Option(min=1, help="Days of log the demo baby keeps (demo only)")
+    ] = WINDOW_DAYS,
     baby_id: Annotated[
         uuid.UUID | None, typer.Option(help="Only this baby (it must be marked demo)")
     ] = None,
+    from_scratch: Annotated[
+        bool,
+        typer.Option(
+            "--from-scratch",
+            help="First delete ALL of the demo baby's sleeps, then rebuild the window",
+        ),
+    ] = False,
 ) -> None:
     """Bring every demo baby's log up to last night, keeping the last WINDOW_DAYS days.
 
-    Only touches babies marked as demo; refuses anything else. Safe to run again.
+    Only touches babies marked as demo; refuses anything else, before deleting anything.
+    The window limits demo babies only: nothing trims real families' data. Safe to run
+    again. --from-scratch also undoes every edit made during demos.
     """
     with get_sessionmaker()() as db:
         svc = DemoService(db, window_days=window_days)
@@ -297,7 +314,7 @@ def demo_refresh(
                 babies = svc.demo_babies()
                 if not babies:
                     raise DemoError("No demo baby; run `baby-sleep demo-setup` first")
-            results = [svc.refresh(b) for b in babies]
+            results = [svc.refresh(b, from_scratch=from_scratch) for b in babies]
         except (DemoError, DevError) as e:
             db.rollback()
             typer.echo(f"Error: {e}", err=True)

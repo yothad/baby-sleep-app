@@ -31,6 +31,12 @@ def new_password() -> str:
     return secrets.token_urlsafe(12)
 
 
+def unknown_password() -> str:
+    """A long random password that nobody ever sees (the demo logins, #54): it is never
+    printed or stored. The owner sets a real one through "Forgot password?"."""
+    return secrets.token_urlsafe(48)
+
+
 def _admin(s: Settings) -> httpx.Client:
     key = s.supabase_secret_key.get_secret_value()
     if not (s.supabase_url and key):
@@ -48,12 +54,19 @@ def _admin(s: Settings) -> httpx.Client:
 
 
 def ensure_auth_user(
-    s: Settings, email: str, password: str, name: str, account_type: str = "parent"
+    s: Settings,
+    email: str,
+    password: str,
+    name: str,
+    account_type: str = "parent",
+    reset_password: bool = True,
 ) -> uuid.UUID:
     """Create the Supabase Auth user (email already confirmed), or reset its password.
 
     ``account_type`` ("parent" / "consultant") goes into the user metadata, where the
-    app reads it on the first sign-in."""
+    app reads it on the first sign-in. ``reset_password=False`` leaves an existing
+    user's password alone (the demo logins: rerunning setup must not undo the password
+    the owner chose)."""
     with _admin(s) as c:
         r = c.post(
             "/admin/users",
@@ -76,6 +89,8 @@ def ensure_auth_user(
             users = lst.json().get("users", [])
             for u in users:
                 if (u.get("email") or "").lower() == email:
+                    if not reset_password:
+                        return uuid.UUID(u["id"])
                     upd = c.put(f"/admin/users/{u['id']}", json={"password": password})
                     upd.raise_for_status()
                     return uuid.UUID(u["id"])

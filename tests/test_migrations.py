@@ -3,11 +3,16 @@
 SQLite can't change most columns in place, so Alembic's batch mode copies a table,
 drops the old one and renames the copy. If foreign keys were on, that drop would
 cascade and delete every child row (members, sleeps, stats): QA found exactly that
-for c51da4fd6bed in PR #63. This test fills a database at head with synthetic data,
-then goes down and up again, and checks every row is still there.
+for c51da4fd6bed in PR #63.
 
-Runs on SQLite by default, and on Postgres with TEST_DATABASE_URL (that database's
-public schema is wiped).
+``test_every_migration_keeps_rows_going_down_and_up`` is generic: it fills a database
+at head with synthetic data, then steps down ONE revision at a time to the base, and at
+each step goes back up that one revision and down again, checking that every table
+that exists on both sides of the step keeps all its rows. Then it climbs back to head
+one revision at a time. Every future migration is covered without editing this file.
+
+Runs on SQLite by default, and on Postgres with TEST_DATABASE_URL (CI does both; that
+database's public schema is wiped, so only a local database is accepted).
 """
 
 import os
@@ -18,7 +23,8 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, make_url, text
+from alembic.script import ScriptDirectory
+from sqlalchemy import Engine, inspect, make_url, text
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
@@ -28,9 +34,8 @@ from baby_sleep.models import AccountType, BabyMember, Role, User
 from baby_sleep.sleepstats.fake import Profile
 
 ROOT = Path(__file__).resolve().parents[1]
-TABLES = ("users", "babies", "baby_members", "sleep_sessions", "sleep_daily_stats")
-# The migrations this test steps over: the demo flag and the one before it.
-STEPS = ("c51da4fd6bed", "e85f47ec2211")
+# Tables the synthetic data must fill at head, so the test really moves rows around.
+FILLED = ("users", "babies", "baby_members", "sleep_sessions", "sleep_daily_stats")
 
 
 def _alembic(url: str) -> Config:
@@ -66,8 +71,16 @@ def db_url(tmp_path: Path) -> Iterator[str]:
 
 
 def _counts(engine: Engine) -> dict[str, int]:
+    """Rows in every app table that exists right now (not Alembic's own bookkeeping)."""
+    tables = [t for t in inspect(engine).get_table_names() if t != "alembic_version"]
     with engine.connect() as c:
-        return {t: c.execute(text(f"SELECT count(*) FROM {t}")).scalar_one() for t in TABLES}  # noqa: S608
+        return {t: c.execute(text(f'SELECT count(*) FROM "{t}"')).scalar_one() for t in tables}  # noqa: S608
+
+
+def _same_rows(before: dict[str, int], after: dict[str, int], step: str) -> None:
+    """Every table present before and after ``step`` has the same number of rows."""
+    lost = {t: (before[t], after[t]) for t in before.keys() & after.keys() if before[t] != after[t]}
+    assert not lost, f"{step} changed row counts (before, after): {lost}"
 
 
 def _fill(engine: Engine) -> None:
@@ -86,25 +99,35 @@ def _fill(engine: Engine) -> None:
         db.commit()
 
 
-def test_migrations_keep_every_row_going_down_and_up(db_url: str) -> None:
+def test_every_migration_keeps_rows_going_down_and_up(db_url: str) -> None:
     cfg = _alembic(db_url)
+    chain = list(ScriptDirectory.from_config(cfg).walk_revisions())  # head first
+    assert len({r.revision for r in chain if not r.nextrev}) == 1, "more than one head"
     command.upgrade(cfg, "head")
     engine = make_engine(db_url)
     try:
         _fill(engine)
-        before = _counts(engine)
-        assert all(before.values()), before  # every table really has rows
+        at_head = _counts(engine)
+        assert all(at_head[t] for t in FILLED), at_head  # the data really is there
 
-        command.downgrade(cfg, STEPS[1])
-        assert _counts(engine) == before
-        command.upgrade(cfg, "head")
-        assert _counts(engine) == before
-        command.downgrade(cfg, STEPS[1])
-        command.upgrade(cfg, "head")
-        assert _counts(engine) == before
-
-        with engine.connect() as c:  # the new column: false for the existing babies
+        with engine.connect() as c:  # c51da4fd6bed's column: false for existing babies
             flags = c.execute(text("SELECT is_demo FROM babies")).scalars().all()
         assert [bool(f) for f in flags] == [False, False]
+
+        for rev in chain:  # down one revision at a time, head -> base
+            below = rev.down_revision or "base"
+            assert isinstance(below, str), "merge revisions aren't expected here"
+            upper = _counts(engine)
+            command.downgrade(cfg, below)
+            lower = _counts(engine)
+            _same_rows(upper, lower, f"downgrade {rev.revision} -> {below}")
+            command.upgrade(cfg, rev.revision)  # and back up this one step, with data
+            _same_rows(lower, _counts(engine), f"upgrade {below} -> {rev.revision}")
+            command.downgrade(cfg, below)
+
+        assert _counts(engine) == {}  # at base: no app tables left
+        for rev in reversed(chain):  # and back to head one revision at a time
+            command.upgrade(cfg, rev.revision)
+        assert set(_counts(engine)) == set(at_head)  # the same tables as at the start
     finally:
         engine.dispose()

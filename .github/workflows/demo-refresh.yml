@@ -1,17 +1,19 @@
-# Daily refresh of the demo account's synthetic baby (#54).
+# Daily refresh of the demo account's synthetic baby (#54), on STAGING.
 #
-# Adds last night's (fake) sleeps to "Demo Baby" in the production database, deletes
-# its days older than 60, and recomputes its stats, so the demo always shows "last
-# night". It only ever touches babies marked is_demo; any other baby is refused.
-# Running it twice the same day changes nothing.
+# The demo lives on staging (the `dev` app and its own Supabase project, docs/SETUP.md
+# section 8), never on production. This adds last night's (fake) sleeps to "Demo Baby",
+# deletes its days older than 90, and recomputes its stats, so the demo always shows
+# "last night". It only ever touches babies marked is_demo; any other baby is refused.
+# Running it twice the same day changes nothing. Bonus: the daily database activity
+# keeps the free staging project from pausing after a week without use.
 #
-# Needs one repository secret (Settings -> Secrets and variables -> Actions), already
-# there for the nightly backup:
-#   SUPABASE_DB_URL   the same Session-pooler connection string Render uses
+# Needs one repository secret (Settings -> Secrets and variables -> Actions):
+#   STAGING_DB_URL   the staging DATABASE_URL (SETUP.md 8.1 step 2)
+# Until it is set, every run fails at the first step and changes nothing.
 #
-# It never runs migrations: the is_demo column must already exist (Render applies
-# migrations on deploy). One-time setup: docs/SETUP.md -> "Demo account".
-name: Daily demo refresh
+# It never runs migrations: Render applies dev's migrations to staging on deploy.
+# One-time setup: the "Demo setup (staging)" workflow (docs/SETUP.md "Demo account").
+name: Daily demo refresh (staging)
 
 on:
   schedule:
@@ -24,9 +26,10 @@ on:
 permissions:
   contents: read
 
-# Never two refreshes at once (a manual click while the scheduled one runs).
+# Never two demo jobs at once (a manual click while the scheduled run is going, or the
+# setup workflow): they share one group with demo-setup.yml.
 concurrency:
-  group: demo-refresh
+  group: demo-staging
   cancel-in-progress: false
 
 jobs:
@@ -34,23 +37,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check the secret is set
-        env:
-          DB: ${{ secrets.SUPABASE_DB_URL }}
-        run: |
-          if [ -z "$DB" ]; then
-            echo "::error::Set SUPABASE_DB_URL in the repo's Actions secrets"
-            exit 1
-          fi
-
-      # Scheduled runs start from the default branch (dev), but the database is
-      # production's: use main's code, so it matches production's schema (dev may
-      # already have a migration that production doesn't have yet).
+      # Staging runs dev's code and migrations, so the refresh runs dev's code too.
       - uses: actions/checkout@v6
         with:
-          ref: main
-          # Don't leave the GitHub token in .git/config: this job runs app code with
-          # the production DB secret and never needs git credentials.
+          ref: dev
+          # Don't leave the GitHub token in .git/config: this job never needs git.
           persist-credentials: false
 
       - uses: astral-sh/setup-uv@v7
@@ -60,7 +51,14 @@ jobs:
       - name: Install the app (no dev tools)
         run: uv sync --frozen --no-dev
 
+      # The secret is given to this step only. The command prints the baby's name, how
+      # many sleeps it added and removed, and the dates covered; nothing secret.
       - name: Refresh the demo baby
         env:
-          DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
-        run: uv run --no-sync baby-sleep demo-refresh
+          DATABASE_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Add the STAGING_DB_URL secret (docs/SETUP.md, Demo account)"
+            exit 1
+          fi
+          uv run --no-sync baby-sleep demo-refresh

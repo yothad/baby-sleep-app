@@ -1,8 +1,10 @@
 """The demo account (#54): a synthetic "Demo Baby" with a realistic, current log.
 
-Yotam logs in as the demo parent (or the demo consultant) to show the app. Every
-morning ``baby-sleep demo-refresh`` (run by ``.github/workflows/demo-refresh.yml``)
-brings the log up to last night and keeps a rolling window of days.
+Yotam logs in as the demo parent (or the demo consultant) to show the app. The demo
+lives on staging (the ``dev`` app and its own Supabase project), never production.
+Every morning ``baby-sleep demo-refresh`` (run by ``.github/workflows/demo-refresh.yml``)
+brings the log up to last night and keeps a rolling window of days. The window is for
+the demo baby only: real families' data is never trimmed.
 
 Safety: the refresh deletes data, so it only ever works on a baby whose ``is_demo``
 flag is set; anything else raises ``DemoError`` before a single row is touched.
@@ -14,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, delete, or_, select
+from sqlalchemy import ColumnElement, delete, or_, select, true
 from sqlalchemy.orm import Session
 
 from baby_sleep.devtools import add_fake_days, ensure_app_user, next_fake_day
@@ -39,7 +41,10 @@ DEMO_PARENT_NAME = "Demo Parent"
 DEMO_CONSULTANT_NAME = "Demo Consultant"
 DEMO_BABY = "Demo Baby"
 DEMO_AGE_MONTHS = 8.0  # three naps a day, the odd night waking: a typical consultant client
-WINDOW_DAYS = 60  # enough for the 7/14/30-day windows, small enough to stay tiny
+# How many days of log the demo baby keeps. This limits the DEMO BABY ONLY: the refresh
+# refuses any baby that isn't is_demo, and nothing in the app trims real families' data.
+# 90 days covers the 7/14/30-day windows with room to spare, and stays tiny (~500 rows).
+WINDOW_DAYS = 90
 
 # How often each kind of day appears. Mostly ordinary days, with the problems a
 # consultant would talk about now and then ("the odd bad night").
@@ -140,13 +145,19 @@ class DemoService:
         profiles, weights = zip(*_DAY_MIX, strict=True)
         return rng.choices(profiles, weights=weights)[0], day.toordinal()
 
-    def refresh(self, baby: Baby, now: datetime | None = None) -> RefreshResult:
+    def refresh(
+        self, baby: Baby, now: datetime | None = None, from_scratch: bool = False
+    ) -> RefreshResult:
         """Bring the demo baby's log up to last night and keep the last ``window_days``.
 
         Steps: refuse a non-demo baby; delete sleeps logged by hand during a demo (and a
         sleep left running) so each morning starts clean; delete sleeps and stats older
         than the window; add one generated day at a time up to last night; recompute the
         baby's stats once. Running it again the same day changes nothing.
+
+        ``from_scratch`` first deletes ALL of the demo baby's sleeps and stats (generated
+        ones too, so edits and deletions made during a demo are undone), then rebuilds
+        the whole window. Same guard: a baby that isn't demo is refused before any delete.
         """
         if not baby.is_demo:
             # Checked first, before any delete: this is the one guard for real families.
@@ -156,14 +167,18 @@ class DemoService:
         today = sleep_day_of(now.astimezone(tz), RULES)
         first_kept = today - timedelta(days=self.window_days)
 
-        removed = self._delete_sleeps(
-            baby,
-            or_(
-                SleepSession.end_at.is_(None),
-                SleepSession.notes.is_(None),
-                SleepSession.notes != FAKE_NOTE,
-            ),
-        )
+        if from_scratch:
+            removed = self._delete_sleeps(baby, true())
+            self.db.execute(delete(SleepDailyStats).where(SleepDailyStats.baby_id == baby.id))
+        else:
+            removed = self._delete_sleeps(
+                baby,
+                or_(
+                    SleepSession.end_at.is_(None),
+                    SleepSession.notes.is_(None),
+                    SleepSession.notes != FAKE_NOTE,
+                ),
+            )
         too_old = [sid for sid, d in self._day_of_each_sleep(baby, tz).items() if d < first_kept]
         if too_old:
             removed += self._delete_sleeps(baby, SleepSession.id.in_(too_old))

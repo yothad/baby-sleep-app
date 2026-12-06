@@ -293,3 +293,117 @@ def test_refresh_while_the_baby_is_still_asleep_does_not_lose_last_night(
         r.start_at.astimezone(TZ).date() for r in rows if r.start_at.astimezone(TZ).hour >= 17
     }
     assert last_night in nights
+
+
+# ---- round 4: 90 days, --from-scratch, no printed passwords (Yotam, 6 Dec) ------------
+
+
+def test_the_demo_keeps_90_days() -> None:
+    """90 days on the demo baby. The window limits the demo baby only."""
+    from baby_sleep.services.demo import WINDOW_DAYS
+
+    assert WINDOW_DAYS == 90
+
+
+def _sleeps(db: Session, baby: Baby) -> list[tuple[datetime, datetime | None, str | None]]:
+    rows = db.scalars(select(SleepSession).where(SleepSession.baby_id == baby.id))
+    return sorted((r.start_at, r.end_at, r.notes) for r in rows)
+
+
+def test_from_scratch_undoes_every_edit_made_during_a_demo(db: Session, demo: Baby) -> None:
+    svc = DemoService(db, window_days=WINDOW)
+    svc.refresh(demo, now=_morning(1))
+    fresh = _sleeps(db, demo)
+    # During a demo someone deleted one generated sleep and edited another. A normal
+    # refresh keeps both changes (they still carry the [fake] note)...
+    rows = db.scalars(
+        select(SleepSession).where(SleepSession.baby_id == demo.id).order_by(SleepSession.start_at)
+    ).all()
+    db.delete(rows[3])
+    rows[5].end_at = rows[5].end_at + timedelta(minutes=17)  # type: ignore[operator]
+    db.flush()
+    svc.refresh(demo, now=_morning(1))
+    assert _sleeps(db, demo) != fresh
+    # ...--from-scratch puts the log back exactly as a fresh build.
+    res = svc.refresh(demo, now=_morning(1), from_scratch=True)
+    assert _sleeps(db, demo) == fresh
+    assert res.removed == len(fresh) - 1 and res.added == len(fresh)
+
+
+def test_from_scratch_refuses_a_baby_that_is_not_demo(db: Session, real_baby: Baby) -> None:
+    before = _count(db, real_baby)
+    with pytest.raises(DemoError, match="not a demo baby"):
+        DemoService(db, window_days=WINDOW).refresh(real_baby, now=_morning(1), from_scratch=True)
+    assert _count(db, real_baby) == before
+
+
+def test_from_scratch_never_touches_other_babies(db: Session, demo: Baby, real_baby: Baby) -> None:
+    sleeps = _sleeps(db, real_baby)
+    DemoService(db, window_days=WINDOW).refresh(demo, now=_morning(1), from_scratch=True)
+    assert _sleeps(db, real_baby) == sleeps
+
+
+def test_cli_demo_refresh_from_scratch(run_cli, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    assert run_cli("demo-setup", "--no-login").exit_code == 0
+    assert run_cli("demo-refresh", "--window-days", "5").exit_code == 0
+    r = run_cli("demo-refresh", "--window-days", "5", "--from-scratch")
+    assert r.exit_code == 0, r.output
+    assert "removed" in r.output
+    with db_session_factory() as s:
+        _, baby = ensure_app_user(s, "parent@x.com", "Parent", None, date(2026, 3, 1))
+        s.commit()
+        baby_id = str(baby.id)
+    r = run_cli("demo-refresh", "--baby-id", baby_id, "--from-scratch")
+    assert r.exit_code != 0
+    assert "not a demo baby" in r.output
+
+
+def test_cli_demo_setup_never_prints_a_password(run_cli, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The demo logins get long random passwords that nobody sees; Yotam sets his own
+    with "Forgot password?". Rerunning setup must not reset the password he chose."""
+    calls: list[dict[str, object]] = []
+
+    def fake_auth_user(s, email, password, name, account_type="parent", reset_password=True):  # type: ignore[no-untyped-def]
+        calls.append({"email": email, "password": password, "reset": reset_password})
+        return uuid.uuid4()
+
+    monkeypatch.setattr(cli, "ensure_auth_user", fake_auth_user)
+    r = run_cli("demo-setup")
+    assert r.exit_code == 0, r.output
+    assert [c["email"] for c in calls] == [DEMO_EMAIL, DEMO_CONSULTANT_EMAIL]
+    for c in calls:
+        assert len(str(c["password"])) >= 40
+        assert str(c["password"]) not in r.output
+        assert c["reset"] is False
+    assert "Password:" not in r.output
+    assert len({c["password"] for c in calls}) == 2
+
+
+def test_ensure_auth_user_can_leave_an_existing_password_alone(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import httpx
+
+    from baby_sleep import devtools
+    from baby_sleep.config import Settings
+
+    seen: list[str] = []
+    uid = str(uuid.uuid4())
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req.method)
+        if req.method == "POST":
+            return httpx.Response(422, json={"msg": "already registered"})
+        if req.method == "GET":
+            return httpx.Response(200, json={"users": [{"id": uid, "email": DEMO_EMAIL}]})
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        devtools,
+        "_admin",
+        lambda s: httpx.Client(base_url="https://x.test", transport=httpx.MockTransport(handler)),
+    )
+    s = Settings()
+    got = devtools.ensure_auth_user(s, DEMO_EMAIL, "pw", "Demo", reset_password=False)
+    assert str(got) == uid and "PUT" not in seen
+    seen.clear()
+    devtools.ensure_auth_user(s, DEMO_EMAIL, "pw", "Demo")  # the test user: reset as before
+    assert "PUT" in seen
