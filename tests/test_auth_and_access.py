@@ -1,5 +1,6 @@
 """Supabase token verification, user linking, and per-baby access rules."""
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -10,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from baby_sleep import security
 from baby_sleep.config import Settings
 from baby_sleep.models import AccountType, User
-from tests.conftest import TEST_SUPABASE_URL, auth_headers, make_token
+from tests.conftest import TEST_JWT_SECRET, TEST_SUPABASE_URL, auth_headers, make_token
 
 # ---------- token verification ----------
 
@@ -33,6 +34,73 @@ def test_no_token_is_401(client, world):
 def test_bad_tokens_rejected(client, token_kwargs):
     h = {"Authorization": f"Bearer {make_token(uuid.uuid4(), 'a@x.com', **token_kwargs)}"}
     assert client.get("/api/me", headers=h).status_code == 401
+
+
+# ---------- clock leeway (#104) ----------
+# Our server clock may run a little behind Supabase's, so a brand-new token can carry an
+# `iat`/`nbf` a few seconds in our future. We allow 30 s for that; `exp` gets no leeway.
+
+
+@pytest.mark.parametrize("with_nbf", [False, True])
+@pytest.mark.parametrize("clock_ahead", [1, 10, 29])
+def test_token_issued_a_few_seconds_in_the_future_is_accepted(client, clock_ahead, with_nbf):
+    token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=clock_ahead, with_nbf=with_nbf)
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=h).status_code == 200
+
+
+@pytest.mark.parametrize("with_nbf", [False, True])
+@pytest.mark.parametrize("clock_ahead", [45, 300])
+def test_token_issued_past_the_leeway_is_refused(client, clock_ahead, with_nbf):
+    token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=clock_ahead, with_nbf=with_nbf)
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=h).status_code == 401
+
+
+def test_nbf_alone_past_the_leeway_is_refused():
+    """`nbf` is checked on its own, even when `iat` looks fine."""
+    now = int(time.time())
+    payload = {
+        "sub": str(uuid.uuid4()),
+        "email": "a@x.com",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+        "iat": now,
+        "nbf": now + 120,
+        "exp": now + 3600,
+    }
+    with pytest.raises(jwt.ImmatureSignatureError):
+        security.verify_access_token(jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256"))
+
+
+@pytest.mark.parametrize("expired_for", [2, 10, 3600])
+def test_expired_token_still_refused_without_leeway(expired_for):
+    """The leeway is only for "issued in the future"; an expired token is refused at once,
+    exactly as before #104."""
+    token = make_token(uuid.uuid4(), "a@x.com", expires_in=-expired_for)
+    with pytest.raises(jwt.ExpiredSignatureError):
+        security.verify_access_token(token)
+
+
+def test_token_from_clock_ahead_still_refused_once_expired():
+    """A token issued 10 s in our future that has already expired is still refused."""
+    token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=10, expires_in=-20)
+    with pytest.raises(jwt.ExpiredSignatureError):
+        security.verify_access_token(token)
+
+
+def test_bad_signature_still_refused_within_leeway(client):
+    token = make_token(
+        uuid.uuid4(),
+        "a@x.com",
+        clock_ahead=10,
+        secret="wrong-secret-wrong-secret-wrong-secret-123456",
+    )
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=h).status_code == 401
+    with pytest.raises(jwt.InvalidSignatureError):
+        security.verify_access_token(token)
 
 
 def test_garbage_token_is_401(client):

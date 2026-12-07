@@ -10,6 +10,7 @@ The phone app signs people in with Supabase Auth and sends the Supabase access t
 
 import hashlib
 import secrets
+import time
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
@@ -20,6 +21,12 @@ import jwt
 from baby_sleep.config import Settings, get_settings
 
 ASYMMETRIC_ALGS = ["ES256", "RS256", "EdDSA"]
+
+# Clock leeway for "issued in the future" (#104). Our server's clock may run a little
+# behind Supabase's, so a brand-new token's `iat`/`nbf` can look a few seconds ahead of
+# us. 30 s covers normal clock drift on synced servers while still refusing a token
+# minted minutes ahead. `exp` gets no leeway: an expired token is refused at once.
+TOKEN_CLOCK_LEEWAY_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -58,9 +65,20 @@ def _decode(token: str, s: Settings) -> dict[str, Any]:
     else:
         raise jwt.InvalidTokenError(f"Unsupported token algorithm {alg!r}")
 
-    return jwt.decode(
-        token, key, algorithms=algs, audience="authenticated", issuer=issuer, options=options
+    claims: dict[str, Any] = jwt.decode(
+        token,
+        key,
+        algorithms=algs,
+        audience="authenticated",
+        issuer=issuer,
+        options=options,
+        leeway=TOKEN_CLOCK_LEEWAY_SECONDS,
     )
+    # PyJWT applies one leeway to iat, nbf and exp alike. We only want it for iat/nbf, so
+    # check exp again strictly (same rule as PyJWT without leeway: refused once exp <= now).
+    if int(claims["exp"]) <= time.time():
+        raise jwt.ExpiredSignatureError("Signature has expired")
+    return claims
 
 
 def verify_access_token(token: str, settings: Settings | None = None) -> AuthClaims:
