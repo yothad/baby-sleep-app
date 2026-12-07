@@ -26,15 +26,21 @@ from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
 from baby_sleep.timezones import canonical_timezone
 
+NAIVE_TIME = "datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00"
 
-def _require_tz(dt: datetime) -> datetime:
-    """Reject naive datetimes (ambiguous across phones/timezones); store as UTC."""
+
+def require_tz(dt: datetime) -> datetime:
+    """Reject naive datetimes (ambiguous across phones/timezones); store as UTC.
+
+    Also used by ``services.sleep_bulk``, which reports a naive time as a problem of its row
+    instead of refusing the whole request.
+    """
     if dt.tzinfo is None or dt.utcoffset() is None:
-        raise ValueError("datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00")
+        raise ValueError(NAIVE_TIME)
     return dt.astimezone(UTC)
 
 
-AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
+AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
 
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name

@@ -31,6 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import BabyMember, SleepDailyStats, SleepSession
 from baby_sleep.schemas import BULK_MAX_ROWS
+from baby_sleep.services import sleep_bulk
 from baby_sleep.sleepstats import store
 from tests.conftest import World, assert_stats_match_recompute, count_stats_rows
 
@@ -227,6 +228,56 @@ def test_back_to_back_rows_do_not_overlap(client: TestClient, world: World) -> N
     rows = [_row(start, 60), _row(start + timedelta(minutes=60), 30)]
     r = client.post(_bulk(world), json={"rows": rows}, headers=world.mom)
     assert r.status_code == 201, r.text
+
+
+def test_rows_touching_logged_sleeps_are_allowed(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Touching a sleep in the log is not overlapping it (the same rule as the single Add):
+    a row may start the minute a logged sleep ends, or end the minute one starts, also the
+    sleep still running. Each case is its own request, so each is checked on its own."""
+    logged_start = NOW - timedelta(days=2)
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep", json=_row(logged_start, 60), headers=world.mom
+    )
+    assert r.status_code == 201
+    running_since = NOW - timedelta(hours=1)
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep/start",
+        json={"at": running_since.isoformat()},
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+
+    starts_at_its_end = _row(logged_start + timedelta(minutes=60), 45)
+    ends_at_its_start = _row(logged_start - timedelta(minutes=30), 30)
+    ends_when_running_began = _row(running_since - timedelta(minutes=40), 40)
+    for row in (starts_at_its_end, ends_at_its_start, ends_when_running_began):
+        r = client.post(_bulk(world), json={"rows": [row]}, headers=world.mom)
+        assert r.status_code == 201, (row, r.text)
+        assert r.json()["added"] == 1
+    assert _count(db_session_factory, world.baby_id) == 5
+
+
+def test_a_failure_after_the_insert_saves_nothing(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All or nothing also when something breaks after the rows were written (here the stats
+    rebuild): the sleeps and the stats are rolled back together."""
+
+    def broken(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("stats rebuild failed")
+
+    monkeypatch.setattr(sleep_bulk, "refresh_for_change", broken)
+    start = NOW - timedelta(days=3)
+    rows = [_row(start + timedelta(hours=4 * i), 60) for i in range(3)]
+    with pytest.raises(RuntimeError, match="stats rebuild failed"):
+        client.post(_bulk(world), json={"rows": rows}, headers=world.mom)
+    assert _count(db_session_factory, world.baby_id) == 0
+    assert count_stats_rows(db_session_factory, world.baby_id) == 0
 
 
 # ---------- duplicates ----------

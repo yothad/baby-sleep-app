@@ -16,7 +16,6 @@ from baby_sleep.schemas import (
     AwareDatetime,
     SleepBulkCreate,
     SleepBulkOut,
-    SleepBulkProblem,
     SleepLogOut,
     SleepManualCreate,
     SleepOut,
@@ -107,10 +106,9 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
     try:
         return sleep_bulk.add_bulk(db, access.baby, access.user, body.rows)
     except sleep_bulk.BulkRowsInvalid as e:
-        problems: list[SleepBulkProblem] = e.problems
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[p.model_dump() for p in problems],
+            detail=[p.model_dump() for p in e.problems],
         ) from e
 
 

@@ -28,15 +28,16 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, SleepSession, SleepSource, User
 from baby_sleep.schemas import (
+    NAIVE_TIME,
     SleepBulkOut,
     SleepBulkProblem,
     SleepBulkRow,
     SleepBulkRowResult,
+    require_tz,
 )
 from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, START_IN_FUTURE, WAKE_BEFORE_START
 from baby_sleep.sleepstats.store import refresh_for_change
 
-NAIVE_TIME = "Time must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00"
 OVERLAPS_ROW = "Overlaps row {n} of this batch"
 
 
@@ -60,6 +61,9 @@ class _Span:
 def _problem(
     index: int, field: str, kind: str, msg: str, other: int | None = None
 ) -> SleepBulkProblem:
+    """One problem of row ``index``, on ``field`` ("start_at" or "end_at"), in the shape of
+    FastAPI's own validation errors. ``kind`` is the code the app translates, ``msg`` the
+    English text; ``other`` is the other row of an overlap inside the batch."""
     return SleepBulkProblem.model_validate(
         {
             "loc": ["body", "rows", index, field],
@@ -71,7 +75,13 @@ def _problem(
 
 
 def _is_aware(dt: datetime) -> bool:
-    return dt.tzinfo is not None and dt.utcoffset() is not None
+    """Whether ``dt`` carries a timezone offset: the same check as the API's ``AwareDatetime``
+    (``schemas.require_tz``), asked here instead of raised, so it can be listed per row."""
+    try:
+        require_tz(dt)
+    except ValueError:
+        return False
+    return True
 
 
 def _own_problems(index: int, row: SleepBulkRow, now: datetime) -> list[SleepBulkProblem]:
@@ -93,14 +103,17 @@ def _own_problems(index: int, row: SleepBulkRow, now: datetime) -> list[SleepBul
 def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[SleepSession]:
     """The baby's sleeps that could clash with any row: one query for the whole batch,
     over the time from the earliest start to the latest wake-up (a running sleep has no
-    end yet, so it clashes with anything after its start)."""
+    end yet, so it clashes with anything after its start).
+
+    The bounds are inclusive on purpose: sleeps that only touch the batch are fetched too,
+    and ``_overlaps`` alone decides that touching is allowed (one place for that rule)."""
     lo, hi = min(s.start for s in spans), max(s.end for s in spans)
     return list(
         db.scalars(
             select(SleepSession).where(
                 SleepSession.baby_id == baby_id,
-                SleepSession.start_at < hi,
-                SleepSession.end_at.is_(None) | (SleepSession.end_at > lo),
+                SleepSession.start_at <= hi,
+                SleepSession.end_at.is_(None) | (SleepSession.end_at >= lo),
             )
         )
     )

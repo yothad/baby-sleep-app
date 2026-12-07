@@ -8,7 +8,12 @@
 //   - blank rows are not sent, half-typed rows are marked before anything is sent;
 //   - the server's per-row problems (422, nothing saved) land under the right row of the screen,
 //     even with a blank row in between, and an overlap names the other row by its screen number;
-//   - after a save each row shows "added" or "duplicate, skipped", with a summary.
+//   - after a save each row shows "added" or "duplicate, skipped", with a summary;
+//   - a row longer than 16 h is flagged before sending, and saved when Save all is tapped again;
+//   - a second tap on Save all while saving sends nothing; the screen scrolls to the first
+//     marked row; removing a row renumbers "Overlaps sleep n" on the others;
+//   - the real apiFetch keeps a 422's per-row list on the error (e.detail), which the screen
+//     reads.
 // Run by tests/test_bulk_screen.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -49,8 +54,10 @@ const CODE = [
   constDecl("BULK_MAX_ROWS"),
   constDecl("BULK_PROBLEM_KEYS"),
   ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkPayload", "bulkProblemText",
+    "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
     "openBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
-  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, openBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, get bulk() { return bulk; } };",
+  constDecl("BULK_LONG_MIN"),
+  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, openBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
 ].join("\n");
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0); // a fixed, synthetic moment
@@ -64,7 +71,7 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
   const els = {};
   const $ = (id) => (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", lastElementChild: null });
   const calls = [];
-  const fmt = (k, v = {}) => (v.n !== undefined ? `${k}:${v.n}` : k);
+  const fmt = (k, v = {}) => (v.n !== undefined ? `${k}:${v.n}` : v.dur !== undefined ? `${k}:${v.dur}` : k);
   const ctx = {
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     state: { baby: { id: "baby-a", name: "Mia", timezone } },
@@ -141,7 +148,7 @@ test("a half-typed row is marked and nothing is sent", async () => {
   fill(s, [["2026-12-01", "20:00", "06:00"], ["2026-12-02", "13:00", ""]]);
   await s.app.onSaveBulk();
   assert.equal(s.calls.length, 0);
-  assert.deepEqual(plain(s.app.bulk.rows[1].problems), ["bulk.err.pickTimes"]);
+  assert.deepEqual(plain(s.app.bulkProblemLines(s.app.bulk.rows[1])), ["bulk.err.pickTimes"]);
   assert.equal(s.$("bulk-error").textContent, "bulk.err.fixRows");
 });
 
@@ -174,7 +181,7 @@ test("the server's problems land under the right rows, overlaps name the screen 
   assert.equal(s.calls[0].url, "/api/babies/baby-a/sleep/bulk");
   assert.equal(s.calls[0].method, "POST");
   assert.equal(s.calls[0].body.rows.length, 3);
-  const problems = plain(s.app.bulk.rows.map((r) => r.problems));
+  const problems = plain(s.app.bulk.rows.map((r) => s.app.bulkProblemLines(r)));
   assert.deepEqual(problems, [
     ["bulk.err.overlapsRow:3"],
     [],
@@ -244,4 +251,120 @@ test("text typed into a row can't break the page", () => {
   const html = s.$("bulk-rows").innerHTML;
   assert.ok(!html.includes("<img"), html);
   assert.match(html, /value="&quot;&gt;&lt;img src=x onerror=alert\(1\)&gt;"/);
+});
+
+test("removing a row renumbers the overlaps named on the other rows", async () => {
+  const detail = [
+    { loc: ["body", "rows", 0, "start_at"], type: "overlaps_row", msg: "", ctx: { other_row: 2 } },
+    { loc: ["body", "rows", 2, "start_at"], type: "overlaps_row", msg: "", ctx: { other_row: 0 } },
+    { loc: ["body", "rows", 1, "end_at"], type: "end_in_future", msg: "", ctx: null },
+  ];
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("…"), { status: 422, detail }); } });
+  fill(s, [["2026-12-01", "20:00", "06:00"], ["2026-12-07", "13:00", "14:30"], ["2026-12-01", "23:00", "23:30"]]);
+  await s.app.onSaveBulk();
+  assert.deepEqual(plain(s.app.bulkProblemLines(s.app.bulk.rows[0])), ["bulk.err.overlapsRow:3"]);
+  // Remove the middle row: the third row is now sleep 2.
+  s.app.onBulkRowsClick({ target: { closest: () => ({ dataset: { remove: "1" } }) } });
+  assert.equal(s.app.bulk.rows.length, 2);
+  assert.deepEqual(plain(s.app.bulk.rows.map((r) => s.app.bulkProblemLines(r))),
+    [["bulk.err.overlapsRow:2"], ["bulk.err.overlapsRow:1"]]);
+  assert.match(s.$("bulk-rows").innerHTML, /bulk.err.overlapsRow:2/);
+  assert.doesNotMatch(s.$("bulk-rows").innerHTML, /bulk.err.overlapsRow:3/);
+  // Remove one of the pair: the other one no longer overlaps anything on the screen.
+  s.app.onBulkRowsClick({ target: { closest: () => ({ dataset: { remove: "1" } }) } });
+  assert.deepEqual(plain(s.app.bulkProblemLines(s.app.bulk.rows[0])), []);
+});
+
+test("the screen scrolls to the first marked row", async () => {
+  const detail = [{ loc: ["body", "rows", 1, "start_at"], type: "overlaps_existing", msg: "", ctx: null }];
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("…"), { status: 422, detail }); } });
+  const scrolled = [];
+  s.$("bulk-rows").querySelector = (sel) => ({ sel, scrollIntoView: (o) => scrolled.push([sel, o.block]) });
+  fill(s, [["2026-12-01", "20:00", "06:00"], ["2026-12-02", "13:00", "14:00"]]);
+  await s.app.onSaveBulk();
+  assert.deepEqual(plain(scrolled), [[".has-problem, .has-warning", "center"]]);
+});
+
+test("a second tap on Save all while saving sends nothing", async () => {
+  let finish;
+  const s = sandbox({ answer: () => new Promise((resolve) => { finish = resolve; }) });
+  fill(s, [["2026-12-01", "20:00", "06:00"]]);
+  const first = s.app.onSaveBulk();
+  assert.equal(s.$("bulk-save").disabled, true); // the button is off while the request runs
+  await s.app.onSaveBulk(); // a double tap that got through anyway
+  assert.equal(s.calls.length, 1);
+  finish({ added: 1, skipped: 0, rows: [{ index: 0, status: "added", sleep_id: "s0" }] });
+  await first;
+  assert.equal(s.$("bulk-save").disabled, false);
+  assert.equal(s.app.bulk.result.added, 1);
+});
+
+test("a sleep longer than 16 hours is flagged first, then saved when Save all is tapped again", async () => {
+  const s = sandbox({ answer: (body) => ({ added: body.rows.length, skipped: 0,
+    rows: body.rows.map((_, i) => ({ index: i, status: "added", sleep_id: `s${i}` })) }) });
+  // 14:30 -> 14:15 was meant as 15:15: read as the next day, 23 h 45 min.
+  fill(s, [["2026-12-01", "20:00", "06:00"], ["2026-12-02", "14:30", "14:15"]]);
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.app.bulk.rows[0].warning, null); // a 10 h night is fine
+  assert.equal(s.app.bulk.rows[1].warning, "bulk.warn.long:dur.hm");
+  assert.equal(s.$("bulk-error").textContent, "bulk.err.checkLong");
+  assert.match(s.$("bulk-rows").innerHTML, /bulk-warning">bulk.warn.long:dur.hm</);
+  // Changing the times asks again if the row is still long.
+  s.app.onBulkInput({ target: { dataset: { i: "1", f: "end" }, value: "14:00" } });
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 0);
+  // Tapping Save all again without changing it: it is what the parent meant, so it is sent.
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].body.rows.length, 2);
+  assert.equal(s.app.bulk.result.added, 2);
+});
+
+test("exactly 16 hours is not flagged", async () => {
+  const s = sandbox();
+  fill(s, [["2026-12-01", "14:00", "06:00"]]);
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 1);
+});
+
+// ---- the real apiFetch: a 422 keeps its per-row list (what onSaveBulk reads) ----
+function apiSandbox(answer) {
+  const code = [
+    topLevel("apiFetch"),
+    /^class ApiError[\s\S]*?^\}/m.exec(APP_JS)[0],
+    "globalThis.run = { apiFetch, ApiError };",
+  ].join("\n");
+  const ctx = {
+    t: (k) => k, state: { sb: null },
+    token: async () => "synthetic-token", beforeDeadline: (p) => p, noAnswer: () => new Error("no answer"),
+    withTimeLimit: () => { throw new Error("not used"); }, refreshFailure: () => null,
+    fetch: async () => answer, JSON, Array, Error, Promise,
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  return ctx.run;
+}
+const response = (status, body) => ({ status, ok: status < 400, statusText: "Unprocessable", json: async () => body });
+
+test("apiFetch: a 422 with a list keeps the list in e.detail and joins the messages", async () => {
+  const detail = [
+    { loc: ["body", "rows", 0, "start_at"], type: "overlaps_row", msg: "Overlaps row 2 of this batch", ctx: { other_row: 1 } },
+    { loc: ["body", "rows", 1, "end_at"], type: "end_in_future", msg: "Wake-up time cannot be in the future", ctx: null },
+  ];
+  const { apiFetch } = apiSandbox(response(422, { detail }));
+  const e = await apiFetch("/api/babies/b/sleep/bulk", { method: "POST", body: { rows: [] } }).then(() => null, (x) => x);
+  assert.ok(e, "apiFetch should throw");
+  assert.equal(e.status, 422);
+  assert.deepEqual(plain(e.detail), detail);
+  assert.equal(e.message, "Overlaps row 2 of this batch; Wake-up time cannot be in the future");
+});
+
+test("apiFetch: an error with a text detail has no e.detail", async () => {
+  const { apiFetch } = apiSandbox(response(403, { detail: "Only parents can do this" }));
+  const e = await apiFetch("/api/x", { method: "POST", body: {} }).then(() => null, (x) => x);
+  assert.equal(e.status, 403);
+  assert.equal(e.message, "Only parents can do this");
+  assert.equal(e.detail, undefined);
 });

@@ -4,7 +4,7 @@ The behaviour runs in node with the real functions from app.js, a fake page and 
 server (``tests/js/bulk_screen.test.cjs``; skipped where node isn't installed, CI has it):
 rows read on the baby's clock (DST nights included), the server's per-row problems shown
 under the right row, and each row's result after a save. The checks below keep the screen,
-the server and the locale files in step. The Playwright runs (EN + HE, 360 px) are in the PR.
+the server and the locale files in step. The browser runs (EN + HE, 360 px) are in the PR.
 """
 
 import json
@@ -51,16 +51,23 @@ def _problem_keys() -> dict[str, str]:
     return dict(re.findall(r'(\w+): "([\w.]+)"', m.group(1)))
 
 
+def _strings(lang: str) -> dict[str, str]:
+    data: dict[str, str] = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
+    return data
+
+
 def test_every_problem_the_server_sends_has_a_translated_text() -> None:
     keys = _problem_keys()
     types = typing.get_args(SleepBulkProblem.model_fields["type"].annotation)
     assert set(keys) == set(types)
     for lang in ("en", "he"):
-        strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
+        strings = _strings(lang)
         for key in keys.values():
             assert strings.get(key), (lang, key)
         # The overlap names the other row: {n} must be in the text.
         assert "{n}" in strings["bulk.err.overlapsRow"], lang
+        # The long-sleep warning shows the length.
+        assert "{dur}" in strings["bulk.warn.long"] and strings.get("bulk.err.checkLong"), lang
 
 
 def test_reached_from_the_add_sheet() -> None:

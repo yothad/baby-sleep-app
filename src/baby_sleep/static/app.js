@@ -1855,6 +1855,10 @@ function onDeleteManual() {
 
 /** The most rows one save may carry: BULK_MAX_ROWS in schemas.py (tests keep them equal). */
 const BULK_MAX_ROWS = 200;
+/** A row longer than this (minutes) is flagged before sending: "14:30 → 14:15" typed for
+ *  15:15 would otherwise become a 23 h 45 min sleep (the next-morning rule). It is a warning,
+ *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night. */
+const BULK_LONG_MIN = 16 * 60;
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
@@ -1869,8 +1873,11 @@ const BULK_PROBLEM_KEYS = {
 };
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
+// A row's `problems` are { text } (shown as is) or, for an overlap with another row,
+// { key, other } with `other` the other row itself, so its number is worked out when drawn
+// and stays right after a row is removed.
 function bulkEmptyRow(date) {
-  return { date, start: "", end: "", notes: "", problems: [], status: null };
+  return { date, start: "", end: "", notes: "", problems: [], warning: null, longOk: null, status: null };
 }
 /** "2026-03-26" -> "2026-03-27": the next calendar day (no clock involved). */
 function bulkNextDate(date) {
@@ -1904,14 +1911,46 @@ function bulkPayload(rows) {
   });
   return { body, sent, local };
 }
-/** The text for one problem from the server, in the app's language. An overlap with another
- *  row names it by its number on the screen. An unknown problem (e.g. the server's own check
- *  of a too-long note) shows the server's text. */
-function bulkProblemText(problem, sent) {
+/** One problem from the server as a row problem (see bulkEmptyRow). An overlap with another
+ *  row points at that row of the screen. An unknown problem (e.g. the server's own check of a
+ *  too-long note) shows the server's text. */
+function bulkProblemText(problem, sent, rows) {
   const key = BULK_PROBLEM_KEYS[problem.type];
-  if (!key) return String(problem.msg || "").replace(/^Value error, /, "");
+  if (!key) return { text: String(problem.msg || "").replace(/^Value error, /, "") };
   const other = problem.ctx?.other_row;
-  return t(key, other === undefined ? {} : { n: sent[other] + 1 });
+  return other === undefined ? { text: t(key) } : { key, other: rows[sent[other]] };
+}
+/** The texts shown under a row. An overlap names the other row by its number now; one whose
+ *  other row was removed is dropped (there is nothing left on the screen to overlap). */
+function bulkProblemLines(row) {
+  return row.problems.flatMap((p) => {
+    if (!p.other) return [p.text];
+    const n = bulk.rows.indexOf(p.other);
+    return n < 0 ? [] : [t(p.key, { n: n + 1 })];
+  });
+}
+/** What a row's times are, to tell whether the parent changed them after a warning. */
+function bulkTimesKey(row) {
+  return `${row.date} ${row.start} ${row.end}`;
+}
+/** Mark the sent rows longer than BULK_LONG_MIN that the parent hasn't confirmed yet (a row
+ *  is confirmed by tapping Save all again without changing its times). Returns how many. */
+function bulkFlagLongRows(body, sent) {
+  let flagged = 0;
+  body.rows.forEach((r, n) => {
+    const row = bulk.rows[sent[n]];
+    const minutes = (Date.parse(r.end_at) - Date.parse(r.start_at)) / 6e4;
+    if (minutes <= BULK_LONG_MIN || row.longOk === bulkTimesKey(row)) return;
+    row.warning = t("bulk.warn.long", { dur: fmtDur(minutes) });
+    row.longOk = bulkTimesKey(row); // the next Save all with the same times saves it
+    flagged++;
+  });
+  return flagged;
+}
+/** Bring the first row with a problem or a warning into view: with many rows it can be far
+ *  from the message and the buttons at the bottom. */
+function bulkScrollToFirstMarked() {
+  $("bulk-rows").querySelector?.(".has-problem, .has-warning")?.scrollIntoView?.({ block: "center", behavior: "smooth" });
 }
 /** Open the screen, keeping unsaved rows of the same baby. */
 function openBulk() {
@@ -1929,8 +1968,8 @@ function renderBulk() {
   const today = toBabyInput(Date.now()).slice(0, 10);
   const field = (i, f, type, value, extra = "") =>
     `<input type="${type}" data-i="${i}" data-f="${f}" value="${escapeHtml(value)}" ${extra}>`;
-  $("bulk-rows").innerHTML = bulk.rows.map((r, i) => `
-    <fieldset class="bulk-row${r.problems.length ? " has-problem" : ""}" ${done ? "disabled" : ""}>
+  $("bulk-rows").innerHTML = bulk.rows.map((r, i) => { const lines = bulkProblemLines(r); return `
+    <fieldset class="bulk-row${lines.length ? " has-problem" : r.warning ? " has-warning" : ""}" ${done ? "disabled" : ""}>
       <div class="bulk-row-head">
         <span class="bulk-num">${escapeHtml(t("bulk.row", { n: i + 1 }))}</span>
         ${r.status ? `<span class="bulk-status ${r.status}">${escapeHtml(t(r.status === "added" ? "bulk.status.added" : "bulk.status.duplicate"))}</span>` : ""}
@@ -1942,8 +1981,9 @@ function renderBulk() {
         <label><span>${escapeHtml(t("field.wokeUp"))}</span>${field(i, "end", "time", r.end)}</label>
       </div>
       <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
-      ${r.problems.map((p) => `<p class="error bulk-problem">${escapeHtml(p)}</p>`).join("")}
-    </fieldset>`).join("");
+      ${lines.map((p) => `<p class="error bulk-problem">${escapeHtml(p)}</p>`).join("")}
+      ${r.warning && !lines.length ? `<p class="bulk-warning">${escapeHtml(r.warning)}</p>` : ""}
+    </fieldset>`; }).join("");
   $("bulk-add").hidden = done;
   $("bulk-add").disabled = bulk.rows.length >= BULK_MAX_ROWS;
   $("bulk-save").hidden = done;
@@ -1981,12 +2021,16 @@ function onBulkRowsClick(ev) {
  *  all of them or, if any has a problem, none, and says which. */
 async function onSaveBulk() {
   const err = $("bulk-error"), btn = $("bulk-save");
+  if (btn.disabled) return; // a second tap while the first save is still running
   err.textContent = "";
-  for (const r of bulk.rows) r.problems = [];
+  for (const r of bulk.rows) { r.problems = []; r.warning = null; }
   const { body, sent, local } = bulkPayload(bulk.rows);
-  for (const [i, text] of local) bulk.rows[i].problems.push(text);
-  if (local.size) { err.textContent = t("bulk.err.fixRows"); renderBulk(); return; }
+  for (const [i, text] of local) bulk.rows[i].problems.push({ text });
+  if (local.size) { err.textContent = t("bulk.err.fixRows"); renderBulk(); bulkScrollToFirstMarked(); return; }
   if (!body.rows.length) { err.textContent = t("bulk.err.empty"); renderBulk(); return; }
+  if (bulkFlagLongRows(body, sent)) {
+    err.textContent = t("bulk.err.checkLong"); renderBulk(); bulkScrollToFirstMarked(); return;
+  }
   const forBaby = bulk;
   busy(btn, true);
   let answer;
@@ -1995,10 +2039,11 @@ async function onSaveBulk() {
     if (bulk !== forBaby) return;
     const perRow = e.status === 422 && e.detail?.filter((p) => p.loc?.[1] === "rows" && Number.isInteger(p.loc[2]));
     if (perRow?.length) {
-      for (const p of perRow) bulk.rows[sent[p.loc[2]]]?.problems.push(bulkProblemText(p, sent));
+      for (const p of perRow) bulk.rows[sent[p.loc[2]]]?.problems.push(bulkProblemText(p, sent, bulk.rows));
       err.textContent = t("bulk.err.fixRows");
     } else err.textContent = e.message;
     renderBulk();
+    bulkScrollToFirstMarked();
     return;
   } finally { busy(btn, false); }
   if (bulk !== forBaby) return;
