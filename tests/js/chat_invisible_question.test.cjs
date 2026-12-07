@@ -100,12 +100,16 @@ test("real questions with invisible characters inside are sent as typed", async 
 });
 
 // Used by the pytest wrapper to compare the rule with the server's, code point by code point.
+// `unassigned`: the code points this node's Unicode table doesn't know yet (\p{Cn}), which the
+// wrapper skips, as it skips the ones Python doesn't know (review on #140).
 if (process.env.LIST_INVISIBLE_CODE_POINTS) {
   const { app } = sandbox();
-  const out = [];
+  const invisible = [], unassigned = [];
   for (let cp = 0; cp <= 0x10ffff; cp++) {
     if (cp >= 0xd800 && cp <= 0xdfff) continue; // lone surrogates aren't characters
-    if (!app.hasVisibleText(String.fromCodePoint(cp))) out.push(cp);
+    const ch = String.fromCodePoint(cp);
+    if (!app.hasVisibleText(ch)) invisible.push(cp);
+    if (/^\p{Cn}$/u.test(ch)) unassigned.push(cp);
   }
-  fs.writeFileSync(process.env.LIST_INVISIBLE_CODE_POINTS, JSON.stringify(out));
+  fs.writeFileSync(process.env.LIST_INVISIBLE_CODE_POINTS, JSON.stringify({ invisible, unassigned }));
 }
