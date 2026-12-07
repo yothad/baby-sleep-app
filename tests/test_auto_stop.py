@@ -396,7 +396,7 @@ def test_status_gives_the_limit_of_a_sleep_still_within_it(
         expected = auto_stop_at(s, baby, row)
     assert datetime.fromisoformat(status["auto_stop_at"]) == expected
     # The 9-month-old's nap limit, or the night limit / the 09:00 cap, whichever is first.
-    assert expected - start == 3 * H or 0 < expected - start <= 13 * H
+    assert expected - start == 3 * H or timedelta(0) < expected - start <= 13 * H
 
 
 def test_a_consultant_read_never_stops_it_and_outsiders_change_nothing(
