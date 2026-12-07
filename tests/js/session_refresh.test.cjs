@@ -53,6 +53,7 @@ const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }
   "sleep-dialog": { open: false }, toast: { hidden: false } };
 const $ = (id) => views[id];
 function show(view) { screens.push(view); }
+function cancelTap() {}
 function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }
 function showOffline() { screens.push("offline"); }
 async function retryOffline() { screens.push("retry"); }

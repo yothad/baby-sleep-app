@@ -14,7 +14,8 @@ const store = {
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
-  members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null };
+  members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
+  tap: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -32,8 +33,9 @@ const UNDO_MS = 8000;
  *  after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
  *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
  *  with it. The button also checks the clock: a phone that froze the page (locked screen)
- *  also freezes the timer, so a toast shown again later must not act on an old tap. */
-function toast(msg, action = null) {
+ *  also freezes the timer, so a toast shown again later must not act on an old tap.
+ *  ``ms`` overrides how long it stays (the big button's "trying again", #16). */
+function toast(msg, action = null, ms = null) {
   const box = $("toast");
   box.textContent = "";
   const text = document.createElement("span");
@@ -51,7 +53,7 @@ function toast(msg, action = null) {
   }
   box.hidden = false;
   toast._undo = Boolean(action);
-  clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), action ? UNDO_MS : 3200);
+  clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), ms ?? (action ? UNDO_MS : 3200));
 }
 /** Take an Undo toast away (a plain toast stays): when the app goes to the background or
  *  another baby is chosen, an Undo left on screen would be tapped out of context (QA on #117). */
@@ -62,7 +64,7 @@ function hideUndo() {
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
   if (view !== "offline") stopOfflineRetry();
-  if (view !== "main") { stopTimer(); stopStatusRetry(); clearInterval(state.dashTimer); state.dashTimer = null; }
+  if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
@@ -226,23 +228,28 @@ async function token() {
  * Throws an ApiError whose message is ready to show when it didn't: no connection, a server
  * error, or the server's own text for a 4xx. api() (JSON) and the Excel export (a file) both use
  * it, so every screen words failures the same way (issue #48).
- * `auth: false` skips the sign-in token, for the one call made before sign-in (/api/config). */
-async function apiFetch(path, { method = "GET", body, retry = true, auth = true } = {}) {
+ * `auth: false` skips the sign-in token, for the one call made before sign-in (/api/config).
+ * `timeoutMs` gives up waiting for the answer after that long, as if no answer came (status 0):
+ * the big button uses it, so a request stuck on bad Wi-Fi is retried rather than waited on (#16). */
+async function apiFetch(path, { method = "GET", body, retry = true, auth = true, timeoutMs = null } = {}) {
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
   const accessToken = auth ? await token() : null;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res;
-  try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }); }
-  // fetch only throws when no response arrived. Its own text ("Failed to fetch") means nothing
-  // to a parent (issue #48).
+  const abort = timeoutMs ? new AbortController() : null;
+  const timer = abort ? setTimeout(() => abort.abort(), timeoutMs) : null;
+  try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: abort?.signal }); }
+  // fetch only throws when no response arrived (or it was given up on). Its own text ("Failed
+  // to fetch") means nothing to a parent (issue #48).
   catch { throw new ApiError(t("common.err.network"), 0); }
+  finally { clearTimeout(timer); }
   if (res.status === 401 && accessToken) {
     if (retry) {
       // Our server refused the access token: get a new one and send the request once more.
       const { data, error } = await state.sb.auth.refreshSession();
-      if (data.session) return apiFetch(path, { method, body, retry: false, auth });
+      if (data.session) return apiFetch(path, { method, body, retry: false, auth, timeoutMs });
       // No network or Supabase down: keep the session; the caller shows "try again" (#28).
       const failure = refreshFailure(error);
       if (failure) throw failure;
@@ -375,7 +382,7 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 async function route() {
@@ -423,6 +430,7 @@ function selectBaby(id) {
   state.status = null;
   stopTimer();
   stopStatusRetry();
+  cancelTap(); // a big-button retry is for the baby it was tapped for (#16)
   $("big-btn").disabled = true;
   $("big-btn").classList.remove("sleeping");
   $("big-btn").setAttribute("aria-label", t("common.loading"));
@@ -706,7 +714,7 @@ function showStatusFailed() {
   state.status = null;
   stopTimer();
   const btn = $("big-btn");
-  btn.disabled = false;
+  btn.disabled = Boolean(state.tap); // still saving a tap: no second one meanwhile (#16)
   btn.classList.remove("sleeping");
   btn.setAttribute("aria-label", t("main.retryAria"));
   $("big-text").textContent = t("main.retry");
@@ -717,7 +725,9 @@ function showStatusFailed() {
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
-  btn.disabled = false;
+  // A status reload while a tap is still being saved (e.g. coming back to the app during the
+  // retry's wait) must not free the button for a second tap (#16).
+  btn.disabled = Boolean(state.tap);
   btn.classList.toggle("sleeping", s.is_sleeping);
   $("big-text").textContent = t(s.is_sleeping ? "main.wakeUp" : "main.sleep");
   $("big-icon").textContent = s.is_sleeping ? "☀" : "☾";
@@ -735,13 +745,20 @@ function renderStatus() {
 }
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
 /** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
- *  null for "now": then the server's clock decides, so a phone whose clock runs fast can't log
- *  a time in the future. Throws the server's message (e.g. an overlap) for the caller to show.
+ *  null for "now" by the server's clock. The server refuses a time in the future (#11), so a
+ *  phone whose clock runs fast can't log one (the big button then resends without it, #16).
+ *  Throws the server's message (e.g. an overlap) for the caller to show.
  *  ``undo``: after a stop that ended a seconds-long sleep, the toast offers Undo (the big
- *  button, #76; not the "Earlier…" sheet). */
-async function logStartOrStop(isSleeping, at = null, { undo = false } = {}) {
+ *  button, #76; not the "Earlier…" sheet). ``babyId``: the baby to log for (the big button
+ *  passes the one it was tapped for); ``timeoutMs``: see apiFetch. */
+async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = state.baby.id, timeoutMs = null } = {}) {
   const body = at ? { at } : undefined;
-  const sleep = await api(babyPath(isSleeping ? "/sleep/stop" : "/sleep/start"), { method: "POST", body });
+  const sleep = await api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
+  toastLogged(isSleeping, sleep, undo);
+}
+/** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
+ *  big-button WAKE UP that ended a seconds-long sleep (#76). */
+function toastLogged(isSleeping, sleep, undo) {
   const offer = undo && isSleeping && isMistap(sleep);
   toast(t(isSleeping ? "main.wokeLogged" : "main.sleepStarted"),
     offer ? { label: t("toast.undo"), run: () => undoMistap(sleep) } : null);
@@ -772,8 +789,34 @@ async function undoMistap(sleep) {
   if (!$("view-main").hidden) await refreshStatus();
   else if (!$("view-log").hidden) await openLog({ keepRange: true });
 }
+// ---------------- the big button: the phone's tap time, one retry (#16) ----------------
+// Yotam (5 Dec): the big button sends the time of the tap on the phone, so a slow request
+// (bad Wi-Fi at 03:00, a server waking up) logs when the parent tapped, not when the request
+// arrived. If sending fails for a temporary reason (no answer, a timeout, a 5xx), it says so
+// and tries once more, a few seconds later, with the same time. No queue that keeps taps for
+// later: that is a separate issue.
+//
+// A phone clock that runs fast would send a time in the future, which the server refuses
+// (strictly, #11/#109). Then the app sends the tap again without a time, and the server's own
+// "now" is used: the tap is still logged, a moment late, instead of refused. The same for the
+// other refusals a clock that is off can cause (a wake-up before the start the other parent's
+// phone logged, a start that overlaps the last sleep); a real conflict is refused again.
+// Wait before the one retry.
+const TAP_RETRY_MS = 3000;
+// Give up waiting for an answer after this long and count it as failed (then retry once).
+const TAP_TIMEOUT_MS = 15000;
+// No retry for a tap older than this (the phone was locked during the wait, which pauses timers).
+const TAP_MAX_AGE_MS = 60_000;
+// The server's messages (services/sleep.py) for a time the server's clock disagrees with.
+const CLOCK_REFUSALS = ["Start time cannot be in the future", "Wake-up time cannot be in the future", "Wake-up time must be after the sleep start", "Overlaps an existing sleep entry"];
+// The server's 409 when the baby is already in the state a start / stop would put it in.
+const ALREADY_SLEEPING = "Baby is already sleeping", NOT_SLEEPING = "Baby is not sleeping";
+
 async function onBigButton() {
   const btn = $("big-btn");
+  // A tap is still being saved (or waiting to retry): the button is disabled meanwhile, and
+  // this guards a tap that lands before the page redraws.
+  if (state.tap) return;
   btn.disabled = true;
   // No status (it failed to load): the button is "Try again" (#96).
   if (!state.status) {
@@ -783,14 +826,88 @@ async function onBigButton() {
     return refreshStatus();
   }
   navigator.vibrate?.(40);
-  const babyId = state.baby.id;
-  try {
-    await logStartOrStop(state.status.is_sleeping, null, { undo: true });
-    // Now out of date: if reloading it fails, "Try again" (#96). Only for the baby pressed
-    // for: after a switch meanwhile, the status is the new baby's (review on #107).
-    if (state.baby.id === babyId) state.status = null;
-  } catch (e) { toast(e.message); }
+  // The tap time, taken before anything is sent: a slow answer must not move it.
+  const tappedAt = Date.now();
+  const tap = { babyId: state.baby.id, isSleeping: state.status.is_sleeping, tappedAt,
+    at: new Date(tappedAt).toISOString(), cancelled: false, timer: null, wake: null };
+  state.tap = tap;
+  let result;
+  try { result = await saveTap(tap); }
+  finally { if (state.tap === tap) state.tap = null; }
+  // Switched baby, left the screen or signed out meanwhile: that screen loads its own status.
+  if (tap.cancelled) return;
+  // Now out of date: if reloading it fails, "Try again" (#96). Only for the baby pressed
+  // for: after a switch meanwhile, the status is the new baby's (review on #107).
+  if (result === "saved" && state.baby?.id === tap.babyId) state.status = null;
   await refreshStatus();
+  // After the status reload, whose own error toast would otherwise replace this one.
+  if (result === "failed") toast(t("main.tapNotSaved"), null, 6000);
+}
+/** Send a big-button tap, retrying once after a temporary failure. Returns "saved", "refused"
+ *  (the server said no: its message is shown), "failed" (no luck twice: the caller says "Not
+ *  saved. Tap again.") or "cancelled" (baby switch, another screen, sign-out: cancelTap). */
+async function saveTap(tap) {
+  try { await sendTap(tap); return "saved"; }
+  catch (e) {
+    if (!isTemporary(e)) { if (!tap.cancelled) toast(e.message); return "refused"; }
+  }
+  if (tap.cancelled) return "cancelled";
+  // Shown through the wait and the retry (a success or failure toast replaces it).
+  toast(t("main.tapRetrying"), null, TAP_RETRY_MS + TAP_TIMEOUT_MS);
+  await new Promise((resolve) => { tap.wake = resolve; tap.timer = setTimeout(resolve, TAP_RETRY_MS); });
+  if (tap.cancelled) return "cancelled";
+  if (Date.now() - tap.tappedAt > TAP_MAX_AGE_MS) return "failed";
+  try { await sendTap(tap); return "saved"; }
+  catch (e) {
+    if (tap.cancelled) return "cancelled";
+    // The first request may have reached the server after all (only its answer was lost):
+    // then the retry is refused as "already sleeping" / "not sleeping". That is our own tap
+    // if the baby's newest sleep starts (or ended) exactly at the tap time: no duplicate, and
+    // no error for a tap that was saved.
+    if (e instanceof ApiError && e.status === 409 && e.message === (tap.isSleeping ? NOT_SLEEPING : ALREADY_SLEEPING)) {
+      const sleep = await tapThatLanded(tap);
+      if (sleep) { toastLogged(tap.isSleeping, sleep, true); return "saved"; }
+    }
+    if (isTemporary(e)) return "failed";
+    toast(e.message);
+    return "refused";
+  }
+}
+/** POST the tap with its time; when the server refuses that time because the phone's clock
+ *  disagrees with its own (see above), send it once more without a time. */
+async function sendTap(tap) {
+  const opts = { undo: true, babyId: tap.babyId, timeoutMs: TAP_TIMEOUT_MS };
+  try { return await logStartOrStop(tap.isSleeping, tap.at, opts); }
+  catch (e) {
+    if (!(tap.at && e instanceof ApiError && e.status === 409 && CLOCK_REFUSALS.includes(e.message))) throw e;
+    // From now on (the retry too) the server's clock decides.
+    tap.at = null;
+    return logStartOrStop(tap.isSleeping, null, opts);
+  }
+}
+/** The baby's newest sleep if it is this tap's, already saved: a start at exactly the tap time
+ *  that is still open, or a stop at exactly the tap time. Null otherwise, or when unsure (the
+ *  tap was sent without a time, or the check itself failed). */
+async function tapThatLanded(tap) {
+  if (!tap.at) return null;
+  let rows;
+  try { rows = await api(`/api/babies/${tap.babyId}/sleep?limit=1`, { timeoutMs: TAP_TIMEOUT_MS }); } catch { return null; }
+  const sleep = rows?.[0], want = Date.parse(tap.at);
+  if (!sleep) return null;
+  const mine = tap.isSleeping ? sleep.end_at && Date.parse(sleep.end_at) === want
+    : !sleep.end_at && Date.parse(sleep.start_at) === want;
+  return mine ? sleep : null;
+}
+/** Stop a big-button tap from retrying (another baby chosen, another screen, signed out): a
+ *  retry must never log for a baby or a person no longer on screen. A request already sent
+ *  can't be called back; its answer is ignored except for the toast. */
+function cancelTap() {
+  const tap = state.tap;
+  if (!tap) return;
+  tap.cancelled = true;
+  clearTimeout(tap.timer);
+  tap.wake?.();
+  state.tap = null;
 }
 
 // ---------------- "Earlier…": fell asleep / woke up X min ago, fix an ongoing start (#17) ----------------

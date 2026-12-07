@@ -126,6 +126,8 @@
   "main.retry": "TRY AGAIN",
   "main.retryAria": "Try loading again",
   "main.statusFailed": "Couldn't load right now",
+  "main.tapRetrying": "Couldn't save — trying again…",
+  "main.tapNotSaved": "Not saved. Tap again.",
   "main.logTogether": "Log together",
   "main.invitePartner": "Invite your partner so you can both log sleep.",
   "main.inviteConsultant": "Working with a sleep consultant? Invite them to follow the log.",
