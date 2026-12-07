@@ -4,6 +4,7 @@ Kept separate from the DB models so the API contract can evolve independently of
 """
 
 import enum
+import unicodedata
 import uuid
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal, Self
@@ -373,19 +374,33 @@ class StatsCompareOut(BaseModel):
 # ---------- chat ----------
 
 
+# Unicode categories that show nothing on screen: separators (Zs spaces, Zl/Zp line and
+# paragraph separators), control characters (Cc: tab, newline, NUL, ...) and format characters
+# (Cf: zero-width space U+200B, word joiner U+2060, byte-order mark U+FEFF, soft hyphen,
+# RTL/LTR marks, zero-width joiner, ...). Together they include every character str.strip()
+# removes. The phone uses the same rule in app.js (`hasVisibleText`, #119).
+_INVISIBLE_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
+
+
 def _stripped_text(text: str) -> str:
-    """``text`` without surrounding whitespace (``str.strip()``); refuse it if nothing is left."""
+    """``text`` without surrounding whitespace (``str.strip()``).
+
+    Refused if nothing visible is left: empty, only whitespace (#106), or only invisible
+    characters such as a zero-width space (#119). Invisible characters inside real text (an RTL
+    mark in Hebrew, the joiner in a ZWJ emoji) are kept as typed.
+    """
     text = text.strip()
-    if not text:
-        raise ValueError("must not be empty or only whitespace")
+    if all(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in text):
+        raise ValueError("must not be empty or only whitespace or invisible characters")
     return text
 
 
 class ChatAsk(BaseModel):
-    # Stripped with Python's str.strip() before the length check, so a whitespace-only
-    # question is refused (422) like an empty one, before anything is saved or the LLM is
-    # asked (#106). str.strip(), not Pydantic's strip_whitespace: they disagree on some
-    # characters (e.g. "\x1f"), and the chatbot and the request-id hash use str.strip().
+    # Stripped with Python's str.strip() before the length check, so a whitespace-only or
+    # invisible-only question is refused (422) like an empty one, before anything is saved or
+    # the LLM is asked (#106, #119). str.strip(), not Pydantic's strip_whitespace: they
+    # disagree on some characters (e.g. "\x1f"), and the chatbot and the request-id hash use
+    # str.strip().
     message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random

@@ -214,3 +214,56 @@ def test_question_is_stripped_before_saving(client, world, chat, db_session_fact
     r = _ask(client, world, "  How did she sleep?\n")
     assert r.status_code == 200, r.text
     assert r.json()["question"]["content"] == "How did she sleep?"
+
+
+# ---- #119: a question made only of invisible characters ----------------------------------
+
+
+# Each is invisible on screen: zero-width space (U+200B), word joiner (U+2060), byte-order
+# mark (U+FEFF), soft hyphen (U+00AD), RTL/LTR marks (U+200F/U+200E), a bidi isolate
+# (U+2066..U+2069), a zero-width joiner (U+200D), a NUL and a bell (control characters),
+# and mixes of these with whitespace (incl. a no-break space, U+00A0, and U+3000).
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\N{ZERO WIDTH SPACE}",
+        "\N{WORD JOINER}",
+        "\N{ZERO WIDTH NO-BREAK SPACE}",
+        "\N{SOFT HYPHEN}",
+        "\N{RIGHT-TO-LEFT MARK}\N{LEFT-TO-RIGHT MARK}",
+        "\N{LEFT-TO-RIGHT ISOLATE}\N{POP DIRECTIONAL ISOLATE}",
+        "\N{ZERO WIDTH JOINER}",
+        "\x00",
+        "\x07",
+        " \N{ZERO WIDTH SPACE}\n",
+        "\N{NO-BREAK SPACE}\N{ZERO WIDTH SPACE}\N{IDEOGRAPHIC SPACE}\N{ZERO WIDTH NO-BREAK SPACE}",
+    ],
+)
+def test_invisible_only_question_is_refused(
+    client, world, chat, db_session_factory, text: str
+) -> None:  # type: ignore[no-untyped-def]
+    fake = chat(REPLY)
+    r = _ask(client, world, text)
+    assert r.status_code == 422, (r.status_code, r.json())
+    assert len(fake.calls) == 0 and _count(db_session_factory, ChatMessage) == 0
+
+
+# Real questions that contain invisible characters still go through, unchanged: Hebrew,
+# Hebrew with an RTL mark inside, a ZWJ emoji sequence (family: man, woman, girl), a lone
+# emoji, an emoji with a variation selector, and English with a soft hyphen inside a word.
+@pytest.mark.parametrize(
+    "text",
+    [
+        "למה היא מתעוררת?",
+        "שנת ליל\N{RIGHT-TO-LEFT MARK} 7pm?",
+        "\U0001f468\N{ZERO WIDTH JOINER}\U0001f469\N{ZERO WIDTH JOINER}\U0001f467",
+        "\U0001f634",
+        "\N{HEAVY BLACK HEART}\N{VARIATION SELECTOR-16}",
+        "bed\N{SOFT HYPHEN}time?",
+    ],
+)
+def test_visible_question_with_invisible_characters_is_kept(client, world, chat, text: str) -> None:  # type: ignore[no-untyped-def]
+    chat(REPLY)
+    r = _ask(client, world, text)
+    assert r.status_code == 200, r.text
+    assert r.json()["question"]["content"] == text

@@ -1375,6 +1375,10 @@ const CHAT_ANSWERING_MAX_WAIT_MS = 120000;
  * Undefined where the browser has no crypto.randomUUID (a page over plain http, not the app):
  * the question is then sent without an id, as older app versions do. */
 const newChatRequestId = () => globalThis.crypto?.randomUUID?.();
+/** True if `text` has something that shows on screen: not only separators (spaces, line breaks),
+ * control characters or format characters such as a zero-width space (U+200B) or a word joiner
+ * (U+2060), which trim() keeps. The same rule as the server (schemas.py `_stripped_text`, #119). */
+const hasVisibleText = (text) => /[^\p{Z}\p{Cc}\p{Cf}]/u.test(text);
 
 /** Send a question and return the server's turn ({ question, answer }) (issue #48: retry where
  * it's safe, otherwise "Please try again later").
@@ -1429,7 +1433,7 @@ function markChatFailed(bubble, text, requestId) {
 async function onChatSend(ev) {
   ev.preventDefault();
   const form = ev.target, text = form.message.value.trim();
-  if (!text) return;
+  if (!hasVisibleText(text)) return;
   const btn = form.querySelector("button"), list = $("chat-list");
   busy(btn, true); $("chat-error").textContent = "";
   list.querySelector(".empty")?.remove();
