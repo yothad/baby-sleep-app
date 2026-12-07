@@ -16,6 +16,7 @@ database's public schema is wiped, so only a local database is accepted).
 """
 
 import os
+import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
@@ -24,13 +25,20 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, inspect, make_url, text
+from sqlalchemy import Engine, inspect, make_url, select, text
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
 from baby_sleep.db import make_engine
 from baby_sleep.devtools import add_fake_days, ensure_app_user
-from baby_sleep.models import AccountType, BabyMember, Role, User
+from baby_sleep.models import (
+    AccountType,
+    BabyMember,
+    ChatRequest,
+    ChatRequestStatus,
+    Role,
+    User,
+)
 from baby_sleep.sleepstats.fake import Profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,5 +137,57 @@ def test_every_migration_keeps_rows_going_down_and_up(db_url: str) -> None:
         for rev in reversed(chain):  # and back to head one revision at a time
             command.upgrade(cfg, rev.revision)
         assert set(_counts(engine)) == set(at_head)  # the same tables as at the start
+    finally:
+        engine.dispose()
+
+
+def test_chat_request_question_id_is_add_only(db_url: str) -> None:
+    """0f4a934e7a08 (#93) adds chat_requests.question_message_id: an existing request row
+    survives down and up, comes back with null (nothing is backfilled, the replay falls
+    back to finding the question by time), and Postgres keeps row level security on."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        with Session(engine) as db:
+            user = db.scalars(select(User).where(User.email == "parent0@x.com")).one()
+            baby_id = db.scalars(
+                select(BabyMember.baby_id).where(BabyMember.user_id == user.id)
+            ).first()
+            assert baby_id is not None
+            db.add(
+                ChatRequest(
+                    user_id=user.id,
+                    baby_id=baby_id,
+                    request_id=uuid.uuid4(),
+                    question_hash="0" * 64,
+                    status=ChatRequestStatus.DONE,
+                )
+            )
+            db.commit()
+
+        def columns() -> set[str]:
+            return {c["name"] for c in inspect(engine).get_columns("chat_requests")}
+
+        command.downgrade(cfg, "05bd2f33beb8")
+        assert "question_message_id" not in columns()
+        command.upgrade(cfg, "0f4a934e7a08")
+        assert "question_message_id" in columns()
+        with engine.connect() as c:
+            rows = c.execute(text("SELECT question_message_id FROM chat_requests")).all()
+            assert [r[0] for r in rows] == [None]
+            if engine.dialect.name == "postgresql":
+                rls = c.execute(
+                    text("SELECT relrowsecurity FROM pg_class WHERE relname = 'chat_requests'")
+                ).scalar_one()
+                assert rls is True
+        fks = inspect(engine).get_foreign_keys("chat_requests")
+        assert any(
+            fk["constrained_columns"] == ["question_message_id"]
+            and fk["referred_table"] == "chat_messages"
+            and fk["options"].get("ondelete") == "SET NULL"
+            for fk in fks
+        ), fks
     finally:
         engine.dispose()

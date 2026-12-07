@@ -16,7 +16,7 @@ from baby_sleep.config import get_settings
 from baby_sleep.deps import DB, WriteAccess
 from baby_sleep.models import ChatMessage
 from baby_sleep.schemas import ChatAsk, ChatMessageOut, ChatTurnOut
-from baby_sleep.services.chat_requests import ChatRequestError, ChatRequestService, question_for
+from baby_sleep.services.chat_requests import ChatRequestError, ChatRequestService, QuestionWatch
 
 router = APIRouter(prefix="/api/babies/{baby_id}/chat", tags=["chat"])
 
@@ -58,7 +58,7 @@ def _check_daily_limit(db: DB, user_id: uuid.UUID, deps: ChatDeps) -> None:
 
 
 def _turn(question: ChatMessage | None, reply: ChatMessage) -> ChatTurnOut:
-    if question is None:  # pragma: no cover - answer() always saves it
+    if question is None:  # never expected: answer() always saves it
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Question was not saved")
     return ChatTurnOut(
         question=ChatMessageOut.model_validate(question),
@@ -90,11 +90,13 @@ def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
     except ChatRequestError as e:
         raise HTTPException(e.status, str(e)) from None
     try:
-        reply = answer(db, baby, user, body.message, deps)
+        with QuestionWatch(db, user.id, baby.id) as watch:  # the question answer() saves (#93)
+            reply = answer(db, baby, user, body.message, deps)
     except Exception:
         if tracked is not None:
             requests.fail(tracked)  # so the same id may be sent again
         raise
+    question = watch.question_for(reply)
     if tracked is not None:
-        requests.finish(tracked, reply)
-    return _turn(question_for(db, reply), reply)
+        requests.finish(tracked, question, reply)
+    return _turn(question, reply)

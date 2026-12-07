@@ -4,6 +4,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 # Tests sign Supabase-style tokens with a shared secret (HS256). Must be set before the
@@ -183,15 +184,21 @@ def chat(client):  # type: ignore[no-untyped-def]
     """Returns a function that installs fake LLM providers for the chat endpoint.
 
     ``chat("reply 1", "reply 2")`` answers with those replies in order; ``fail_first`` puts a
-    provider that is down in front; ``provider=`` installs any object with ``complete()``.
+    provider that is down in front; ``provider=`` installs any object with ``complete()``;
+    ``now=`` fixes the chatbot's clock (``ChatDeps.now``).
     Shared by test_chat.py and test_chat_requests.py."""
 
-    def _install(*replies: str, fail_first: bool = False, provider: object = None) -> FakeProvider:
+    def _install(
+        *replies: str,
+        fail_first: bool = False,
+        provider: object = None,
+        now: datetime | None = None,
+    ) -> FakeProvider:
         fake = FakeProvider(list(replies) or ["Fine.\n<summary>Fine.</summary>"])
         chain = [NamedProvider("fake", provider or fake, "fake-model")]  # type: ignore[arg-type]
         if fail_first:
             chain.insert(0, NamedProvider("down", FailingProvider(), "m"))
-        deps = ChatDeps(settings=get_settings(), chain=chain)
+        deps = ChatDeps(settings=get_settings(), chain=chain, now=now)
         client.app.dependency_overrides[get_chat_deps] = lambda: deps
         return fake
 

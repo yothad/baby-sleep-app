@@ -17,11 +17,12 @@ Requests without an id (older app versions) work as before.
 import re
 import uuid
 from collections.abc import Callable, Sequence
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -38,10 +39,12 @@ from baby_sleep.models import (
     User,
     utcnow,
 )
+from baby_sleep.routers.chat import _turn
 from baby_sleep.services.chat_requests import (
     STALE_AFTER,
     ChatRequestError,
     ChatRequestService,
+    QuestionWatch,
     question_hash,
 )
 
@@ -115,6 +118,287 @@ def test_whitespace_around_the_question_is_the_same_question(client, world, chat
     assert _ask(client, world, "hello", rid).status_code == 200
     assert _ask(client, world, "  hello \n", rid).status_code == 200
     assert len(fake.calls) == 1
+
+
+# ---------------- the replay returns exactly its own question (#93) ----------------
+
+
+def _turn_ids(r: Any) -> tuple[str, str]:
+    return r.json()["question"]["id"], r.json()["answer"]["id"]
+
+
+def test_the_question_id_is_stored_with_the_answer(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    chat(REPLY)
+    first = _ask(client, world, "Any tips for bedtime?", uuid.uuid4())
+    assert first.status_code == 200, first.text
+    q_id, a_id = _turn_ids(first)
+    with db_session_factory() as db:
+        row = db.scalars(select(ChatRequest)).one()
+        assert (str(row.question_message_id), str(row.message_id)) == (q_id, a_id)
+        assert db.get(ChatMessage, row.question_message_id).role == "user"  # type: ignore[union-attr]
+
+
+def test_replay_returns_the_exact_pair_after_the_co_parent_asked(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+    """Dad asks his own question between mom's first try and her retry: mom still gets her
+    own question and answer back, not dad's."""
+    fake = chat(REPLY)
+    rid = uuid.uuid4()
+    first = _ask(client, world, "Any tips for bedtime?", rid)
+    dad = _ask(client, world, "When does she wake?", uuid.uuid4(), headers=world.dad)
+    assert dad.status_code == 200, dad.text
+    again = _ask(client, world, "Any tips for bedtime?", rid)
+    assert again.status_code == 200, again.text
+    assert _turn_ids(again) == _turn_ids(first)
+    assert again.json()["question"]["content"] == "Any tips for bedtime?"
+    assert len(fake.calls) == 2  # mom's question and dad's, nothing asked twice
+
+
+def test_replay_returns_the_exact_pair_when_another_question_is_saved_in_between(
+    client, world, chat, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """Another question of mom's saved between her question and its answer (another phone,
+    or two workers' clocks a little apart) used to be paired with the answer by time. With
+    the question's id stored, the replay is exact."""
+    chat(REPLY)
+    rid = uuid.uuid4()
+    first = _ask(client, world, "Any tips for bedtime?", rid)
+    q_id, a_id = _turn_ids(first)
+    with db_session_factory() as db:
+        q, a = db.get(ChatMessage, uuid.UUID(q_id)), db.get(ChatMessage, uuid.UUID(a_id))
+        assert q is not None and a is not None
+        between = q.created_at + (a.created_at - q.created_at) / 2
+        db.add(
+            ChatMessage(
+                baby_id=q.baby_id,
+                user_id=q.user_id,
+                role="user",
+                content="A question from her other phone",
+                created_at=between,
+            )
+        )
+        db.commit()
+    again = _ask(client, world, "Any tips for bedtime?", rid)
+    assert again.status_code == 200, again.text
+    assert _turn_ids(again) == (q_id, a_id)
+    assert again.json()["question"]["content"] == "Any tips for bedtime?"
+
+
+def test_the_question_saved_by_this_request_is_used_not_the_latest_by_time(
+    client, world, chat, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """Another question of mom's saved between this question's time and its answer's time
+    (her other phone, or two workers' clocks a little apart) must not be taken for this
+    request's question. Finding the question by time would pick that one; the request
+    takes the question it saved itself (QuestionWatch, #93)."""
+    t = utcnow() + timedelta(
+        seconds=5
+    )  # the chatbot saves the question at t, the answer at t + 1 ms
+    chat(REPLY, now=t)
+    mom_id = _user_id(db_session_factory, "mom@x.com")
+    with db_session_factory() as db:
+        other = ChatMessage(
+            baby_id=uuid.UUID(world.baby_id),
+            user_id=mom_id,
+            role="user",
+            content="A question from her other phone",
+            created_at=t + timedelta(microseconds=500),
+        )
+        db.add(other)
+        db.commit()
+        other_id = str(other.id)
+    r = _ask(client, world, "Any tips for bedtime?", uuid.uuid4())
+    assert r.status_code == 200, r.text
+    assert r.json()["question"]["content"] == "Any tips for bedtime?"
+    q_id = r.json()["question"]["id"]
+    assert q_id != other_id
+    with db_session_factory() as db:
+        row = db.scalars(select(ChatRequest)).one()
+        assert str(row.question_message_id) == q_id
+
+
+def test_a_row_from_before_93_falls_back_to_finding_the_question_by_time(
+    client, world, chat, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """Rows saved before the column existed have no question id (nothing was backfilled):
+    their replay finds the question from the answer by time, as before #93."""
+    fake = chat(REPLY)
+    rid = uuid.uuid4()
+    first = _ask(client, world, "Any tips for bedtime?", rid)
+    with db_session_factory() as db:
+        row = db.scalars(select(ChatRequest)).one()
+        row.question_message_id = None  # what an old row looks like
+        db.commit()
+    again = _ask(client, world, "Any tips for bedtime?", rid)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+    assert len(fake.calls) == 1
+
+
+def test_a_retried_failed_request_stores_the_new_question_id(
+    client, world, chat, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """A failed request asked again stores the question saved by the attempt that worked."""
+    chat(provider=BrokenOnce())
+    rid = uuid.uuid4()
+    with pytest.raises(RuntimeError):
+        _ask(client, world, "Any tips?", rid)
+    with db_session_factory() as db:
+        assert db.scalars(select(ChatRequest.question_message_id)).one() is None
+    r = _ask(client, world, "Any tips?", rid)
+    assert r.status_code == 200, r.text
+    with db_session_factory() as db:
+        assert str(db.scalars(select(ChatRequest.question_message_id)).one()) == _turn_ids(r)[0]
+
+
+# ---------------- QuestionWatch on its own (#93) ----------------
+
+
+class Ids:
+    """Mom's and dad's user ids and the two babies' ids, for building messages."""
+
+    def __init__(self, factory: sessionmaker[Session], world: Any) -> None:
+        self.mom = _user_id(factory, "mom@x.com")
+        self.dad = _user_id(factory, "dad@x.com")
+        self.baby = uuid.UUID(world.baby_id)
+        self.other_baby = uuid.UUID(world.other_baby_id)
+
+
+def _msg(
+    user_id: uuid.UUID, baby_id: uuid.UUID, at: datetime, role: str = "user", text: str = "Q?"
+) -> ChatMessage:
+    return ChatMessage(baby_id=baby_id, user_id=user_id, role=role, content=text, created_at=at)
+
+
+def test_watch_returns_the_one_question_saved_inside_it(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    ids, t = Ids(db_session_factory, world), utcnow()
+    with db_session_factory() as db:
+        later = _msg(ids.mom, ids.baby, t + timedelta(microseconds=500), text="Later, by time")
+        db.add(later)
+        db.commit()
+        with QuestionWatch(db, ids.mom, ids.baby) as watch:
+            q = _msg(ids.mom, ids.baby, t, text="Mine")
+            db.add(q)
+            db.flush()
+            a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+            db.add(a)
+            db.commit()
+        assert watch.question_for(a) is q  # by time it would be ``later``
+
+
+def test_watch_ignores_other_parents_and_other_babies(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """Only this parent's question for this baby counts: other rows flushed through the same
+    session don't turn "exactly one" into "several"."""
+    ids, t = Ids(db_session_factory, world), utcnow()
+    with db_session_factory() as db, QuestionWatch(db, ids.mom, ids.baby) as watch:
+        q = _msg(ids.mom, ids.baby, t)
+        db.add_all([q, _msg(ids.dad, ids.baby, t), _msg(ids.mom, ids.other_baby, t)])
+        a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+        db.add(a)
+        db.commit()
+        assert watch.saved == [q]
+        assert watch.question_for(a) is q
+
+
+def test_watch_with_no_question_falls_back_to_finding_it_by_time(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    ids, t = Ids(db_session_factory, world), utcnow()
+    with db_session_factory() as db:
+        q = _msg(ids.mom, ids.baby, t)
+        db.add(q)
+        db.commit()
+        with QuestionWatch(db, ids.mom, ids.baby) as watch:
+            a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+            db.add(a)
+            db.commit()
+        assert watch.saved == []
+        assert watch.question_for(a) is q
+
+
+def test_watch_with_two_questions_falls_back_to_finding_it_by_time(
+    world, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """If the chatbot ever saved two questions, the watch doesn't guess between them."""
+    ids, t = Ids(db_session_factory, world), utcnow()
+    with db_session_factory() as db, QuestionWatch(db, ids.mom, ids.baby) as watch:
+        first, second = (
+            _msg(ids.mom, ids.baby, t),
+            _msg(ids.mom, ids.baby, t + timedelta(microseconds=10)),
+        )
+        db.add(first)
+        db.flush()
+        db.add(second)
+        a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+        db.add(a)
+        db.commit()
+        assert watch.saved == [first, second]
+        assert watch.question_for(a) is second  # the latest up to the answer, by time
+
+
+def test_watch_skips_a_question_that_was_rolled_back(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """A question flushed and then rolled back was never saved: it's not returned (storing
+    its id would fail on the foreign key). The one saved afterwards is."""
+    ids, t = Ids(db_session_factory, world), utcnow()
+    with db_session_factory() as db:  # what finding it by time would pick instead
+        db.add(_msg(ids.mom, ids.baby, t + timedelta(microseconds=500), text="Later, by time"))
+        db.commit()
+    with db_session_factory() as db, QuestionWatch(db, ids.mom, ids.baby) as watch:
+        gone = _msg(ids.mom, ids.baby, t, text="Rolled back")
+        db.add(gone)
+        db.flush()
+        db.rollback()
+        q = _msg(ids.mom, ids.baby, t, text="Saved")
+        a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+        db.add_all([q, a])
+        db.commit()
+        assert watch.saved == [gone, q]
+        assert watch.question_for(a) is q
+
+
+def test_watch_stops_at_the_end_of_the_with_even_after_an_error(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    ids, t = Ids(db_session_factory, world), utcnow()
+    with db_session_factory() as db:
+        with pytest.raises(RuntimeError), QuestionWatch(db, ids.mom, ids.baby) as watch:
+            raise RuntimeError("the chatbot crashed")
+        assert db.info == {}
+        db.add(_msg(ids.mom, ids.baby, t))
+        db.commit()
+        assert watch.saved == []
+
+
+def test_finish_with_a_question_that_is_not_saved_still_marks_the_request_done(
+    world, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """If the question's id ever pointed nowhere, the foreign key refuses it: the request is
+    still marked done (with the answer alone, so a replay finds the question by time)
+    instead of staying "in progress" for 3 minutes."""
+    ids, t, rid = Ids(db_session_factory, world), utcnow(), uuid.uuid4()
+    with db_session_factory() as db:
+        service = ChatRequestService(db)
+        row = service.claim(ids.mom, ids.baby, rid, "Any tips?")
+        q = _msg(ids.mom, ids.baby, t, text="Any tips?")
+        a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+        db.add_all([q, a])
+        db.commit()
+        never_saved = _msg(ids.mom, ids.baby, t)
+        never_saved.id = uuid.uuid4()
+        q_id, a_id = q.id, a.id
+        service.finish(row, never_saved, a)
+    with db_session_factory() as db:
+        row = db.scalars(select(ChatRequest)).one()
+        assert (row.status, row.message_id, row.question_message_id) == (
+            ChatRequestStatus.DONE,
+            a_id,
+            None,
+        )
+        saved = ChatRequestService(db).saved_turn(ids.mom, ids.baby, rid, "Any tips?")
+        assert saved is not None and (saved.question.id, saved.answer.id) == (q_id, a_id)
+
+
+def test_a_turn_without_its_question_is_a_server_error() -> None:
+    """The router never answers with half a turn (answer() always saves the question)."""
+    reply = ChatMessage(id=uuid.uuid4(), role="assistant", content="Hi", created_at=utcnow())
+    with pytest.raises(HTTPException) as e:
+        _turn(None, reply)
+    assert e.value.status_code == 500
 
 
 # ---------------- while the first request is still answering ----------------

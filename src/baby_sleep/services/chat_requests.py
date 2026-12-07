@@ -19,18 +19,27 @@ remembers each id in ``chat_requests``:
 Ids are per user (a unique constraint on user + request id). Rows older than a day are
 ignored, so an id starts afresh after that (plan agreed on #71, point 5).
 
+A done row keeps both the answer's and the question's message ids (#93), so the replay
+returns exactly that pair. Rows from before #93 have no question id; for them the
+question is found from the answer by time (``question_for``).
+
 The chatbot itself (``chat/``) knows nothing of this: the chat router calls ``claim()``
 before ``chat.pipeline.answer()`` and ``finish()`` / ``fail()`` after it.
+``chat.pipeline.answer()`` returns only the answer, so the router finds out which question
+it saved with ``QuestionWatch`` (it sees the question being written to the database).
+If the watch ever sees no question, or several, the time-based lookup is used instead.
 """
 
 import hashlib
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from types import TracebackType
 
-from sqlalchemy import select, update
+from sqlalchemy import event, inspect, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, UOWTransaction
 
 from baby_sleep.models import ChatMessage, ChatRequest, ChatRequestStatus, utcnow
 
@@ -70,11 +79,12 @@ class SavedTurn:
 
 
 def question_for(db: Session, answer: ChatMessage) -> ChatMessage | None:
-    """The parent's question that ``answer`` replies to.
+    """The parent's question that ``answer`` replies to, found by time.
 
-    The chatbot saves both together, the question 1 ms before its answer
-    (``chat.pipeline._finish``), so it is that parent's latest question for this baby
-    up to the answer's time."""
+    Only a fallback since #93, for rows saved before the question's id was stored. The
+    chatbot saves both together, the question 1 ms before its answer
+    (``chat.pipeline._finish``), so it is that parent's latest question for this baby up
+    to the answer's time."""
     return db.scalar(
         select(ChatMessage)
         .where(
@@ -86,6 +96,84 @@ def question_for(db: Session, answer: ChatMessage) -> ChatMessage | None:
         .order_by(ChatMessage.created_at.desc())
         .limit(1)
     )
+
+
+# The key under which a running QuestionWatch sits in ``Session.info``.
+_WATCH_KEY = "baby_sleep.question_watch"
+
+
+class QuestionWatch:
+    """Notes the parent's question saved through one database session inside a ``with``.
+
+    Why: ``chat.pipeline.answer()`` saves the question and its answer but returns only the
+    answer, and the chatbot's code is Track B's (not changed here). Watching the session's
+    writes gives the exact question row it saved, so the router can return and store that
+    one (#93) instead of guessing it by time.
+
+    Remove this class when ``chat.pipeline.answer()`` returns the question too (Track B):
+    the router can then take the question from it.
+
+    How: one ``after_flush`` listener for all sessions is registered once, below (SQLAlchemy
+    advises against adding and removing listeners per request). It does nothing unless the
+    session has a watch in ``session.info``, which only this ``with`` puts there, so each
+    request sees only its own session's writes. Only this parent's questions for this baby
+    count.
+
+    Usage::
+
+        with QuestionWatch(db, user.id, baby.id) as watch:
+            reply = answer(db, baby, user, text, deps)
+        question = watch.question_for(reply)
+    """
+
+    def __init__(self, db: Session, user_id: uuid.UUID, baby_id: uuid.UUID) -> None:
+        self.db = db
+        self.user_id = user_id
+        self.baby_id = baby_id
+        self.saved: list[ChatMessage] = []
+
+    def __enter__(self) -> "QuestionWatch":
+        self.db.info[_WATCH_KEY] = self
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.db.info.pop(_WATCH_KEY, None)
+
+    def collect(self, inserted: Iterable[object]) -> None:
+        """Keep the rows of one flush that are this parent's questions for this baby."""
+        self.saved.extend(
+            obj
+            for obj in inserted
+            if isinstance(obj, ChatMessage)
+            and obj.role == "user"
+            and obj.user_id == self.user_id
+            and obj.baby_id == self.baby_id
+        )
+
+    def question_for(self, answer: ChatMessage) -> ChatMessage | None:
+        """The question saved with ``answer`` inside the ``with``.
+
+        A row that was flushed and then rolled back is no longer persistent, and is skipped.
+        ``answer()`` saves exactly one question; if that ever changed (none, or several),
+        fall back to the time-based lookup rather than guess between them."""
+        kept = [q for q in self.saved if inspect(q).persistent]
+        if len(kept) == 1:
+            return kept[0]
+        return question_for(self.db, answer)
+
+
+@event.listens_for(Session, "after_flush")
+def _collect_questions(session: Session, _flush: UOWTransaction) -> None:
+    """The one listener behind QuestionWatch. ``session.new`` still lists the rows this
+    flush inserted."""
+    watch = session.info.get(_WATCH_KEY)
+    if isinstance(watch, QuestionWatch):
+        watch.collect(session.new)
 
 
 class ChatRequestService:
@@ -106,7 +194,11 @@ class ChatRequestService:
             return None
         # Only a done row with its answer gets here (see _may_start).
         answer = self.db.get(ChatMessage, row.message_id)
-        q = question_for(self.db, answer) if answer else None
+        q = None
+        if row.question_message_id is not None:  # exactly the question asked (#93)
+            q = self.db.get(ChatMessage, row.question_message_id)
+        if q is None and answer is not None:  # a row from before #93: find it by time
+            q = question_for(self.db, answer)
         if answer is None or q is None:  # pragma: no cover - deleted only with the baby
             return None
         return SavedTurn(question=q, answer=answer)
@@ -154,6 +246,7 @@ class ChatRequestService:
                 question_hash=digest,
                 status=ChatRequestStatus.IN_PROGRESS,
                 message_id=None,
+                question_message_id=None,
                 created_at=now,
             )
             .execution_options(synchronize_session=False)
@@ -164,11 +257,20 @@ class ChatRequestService:
         self.db.refresh(row)
         return row
 
-    def finish(self, row: ChatRequest, answer: ChatMessage) -> None:
-        """The chatbot answered (and saved the turn): later requests with this id get it."""
-        row.status = ChatRequestStatus.DONE
-        row.message_id = answer.id
-        self.db.commit()
+    def finish(self, row: ChatRequest, question: ChatMessage | None, answer: ChatMessage) -> None:
+        """The chatbot answered (and saved the turn): later requests with this id get
+        exactly this question and answer back. Without a question (never expected) the
+        replay finds it by time, like a row from before #93."""
+        self._mark_done(row, answer, question)
+        try:
+            self.db.commit()
+        except IntegrityError:
+            # The question is not in the database after all (never expected: QuestionWatch
+            # keeps only saved rows). Don't leave the row "in progress": store the answer
+            # alone, and the replay finds the question by time.
+            self.db.rollback()
+            self._mark_done(row, answer, None)
+            self.db.commit()
 
     def fail(self, row: ChatRequest) -> None:
         """The chatbot crashed: undo anything half-saved and allow the id to be sent again."""
@@ -177,6 +279,12 @@ class ChatRequestService:
         self.db.commit()
 
     # ---------- helpers ----------
+
+    @staticmethod
+    def _mark_done(row: ChatRequest, answer: ChatMessage, question: ChatMessage | None) -> None:
+        row.status = ChatRequestStatus.DONE
+        row.message_id = answer.id
+        row.question_message_id = question.id if question is not None else None
 
     def _row(self, user_id: uuid.UUID, request_id: uuid.UUID) -> ChatRequest | None:
         return self.db.scalar(
