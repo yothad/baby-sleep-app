@@ -124,7 +124,8 @@ def test_summary_and_daily_rows_agree_when_the_last_night_is_days_old(
     client, world, db_session_factory, scenarios, days
 ):
     """Clock pinned 6 days after the last logged night (#59): ``summary`` still counts
-    every day of the window, so it agrees with ``daily`` and with the value at NOW."""
+    every day of the window, so it agrees with ``daily`` and with the value at NOW.
+    Only [30] showed the bug at +6 days; [7] and [14] are kept as guards."""
     client.app.dependency_overrides[get_now] = lambda: NOW + timedelta(days=6)
     _load_scenario("normal14", scenarios, world, db_session_factory)
     known = next(w for w in scenarios.summaries(SCENARIOS["normal14"]) if w.days == days)

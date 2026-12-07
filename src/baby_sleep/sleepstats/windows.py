@@ -16,7 +16,7 @@ from baby_sleep.planning.contracts import Contract
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.rules import PER_DAY_MAX_WINDOW, WINDOWS
 
-# Medians of clock times are taken on a circle cut at a quiet hour, so 23:50 and 00:10
+# Medians and means of clock times are taken on a circle cut at a quiet hour, so 23:50 and 00:10
 # average to midnight instead of noon.
 BEDTIME_CUT = time(12, 0)  # bedtimes: minutes after noon
 MORNING_CUT = time(0, 0)  # wake times / nap times: minutes after midnight

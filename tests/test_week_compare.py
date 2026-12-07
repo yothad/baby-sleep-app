@@ -12,6 +12,7 @@ from datetime import date, time, timedelta
 import pytest
 
 from baby_sleep.sleepstats.compare import (
+    KIND,
     METRICS,
     classify,
     compare_week,
@@ -117,6 +118,8 @@ def test_wakings_threshold_is_half_a_night(diff, want):
     ],
 )
 def test_daytime_sleep_needs_15_min_and_10_percent(diff, baseline, want):
+    """The baselines are nap-sized (0-300 min) so that both halves of the rule, 15 min
+    and 10%, decide some of the cases (#97 moved night and total sleep to a fixed 30)."""
     assert classify("nap_min_total", diff, baseline) == want
 
 
@@ -148,6 +151,14 @@ def test_thresholds_can_be_changed_in_one_place():
     assert classify("night_sleep_min", 5, 600, loose) == "up"
     assert classify("total_sleep_min", 5, 720, loose) == "up"
     assert classify("nap_min_total", 5, 600, loose) == "up"
+
+
+def test_a_new_metric_must_get_its_own_threshold(monkeypatch):
+    """A metric added later (say, a longest stretch) must not quietly get the 30-minute
+    rule of night and total sleep (review of PR #100): classify() refuses it instead."""
+    monkeypatch.setitem(KIND, "longest_stretch_min", "duration")
+    with pytest.raises(ValueError, match="longest_stretch_min"):
+        classify("longest_stretch_min", 40, 300)  # type: ignore[arg-type]
 
 
 def test_defaults_match_the_decisions():

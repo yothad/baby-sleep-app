@@ -53,9 +53,7 @@ const INDEX_HTML = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby
 const MANUAL_FORM_NOVALIDATE = /<form id="manual-form"[^>]*\bnovalidate\b/.test(INDEX_HTML);
 
 function input(name) {
-  return { name, value: "", max: "", min: "", required: name !== "notes", listeners: {},
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    focus() { (this.listeners.focus || []).forEach((fn) => fn()); } };
+  return { name, value: "", max: "", min: "", required: name !== "notes" };
 }
 
 /** A fake page; each test sets the fake clock with `now`. */
@@ -112,7 +110,6 @@ test("a wake-up one minute ago is saved after the sheet was open 2 minutes (Add)
   const s = sandbox(OPENED);
   s.app.openManual();
   s.setNow(OPENED + 2 * MIN);
-  s.form.end_at.focus();
   s.form.end_at.value = s.local(OPENED + MIN);
   assert.equal(await s.save(), "submitted");
   assert.equal(s.$("manual-error").textContent, "");

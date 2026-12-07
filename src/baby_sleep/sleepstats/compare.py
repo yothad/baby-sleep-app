@@ -141,8 +141,12 @@ def classify(
     elif metric == "nap_min_total":
         base = abs(baseline or 0)
         big = size >= thresholds.daytime_min and size * 100 >= thresholds.daytime_pct * base
-    else:  # night_sleep_min, total_sleep_min
+    elif metric in ("night_sleep_min", "total_sleep_min"):
         big = size >= thresholds.night_total_min
+    else:
+        # Named on purpose: a metric added to METRICS later must choose its threshold
+        # here, not quietly get the 30-minute rule of night and total sleep.
+        raise ValueError(f"No change threshold for metric {metric!r}")
     if not big:
         return "same"
     return "up" if diff > 0 else "down"
