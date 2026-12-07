@@ -1,0 +1,174 @@
+"""Automatic stop for a forgotten sleep (#29).
+
+Someone taps SLEEP and forgets WAKE UP. There is no background job: whenever the status or
+the log is read (``GET /sleep/status``, ``GET /sleep``), ``close_overdue`` first ends a
+sleep that has been open longer than its limit, at ``start + limit``, marks it
+``end_reason = auto_limit`` and rebuilds the stats rows once.
+
+The limit (``auto_stop_at``) depends on:
+
+* the baby's **age band** on the day the sleep started (``AUTO_STOP_LIMITS`` in
+  ``tuning.py``; the longest limits when there is no birth date);
+* **nap or night**, decided by the sleep-day rules of ``sleepstats``
+  (docs/SLEEP_METRICS.md §2), never a second definition. The sleep is labelled as if it
+  were still running when the night limit is up (rule 9: an open sleep is judged as it
+  goes on). So a sleep started 07:00-17:00 is a nap (rule 5); one started from 17:00 is
+  the night, because by then it lasts past 19:30 (rule 3), and so is one started in the
+  night window, unless it is an early-morning nap after an hour awake (rule 4a). This way
+  a real early bedtime (17:30) is never cut at a nap limit;
+* for a sleep judged as night, also a **morning clock cap** (``AUTO_STOP_NIGHT_CLOCK_CAP``,
+  09:00 local), whichever comes first: 09:00 of the morning that ends the sleep's sleep day
+  (``night_clock_cap``). So a resettle forgotten at 05:30 stops at 09:00.
+
+Only a parent's read closes a sleep: a consultant never changes the log (Yotam on PR #157),
+so for them the sleep shows as still running until a parent's read or write closes it.
+
+The limit is a pure function of the sleep's start, the birth date and the sleeps before
+it, so both parents' phones and every read agree on it.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import update
+from sqlalchemy.orm import Session
+
+from baby_sleep.models import Baby, EndReason, SleepSession
+from baby_sleep.services.sleep import get_open_session, sleep_labels
+from baby_sleep.sleepstats.daily import sleep_day_of
+from baby_sleep.sleepstats.rules import RULES
+from baby_sleep.sleepstats.store import refresh_for_change
+from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NIGHT_CLOCK_CAP, AUTO_STOP_NO_AGE
+
+
+@dataclass(frozen=True)
+class SleepLimits:
+    """The longest a nap and a night may stay open, for one age band."""
+
+    nap: timedelta
+    night: timedelta
+
+
+def completed_months(birth: date, on: date) -> int:
+    """Whole months from ``birth`` to ``on``, as people count age: 4 months old from the
+    day of the month the baby was born on (born 10 Mar → 4 months on 10 Jul, still 3 on
+    9 Jul). A baby born on the 31st turns a month older on the last day of a shorter
+    month. Never negative."""
+    months = (on.year - birth.year) * 12 + (on.month - birth.month)
+    # Not yet the birthday's day in this month (or the month's last day, if shorter).
+    next_month = date(on.year + on.month // 12, on.month % 12 + 1, 1)
+    last_day = (next_month - timedelta(days=1)).day
+    if on.day < min(birth.day, last_day):
+        months -= 1
+    return max(months, 0)
+
+
+def limits_for_age(months: int | None) -> SleepLimits:
+    """The nap and night limits for a baby ``months`` old (completed months), from
+    ``tuning.AUTO_STOP_LIMITS``; ``None`` (no birth date) gives ``AUTO_STOP_NO_AGE``."""
+    if months is None:
+        nap, night = AUTO_STOP_NO_AGE
+    else:
+        # The last row whose starting age the baby has reached (rows go youngest first).
+        _, nap, night = [row for row in AUTO_STOP_LIMITS if row[0] <= months][-1]
+    return SleepLimits(nap=timedelta(minutes=nap), night=timedelta(minutes=night))
+
+
+def limits_for_sleep(baby: Baby, start: datetime) -> SleepLimits:
+    """The limits for a sleep of ``baby`` that started at ``start`` (UTC): the age band
+    on the start's local date, in the baby's time zone."""
+    if baby.birth_date is None:
+        return limits_for_age(None)
+    tz = ZoneInfo(baby.timezone)
+    # Birth dates are stored as midnight UTC (family.birth_date_to_dt): the date itself.
+    birth = baby.birth_date.date()
+    return limits_for_age(completed_months(birth, start.astimezone(tz).date()))
+
+
+def night_clock_cap(baby: Baby, start: datetime) -> datetime:
+    """The morning clock cap for a night sleep that started at ``start`` (UTC):
+    ``AUTO_STOP_NIGHT_CLOCK_CAP`` (09:00) local, on the morning that ends the start's sleep
+    day (SLEEP_METRICS §2). A start before 07:00 belongs to the previous sleep day, so its
+    cap is 09:00 the same date; a later start (a night from 17:00, or 19:00-24:00) gets
+    09:00 the next date. Built from the local clock time, so on a daylight-saving night the
+    real hours differ (rule 8). Always after the start: if a cap set earlier than 07:00
+    would fall before it, the next day's is used."""
+    tz = ZoneInfo(baby.timezone)
+    cap_time = time.fromisoformat(AUTO_STOP_NIGHT_CLOCK_CAP)
+    morning = sleep_day_of(start.astimezone(tz), RULES) + timedelta(days=1)
+    cap = datetime.combine(morning, cap_time, tzinfo=tz).astimezone(UTC)
+    if cap <= start:
+        cap = datetime.combine(morning + timedelta(days=1), cap_time, tzinfo=tz).astimezone(UTC)
+    return cap
+
+
+def auto_stop_at(db: Session, baby: Baby, sleep: SleepSession) -> datetime:
+    """When ``sleep`` is (or, if it were open, would be) stopped automatically: start + the
+    nap or night limit of the baby's age band (UTC). Nap or night comes from ``sleepstats``
+    with the sleeps before it as context (see the module docstring). Only the start counts,
+    so a finished sleep gets the time it would stop at if reopened (#117's reopen checks it).
+    """
+    limits = limits_for_sleep(baby, sleep.start_at)
+    # Labelled as an open sleep still running when the night limit is up (rule 9): a copy
+    # with no end, never added to the session, so a finished sleep is judged the same way.
+    as_open = SleepSession(id=sleep.id, baby_id=sleep.baby_id, start_at=sleep.start_at)
+    label = sleep_labels(db, baby, [as_open], now=sleep.start_at + limits.night)[sleep.id]
+    if not label.night:
+        return sleep.start_at + limits.nap
+    return min(sleep.start_at + limits.night, night_clock_cap(baby, sleep.start_at))
+
+
+def _lock_open(db: Session, sleep_id: uuid.UUID) -> SleepSession | None:
+    """The sleep read again under a row lock (FOR UPDATE on Postgres; SQLite ignores it
+    but runs one writer at a time), with what is saved now, or None if it was deleted.
+    Its own function so the tests can hand back an out-of-date copy."""
+    return db.get(SleepSession, sleep_id, with_for_update=True, populate_existing=True)
+
+
+def close_overdue(db: Session, baby: Baby, now: datetime | None = None) -> SleepSession | None:
+    """End the baby's open sleep at ``start + limit`` if that time has passed (#29).
+
+    Returns the sleep it stopped, or None (nothing open, not overdue yet, or another
+    request stopped or changed it first). Safe with two parents reading at once:
+
+    1. a plain read first, so the usual read (nothing overdue) takes no lock;
+    2. when overdue, the row is read again under a row lock, the limit worked out again
+       from what is saved now (the start may have just been edited), and
+    3. the end is written with a conditional update, only while the row is still open
+       with that start. If another request got there first, nothing changes and the stats
+       aren't rebuilt a second time.
+
+    The stats rows of the days the sleep touched are rebuilt once, in the same
+    transaction, as after a WAKE UP (SLEEP_METRICS §8).
+    """
+    now = now or datetime.now(UTC)
+    current = get_open_session(db, baby.id)
+    if current is None or now < auto_stop_at(db, baby, current):
+        return None
+    fresh = _lock_open(db, current.id)
+    end = auto_stop_at(db, baby, fresh) if fresh is not None and fresh.end_at is None else None
+    if fresh is None or end is None or now < end:
+        db.rollback()  # release the lock; nothing to do
+        return None
+    done = db.execute(
+        update(SleepSession)
+        .where(
+            SleepSession.id == fresh.id,
+            SleepSession.end_at.is_(None),
+            SleepSession.start_at == fresh.start_at,
+        )
+        .values(end_at=end, end_reason=EndReason.AUTO_LIMIT, ended_by_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    if done.rowcount != 1:  # type: ignore[attr-defined]  # stopped or changed meanwhile
+        db.rollback()
+        return None
+    # The update bypassed the loaded object: reload it, or the stats rebuild below would
+    # still see it open (the session hands back the object it already holds).
+    db.expire(fresh)
+    refresh_for_change(db, baby, (fresh.start_at, end))
+    db.commit()
+    db.refresh(fresh)
+    return fresh

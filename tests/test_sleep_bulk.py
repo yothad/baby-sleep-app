@@ -101,6 +101,23 @@ def test_parent_adds_several_sleeps_in_one_request(
     assert [s["notes"] for s in log if s["notes"]] == ["at grandma's"]
 
 
+def test_added_rows_are_marked_typed_in(
+    client: TestClient, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every added row has ``end_reason = manual`` (#29), set by the bulk service itself, not
+    left to the column default (switched off here, so only the service can set it)."""
+    monkeypatch.setattr(SleepSession.__table__.c.end_reason.default, "arg", lambda ctx: None)
+    day = NOW - timedelta(days=3)
+    r = client.post(
+        _bulk(world),
+        json={"rows": [_row(day, 90), _row(day + timedelta(hours=4), 45)]},
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+    log = client.get(f"/api/babies/{world.baby_id}/sleep", headers=world.mom).json()
+    assert [s["end_reason"] for s in log] == ["manual", "manual"]
+
+
 def test_the_other_parent_may_add_too(client: TestClient, world: World) -> None:
     r = client.post(
         _bulk(world), json={"rows": [_row(NOW - timedelta(days=1), 60)]}, headers=world.dad

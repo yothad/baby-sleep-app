@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from baby_sleep.models import (
     Baby,
     Comment,
+    EndReason,
     FellAsleepHow,
     FellAsleepWhere,
     SleepSession,
@@ -54,6 +55,7 @@ NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
 HAS_CONTENT = "This sleep has a note or comments"
 TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
 STILL_OPEN = "Only a finished sleep can be undone"
+PAST_AUTO_STOP = "This sleep is past its automatic stop time; edit its end time instead"
 
 
 # Where/how the baby fell asleep (#21), by column name: only the tags a request sent
@@ -84,10 +86,14 @@ def _reject_future(at: datetime | None, message: str) -> None:
         raise SleepError(message)
 
 
-def get_open_session(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
-    return db.scalar(
-        select(SleepSession).where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_(None))
-    )
+def get_open_session(db: Session, baby_id: uuid.UUID, *, lock: bool = False) -> SleepSession | None:
+    """The baby's open (ongoing) sleep, or None. ``lock``: read it under a row lock, with
+    what is saved now (FOR UPDATE on Postgres), so a concurrent automatic stop (#29) and
+    this change can't both write it."""
+    q = select(SleepSession).where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_(None))
+    if lock:
+        q = q.with_for_update().execution_options(populate_existing=True)
+    return db.scalar(q)
 
 
 def get_last_finished(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
@@ -153,8 +159,15 @@ def stop_sleep(
     at: datetime | None = None,
     tags: TagChanges | None = None,
 ) -> SleepSession:
-    """End the baby's running sleep at ``at`` (default: now), setting any tags sent (#21)."""
-    session = get_open_session(db, baby.id)
+    """WAKE UP: end the open sleep at ``at`` (or now), ``end_reason = button``, setting any
+    tags sent (#21).
+
+    It never replaces an automatic stop (#29, Yotam on PR #157): when the app already
+    stopped the sleep, this is "not sleeping" like any other WAKE UP with nothing open, and
+    the app offers to fix the end through the normal edit. The open sleep is read under a
+    row lock, so a WAKE UP and an automatic stop at the same moment can't both write.
+    """
+    session = get_open_session(db, baby.id, lock=True)
     if session is None:
         raise SleepError(NOT_SLEEPING)
     _reject_future(at, END_IN_FUTURE)
@@ -162,6 +175,7 @@ def stop_sleep(
     if end <= session.start_at:
         raise SleepError(WAKE_BEFORE_START)
     session.end_at = end
+    session.end_reason = EndReason.BUTTON
     session.ended_by_id = user.id
     _apply_tags(session, tags)
     db.flush()
@@ -187,6 +201,7 @@ def add_manual(
         start_at=start,
         end_at=end,
         source=SleepSource.MANUAL,
+        end_reason=EndReason.MANUAL,
         notes=notes,
         created_by_id=user.id,
     )
@@ -225,6 +240,13 @@ def update_session(
     times_changed = (new_start, new_end) != old
     if times_changed:
         _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
+    # A new end time typed in makes the sleep "manual" (#29), also for one that was ended
+    # by WAKE UP or stopped automatically. Editing only the start or the note keeps how it
+    # ended (the app's edit sheet sends the end unchanged then).
+    if new_end is None:
+        session.end_reason = None
+    elif new_end != session.end_at:
+        session.end_reason = EndReason.MANUAL
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
@@ -289,15 +311,23 @@ def reopen_session(db: Session, session: SleepSession) -> SleepSession:
         raise SleepError(ALREADY_SLEEPING)
     if _has_later_sleep(db, session):
         raise SleepError(NOT_MOST_RECENT_REOPEN)
+    baby = db.get(Baby, session.baby_id)
+    # Reopened past its automatic stop time, the next read would end it again at once (and
+    # replace a typed or WAKE UP end with the limit): refuse, and let the parent edit the end
+    # instead (QA and review on #29). Imported here: auto_stop builds on this module.
+    from baby_sleep.services.auto_stop import auto_stop_at
+
+    if baby is not None and _now() >= auto_stop_at(db, baby, session):
+        raise SleepError(PAST_AUTO_STOP)
     old = (session.start_at, session.end_at)
     session.end_at = None
+    session.end_reason = None  # open again: it hasn't ended (#29)
     session.ended_by_id = None
     try:
         db.flush()
     except IntegrityError as e:  # the other parent pressed start at the same moment
         db.rollback()
         raise SleepError(ALREADY_SLEEPING) from e
-    baby = db.get(Baby, session.baby_id)
     if baby is not None:
         refresh_for_change(db, baby, old)
     db.commit()

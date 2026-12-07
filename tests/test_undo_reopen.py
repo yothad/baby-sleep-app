@@ -201,7 +201,11 @@ def test_double_tap_is_fully_undone_and_naps_unchanged(
     assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
-@pytest.mark.parametrize("started_ago", [timedelta(0), timedelta(minutes=30), timedelta(hours=5)])
+# Hours ago, but under every automatic-stop limit (#29: 3 h for a nap with no birth date),
+# so the status read below still finds it open whatever the time of day.
+@pytest.mark.parametrize(
+    "started_ago", [timedelta(0), timedelta(minutes=30), timedelta(hours=2, minutes=30)]
+)
 def test_discard_refuses_an_open_sleep_of_any_age(
     client: TestClient, world: World, started_ago: timedelta
 ) -> None:

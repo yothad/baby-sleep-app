@@ -141,6 +141,7 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.
 - Several finished sleeps can be added at once (`POST /api/babies/{id}/sleep/bulk`, the "Add several" screen, #38): all or nothing, up to 200 rows, every problem listed by row; a row identical to a logged sleep is skipped as a duplicate.
+- `sleep_sessions.end_reason` says how a sleep ended: `button` (WAKE UP), `manual` (typed in) or `auto_limit` (#29: a sleep left open past its age limit, or a night past 09:00, is stopped there the next time a parent reads the status or the log; values in `src/baby_sleep/tuning.py`, rule in `docs/SLEEP_METRICS.md` §2). It is set exactly when `end_at` is; a DB check for that comes in a later PR, so old code keeps working during the deploy and after a rollback.
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 
 ## Roadmap: where future features plug in

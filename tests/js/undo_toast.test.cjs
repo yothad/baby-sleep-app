@@ -16,7 +16,10 @@
 //   - the Undo toast goes when the app goes to the background or another baby is chosen
 //     (hideUndo), a plain toast doesn't;
 //   - the delete confirmation: Delete is disabled until the fresh note and comment count are
-//     read, and the warning uses those, not the log's older values (#18).
+//     read, and the warning uses those, not the log's older values (#18);
+//   - "Still asleep: reopen" (#18) is not offered on a sleep the app stopped automatically, and a
+//     reopen the server refuses as past the automatic stop time shows its message and keeps the
+//     sheet open (#29).
 // Run by tests/test_undo_toast_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -50,11 +53,12 @@ const CODE = [
   constLine("MISTAP_MINUTES"),
   ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
-    "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo"].map(topLevel),
+    "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
+    "openSleep", "onReopenSleep", "askOverdue", "answerOverdue"].map(topLevel),
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   "let deleting = null;",
-  "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning, openDeleteConfirm, hideUndo };",
+  "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning, openDeleteConfirm, hideUndo, openSleep, onReopenSleep };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast's
@@ -73,7 +77,7 @@ function element(tag = "div", id = "") {
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c),
     },
     setAttribute(k, v) { this.attrs[k] = String(v); },
-    showModal() { this.open = true; }, close() { this.open = false; },
+    showModal() { this.open = true; }, close() { this.open = false; }, reset() {},
     addEventListener(ev, fn, opts = {}) { (listeners[ev] ||= []).push({ fn, once: Boolean(opts.once) }); },
     click() {
       const ls = listeners.click || [];
@@ -127,6 +131,8 @@ function fakeServer(clock) {
     if (action === "reopen") {
       if (!s.end_at || open(baby)) return conflict("Baby is already sleeping");
       if (!isLatest(baby, s)) return conflict("Only the most recent sleep can be reopened");
+      // services/sleep.py: past start + its age limit, a reopen would be stopped again (#29).
+      if (s.auto_stop_at && Date.parse(s.auto_stop_at) <= clock.now) return conflict("This sleep is past its automatic stop time; edit its end time instead");
       s.end_at = null;
       return Promise.resolve(out(s));
     }
@@ -166,6 +172,9 @@ function sandbox() {
     renderDashboard: () => {}, openLog: async () => { ctx.logReloads = (ctx.logReloads || 0) + 1; },
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    fmtDay: (iso) => iso, fmtDur: (m) => `${m}m`, isParent: () => true, loadThread: async () => {},
+    sleepTagsText: () => null, // the where/how text (#21) has its own test
+    busy: (btn, on) => { if (btn) btn.disabled = on; },
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
@@ -386,4 +395,45 @@ test("the delete confirmation's warning texts (#18)", () => {
   assert.equal(s.app.deleteWarning(false, 3), "deleteSleep.comments");
   assert.equal(s.app.deleteWarning(true, 1), "deleteSleep.noteAndComments.one");
   assert.equal(s.app.deleteWarning(true, 2), "deleteSleep.noteAndComments");
+});
+
+
+// ---------------- "Still asleep: reopen" past the automatic stop time (#29) ----------------
+/** The log on screen with one finished sleep as its newest row; returns the row. */
+function logWith(s, sleep) {
+  s.server.sleeps["baby-a"].push(sleep);
+  const row = { ...sleep, duration_minutes: 60, comment_count: 0 };
+  s.ctx.state.log = { babyId: "baby-a", rows: [row] };
+  return row;
+}
+const H = 3600e3;
+
+test("reopen is not offered on a sleep the app stopped automatically (#29)", async () => {
+  const s = sandbox();
+  const auto = logWith(s, { id: "a1", baby_id: "baby-a", start_at: new Date(s.clock.now - 5 * H).toISOString(),
+    end_at: new Date(s.clock.now - 3 * H).toISOString(), end_reason: "auto_limit", notes: null });
+  await s.app.openSleep(auto);
+  assert.equal(s.$("sleep-reopen").hidden, true);
+  // A sleep ended with WAKE UP, newest in the log: still offered.
+  const t = sandbox();
+  const woke = logWith(t, { id: "b1", baby_id: "baby-a", start_at: new Date(t.clock.now - 2 * H).toISOString(),
+    end_at: new Date(t.clock.now - H).toISOString(), end_reason: "button", notes: null });
+  await t.app.openSleep(woke);
+  assert.equal(t.$("sleep-reopen").hidden, false);
+});
+
+test("a reopen refused as past the automatic stop time shows the server's message; nothing changes (#29)", async () => {
+  const s = sandbox();
+  const row = logWith(s, { id: "b1", baby_id: "baby-a", start_at: new Date(s.clock.now - 4 * H).toISOString(),
+    end_at: new Date(s.clock.now - 3.5 * H).toISOString(), end_reason: "manual", notes: null,
+    auto_stop_at: new Date(s.clock.now - H).toISOString() });
+  await s.app.openSleep(row);
+  assert.equal(s.$("sleep-reopen").hidden, false, "the app can't know a typed sleep's stop time");
+  await s.app.onReopenSleep(); await s.tick();
+  assert.equal(s.$("sleep-error").textContent, "This sleep is past its automatic stop time; edit its end time instead");
+  assert.equal(s.$("sleep-dialog").open, true, "the sheet stays, so the parent can tap Edit");
+  assert.notEqual(s.toastText(), "sleep.reopened");
+  assert.equal(s.server.sleeps["baby-a"][0].end_at, row.end_at);
+  assert.equal(s.ctx.logReloads ?? 0, 0);
+  assert.equal(s.$("sleep-reopen").disabled, false);
 });

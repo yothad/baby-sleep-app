@@ -6,7 +6,10 @@ with the real functions from ``app.js`` (``tests/js/tap_time_retry.test.cjs``; s
 node isn't installed, CI has it). The browser runs (EN + HE at 360 and 320 px) are listed in
 the PR.
 
-The API itself is unchanged. The tests below pin what the app relies on:
+The #29 question on WAKE UP after the automatic-stop limit ("end it now, or at the automatic
+stop time?") runs in the same node file; its server side is in ``test_auto_stop.py``.
+
+The tests below pin what the app relies on:
 
 * a start / stop with ``at`` stores exactly that time, to the millisecond, and the newest
   sleep in ``GET /sleep?limit=1`` gives it back as an instant (with its zone), so the app can
@@ -168,3 +171,18 @@ def test_app_messages_match_the_service_constants() -> None:
     for name in ("ALREADY_SLEEPING", "NOT_SLEEPING", "WAKE_BEFORE_START", "OVERLAPS"):
         assert _js_const(name) == getattr(svc, name), name
     assert set(_js_strings("FUTURE_REFUSALS")) == {svc.START_IN_FUTURE, svc.END_IN_FUTURE}
+
+
+def test_page_has_the_overdue_question() -> None:
+    """The sheet WAKE UP opens on a sleep past its automatic-stop limit (#29), with its strings
+    in English and Hebrew."""
+    html = (ROOT / "src" / "baby_sleep" / "static" / "index.html").read_text("utf-8")
+    assert '<dialog id="overdue-dialog"' in html
+    for el in ("overdue-question", "overdue-now", "overdue-limit", "overdue-cancel"):
+        assert f'id="{el}"' in html, el
+    locales = ROOT / "src" / "baby_sleep" / "static" / "locales"
+    for lang in ("en", "he"):
+        strings = json.loads((locales / f"{lang}.json").read_text("utf-8"))
+        assert "{dur}" in strings["overdue.question"] and "{time}" in strings["overdue.question"]
+        assert "{time}" in strings["overdue.endAtLimit"], lang
+        assert strings["overdue.endNow"] and strings["log.autoStopped"], lang

@@ -237,6 +237,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .entry .range { font-variant-numeric: tabular-nums; }
 .entry .dur { color: var(--accent); font-variant-numeric: tabular-nums; }
 .entry .meta { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
+.entry .meta .auto-stopped { color: #f0b86e; } /* stopped by the app at the limit (#29) */
 .entry.ongoing .dur { color: #8592ff; }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
 
@@ -253,6 +254,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 /* "Earlier…" sheet: quick "N min ago" buttons, two or three per row at 360 px. */
 .when-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+/* WAKE UP on an overdue sleep (#29): the two answers one under the other, full width, so a
+   long Hebrew or English label wraps inside its button at 360 px instead of overflowing. */
+.overdue-choices { display: grid; gap: 8px; }
+.overdue-choices button { white-space: normal; text-align: center; }
 .btn-option { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 8px; color: var(--text); font-size: .95rem; }
 .btn-option[disabled] { opacity: .35; }
 .section-label { margin: 6px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
