@@ -109,6 +109,7 @@
   "addFamily.accessHint": "After this date you won't see this family's log. Parents can extend it.",
   "addFamily.submit": "Add family & send invitations",
   "addFamily.addedBut": "Family added, but: {errors}",
+  "addFamily.added": "Family added.",
   "addFamily.addedOne": "Family added. Invitation sent.",
   "addFamily.addedMany": "Family added. Invitations sent.",
   "main.sleep": "SLEEP",

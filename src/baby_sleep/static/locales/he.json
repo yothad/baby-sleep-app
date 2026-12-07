@@ -109,6 +109,7 @@
   "addFamily.accessHint": "אחרי התאריך הזה לא תהיה לך גישה ליומן של המשפחה. ההורים יכולים להאריך.",
   "addFamily.submit": "הוספת משפחה ושליחת הזמנות",
   "addFamily.addedBut": "המשפחה נוספה, אבל: {errors}",
+  "addFamily.added": "המשפחה נוספה.",
   "addFamily.addedOne": "המשפחה נוספה. ההזמנה נשלחה.",
   "addFamily.addedMany": "המשפחה נוספה. ההזמנות נשלחו.",
   "main.sleep": "נרדם/ה",

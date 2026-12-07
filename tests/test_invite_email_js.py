@@ -1,11 +1,13 @@
-"""The Family sheet's invitation result and the invite-email first visit (#172), run in node:
+"""The invitation results in the app and the invite-email first visit (#172), run in node:
 ``tests/js/invite_email_result.test.cjs``.
 
 The app said "Invitation sent" whenever SMTP was configured, even when the email never went.
-Now the server says whether it really went, and the node test loads the real ``onInvite`` from
-app.js with a fake server: ``email_sent=false`` shows "The email couldn't be sent: copy this
-link…" (EN and HE), never "sent", and the copy-link button copies the link in both cases. It
-also checks that a page opened from a Supabase invite email asks for a first password.
+Now the server says whether it really went. The node test loads the real functions from app.js
+with a fake server and checks: the Family sheet's ``email_sent=false`` shows "The email
+couldn't be sent: copy this link…" (EN and HE), never "sent", with a working copy button; the
+consultant's "Add family" sends both invitations at once and lists any that didn't go, each
+with its link to copy; a page opened from a Supabase invite email asks for a password and a
+name, then puts the normal password screen back.
 
 Skipped where node isn't installed (CI has it on the default runner image).
 """

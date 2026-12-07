@@ -20,9 +20,12 @@ Keep a password manager open. You'll create several secrets along the way, and *
 
 ## Invitation emails through Supabase (#172)
 
-Render's free plan blocks outgoing SMTP ports, so the app on Render can't reach Gmail to send invitations. Since #172 the app asks **Supabase Auth's "Invite user"** to send them instead: Supabase emails from its own servers, through the app Gmail you already set up for sign-up emails. The app still keeps its own invitation and link; Supabase only delivers the email. If the email can't be sent, the inviter sees "The email couldn't be sent: copy this link…" with the **Copy invite link** button, never "sent".
+Render's free plan blocks outgoing SMTP ports, so the app on Render can't reach Gmail to send invitations. Since #172 the app asks **Supabase Auth** to send them instead: Supabase emails from its own servers, through the app Gmail you already set up for sign-up emails. The app still keeps its own invitation and link; Supabase only delivers the email.
+- A **new** address gets Supabase's **"Invite user"** email. Its button signs the person in; the app asks them to choose a password and their name, then shows the invitation.
+- An address that **already has a login** can't be invited by Supabase, so it gets Supabase's **sign-in link** ("Magic Link" email) instead, which opens the same invitation. The inviter sees "Invitation sent" in both cases, so the app never tells anyone whether an address has an account.
+- If the email can't be sent, the inviter sees "The email couldn't be sent: copy this link…" with **Copy invite link**, never "sent".
 
-Do this once for **production** and once for **staging**, each with its own project's values.
+Do this once for **production** and once for **staging**, each with its own project's values. **Do staging before the change reaches staging** (and production before a release): until the key is set, the app falls back to SMTP, and on Render every invitation then waits for the blocked SMTP connection (about 20 s) before showing the copy link.
 
 ### 1. Render: add the secret key (5 min)
 1. Supabase → the project (production: `baby-sleep`; staging: `baby-sleep-staging`) → **Project Settings → API Keys → Secret keys** → **+ New secret key**, name it `render-invites` (a separate key, so you can revoke it alone later) → copy it (`sb_secret_…`).
@@ -32,37 +35,57 @@ This key can create and change logins: keep it only in Render's environment (and
 
 The `SMTP_*` variables can stay: with the secret key set, they're not used.
 
-### 2. Supabase: the "Invite user" email text (5 min)
-Supabase → the project → **Authentication → Emails → Templates** → **Invite user**. Replace both fields with the text below (the same for both projects) and **Save**. `{{ .Data.inviter_name }}` and `{{ .Data.baby_name }}` are filled in by the app; `{{ .ConfirmationURL }}` is Supabase's link, which signs the person in and opens the invitation in the app.
+### 2. Supabase: the two email texts (10 min)
+Supabase → the project → **Authentication → Emails → Templates**. Paste the texts below (the same for both projects) and **Save** each.
 
-**Subject:**
+**"Invite user"** (new addresses). `{{ .Data.inviter_name }}` and `{{ .Data.baby_name }}` are filled in by the app; `{{ .ConfirmationURL }}` is Supabase's link, which signs the person in and opens the invitation in the app. Those two names stay in the invited person's Supabase login details (user metadata) afterwards.
+
+Subject:
 ```
 {{ .Data.inviter_name }} invited you to {{ .Data.baby_name }}'s sleep log
 ```
-
-**Message body** (Source / HTML):
+Message body (Source / HTML):
 ```html
 <h2>{{ .Data.inviter_name }} invited you to {{ .Data.baby_name }}'s sleep log</h2>
-<p>Tap the button to join. You'll choose a password, then see the invitation in the app.</p>
+<p>Tap the button to join. You'll choose a password and your name, then see the invitation in the app.</p>
 <p><a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#6d5bd0;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600">Accept invitation</a></p>
 <p style="font-size:13px;color:#6b6780"><strong>Tip:</strong> on Android, open the link in Chrome, then tap &#8942; &rarr; <em>Add to home screen</em> &rarr; <em>Install</em> to get the app on your phone.</p>
 <p style="font-size:13px;color:#6b6780">This button works once. If it has expired, ask {{ .Data.inviter_name }} to send you the invite link from the app.<br>If you weren't expecting this, you can ignore this email.</p>
 <p style="font-size:12px;color:#8a86a0">Baby Sleep Log</p>
 ```
 
-### 3. Supabase: check the redirect list (1 min)
-Supabase → the project → **Authentication → URL Configuration → Redirect URLs** must include the app's address with `/**`:
-- production: `https://baby-sleep-slmp.onrender.com/**`
-- staging: `https://baby-sleep-staging-pons.onrender.com/**`
+**"Magic Link"** (addresses that already have a login). This template is **shared**: Supabase uses it for every sign-in link, not only invitations. The app doesn't send sign-in links anywhere else today, but the wording below works for both, and it can't name the inviter (Supabase doesn't pass invitation details to this template).
 
-They should already be there (sign-up uses them). Without it, Supabase silently sends the invited person to the Site URL without the invitation.
+Subject:
+```
+Your sign-in link for Baby Sleep Log
+```
+Message body (Source / HTML):
+```html
+<h2>Sign in to Baby Sleep Log</h2>
+<p>Tap the button to sign in. If someone invited you to their baby's sleep log, you'll see the invitation right after.</p>
+<p><a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#6d5bd0;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600">Sign in</a></p>
+<p style="font-size:13px;color:#6b6780">This button works once and expires soon. If you didn't ask for this, you can ignore this email.</p>
+<p style="font-size:12px;color:#8a86a0">Baby Sleep Log</p>
+```
+
+### 3. Supabase: check the redirect list and the email limit (2 min)
+- **Authentication → URL Configuration → Redirect URLs** must include the app's address with `/**`:
+  - production: `https://baby-sleep-slmp.onrender.com/**`
+  - staging: `https://baby-sleep-staging-pons.onrender.com/**`
+
+  They should already be there (sign-up uses them). Without it, Supabase silently sends the invited person to the Site URL without the invitation.
+- **Authentication → Rate Limits → Rate limit for sending emails**: invitations now count towards the **same project-wide hourly limit** as sign-up confirmations and password resets. When it's reached, sign-ups, password resets *and* invitations all stop until the hour passes (invitations then show the copy link). With custom SMTP (the app Gmail) you can raise it there; keep it below Gmail's own daily sending limit. A low number like 30 an hour is plenty for now.
 
 ### 4. Try it (on staging first)
 1. On the staging app: **👪 Family → Invite → Partner** → an email address of yours that has **no** staging login yet.
 2. You should see **"Invitation sent to …"**, and get an email titled "*Your name* invited you to *baby*'s sleep log" (check spam the first time).
-3. Open it on the phone and tap **Accept invitation**: the app asks you to **Choose a password**, then shows **Join *baby*'s sleep log** → **Accept**.
-4. Invite an address that **already has** a staging login: the app says **"The email couldn't be sent: copy this link…"** (Supabase only invites new addresses). Copy the link and send it yourself; it works as before.
-5. If every invitation says "couldn't be sent": Render → the service → **Logs**, look for `Supabase invite to … failed:` with the reason (a wrong or missing `SUPABASE_SECRET_KEY` shows `401`; Supabase's email limit shows `429`).
+3. Open it on the phone and tap **Accept invitation**: the app asks you to **Choose a password** and your name, then shows **Join *baby*'s sleep log** → **Accept**.
+4. Invite an address that **already has** a staging login: the app also says **"Invitation sent to …"**, and that address gets "Your sign-in link for Baby Sleep Log". Tapping **Sign in** opens the invitation.
+5. As a consultant: **＋ Add family** with two parent emails. If every email went: "Family added. Invitations sent." If one didn't, **My families** lists it with **Copy invite link**.
+6. If invitations say "couldn't be sent": Render → the service → **Logs**, look for `Supabase invite to … failed:` (or `Supabase sign-in link to … failed:`) with the status and Supabase's error code. A wrong or missing `SUPABASE_SECRET_KEY` shows `401`; `429` / `over_email_send_rate_limit` means the email limit in step 3.
+
+**Locally:** the app uses Supabase for invitations only with an `https://` `SUPABASE_URL`. With a local Supabase on `http://127.0.0.1:54321`, or without the secret key, it falls back to SMTP, or just logs the link.
 
 ---
 

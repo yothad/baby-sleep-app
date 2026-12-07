@@ -13,7 +13,7 @@ const store = {
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk"];
-const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
+const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null };
 
@@ -431,10 +431,18 @@ function openedFromInviteEmail(hash) {
  * later (on another phone, or after logging out). Uses the password-reset screen: saving it
  * goes on to route(), which opens the invitation. */
 function askForFirstPassword() {
-  state.recovering = true;
-  const title = $("reset-title");
-  title.dataset.i18n = "reset.inviteTitle";
-  title.textContent = t("reset.inviteTitle");
+  state.recovering = state.firstPassword = true;
+  setResetMode(true);
+}
+/** The password screen as "Choose a password" with a name field (after an invite email), or
+ * back to the normal "Set a new password". The invited person never saw the sign-up form, so
+ * this is where they give the name the family sees. */
+function setResetMode(first) {
+  const title = $("reset-title"), name = $("reset-name");
+  title.dataset.i18n = first ? "reset.inviteTitle" : "reset.title";
+  title.textContent = t(title.dataset.i18n);
+  name.hidden = !first;
+  name.querySelector("input").required = first;
 }
 
 /** Supabase Auth events: a password-reset link was opened, a token refresh worked, or the
@@ -620,9 +628,17 @@ async function onReset(ev) {
   ev.preventDefault();
   const f = ev.target;
   if (f.password.value !== f.password2.value) { $("reset-error").textContent = t("auth.err.passwordsDontMatch"); return; }
-  const { error } = await state.sb.auth.updateUser({ password: f.password.value });
+  const changes = { password: f.password.value };
+  const first = state.firstPassword;
+  if (first) changes.data = { display_name: f.display_name.value.trim() };
+  const { error } = await state.sb.auth.updateUser(changes);
   if (error) { $("reset-error").textContent = authErrorText(error); return; }
-  f.reset(); state.recovering = false;
+  // Our server reads the name from the sign-in token when it first sees this person, so get
+  // a token that has it before the first API call. If that fails, the name can still be
+  // changed under Account; never block joining for it.
+  if (first) await state.sb.auth.refreshSession().catch(() => {});
+  f.reset(); state.recovering = state.firstPassword = false;
+  setResetMode(false);
   toast(t("reset.saved"));
   await route();
 }
@@ -684,6 +700,7 @@ async function onAddBaby(ev) {
 // ---------------- consultant: clients ----------------
 function openClients() {
   show("clients");
+  $("add-family-result").hidden = true;
   const list = $("client-list");
   const fams = state.me.babies;
   if (!fams.length) {
@@ -722,17 +739,34 @@ async function onAddFamily(ev) {
       access_until: endOfDayIso(f.access_until.value),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
     const emails = [f.parent1.value, f.parent2.value].map((x) => x.trim()).filter(Boolean);
-    const failed = [];
-    for (const email of emails) {
-      try { await api(`/api/babies/${baby.id}/invitations`, { method: "POST", body: { email, role: "parent" } }); }
-      catch (e) { failed.push(`${email}: ${e.message}`); }
-    }
+    // Both at once: each waits for the email to really go (#172), so the consultant waits
+    // for the slower one, not for both one after the other.
+    const results = await Promise.allSettled(emails.map((email) =>
+      api(`/api/babies/${baby.id}/invitations`, { method: "POST", body: { email, role: "parent" } })));
+    const failed = [], notSent = [];
+    results.forEach((r, i) => {
+      if (r.status === "rejected") failed.push(`${emails[i]}: ${r.reason.message}`);
+      else if (!r.value.email_sent) notSent.push(r.value);
+    });
     state.me = await api("/api/me");
-    if (failed.length) toast(t("addFamily.addedBut", { errors: failed.join("; ") }));
-    else toast(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne"));
     openClients();
+    if (failed.length) toast(t("addFamily.addedBut", { errors: failed.join("; ") }));
+    else if (!notSent.length) toast(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne"));
+    // An invitation whose email didn't go: say so, with its link to copy (#172).
+    if (notSent.length) showAddFamilyResult(notSent);
   } catch (e) { $("add-family-error").textContent = e.message; }
   finally { busy(btn, false); }
+}
+
+/** On "My families" after Add family: the invitations whose email couldn't be sent, each with
+ * its link to copy (#172). */
+function showAddFamilyResult(invs) {
+  const box = $("add-family-result");
+  box.innerHTML = `<p>${t("addFamily.added")}</p>` + invs.map(inviteResultHtml).join("")
+    + `<div class="copy"><button class="link" type="button" data-act="dismiss">${t("common.dismiss")}</button></div>`;
+  wireCopyButtons(box, invs);
+  box.querySelector("[data-act=dismiss]").addEventListener("click", () => { box.hidden = true; });
+  box.hidden = false;
 }
 
 // ---------------- main screen (parents) ----------------
@@ -2438,18 +2472,27 @@ async function onInvite(ev) {
     f.email.value = "";
     const res = $("invite-result");
     res.hidden = false;
-    // email_sent is what really happened (#172): when the email didn't go, for any reason,
-    // the inviter is asked to send the link themselves.
-    res.innerHTML = t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })
-      + `<div class="copy"><button class="act" type="button" id="copy-link">${t("family.copyLink")}</button></div>`;
-    $("copy-link").addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(inv.link); toast(t("family.linkCopied")); }
-      catch { prompt(t("family.copyPrompt"), inv.link); }
-    });
+    res.innerHTML = inviteResultHtml(inv, 0);
+    wireCopyButtons(res, [inv]);
     store.set(`inviteCardDismissed:${state.baby.id}`, "1");
     await renderFamily();
   } catch (e) { $("family-error").textContent = e.message; }
   finally { busy(btn, false); }
+}
+/** What happened to one invitation's email, with a button that copies its link. email_sent is
+ * what really happened (#172): when the email didn't go, for any reason, the inviter is asked
+ * to send the link themselves. `i`: the invitation's place in the list wireCopyButtons gets. */
+function inviteResultHtml(inv, i) {
+  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })}`
+    + `<div class="copy"><button class="act" type="button" data-copy="${i}">${t("family.copyLink")}</button></div></div>`;
+}
+/** Makes each copy button from inviteResultHtml copy its invitation's link. */
+function wireCopyButtons(box, invs) {
+  box.querySelectorAll("button[data-copy]").forEach((b) => b.addEventListener("click", () => copyInviteLink(invs[Number(b.dataset.copy)].link)));
+}
+async function copyInviteLink(link) {
+  try { await navigator.clipboard.writeText(link); toast(t("family.linkCopied")); }
+  catch { prompt(t("family.copyPrompt"), link); }
 }
 async function onRevoke(id) {
   try { await api(babyPath(`/invitations/${id}`), { method: "DELETE" }); await renderFamily(); }
