@@ -47,6 +47,7 @@ const CODE = [
   constLine("CHAT_ANSWERING_POLL_MS"),
   constLine("CHAT_ANSWERING_MAX_WAIT_MS"),
   constLine("newChatRequestId"),
+  constLine("hasVisibleText"),
   topLevel("function", "savedChatTurn"),
   topLevel("function", "askChat"),
   topLevel("function", "markChatFailed"),
