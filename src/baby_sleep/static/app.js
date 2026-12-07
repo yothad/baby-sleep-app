@@ -1334,18 +1334,27 @@ function openManual(entry = null) {
   const start = entry ? new Date(entry.start_at) : new Date(end - 60 * 6e4);
   f.start_at.value = toLocalInput(start);
   f.end_at.value = toLocalInput(end);
-  f.end_at.max = toLocalInput(new Date());
+  // No `max` on the fields (#77): set once here, it went stale while the sheet stayed open and
+  // the browser then refused a valid recent wake-up. onSaveManual checks at the moment of saving.
   f.notes.value = entry?.notes || "";
   $("manual-dialog").showModal();
 }
 async function onSaveManual(ev) {
   ev.preventDefault();
   const f = ev.target;
+  const err = $("manual-error");
+  err.textContent = "";
+  // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
+  // tapped, not when the sheet opened, and show translated messages instead of the browser's
+  // tooltips. The server keeps its own future check (by its clock) and shows its message.
+  if (!f.start_at.value || !f.end_at.value) { err.textContent = t("when.err.pickTime"); return; }
+  // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
+  if (new Date(f.end_at.value).getTime() > Date.now()) { err.textContent = t("when.err.future"); return; }
   const body = { start_at: fromLocalInput(f.start_at.value), end_at: fromLocalInput(f.end_at.value), notes: f.notes.value.trim() || null };
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else await api(babyPath("/sleep"), { method: "POST", body });
-  } catch (e) { $("manual-error").textContent = e.message; return; }
+  } catch (e) { err.textContent = e.message; return; }
   $("manual-dialog").close();
   toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
