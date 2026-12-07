@@ -114,6 +114,43 @@ class SleepSource(enum.StrEnum):
     MANUAL = "manual"  # typed in after the fact
 
 
+class FellAsleepWhere(enum.StrEnum):
+    """Where the baby fell asleep (#21). Optional on every sleep."""
+
+    CRIB = "crib"
+    CONTACT = "contact"  # on a parent: held, in a carrier, in bed next to them
+    STROLLER = "stroller"
+    CAR = "car"
+    OTHER = "other"
+
+
+class FellAsleepHow(enum.StrEnum):
+    """How the baby fell asleep (#21). Optional on every sleep."""
+
+    ON_THEIR_OWN = "on_their_own"
+    FED = "fed"
+    ROCKED = "rocked"
+    OTHER = "other"
+
+
+def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
+    """A short text column limited to ``enum_cls``'s values by a CHECK constraint.
+
+    Not a native Postgres enum type (unlike ``sleep_source``): the categories are new and
+    may still change (e.g. "fed" split into breast/bottle), and swapping a CHECK constraint
+    is one simple step on both databases, while a value can't be removed from a Postgres
+    enum type. SQLite enforces the CHECK too.
+    """
+    return Enum(
+        enum_cls,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=16,
+        values_callable=lambda e: [m.value for m in e],
+    )
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
@@ -225,6 +262,13 @@ class SleepSession(TimestampMixin, Base):
     )
     ended_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Where and how the baby fell asleep (#21): optional one-tap tags, NULL = not said.
+    fell_asleep_where: Mapped[FellAsleepWhere | None] = mapped_column(
+        _tag_column_type(FellAsleepWhere, "fell_asleep_where")
+    )
+    fell_asleep_how: Mapped[FellAsleepHow | None] = mapped_column(
+        _tag_column_type(FellAsleepHow, "fell_asleep_how")
     )
 
     baby: Mapped[Baby] = relationship(back_populates="sleep_sessions")

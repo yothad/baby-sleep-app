@@ -87,6 +87,7 @@ function sandbox() {
     state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, log: null },
     store: { set() {} },
     fillBabySelects() {},
+    offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     // The card's content is not under test here: it says whose numbers it holds.
     fillDashboard: (el, data) => { el.hidden = false; el.innerHTML = `card of ${data.baby}`; },

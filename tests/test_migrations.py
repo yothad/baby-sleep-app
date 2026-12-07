@@ -26,6 +26,7 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import Engine, inspect, make_url, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
@@ -189,5 +190,74 @@ def test_chat_request_question_id_is_add_only(db_url: str) -> None:
             and fk["options"].get("ondelete") == "SET NULL"
             for fk in fks
         ), fks
+    finally:
+        engine.dispose()
+
+
+TAGS_REV, BEFORE_TAGS = "78a46aac8a81", "0f4a934e7a08"
+
+
+def test_sleep_tags_columns_are_add_only(db_url: str) -> None:
+    """78a46aac8a81 (#21) adds sleep_sessions.fell_asleep_where / fell_asleep_how with a
+    CHECK on the allowed values. Going down and up keeps every sleep and the table's
+    indexes (SQLite rebuilds the table in batch mode), existing sleeps come back with no
+    tags (nothing to backfill), unknown values are refused by the database, and Postgres
+    keeps row level security on."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        with engine.begin() as c:  # one sleep with tags, set at head
+            c.execute(
+                text(
+                    "UPDATE sleep_sessions SET fell_asleep_where = 'crib', "
+                    "fell_asleep_how = 'on_their_own' WHERE id = "
+                    "(SELECT id FROM sleep_sessions ORDER BY start_at LIMIT 1)"
+                )
+            )
+        sleeps = _counts(engine)["sleep_sessions"]
+
+        def columns() -> set[str]:
+            return {c["name"] for c in inspect(engine).get_columns("sleep_sessions")}
+
+        def indexes() -> set[str]:
+            return {str(i["name"]) for i in inspect(engine).get_indexes("sleep_sessions")}
+
+        indexes_at_head = indexes()
+        assert {"ix_sleep_sessions_baby_start", "uq_sleep_sessions_one_open_per_baby"} <= (
+            indexes_at_head
+        )
+
+        command.downgrade(cfg, BEFORE_TAGS)
+        assert not {"fell_asleep_where", "fell_asleep_how"} & columns()
+        assert _counts(engine)["sleep_sessions"] == sleeps
+        assert indexes() == indexes_at_head
+
+        command.upgrade(cfg, TAGS_REV)
+        assert {"fell_asleep_where", "fell_asleep_how"} <= columns()
+        assert indexes() == indexes_at_head
+        checks = {str(ck["name"]) for ck in inspect(engine).get_check_constraints("sleep_sessions")}
+        assert {
+            "ck_sleep_sessions_fell_asleep_where",
+            "ck_sleep_sessions_fell_asleep_how",
+            "ck_sleep_sessions_end_after_start",
+        } <= checks, checks
+        with engine.connect() as c:
+            tags = c.execute(
+                text("SELECT fell_asleep_where, fell_asleep_how FROM sleep_sessions")
+            ).all()
+            assert len(tags) == sleeps and set(tags) == {(None, None)}  # no backfill
+            if engine.dialect.name == "postgresql":
+                rls = c.execute(
+                    text("SELECT relrowsecurity FROM pg_class WHERE relname = 'sleep_sessions'")
+                ).scalar_one()
+                assert rls is True
+
+        for column, bad in (("fell_asleep_where", "sofa"), ("fell_asleep_how", "breast")):
+            with pytest.raises(IntegrityError), engine.begin() as c:
+                c.execute(text(f"UPDATE sleep_sessions SET {column} = :v"), {"v": bad})  # noqa: S608
+        with engine.begin() as c:  # an allowed value is fine
+            c.execute(text("UPDATE sleep_sessions SET fell_asleep_how = 'rocked'"))
     finally:
         engine.dispose()

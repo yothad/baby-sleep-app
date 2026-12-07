@@ -182,6 +182,7 @@ function sandbox() {
     store: { set() {} }, fillBabySelects() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {},
+    offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     fmtTime: (iso) => iso, fmtClock: () => "0:00",
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },

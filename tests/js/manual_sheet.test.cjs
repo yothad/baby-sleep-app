@@ -80,6 +80,8 @@ function sandbox(startMs) {
     state: { baby: { id: "baby-a" } },
     babyPath: (p) => `/api/babies/baby-a${p}`,
     refreshStatus() {}, openLog() {},
+    // The where/how chips (#21) have their own test (sleep_tags.test.cjs).
+    fillTagChips() {}, readTagChips: () => ({}), tagsBody: () => ({}), rememberSleepTags() {},
     Date: FakeDate, Math, Number, Promise,
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method || "GET", body: opts.body }); return {}; },
   };

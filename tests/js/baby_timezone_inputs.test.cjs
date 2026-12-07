@@ -83,6 +83,8 @@ function sandbox(babyTz, nowMs) {
   const ctx = {
     $, t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k), locale: () => "en-GB",
     toast() {}, refreshStatus() {}, openLog() {}, renderStatus() {},
+    // The where/how chips (#21) have their own test (sleep_tags.test.cjs).
+    fillTagChips() {}, readTagChips: () => ({}), tagsBody: () => ({}), rememberSleepTags() {},
     state: { baby: { id: "baby-a", name: "Test Baby", timezone: babyTz } },
     babyPath: (p = "") => `/api/babies/baby-a${p}`,
     Date: FakeDate, Math, Number, Promise, Intl, JSON, String, Map, setTimeout: () => 0, clearTimeout() {},

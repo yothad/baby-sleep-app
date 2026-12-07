@@ -15,7 +15,7 @@ const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "
   "add-family", "main", "log", "chat", "bulk"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
-  tap: null, tapRecheck: null, chatVisitOver: null };
+  tap: null, tapRecheck: null, chatVisitOver: null, tagsFor: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -721,6 +721,7 @@ async function onAddFamily(ev) {
 // ---------------- main screen (parents) ----------------
 async function openMain() {
   show("main");
+  offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
   refreshInviteCard();
   // The card's wake window is "as of" the server's clock: refresh it every minute.
@@ -828,6 +829,7 @@ function toastLogged(isSleeping, sleep, undo) {
   const offer = undo && isSleeping && isMistap(sleep);
   toast(t(isSleeping ? "main.wokeLogged" : "main.sleepStarted"),
     offer ? { label: t("toast.undo"), run: () => undoMistap(sleep) } : null);
+  offerSleepTags(isSleeping && !offer ? sleep : null); // where/how chips after a wake-up (#21)
 }
 
 // ---------------- Undo a SLEEP → WAKE UP double tap (#76) ----------------
@@ -1724,7 +1726,7 @@ function entryHtml(r, now) {
   // A night sleep that starts after midnight belongs to the evening before (#14): say so.
   const partOf = r.night && dayKey(r.start_at) !== r.sleep_day
     ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
-  const meta = [partOf, r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  const meta = [partOf, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
@@ -1732,12 +1734,123 @@ function entryHtml(r, now) {
     ${meta ? `<span class="meta">${meta}</span>` : ""}</li>`;
 }
 
+// ---------------- where and how the baby fell asleep (#21) ----------------
+// Two optional tags on every sleep, for the consultant ("two naps in the crib, on their own").
+// Yotam (7 Dec): where = crib / contact / stroller / car / other; how = on their own / fed /
+// rocked / other (the same lists as FellAsleepWhere / FellAsleepHow in models.py).
+// After WAKE UP, a small card under the button offers them as chips: each tap saves at once
+// (PATCH), tapping a pressed chip clears it, and nothing is needed to carry on. The phone
+// remembers each baby's last choice, so "Same as last time" logs both in one tap. The edit sheet
+// has the same chips with the sleep's own tags.
+const SLEEP_TAGS = { where: ["crib", "contact", "stroller", "car", "other"], how: ["on_their_own", "fed", "rocked", "other"] };
+const TAG_FIELDS = { where: "fell_asleep_where", how: "fell_asleep_how" };
+
+/** The tags of a sleep from the API, as { where, how } (null when not said). */
+const sleepTags = (sleep) => ({ where: sleep?.fell_asleep_where ?? null, how: sleep?.fell_asleep_how ?? null });
+/** { where, how } as the API's body fields. */
+const tagsBody = (tags) => ({ [TAG_FIELDS.where]: tags.where ?? null, [TAG_FIELDS.how]: tags.how ?? null });
+
+/** The tags as words for the log ("Crib · Fed"); "" when none. "Other" alone would be unclear
+ *  there, so it reads "other place" / "other way". */
+function sleepTagsText(sleep) {
+  const { where, how } = sleepTags(sleep);
+  return [
+    where && (where === "other" ? t("tags.logWhereOther") : t(`tags.where.${where}`)),
+    how && (how === "other" ? t("tags.logHowOther") : t(`tags.how.${how}`)),
+  ].filter(Boolean).join(" · ");
+}
+
+/** This baby's last choice on this phone, { where, how }; each part null until first chosen. */
+function lastSleepTags(babyId) {
+  let saved = null;
+  try { saved = JSON.parse(store.get(`sleepTags:${babyId}`)); } catch { /* not JSON: start afresh */ }
+  const known = (group, v) => (SLEEP_TAGS[group].includes(v) ? v : null);
+  return { where: known("where", saved?.where), how: known("how", saved?.how) };
+}
+/** Remember the tags just chosen for this baby. A tag left empty keeps the earlier choice, so
+ *  "Same as last time" still offers it. */
+function rememberSleepTags(babyId, tags) {
+  const last = lastSleepTags(babyId);
+  const next = { where: tags.where || last.where, how: tags.how || last.how };
+  if (next.where || next.how) store.set(`sleepTags:${babyId}`, JSON.stringify(next));
+}
+
+/** Two rows of chips (Where, How) with ``tags`` pressed. One choice per row. */
+function tagChipsHtml(tags) {
+  return Object.keys(SLEEP_TAGS).map((group) => `<div class="tag-group" role="group" aria-label="${t(`tags.${group}`)}" data-group="${group}">
+    <span class="tag-label">${t(`tags.${group}`)}</span>
+    <div class="tag-chips">${SLEEP_TAGS[group].map((v) => `<button type="button" class="tag-chip" data-value="${v}" aria-pressed="${tags[group] === v}">${t(`tags.${group}.${v}`)}</button>`).join("")}</div>
+  </div>`).join("");
+}
+/** The pressed chips in ``box`` as { where, how }. */
+function readTagChips(box) {
+  const tags = { where: null, how: null };
+  box.querySelectorAll(".tag-group").forEach((g) => {
+    tags[g.dataset.group] = g.querySelector('.tag-chip[aria-pressed="true"]')?.dataset.value ?? null;
+  });
+  return tags;
+}
+/** Draw the chips in ``box`` with ``sleep``'s tags pressed, and make a tap press that chip (and
+ *  release the others in its row) or, on a pressed chip, release it. ``onPick(group, value)``
+ *  hears each change (value null = cleared). */
+function fillTagChips(box, sleep, onPick = null) {
+  box.innerHTML = tagChipsHtml(sleepTags(sleep));
+  box.querySelectorAll(".tag-chip").forEach((chip) => chip.addEventListener("click", () => {
+    const group = chip.closest(".tag-group").dataset.group;
+    const value = chip.getAttribute("aria-pressed") === "true" ? null : chip.dataset.value;
+    box.querySelectorAll(`.tag-group[data-group="${group}"] .tag-chip`).forEach((c) =>
+      c.setAttribute("aria-pressed", String(c.dataset.value === value)));
+    onPick?.(group, value);
+  }));
+}
+
+/** Show the chips card for ``sleep`` (just ended), or hide it (null): a new sleep started,
+ *  another baby or screen, or a wake-up that may be a mistaken tap (it offers Undo instead). */
+function offerSleepTags(sleep) {
+  const card = $("tags-card");
+  if (!sleep) { state.tagsFor = null; card.hidden = true; return; }
+  // Saves for this sleep run one after another, so the last tap is what the server keeps.
+  state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve() };
+  $("tags-title").textContent = t("tags.title", { baby: state.baby.name });
+  fillTagChips($("tags-chips"), sleep, (group, value) => saveOfferedTags({ [group]: value }));
+  const last = lastSleepTags(sleep.baby_id);
+  const same = $("tags-same");
+  const tagged = sleep.fell_asleep_where || sleep.fell_asleep_how;
+  same.hidden = Boolean(tagged) || !(last.where || last.how);
+  same.textContent = t("tags.same", { tags: sleepTagsText(tagsBody(last)) });
+  card.hidden = false;
+}
+/** "Same as last time": press and save both remembered tags in one tap. */
+function onSameTags() {
+  const target = state.tagsFor;
+  if (!target) return;
+  const last = lastSleepTags(target.babyId);
+  fillTagChips($("tags-chips"), tagsBody(last), (group, value) => saveOfferedTags({ [group]: value }));
+  $("tags-same").hidden = true;
+  return saveOfferedTags(last);
+}
+/** Save the changed tags (``{ where }``, ``{ how }`` or both) on the card's sleep. The baby and
+ *  the sleep come from the card, never from what is selected now. */
+function saveOfferedTags(changes) {
+  const target = state.tagsFor;
+  if (!target) return Promise.resolve();
+  $("tags-same").hidden = true;
+  rememberSleepTags(target.babyId, changes);
+  const body = {};
+  for (const [group, value] of Object.entries(changes)) body[TAG_FIELDS[group]] = value;
+  target.queue = target.queue.then(async () => {
+    try { await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body }); }
+    catch (e) { if (state.tagsFor === target) toast(e.message); }
+  });
+  return target.queue;
+}
+
 // ---------------- one sleep + comments ----------------
 async function openSleep(entry) {
   state.openSleep = entry;
   const ongoing = !entry.end_at;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
-  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes), entry.notes].filter(Boolean).join(" · ");
+  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes), sleepTagsText(entry), entry.notes].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
@@ -1808,6 +1921,7 @@ function openManual(entry = null) {
   // No `max` on the fields (#77): set once here, it went stale while the sheet stayed open and
   // the browser then refused a valid recent wake-up. onSaveManual checks at the moment of saving.
   f.notes.value = entry?.notes || "";
+  fillTagChips($("manual-tags"), entry); // where/how (#21): the sleep's own tags, none for a new one
   $("manual-dialog").showModal();
 }
 async function onSaveManual(ev) {
@@ -1832,11 +1946,14 @@ async function onSaveManual(ev) {
     start_at: kept("start_at", editing?.start_at) ?? new Date(startMs).toISOString(),
     end_at: kept("end_at", editing?.end_at) ?? new Date(endMs).toISOString(),
     notes: f.notes.value.trim() || null,
+    // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
+    ...tagsBody(readTagChips($("manual-tags"))),
   };
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else await api(babyPath("/sleep"), { method: "POST", body });
   } catch (e) { err.textContent = e.message; return; }
+  rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
   $("manual-dialog").close();
   toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
@@ -2399,6 +2516,8 @@ $("log-back").addEventListener("click", () => (isConsultantAccount() ? route() :
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
 $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });
 $("manual-form").addEventListener("submit", onSaveManual);
+$("tags-same").addEventListener("click", onSameTags);
+$("tags-close").addEventListener("click", () => offerSleepTags(null));
 $("manual-cancel").addEventListener("click", () => $("manual-dialog").close());
 $("manual-delete").addEventListener("click", onDeleteManual);
 $("manual-several").addEventListener("click", () => { $("manual-dialog").close(); openBulk(); });

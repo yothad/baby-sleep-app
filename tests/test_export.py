@@ -91,3 +91,24 @@ def test_export_access(client, world):
     assert _export(client, world, world.consultant).status_code == 200
     assert _export(client, world, world.stranger).status_code == 404
     assert client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx").status_code == 401
+
+
+def test_export_has_where_and_how_columns(client, world):
+    """The two tags of #21 are the last columns of the sleep sheet; empty when not said."""
+    body = {
+        "start_at": "2026-11-01T08:00:00+00:00",
+        "end_at": "2026-11-01T09:30:00+00:00",
+        "fell_asleep_where": "stroller",
+        "fell_asleep_how": "on_their_own",
+    }
+    r = client.post(f"/api/babies/{world.baby_id}/sleep", json=body, headers=world.mom)
+    assert r.status_code == 201, r.text
+    _add(client, world, "2026-11-01T12:00:00+00:00", "2026-11-01T13:00:00+00:00")
+
+    wb = load_workbook(io.BytesIO(_export(client, world, world.consultant).content))
+    log = list(wb["Sleep log"].iter_rows(values_only=True))
+    assert log[0][-2:] == ("Fell asleep where", "Fell asleep how")
+    # Existing columns keep their places (Notes is still the 8th).
+    assert log[0][7] == "Notes"
+    assert log[1][-2:] == ("stroller", "on their own")
+    assert log[2][-2:] == (None, None)
