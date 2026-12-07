@@ -51,7 +51,7 @@ const CODE = [
   ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
     "sendTap", "tapThatLanded", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo"].map(topLevel),
-  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "CLOCK_REFUSALS", "ALREADY_SLEEPING"].map(constLine),
+  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   "let deleting = null;",
   "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning, openDeleteConfirm, hideUndo };",

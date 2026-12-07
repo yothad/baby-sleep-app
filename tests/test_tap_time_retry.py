@@ -14,8 +14,9 @@ The API itself is unchanged. The tests below pin what the app relies on:
 * repeating a start or stop that was already saved is refused with 409 and the exact
   messages the app matches (``ALREADY_SLEEPING`` / ``NOT_SLEEPING`` in ``app.js``), and saves
   nothing twice;
-* the refusals a phone clock that is off can cause have the exact messages in the app's
-  ``CLOCK_REFUSALS`` (the app then resends the tap without a time).
+* a fast phone clock's "in the future" refusals have the exact messages in the app's
+  ``FUTURE_REFUSALS`` (the only ones it resends without a time), and the other parent's tap
+  meanwhile gives the messages the retry checks against its first request having landed.
 """
 
 import json
@@ -123,33 +124,47 @@ def test_a_repeated_start_or_stop_is_refused_with_the_messages_the_app_matches(
     assert len(client.get(_base(world), headers=world.mom).json()) == 1
 
 
-def test_clock_refusals_have_the_messages_the_app_falls_back_on(
+def test_future_refusals_are_the_only_ones_the_app_resends_without_a_time(
     client: TestClient, world: World
 ) -> None:
-    """A fast phone clock (a time in the future), a wake-up before the start the other
-    parent's phone logged, a start overlapping the last sleep: each refusal's message is in
-    the app's CLOCK_REFUSALS, and the same tap without a time (the server's now) works."""
-    refusals = set(_js_strings("CLOCK_REFUSALS"))
+    """A fast phone clock: the start / stop in the future is refused with the messages in the
+    app's FUTURE_REFUSALS, and the same tap without a time (the server's now) works."""
     seen: set[str] = set()
-
     future = _tap(-120)  # two minutes ahead of the server
     r = client.post(f"{_base(world)}/start", json={"at": future}, headers=world.mom)
     assert r.status_code == 409
     seen.add(r.json()["detail"])
     assert client.post(f"{_base(world)}/start", headers=world.mom).status_code == 201
-
     r = client.post(f"{_base(world)}/stop", json={"at": future}, headers=world.mom)
     assert r.status_code == 409
     seen.add(r.json()["detail"])
-    before_start = _tap(600)
-    r = client.post(f"{_base(world)}/stop", json={"at": before_start}, headers=world.mom)
-    assert r.status_code == 409
-    seen.add(r.json()["detail"])
     assert client.post(f"{_base(world)}/stop", headers=world.mom).status_code == 200
+    assert seen == set(_js_strings("FUTURE_REFUSALS"))
 
-    # A slow phone clock: its start lands inside the sleep that just ended.
-    r = client.post(f"{_base(world)}/start", json={"at": _tap(300)}, headers=world.dad)
+
+def test_the_other_parents_tap_meanwhile_gives_the_messages_the_retry_checks(
+    client: TestClient, world: World
+) -> None:
+    """A retry after the other parent tapped on top: a stop before their new start, a start
+    overlapping the sleep they ended. The app then checks whether its first request landed
+    (review on #122), so these messages must be the ones it matches."""
+    first = client.post(f"{_base(world)}/start", json={"at": _tap(600)}, headers=world.mom)
+    assert first.status_code == 201
+    stopped = client.post(f"{_base(world)}/stop", json={"at": _tap(300)}, headers=world.dad)
+    assert stopped.status_code == 200
+    r = client.post(f"{_base(world)}/start", json={"at": _tap(600)}, headers=world.mom)
     assert r.status_code == 409
-    seen.add(r.json()["detail"])
+    assert r.json()["detail"] == _js_const("OVERLAPS")
+    assert client.post(f"{_base(world)}/start", headers=world.dad).status_code == 201
+    r = client.post(f"{_base(world)}/stop", json={"at": _tap(300)}, headers=world.mom)
+    assert r.status_code == 409
+    assert r.json()["detail"] == _js_const("WAKE_BEFORE_START")
 
-    assert seen == refusals, seen ^ refusals
+
+def test_app_messages_match_the_service_constants() -> None:
+    """The start/stop messages the app matches are the service's named constants."""
+    from baby_sleep.services import sleep as svc
+
+    for name in ("ALREADY_SLEEPING", "NOT_SLEEPING", "WAKE_BEFORE_START", "OVERLAPS"):
+        assert _js_const(name) == getattr(svc, name), name
+    assert set(_js_strings("FUTURE_REFUSALS")) == {svc.START_IN_FUTURE, svc.END_IN_FUTURE}

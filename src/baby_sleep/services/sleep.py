@@ -32,10 +32,15 @@ def _now() -> datetime:
 
 
 # The same messages for the same mistake on every path (start, stop, edit, reopen, undo),
-# so the app can show them as they are (the "Earlier…" sheet, the toast, the log).
+# so the app can show them as they are (the "Earlier…" sheet, the toast, the log). The big
+# button in app.js also tells the start/stop ones apart by their text (#16), so a change here
+# fails tests/test_tap_time_retry.py until app.js is changed with it.
 START_IN_FUTURE = "Start time cannot be in the future"
 END_IN_FUTURE = "Wake-up time cannot be in the future"
 ALREADY_SLEEPING = "Baby is already sleeping"
+NOT_SLEEPING = "Baby is not sleeping"
+WAKE_BEFORE_START = "Wake-up time must be after the sleep start"
+OVERLAPS = "Overlaps an existing sleep entry"
 NOT_MOST_RECENT_REOPEN = "Only the most recent sleep can be reopened"
 NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
 HAS_CONTENT = "This sleep has a note or comments"
@@ -88,7 +93,7 @@ def _check_overlap(
         q = q.where(SleepSession.id != exclude_id)
     clash = db.scalar(q.limit(1))
     if clash is not None:
-        raise SleepError("Overlaps an existing sleep entry")
+        raise SleepError(OVERLAPS)
 
 
 def start_sleep(
@@ -119,11 +124,11 @@ def start_sleep(
 def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) -> SleepSession:
     session = get_open_session(db, baby.id)
     if session is None:
-        raise SleepError("Baby is not sleeping")
+        raise SleepError(NOT_SLEEPING)
     _reject_future(at, END_IN_FUTURE)
     end = at or _now()
     if end <= session.start_at:
-        raise SleepError("Wake-up time must be after the sleep start")
+        raise SleepError(WAKE_BEFORE_START)
     session.end_at = end
     session.ended_by_id = user.id
     db.flush()
