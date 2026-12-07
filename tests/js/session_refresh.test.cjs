@@ -16,7 +16,14 @@
 //     the brand-new token too signs out with "Please log in again";
 //   - Log out (also offline, hours after the token expired): log-in screen without that message,
 //     nothing saved;
-//   - back to the app after hours: the session is refreshed before the API is called.
+//   - back to the app after hours: the session is refreshed before the API is called;
+//   - after a refresh failed for a temporary reason, supabase-js answers every refresh of that
+//     refresh token from a cached failure for 60 s, without sending anything (#114): "Try again"
+//     (and the automatic retries, which run the same retryOffline()), the `online` event and
+//     coming back to the app still send a refresh, and open the app once the network is back; a
+//     refresh token Supabase refuses by then still leads to log-in;
+//   - the first open with a failing refresh shows "can't reach the server" after 10 s, not after
+//     supabase-js's ~25 s of retries (#114).
 // Run by tests/test_session_refresh_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -44,19 +51,29 @@ function topLevel(kind, name) {
   return APP_JS.slice(start.index, start.index + end.index + 1);
 }
 
+/** A one-line top-level `const name = ...;` from app.js. */
+function constLine(name) {
+  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
+  assert.ok(m, `const ${name} not found in app.js`);
+  return m[0];
+}
+
 // What the code under test calls but this test doesn't check: recorded into `screens`.
 const STUBS = `
 const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: false };
 const t = (key) => key;
 const screens = [];
 const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }, "view-log": { hidden: true },
-  "sleep-dialog": { open: false }, toast: { hidden: false } };
+  "sleep-dialog": { open: false }, toast: { hidden: false }, "offline-retry": { disabled: false }, "offline-status": { textContent: "" } };
 const $ = (id) => views[id];
 function show(view) { screens.push(view); }
 function cancelTap() {}
 function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }
-function showOffline() { screens.push("offline"); }
-async function retryOffline() { screens.push("retry"); }
+// The offline screen without its timer (tests/js/offline_retry.test.cjs covers the timer): it
+// records the step to retry, and the real retryOffline() below runs it.
+const offline = { retry: null, timer: null, delayMs: 0, retrying: false };
+function showOffline(retry) { screens.push("offline"); offline.retry = retry; }
+function busy(btn, on) { btn.disabled = on; }
 async function pendingInviteInfo() { return null; }
 const isConsultantAccount = () => false;
 const isParent = () => true;
@@ -77,6 +94,9 @@ const CODE = [
   topLevel("function", "supabaseFetch"),
   topLevel("function", "refreshFailure"),
   topLevel("function", "token"),
+  topLevel("function", "forgetFailedRefresh"),
+  topLevel("function", "withTimeLimit"),
+  constLine("SIGN_IN_WAIT_MS"),
   topLevel("function", "apiFetch"),
   topLevel("function", "beforeDeadline"),
   topLevel("function", "noAnswer"),
@@ -86,7 +106,9 @@ const CODE = [
   topLevel("function", "route"),
   topLevel("function", "onResume"),
   topLevel("function", "logOut"),
-  "globalThis.app = { state, screens, views, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure };",
+  topLevel("function", "retryOffline"),
+  topLevel("function", "onOnline"),
+  "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline };",
 ].join("\n");
 
 /** A fresh sandbox: the browser bits supabase-js looks for, a virtual clock, and a fake fetch
@@ -98,10 +120,44 @@ function world({ refresh = "ok", session = "expired" } = {}) {
     constructor(...a) { if (a.length) super(...a); else super(clock.now); }
     static now() { return clock.now; }
   }
+  // A virtual timer queue: whenever nothing else is left to run (no pending promise callbacks),
+  // the timer due first fires and the clock jumps to its due time, as if that time had passed.
+  const timers = {
+    queue: new Map(), nextId: 1, pumping: false,
+    add(fn, ms, args) {
+      const id = this.nextId++;
+      this.queue.set(id, { due: clock.now + Math.max(0, Number(ms) || 0), fn, args });
+      this.pump();
+      return id;
+    },
+    clear(id) { this.queue.delete(id); },
+    pump() {
+      if (this.pumping) return;
+      this.pumping = true;
+      setImmediate(() => {
+        this.pumping = false;
+        if (!this.queue.size) return;
+        const [id, next] = [...this.queue].reduce((a, b) => (b[1].due < a[1].due ? b : a));
+        this.queue.delete(id);
+        clock.now = Math.max(clock.now, next.due);
+        next.fn(...next.args);
+        this.pump();
+      });
+    },
+  };
   const storage = new Map();
   const tokens = new Map(); // access token -> expiry (ms); what our API accepts
   const requests = []; // "POST refresh", "GET /api/me access-1", ...
-  const w = { clock, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set() };
+  const w = { clock, timers, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set() };
+  /** Waits until every timer has fired (e.g. supabase-js has given up its retries) and nothing
+   * else has run for a few turns (e.g. a request started without being awaited has finished). */
+  w.idle = async () => {
+    for (let quiet = 0; quiet < 5; quiet = timers.queue.size || timers.pumping ? 0 : quiet + 1) {
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  /** The requests sent since `mark` (an index into `requests`). */
+  w.since = (mark) => requests.slice(mark);
 
   const issue = () => {
     w.issued += 1;
@@ -142,10 +198,10 @@ function world({ refresh = "ok", session = "expired" } = {}) {
     // supabase-js logs each failed refresh; the test checks the outcome instead.
     console: { ...console, warn() {}, error() {}, debug() {} }, URL, Response, Headers, Request, AbortController, TextEncoder, TextDecoder, atob, btoa,
     crypto: globalThis.crypto, structuredClone, queueMicrotask, Date: FakeDate,
-    // Every timer fires at once and moves the virtual clock on by its delay: supabase-js's retry
-    // back-off (up to ~25 s) takes no real time, and the 60 s "don't retry yet" pause can pass.
-    setTimeout: (fn, ms = 0, ...a) => { clock.now += Math.max(0, Number(ms) || 0); return setTimeout(fn, 0, ...a); },
-    clearTimeout, setInterval: () => 0, clearInterval: () => {},
+    // Virtual timers (see `timers` below): supabase-js's retry back-off (up to ~25 s), the
+    // sign-in time limit and the 60 s "don't retry yet" pause take no real time, in due order.
+    setTimeout: (fn, ms = 0, ...a) => timers.add(fn, ms, a),
+    clearTimeout: (id) => timers.clear(id), setInterval: () => 0, clearInterval: () => {},
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
     document: { visibilityState: "visible" },
     location: { href: "https://app.test/", hash: "", search: "", origin: "https://app.test", pathname: "/" },
@@ -313,6 +369,7 @@ test("back to the app on the \"can't reach the server\" screen: tries again at o
   const w = world({ refresh: "ok", session: "valid" });
   await w.connect();
   w.app.views["view-offline"].hidden = false;
+  w.app.offline.retry = async () => { w.app.screens.push("retry"); };
   await w.app.onResume();
   assert.equal(w.app.screens.at(-1), "retry");
 });
@@ -321,6 +378,132 @@ test("back to the app on that screen before the sign-in settings loaded: tries a
   const w = world({ session: "valid" });
   assert.equal(w.app.state.sb, null); // /api/config failed: no Supabase client yet
   w.app.views["view-offline"].hidden = false;
+  w.app.offline.retry = async () => { w.app.screens.push("retry"); };
   await w.app.onResume();
   assert.equal(w.app.screens.at(-1), "retry");
+});
+
+// ---------------- #114: retrying within supabase-js's 60 s "failed refresh" cache ----------------
+
+/** Opens the app while refreshing fails (`kind`), and waits until supabase-js has given up its
+ * own retries: from then on it answers refreshes of this refresh token from its cached failure. */
+async function offlineAfterFailedRefresh(kind) {
+  const w = world({ refresh: kind, session: "expired" });
+  await w.connect();
+  assert.deepEqual([...w.app.screens], ["offline"]);
+  await w.idle();
+  w.lastFailure = w.clock.now;
+  return w;
+}
+
+test("first open while refreshing fails: \"can't reach the server\" after 10 s, not ~25 s", async () => {
+  const w = world({ refresh: "network", session: "expired" });
+  const start = w.clock.now;
+  await w.connect();
+  assert.deepEqual([...w.app.screens], ["offline"]);
+  assert.ok(w.clock.now - start <= 10 * 1000, `the offline screen came after ${(w.clock.now - start) / 1000} s`);
+  assert.equal(w.saved()?.refresh_token, "refresh-0", "the saved session is kept");
+});
+
+test("Try again while supabase-js is still retrying: joins that refresh, opens once it works", async () => {
+  const w = world({ refresh: "network", session: "expired" });
+  await w.connect(); // the offline screen after 10 s; supabase-js keeps retrying until ~25 s
+  w.refresh = "ok";
+  const mark = w.requests.length;
+  await w.app.retryOffline();
+  assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+  assert.deepEqual(w.since(mark).filter((r) => r === "POST refresh"), ["POST refresh"], "one refresh, not a second one alongside");
+  assert.equal(w.saved().refresh_token, "refresh-1");
+});
+
+for (const kind of ["network", "503"]) {
+  test(`refresh failed (${kind}), network back: "Try again" within 60 s sends a refresh and opens the app`, async () => {
+    const w = await offlineAfterFailedRefresh(kind);
+    w.refresh = "ok";
+    w.clock.now += 5 * 1000;
+    const mark = w.requests.length;
+    await w.app.retryOffline(); // the button (the automatic retries run the same function)
+    assert.ok(w.clock.now - w.lastFailure < 60 * 1000, "still inside supabase-js's 60 s cache");
+    assert.equal(w.since(mark)[0], "POST refresh", "a refresh is sent, not answered from the cache");
+    assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+    assert.equal(w.saved().refresh_token, "refresh-1");
+  });
+}
+
+test("refresh failed, network back: the `online` event within 60 s sends a refresh and opens the app", async () => {
+  const w = await offlineAfterFailedRefresh("network");
+  w.app.views["view-offline"].hidden = false;
+  w.refresh = "ok";
+  const mark = w.requests.length;
+  await w.app.onOnline();
+  assert.equal(w.since(mark)[0], "POST refresh");
+  assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+});
+
+test("refresh failed, network back: coming back to the app within 60 s sends a refresh and opens it", async () => {
+  const w = await offlineAfterFailedRefresh("network");
+  w.app.views["view-offline"].hidden = false;
+  w.refresh = "ok";
+  const mark = w.requests.length;
+  await w.app.onResume();
+  assert.equal(w.since(mark)[0], "POST refresh");
+  assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+});
+
+/** On the main screen: back to the app hours later while offline, so the refresh failed. */
+async function mainAfterFailedResume() {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.clock.now += 9 * HOUR;
+  w.refresh = "network";
+  await w.app.onResume();
+  await w.idle();
+  assert.equal(w.app.screens.at(-1), "toast: common.err.network", w.app.screens.join(" | "));
+  w.refresh = "ok";
+  w.clock.now += 5 * 1000;
+  return w;
+}
+
+test("main screen, refresh failed on the way back to the app: the next return within 60 s refreshes", async () => {
+  const w = await mainAfterFailedResume();
+  const mark = w.requests.length;
+  await w.app.onResume();
+  await w.idle();
+  assert.deepEqual(w.since(mark), ["POST refresh", "GET /api/babies/b1/sleep/status access-1"]);
+  assert.equal(w.app.screens.at(-1), "status shown");
+});
+
+test("main screen, refresh failed: after the `online` event the next request refreshes first", async () => {
+  const w = await mainAfterFailedResume();
+  const mark = w.requests.length;
+  await w.app.onOnline(); // not on the offline screen: nothing is sent yet
+  assert.deepEqual(w.since(mark), []);
+  const body = await w.app.api("/api/babies/b1/sleep/status"); // e.g. the big button
+  assert.deepEqual(body, { is_sleeping: false });
+  assert.deepEqual(w.since(mark), ["POST refresh", "GET /api/babies/b1/sleep/status access-1"]);
+});
+
+for (const kind of ["not_found", "invalid_grant"]) {
+  test(`refresh failed, then Supabase refuses the refresh token (${kind}): "Try again" leads to log-in`, async () => {
+    const w = await offlineAfterFailedRefresh("network");
+    w.refresh = kind; // e.g. the parent logged out everywhere from another phone meanwhile
+    const mark = w.requests.length;
+    await w.app.retryOffline();
+    assert.equal(w.since(mark)[0], "POST refresh");
+    assert.equal(w.saved(), null, "the session is removed");
+    const after = w.app.screens.slice(w.app.screens.lastIndexOf("offline") + 1);
+    assert.ok(after.includes("auth: auth.err.loginAgain"), w.app.screens.join(" | "));
+    assert.ok(after.every((v) => v.startsWith("auth")), w.app.screens.join(" | "));
+  });
+}
+
+test("refresh failed and still failing: \"Try again\" keeps the session and the offline screen", async () => {
+  const w = await offlineAfterFailedRefresh("network");
+  const mark = w.requests.length;
+  await w.app.retryOffline();
+  await w.idle();
+  assert.equal(w.since(mark)[0], "POST refresh", "it really tried");
+  assert.equal(w.app.screens.at(-1), "offline");
+  assert.equal(w.saved()?.refresh_token, "refresh-0", "never signed out for a temporary failure");
+  assert.ok(!w.requests.includes("POST logout"));
 });

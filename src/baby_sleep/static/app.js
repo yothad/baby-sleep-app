@@ -222,6 +222,19 @@ async function token() {
   if (failure) throw failure;
   return null;
 }
+/** Makes the next token refresh really go out (#114). After a refresh fails for a temporary
+ * reason, supabase-js answers every refresh of the same refresh token from that failure for 60 s
+ * without sending anything (its `lastRefreshFailure`), even once the network is back.
+ * refreshSession() goes through the same cache, so it doesn't help. Called only when there's a
+ * reason to expect a different answer: "Try again" and the offline screen's automatic retries,
+ * the phone coming back online, and coming back to the app. supabase-js's own automatic refresh
+ * (every 30 s while the app is open) keeps the 60 s pause. Removing the failure never signs
+ * anyone out: the next refresh decides, as usual. The field is internal to supabase-js, so
+ * tests/js/session_refresh.test.cjs (which loads the vendored copy) checks it still works after
+ * an update. */
+function forgetFailedRefresh() {
+  if (state.sb) state.sb.auth.lastRefreshFailure = null;
+}
 
 // ---------------- API ----------------
 /** Sends one request to our API and returns the Response when it succeeded (2xx).
@@ -235,12 +248,7 @@ async function token() {
  * resend after a 401 (review on #122), so the button can't stay disabled for minutes.
  * `signal` is that limit, passed on to the resend after a 401 (callers use `timeoutMs`). */
 async function apiFetch(path, { method = "GET", body, retry = true, auth = true, timeoutMs = null, signal = null } = {}) {
-  if (timeoutMs) {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), timeoutMs);
-    try { return await apiFetch(path, { method, body, retry, auth, signal: abort.signal }); }
-    finally { clearTimeout(timer); }
-  }
+  if (timeoutMs) return withTimeLimit(timeoutMs, (limit) => apiFetch(path, { method, body, retry, auth, signal: limit }));
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
   const accessToken = auth ? await beforeDeadline(token(), signal) : null;
@@ -282,6 +290,14 @@ function noAnswer(signal) {
   const e = new ApiError(t("common.err.network"), 0);
   e.timedOut = Boolean(signal?.aborted);
   return e;
+}
+/** Runs ``run(signal)`` with a signal that aborts after ``ms`` milliseconds, and clears the timer
+ *  when it's done. apiFetch's time limit and route()'s wait for the sign-in token use it. */
+async function withTimeLimit(ms, run) {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), ms);
+  try { return await run(abort.signal); }
+  finally { clearTimeout(timer); }
 }
 /** ``promise``, or a temporary ApiError (status 0, "no connection") once ``signal`` aborts
  *  first: apiFetch's time limit for steps fetch can't be told to stop (Supabase's token
@@ -358,6 +374,7 @@ async function retryOffline() {
   // can all fire at once).
   if (!offline.retry || btn.disabled) return;
   clearTimeout(offline.timer);
+  forgetFailedRefresh(); // a retry must really ask Supabase again (#114)
   busy(btn, true); $("offline-status").textContent = t("offline.trying");
   // The retried step shows the next screen itself: this one again (with a new timer) if the
   // server still can't be reached.
@@ -411,12 +428,20 @@ function onAuthChange(event) {
   if (event === "SIGNED_OUT") { cancelTap(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
+// How long route() waits for the sign-in token before showing "can't reach the server" (#114).
+// When an expired access token can't be refreshed, supabase-js retries for about 25 s (8 tries)
+// before giving up; a refresh normally takes well under a second, also on a slow phone network.
+// Its retries carry on behind the offline screen, whose own retries join them.
+const SIGN_IN_WAIT_MS = 10000;
+
 async function route() {
   if (state.recovering) return show("reset");
   // token() throws only when an expired access token couldn't be refreshed for a temporary
-  // reason (e.g. it expired while the phone was offline): retry, don't ask to log in (#28).
+  // reason (e.g. it expired while the phone was offline), or took longer than SIGN_IN_WAIT_MS:
+  // retry, don't ask to log in (#28).
   let signedIn;
-  try { signedIn = Boolean(await token()); } catch { return showOffline(route); }
+  try { signedIn = Boolean(await withTimeLimit(SIGN_IN_WAIT_MS, (limit) => beforeDeadline(token(), limit))); }
+  catch { return showOffline(route); }
   if (!signedIn) return showAuth();
   try { state.me = await api("/api/me"); } catch (e) {
     // Only a real "not signed in" answer leads to the log-in screen (apiFetch signs out on 401).
@@ -2106,11 +2131,19 @@ async function onResume() {
   // Also before the sign-in settings have loaded (no state.sb yet): retryOffline() doesn't need them.
   if (!$("view-offline").hidden) return retryOffline();
   if (!state.sb) return;
+  forgetFailedRefresh(); // a refresh that failed while away may well work now (#114)
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
   if (!$("view-main").hidden) refreshStatus();
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
+}
+
+/** The phone is back online: a refresh that failed meanwhile may work now, so the next one is
+ * really sent (#114); on the "can't reach the server" screen, try again at once. */
+function onOnline() {
+  forgetFailedRefresh();
+  if (!$("view-offline").hidden) return retryOffline();
 }
 
 // ---------------- wiring ----------------
@@ -2125,7 +2158,7 @@ $("reset-form").addEventListener("submit", onReset);
 $("check-email-back").addEventListener("click", () => { showAuth(); setAuthTab("login"); });
 $("invite-accept").addEventListener("click", onAcceptInvite);
 $("offline-retry").addEventListener("click", retryOffline);
-window.addEventListener("online", () => { if (!$("view-offline").hidden) retryOffline(); });
+window.addEventListener("online", onOnline);
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("add-family-btn").addEventListener("click", openAddFamily);
