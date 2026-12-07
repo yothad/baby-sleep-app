@@ -25,7 +25,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import Engine, inspect, make_url, select, text
+from sqlalchemy import Engine, String, Uuid, column, inspect, make_url, select, table, text, update
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -39,6 +40,7 @@ from baby_sleep.models import (
     ChatRequestStatus,
     Role,
     User,
+    UTCDateTime,
 )
 from baby_sleep.sleepstats.fake import Profile
 
@@ -280,5 +282,121 @@ def test_sleep_tags_columns_are_add_only(db_url: str) -> None:
         with engine.begin() as c:  # allowed values are fine
             for good in ("breast", "bottle", "rocked"):
                 c.execute(text("UPDATE sleep_sessions SET fell_asleep_how = :v"), {"v": good})
+    finally:
+        engine.dispose()
+
+
+def test_sleep_end_reason_backfill_and_round_trip(db_url: str) -> None:
+    """3cbada8c26ac (#29) adds sleep_sessions.end_reason and fills existing rows from how
+    they were logged: typed in -> manual; WAKE UP (ended_by set) -> button; a button sleep
+    ended without ended_by (an end typed in an edit) -> manual; open -> NULL. It survives
+    down and up (refilled by the same rule), and code from before the column (a deploy
+    window, a Render rollback) can still end a sleep without it: no check yet (PR #157).
+
+    Rows are read and written through explicit columns, never the ORM model, so a later
+    migration adding columns doesn't break this test. #154's named CHECKs survive
+    SQLite's table rebuilds both ways."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)  # synthetic sleeps from devtools (typed in), with the head models
+        command.downgrade(cfg, "78a46aac8a81")  # then the rows as the old schema had them
+        start = datetime(2026, 11, 1, 10, tzinfo=UTC)
+        hour = timedelta(hours=1)
+        with engine.begin() as c:
+            baby_id, user_id = c.execute(
+                text("SELECT baby_id, user_id FROM baby_members LIMIT 1")
+            ).one()
+            ids = {k: uuid.uuid4() for k in ("wake_up", "edited_end", "typed", "open")}
+            rows = [
+                ("wake_up", "button", start, start + hour, user_id),
+                ("edited_end", "button", start - 3 * hour, start - 2 * hour, None),
+                ("typed", "manual", start - 5 * hour, start - 4 * hour, user_id),
+                ("open", "button", start + 2 * hour, None, None),
+            ]
+            # The old table, with only the columns this revision has (the app's types, so
+            # ids and times are stored as each database expects).
+            old = table(
+                "sleep_sessions",
+                *(column(n, Uuid()) for n in ("id", "baby_id", "ended_by_id")),
+                *(
+                    column(n, UTCDateTime())
+                    for n in ("start_at", "end_at", "created_at", "updated_at")
+                ),
+                column("source", SAEnum("button", "manual", name="sleep_source")),
+            )
+            c.execute(
+                old.insert(),
+                [
+                    {
+                        "id": ids[key],
+                        "baby_id": uuid.UUID(str(baby_id)),
+                        "start_at": s,
+                        "end_at": e,
+                        "source": source,
+                        "ended_by_id": uuid.UUID(str(ender)) if ender else None,
+                        "created_at": s,
+                        "updated_at": s,
+                    }
+                    for key, source, s, e, ender in rows
+                ],
+            )
+
+        def reasons() -> dict[str, str | None]:
+            now = table("sleep_sessions", column("id", Uuid()), column("end_reason", String()))
+            with engine.connect() as c:
+                got = {i: r for i, r in c.execute(select(now.c.id, now.c.end_reason))}
+            return {k: got[v] for k, v in ids.items()}
+
+        def columns() -> set[str]:
+            return {c["name"] for c in inspect(engine).get_columns("sleep_sessions")}
+
+        expected = {"wake_up": "button", "edited_end": "manual", "typed": "manual", "open": None}
+        named_checks = {
+            "ck_sleep_sessions_fell_asleep_where",
+            "ck_sleep_sessions_fell_asleep_how",
+            "ck_sleep_sessions_end_after_start",
+        }
+
+        def checks() -> set[str]:
+            found = inspect(engine).get_check_constraints("sleep_sessions")
+            return {str(ck["name"]) for ck in found}
+
+        for _ in range(2):  # upgrade, then down and up again
+            command.upgrade(cfg, "3cbada8c26ac")
+            assert "end_reason" in columns()
+            assert named_checks <= checks()  # SQLite's table rebuild keeps #154's CHECKs
+            assert reasons() == expected
+            with engine.connect() as c:  # the devtools rows (typed in) too
+                left = c.execute(
+                    text(
+                        "SELECT count(*) FROM sleep_sessions WHERE (end_at IS NULL)"
+                        " <> (end_reason IS NULL)"
+                    )
+                ).scalar_one()
+                manual = c.execute(
+                    text(
+                        "SELECT count(*) FROM sleep_sessions WHERE source = 'manual'"
+                        " AND end_reason <> 'manual'"
+                    )
+                ).scalar_one()
+            assert (left, manual) == (0, 0)
+            command.downgrade(cfg, "78a46aac8a81")
+            assert "end_reason" not in columns()
+            assert named_checks <= checks()
+            if engine.dialect.name == "postgresql":
+                with engine.connect() as c:
+                    assert (
+                        c.execute(
+                            text("SELECT count(*) FROM pg_type WHERE typname = 'sleep_end_reason'")
+                        ).scalar_one()
+                        == 0
+                    )
+
+        command.upgrade(cfg, "3cbada8c26ac")
+        with engine.begin() as c:  # old code's WAKE UP: sets end_at, knows no end_reason
+            c.execute(update(old).where(old.c.id == ids["open"]).values(end_at=start + 3 * hour))
+        assert reasons()["open"] is None
     finally:
         engine.dispose()

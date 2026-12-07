@@ -329,7 +329,7 @@
     <form id="when-form" method="dialog" novalidate>
       <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
       <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
-      <label><span data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
+      <label><span id="when-pick-label" data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
       <p class="error" id="when-error" role="alert"></p>
       <div class="sheet-actions">
         <span class="spacer"></span>
@@ -337,6 +337,21 @@
         <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- ===== WAKE UP on a sleep past its automatic-stop limit: end it now or at the limit (#29) ===== -->
+  <dialog id="overdue-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 id="overdue-question"></h3>
+      <div class="overdue-choices">
+        <button type="button" class="btn-primary" id="overdue-now" data-i18n="overdue.endNow">End it now</button>
+        <button type="button" class="btn-ghost" id="overdue-limit"></button>
+      </div>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="overdue-cancel" data-i18n="common.cancel">Cancel</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- ===== One sleep: details + comments ===== -->

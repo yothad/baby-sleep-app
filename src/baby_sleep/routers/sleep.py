@@ -1,7 +1,8 @@
 """Sleep endpoints, all scoped to one baby: /api/babies/{baby_id}/sleep/...
 
 Parents (WriteAccess) can start/stop/add/edit/delete/reopen/undo; the consultant
-(ReadAccess) can only read, and only until their access ends.
+(ReadAccess) can only read, and only until their access ends. A consultant never changes
+the log, not even through a read: only a parent's read closes an overdue sleep (#29).
 """
 
 import uuid
@@ -10,8 +11,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from baby_sleep.deps import DB, ReadAccess, WriteAccess
-from baby_sleep.models import SleepSession
+from baby_sleep.deps import DB, BabyAccess, ReadAccess, WriteAccess
+from baby_sleep.models import Role, SleepSession
 from baby_sleep.schemas import (
     AwareDatetime,
     SleepBulkCreate,
@@ -24,8 +25,8 @@ from baby_sleep.schemas import (
     SleepStop,
     SleepUpdate,
 )
+from baby_sleep.services import auto_stop, sleep_bulk
 from baby_sleep.services import sleep as svc
-from baby_sleep.services import sleep_bulk
 from baby_sleep.services.export import build_workbook
 
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
@@ -50,20 +51,34 @@ def _out_with_comments(db: DB, s: SleepSession) -> SleepOut:
     return out
 
 
+def _close_overdue_for_parent(db: DB, access: BabyAccess) -> None:
+    """Stop the baby's sleep if it is open past its limit (#29), when a parent is asking.
+    A consultant never changes the log (Yotam on PR #157): for them it stays running."""
+    if access.role == Role.PARENT:
+        auto_stop.close_overdue(db, access.baby)
+
+
 @router.get("/status")
 def get_status(db: DB, access: ReadAccess) -> SleepStatus:
+    """Asleep or awake right now. A sleep open past its age limit is stopped first when a
+    parent asks (#29); a consultant sees it running, with its ``auto_stop_at``."""
+    _close_overdue_for_parent(db, access)
     current = svc.get_open_session(db, access.baby.id)
     last = svc.get_last_finished(db, access.baby.id)
     return SleepStatus(
         is_sleeping=current is not None,
         current=SleepOut.model_validate(current) if current else None,
         last_woke_at=last.end_at if last else None,
+        auto_stop_at=auto_stop.auto_stop_at(db, access.baby, current) if current else None,
     )
 
 
 @router.post("/start", status_code=status.HTTP_201_CREATED)
 def start(db: DB, access: WriteAccess, body: SleepStart | None = None) -> SleepOut:
     body = body or SleepStart()
+    # A parent's write closes an overdue sleep too, so a consultant-only stretch can't keep
+    # one running (#29); here it frees SLEEP after a forgotten WAKE UP.
+    _close_overdue_for_parent(db, access)
     try:
         s = svc.start_sleep(db, access.baby, access.user, at=body.at, notes=body.notes)
     except svc.SleepError as e:
@@ -83,6 +98,7 @@ def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def add_manual(db: DB, access: WriteAccess, body: SleepManualCreate) -> SleepOut:
+    _close_overdue_for_parent(db, access)  # as for start (#29)
     try:
         s = svc.add_manual(
             db,
@@ -111,6 +127,7 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
     any row has a problem: nothing is saved, and ``detail`` lists every problem by row
     (``SleepBulkProblem``). Parents only.
     """
+    _close_overdue_for_parent(db, access)  # as for start (#29)
     try:
         return sleep_bulk.add_bulk(db, access.baby, access.user, body.rows)
     except sleep_bulk.BulkRowsInvalid as e:
@@ -131,7 +148,9 @@ def list_log(
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[SleepLogOut]:
     """The log, newest first. Each sleep says which sleep day it belongs to and whether it
-    is night or a nap (#14), so the app groups by sleep day, never by calendar date."""
+    is night or a nap (#14), so the app groups by sleep day, never by calendar date. A
+    sleep open past its age limit is stopped first when a parent asks (#29)."""
+    _close_overdue_for_parent(db, access)
     rows = svc.list_sessions(db, access.baby.id, since=since, until=until, limit=limit)
     counts = svc.comment_counts(db, [r.id for r in rows])
     labels = svc.sleep_labels(db, access.baby, rows)

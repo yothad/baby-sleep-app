@@ -15,7 +15,7 @@ const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "
   "add-family", "main", "log", "chat", "bulk"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
-  tap: null, tapRecheck: null, chatVisitOver: null, tagsFor: null };
+  tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -911,9 +911,26 @@ async function onBigButton() {
   }
   navigator.vibrate?.(40);
   // The tap time, taken before anything is sent: a slow answer must not move it.
-  const tappedAt = Date.now();
-  const tap = { babyId: state.baby.id, isSleeping: state.status.is_sleeping, tappedAt,
-    at: new Date(tappedAt).toISOString(), cancelled: false, timer: null, wake: null };
+  let tappedAt = Date.now();
+  const babyId = state.baby.id, isSleeping = state.status.is_sleeping;
+  let at = new Date(tappedAt).toISOString();
+  // WAKE UP on a sleep past its automatic-stop limit (#29): ask whether it ended now or at the
+  // automatic stop time. "Now" keeps the tap time; "at the limit" sends the limit as the tap's time, so
+  // the retry and its "did it land?" check (#122) match it like any other tap. If another read
+  // has stopped the sleep meanwhile, the server says "not sleeping" and the app offers to fix
+  // the end (fixAutoStop below).
+  const pressedAt = tappedAt, sleepId = isSleeping ? state.status.current?.id : null;
+  const limit = isSleeping ? state.status.auto_stop_at : null;
+  if (limit && tappedAt >= Date.parse(limit)) {
+    const choice = await askOverdue(state.status.current.start_at, limit, tappedAt);
+    // Another baby, another screen or signed out meanwhile (cancelTap): that screen draws itself.
+    if (state.baby?.id !== babyId || $("view-main").hidden) return;
+    // Cancel: nothing sent, the button works again (or "Try again" if a reload failed meanwhile).
+    if (!choice) { if (state.status) renderStatus(); else showStatusFailed(); return; }
+    if (choice === "limit") at = new Date(limit).toISOString();
+    tappedAt = Date.now(); // the retry's age limit counts from the answer, not the question
+  }
+  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, cancelled: false, timer: null, wake: null };
   state.tap = tap;
   let result;
   try { result = await saveTap(tap); }
@@ -928,8 +945,24 @@ async function onBigButton() {
   // there would invite a tap for the wrong baby (review on #122). state.tap is already null
   // then, so cancelTap couldn't stop this one.
   if (state.baby?.id !== tap.babyId || $("view-main").hidden) return;
+  // A WAKE UP whose sleep the app has just stopped automatically (#29): the server never
+  // replaces that end with the tap (Yotam on PR #157), so offer to fix it with the tap time.
+  if (tap.isSleeping && (result === "ended" || result === "failed") && state.status && !state.status.is_sleeping) {
+    const auto = await autoStoppedSleep(tap);
+    if (tap.cancelled || state.baby?.id !== tap.babyId || $("view-main").hidden) return;
+    // "At the automatic stop time" was chosen, and that is where the app stopped it: done.
+    if (auto && tap.at && Date.parse(auto.end_at) === Date.parse(tap.at)) { toastLogged(true, auto, false); return; }
+    if (auto) { fixAutoStop(auto, tap.pressedAt); return; }
+  }
   // After the status reload, whose own error toast would otherwise replace this one.
-  if (result === "failed") toast(t("main.tapNotSaved"), null, 6000);
+  if (result === "failed" || result === "ended") {
+    // A WAKE UP whose sleep has ended meanwhile (the other parent ended it, or the last
+    // look's read did): the button now reads SLEEP, so "Tap again" would start a new sleep
+    // (QA on #29). Say when it ended instead.
+    const ended = tap.isSleeping && state.status && !state.status.is_sleeping && state.status.last_woke_at;
+    toast(ended ? t("main.tapNotSavedEnded", { time: fmtTime(ended) })
+      : result === "ended" ? NOT_SLEEPING : t("main.tapNotSaved"), null, 6000);
+  }
   // A request that timed out may still be saved later: say so instead of "Not saved", show
   // what the server has now (the reload above), and look once more a little later.
   if (result === "unconfirmed") {
@@ -939,6 +972,35 @@ async function onBigButton() {
       if (state.baby?.id === tap.babyId && !$("view-main").hidden) refreshStatus({ auto: true });
     }, TAP_RECHECK_MS);
   }
+}
+/** WAKE UP on a sleep past its automatic-stop limit (#29): "This has been running 9h 00m. End it
+ *  now, or at the automatic stop time (14:30)?" Resolves to "now", "limit", or null (Cancel, or the sheet
+ *  closed another way, e.g. Back or cancelTap). */
+function askOverdue(startIso, limitIso, tappedAt) {
+  $("overdue-question").textContent = t("overdue.question",
+    { dur: fmtDur((tappedAt - Date.parse(startIso)) / 6e4), time: fmtTime(limitIso) });
+  $("overdue-limit").textContent = t("overdue.endAtLimit", { time: fmtTime(limitIso) });
+  return new Promise((resolve) => {
+    state.overdueAnswer = resolve;
+    $("overdue-dialog").showModal();
+  });
+}
+/** The sleep a WAKE UP tap was for, if the app has stopped it automatically (#29): the baby's
+ *  newest sleep, when it is that sleep and its end_reason is auto_limit. Null otherwise, or
+ *  when the check fails (the caller then says "not saved", as before). */
+async function autoStoppedSleep(tap) {
+  let rows;
+  try { rows = await api(`/api/babies/${tap.babyId}/sleep?limit=1`, { timeoutMs: TAP_TIMEOUT_MS }); }
+  catch { return null; }
+  const s = rows?.[0];
+  return s && s.end_reason === "auto_limit" && (!tap.sleepId || s.id === tap.sleepId) ? s : null;
+}
+/** Answer the overdue question once (a button, or the sheet closing) and close the sheet. */
+function answerOverdue(choice) {
+  const resolve = state.overdueAnswer;
+  state.overdueAnswer = null;
+  if ($("overdue-dialog").open) $("overdue-dialog").close();
+  resolve?.(choice);
 }
 /** Send a big-button tap, retrying once after a temporary failure. Returns "saved", "refused"
  *  (the server said no: its message is shown), "failed" (no luck twice, and the tap isn't on
@@ -950,7 +1012,7 @@ async function saveTap(tap) {
   try { return tapSaved(tap, await sendTap(tap)); }
   catch (e) {
     if (tap.cancelled) return "cancelled";
-    if (!isTemporary(e)) { toast(e.message); return "refused"; }
+    if (!isTemporary(e)) return refusedTap(tap, e);
     noteTimeout(tap, e);
   }
   // Shown through the wait, the retry and the last check (a later toast replaces it).
@@ -976,10 +1038,18 @@ async function saveTap(tap) {
       if (tap.cancelled) return "cancelled";
       if (sleep) return tapSaved(tap, sleep);
     }
-    if (!isTemporary(e)) { toast(e.message); return "refused"; }
+    if (!isTemporary(e)) return refusedTap(tap, e);
     noteTimeout(tap, e);
   }
   return lastLook(tap);
+}
+/** The server refused the tap. A WAKE UP refused as "not sleeping" is "ended" (no toast yet):
+ *  the sleep has ended meanwhile, maybe stopped automatically (#29), and onBigButton says how
+ *  after the status reload. Anything else: the server's message, "refused". */
+function refusedTap(tap, e) {
+  if (tap.isSleeping && e instanceof ApiError && e.status === 409 && e.message === NOT_SLEEPING) return "ended";
+  toast(e.message);
+  return "refused";
 }
 /** Both tries failed for a temporary reason. A slow server may still have saved the first one
  *  (it finishes after the app stopped waiting, QA on #122), so look once more, shortly after
@@ -1048,6 +1118,9 @@ async function tapThatLanded(tap, timeoutMs = TAP_TIMEOUT_MS) {
 function cancelTap() {
   // The later status reload after "Couldn't confirm" is for the screen the tap was made on.
   clearTimeout(state.tapRecheck); state.tapRecheck = null;
+  answerOverdue(null); // and so is the "end it now or at the limit?" question (#29)
+  // and the "stopped automatically: when did the baby wake up?" sheet (#29)
+  if (when.mode === "fixEnd" && $("when-dialog").open) $("when-dialog").close();
   const tap = state.tap;
   if (!tap) return;
   tap.cancelled = true;
@@ -1066,9 +1139,12 @@ function cancelTap() {
 //   "start"     – baby awake: start a sleep in the past     (POST /sleep/start, at)
 //   "stop"      – baby asleep: end it in the past           (POST /sleep/stop, at)
 //   "editStart" – "Edit start time" on an ongoing sleep     (PATCH /sleep/{id}, start_at only, stays open)
+//   "fixEnd"    – a WAKE UP met a sleep the app had just stopped automatically (#29): "When did
+//                 the baby wake up?", prefilled with the tap time (PATCH /sleep/{id}, end_at only)
 const EARLIER_MINUTES = [5, 10, 15, 30];
 // earliest: the first allowed time (ms) or null if unknown; strict: the time must be *after* it.
-const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false };
+// pressedAt: for "fixEnd", when WAKE UP was tapped (that minute may be picked, though it is now).
+const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null };
 
 /** Open the sheet. Pass the ongoing sleep to edit its start; nothing to log a start/stop. */
 async function openWhen(sleepToEdit = null) {
@@ -1099,6 +1175,7 @@ async function openWhen(sleepToEdit = null) {
   }
 
   $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-pick-label").textContent = t("when.pickTime");
   $("when-error").textContent = "";
   // "Now" is only offered for start/stop: moving a running sleep's start to "now" would
   // wipe out the sleep so far, which is never the fix a parent is after.
@@ -1121,12 +1198,30 @@ async function openWhen(sleepToEdit = null) {
   $("when-dialog").showModal();
 }
 
+/** A WAKE UP met a sleep the app had just stopped automatically (#29): the server keeps that
+ *  end (Yotam on PR #157), so ask "This sleep was stopped automatically at 10:14. When did Mia
+ *  wake up?" with the tap time filled in. Save edits the sleep's end (PATCH, so the server's
+ *  usual checks apply and end_reason becomes manual); Cancel, ✕ or Back keep the automatic end. */
+function fixAutoStop(sleep, pressedAt) {
+  when.mode = "fixEnd"; when.sleep = sleep; when.busy = false; when.pressedAt = pressedAt;
+  when.earliest = Date.parse(sleep.start_at); when.strict = true;
+  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: state.baby.name });
+  $("when-pick-label").textContent = t("when.wokeAt");
+  $("when-error").textContent = "";
+  $("when-options").innerHTML = "";
+  const f = $("when-form");
+  f.at.value = toBabyInput(pressedAt);
+  f.at.max = toBabyInput(Math.max(pressedAt, Date.now()));
+  f.at.min = toBabyInput(when.earliest);
+  $("when-dialog").showModal();
+}
+
 /** Why time `ms` can't be used (a message), or null if it's fine. */
 function whenProblem(ms) {
   if (ms > Date.now()) return t("when.err.future");
   if (when.earliest === null) return null;
   if (when.strict ? ms <= when.earliest : ms < when.earliest) {
-    const key = when.mode === "stop" ? "when.err.beforeStart" : "when.err.beforeLastWake";
+    const key = when.mode === "stop" || when.mode === "fixEnd" ? "when.err.beforeStart" : "when.err.beforeLastWake";
     return t(key, { time: fmtTime(when.earliest) });
   }
   return null;
@@ -1150,8 +1245,13 @@ function onWhenSubmit(ev) {
   let ms = fromBabyInput(value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
   if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
-  // A picked time must be before the current minute (by the real clock): not now, not later.
-  if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) { $("when-error").textContent = t("when.err.pickPast"); return; }
+  if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
+    // The tap's own minute (the prefill): the exact tap time, which is never in the future.
+    ms = when.pressedAt;
+  } else if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) {
+    // Otherwise a picked time must be before the current minute (by the real clock).
+    $("when-error").textContent = t("when.err.pickPast"); return;
+  }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
   // minute means "right when the baby woke", so use the exact wake-up time.
   if (when.earliest !== null && !when.strict && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {
@@ -1171,6 +1271,9 @@ async function saveWhen(at) {
     if (when.mode === "editStart") {
       await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { start_at: at } });
       toast(t("when.startUpdated"));
+    } else if (when.mode === "fixEnd") {
+      await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
+      toast(t("when.endUpdated"));
     } else {
       await logStartOrStop(when.mode === "stop", at);
     }
@@ -1726,7 +1829,9 @@ function entryHtml(r, now) {
   // A night sleep that starts after midnight belongs to the evening before (#14): say so.
   const partOf = r.night && dayKey(r.start_at) !== r.sleep_day
     ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
-  const meta = [partOf, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  // Ended by the app at the age limit (#29), not by WAKE UP: the time is a guess.
+  const auto = r.end_reason === "auto_limit" ? `<span class="auto-stopped">${t("log.autoStopped")}</span>` : null;
+  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
@@ -1873,13 +1978,17 @@ async function openSleep(entry) {
   state.openSleep = entry;
   const ongoing = !entry.end_at;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
-  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes), sleepTagsText(entry), entry.notes].filter(Boolean).join(" · ");
+  $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes),
+    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), entry.notes].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
   // "Still asleep: reopen" only on the most recent sleep, when it has ended (#18); the log is
-  // newest first, so that's the first row. The server checks it again (409 otherwise).
-  $("sleep-reopen").hidden = !isParent() || ongoing || state.log?.rows?.[0]?.id !== entry.id;
+  // newest first, so that's the first row. Not on a sleep the app stopped automatically: it is
+  // past its stop time, so a reopen would be ended again at once (#29); the parent edits the
+  // end instead. The server checks all of it again (409, its message shown below the sheet).
+  $("sleep-reopen").hidden = !isParent() || ongoing || state.log?.rows?.[0]?.id !== entry.id
+    || entry.end_reason === "auto_limit";
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
   $("sleep-dialog").showModal();
@@ -2530,6 +2639,10 @@ $("big-btn").addEventListener("click", onBigButton);
 $("earlier-btn").addEventListener("click", () => openWhen());
 $("when-form").addEventListener("submit", onWhenSubmit);
 $("when-cancel").addEventListener("click", () => $("when-dialog").close());
+$("overdue-now").addEventListener("click", () => answerOverdue("now"));
+$("overdue-limit").addEventListener("click", () => answerOverdue("limit"));
+$("overdue-cancel").addEventListener("click", () => answerOverdue(null));
+$("overdue-dialog").addEventListener("close", () => answerOverdue(null));
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);

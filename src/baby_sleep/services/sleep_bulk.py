@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import Baby, SleepSession, SleepSource, User
+from baby_sleep.models import Baby, EndReason, SleepSession, SleepSource, User
 from baby_sleep.schemas import (
     NAIVE_TIME,
     SleepBulkOut,
@@ -190,6 +190,7 @@ def add_bulk(
             start_at=span.start,
             end_at=span.end,
             source=SleepSource.MANUAL,
+            end_reason=EndReason.MANUAL,  # typed in (#29)
             notes=rows[span.index].notes,
             created_by_id=user.id,
         )

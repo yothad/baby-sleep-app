@@ -20,7 +20,14 @@ from pydantic import (
     model_validator,
 )
 
-from baby_sleep.models import AccountType, FellAsleepHow, FellAsleepWhere, Role, SleepSource
+from baby_sleep.models import (
+    AccountType,
+    EndReason,
+    FellAsleepHow,
+    FellAsleepWhere,
+    Role,
+    SleepSource,
+)
 from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
@@ -268,6 +275,9 @@ class SleepOut(ORMModel):
     end_at: datetime | None
     duration_minutes: float | None
     source: SleepSource
+    # How it ended (#29): button (WAKE UP), manual (typed in) or auto_limit (stopped by
+    # the app at the age limit). None while the sleep is open.
+    end_reason: EndReason | None = None
     notes: str | None
     fell_asleep_where: FellAsleepWhere | None = None  # #21
     fell_asleep_how: FellAsleepHow | None = None  # #21
@@ -365,6 +375,10 @@ class SleepStatus(BaseModel):
     is_sleeping: bool
     current: SleepOut | None
     last_woke_at: datetime | None
+    # When the current sleep would be stopped automatically (start + the age limit, #29),
+    # so WAKE UP after that time can ask "end it now, or at the automatic stop time?". None when
+    # the baby is awake.
+    auto_stop_at: datetime | None = None
 
 
 # ---------- stats (dashboards) ----------

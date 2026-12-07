@@ -156,6 +156,27 @@ def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
     )
 
 
+class EndReason(enum.StrEnum):
+    """How a sleep ended (#29). NULL while the sleep is still open."""
+
+    BUTTON = "button"  # WAKE UP (the big button or "Woke up earlier…")
+    MANUAL = "manual"  # typed in: added by hand, or its end time set or changed in an edit
+    AUTO_LIMIT = "auto_limit"  # stopped by the app at start + the age limit (tuning.py)
+
+
+def _end_reason_on_insert(context: Any) -> EndReason | None:
+    """Default ``end_reason`` for a row inserted without one: a sleep saved already
+    finished was typed in, so ``manual``; an open sleep has none.
+
+    The app sets the reason itself on every path (services/sleep.py, sleep_bulk.py); this
+    covers rows written directly, such as the synthetic data of devtools and the chatbot
+    scenarios. (A database check "finished <=> has a reason" comes in a later PR, once no
+    code that predates this column can still be running: see PR #157.)
+    """
+    end_at = context.get_current_parameters().get("end_at")
+    return EndReason.MANUAL if end_at is not None else None
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
@@ -260,6 +281,11 @@ class SleepSession(TimestampMixin, Base):
     end_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     source: Mapped[SleepSource] = mapped_column(
         Enum(SleepSource, name="sleep_source", values_callable=lambda e: [m.value for m in e])
+    )
+    # How it ended (#29): WAKE UP, typed in, or stopped automatically at the age limit.
+    end_reason: Mapped[EndReason | None] = mapped_column(
+        Enum(EndReason, name="sleep_end_reason", values_callable=lambda e: [m.value for m in e]),
+        default=_end_reason_on_insert,
     )
     notes: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(

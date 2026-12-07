@@ -33,7 +33,12 @@
 //     "did it land?" read after a retry's 409 says "Couldn't confirm"; after "Couldn't
 //     confirm" the status is reloaded once more 8 s later, unless cancelled;
 //   - apiFetch's time limit covers the token, the request and the 401 refresh + resend, and its
-//     timer is cleared after a normal answer.
+//     timer is cleared after a normal answer;
+//   - #29: WAKE UP on a sleep past its automatic-stop limit asks "end it now, or at the
+//     automatic stop time?" before sending anything: "now" sends the WAKE UP's tap time, "at the limit" sends
+//     the limit as the tap's time; both retry and match a lost answer like any tap, also when the
+//     server had already stopped the sleep at the limit; Cancel or a cancel (baby switch,
+//     another screen) sends nothing; a sleep within its limit asks nothing.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -63,11 +68,17 @@ function constLine(name) {
 const CODE = [
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
-    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
+    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
   ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
-    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline"].map((n) => topLevel(n)),
-  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS };",
+    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
+    "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
+    "onWhenSubmit", "saveWhen"].map((n) => topLevel(n)),
+  // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
+  ...APP_JS.split("\n").filter((line) => line.startsWith('$("overdue-')),
+  // The "Earlier…" sheet's Save and Cancel, which the "stopped automatically" question reuses.
+  ...APP_JS.split("\n").filter((line) => line.startsWith('$("when-form")') || line.startsWith('$("when-cancel")')),
+  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast). */
@@ -86,11 +97,16 @@ function element(tag = "div", id = "") {
     },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     addEventListener(ev, fn, opts = {}) { (listeners[ev] ||= []).push({ fn, once: Boolean(opts.once) }); },
-    click() {
-      const ls = listeners.click || [];
-      listeners.click = ls.filter((l) => !l.once);
+    dispatch(ev) {
+      const ls = listeners[ev] || [];
+      listeners[ev] = ls.filter((l) => !l.once);
       for (const l of ls) l.fn();
     },
+    click() { this.dispatch("click"); },
+    // A <dialog>: closing it fires "close", as in the browser (#29's overdue sheet).
+    open: false,
+    showModal() { this.open = true; },
+    close() { if (!this.open) return; this.open = false; this.dispatch("close"); },
   };
 }
 
@@ -117,7 +133,8 @@ function fakeServer(clock, ApiError) {
     if (tail === "status") {
       const cur = open(baby);
       const done = list.filter((s) => s.end_at).sort((a, b) => b.end_at.localeCompare(a.end_at));
-      return { is_sleeping: Boolean(cur), current: cur ? out(cur) : null, last_woke_at: done[0]?.end_at ?? null };
+      return { is_sleeping: Boolean(cur), current: cur ? out(cur) : null, last_woke_at: done[0]?.end_at ?? null,
+        auto_stop_at: cur?.auto_stop_at ?? null };
     }
     if (url.includes("/sleep?")) { // GET /sleep?limit=n: newest first by start
       const limit = Number(new URL(url, "http://x").searchParams.get("limit"));
@@ -136,12 +153,26 @@ function fakeServer(clock, ApiError) {
       return out(s);
     }
     if (tail === "stop") {
+      // Never replaces an automatic stop (#29, Yotam on PR #157): only an open sleep.
       const s = open(baby);
       if (!s) refuse("Baby is not sleeping");
       if (at && Date.parse(at) > clock.server) refuse("Wake-up time cannot be in the future");
       const end = at ?? now;
       if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
       s.end_at = end;
+      s.end_reason = "button";
+      return out(s);
+    }
+    if (method === "PATCH") { // the edit (update_session), here only a new end time
+      const s = list.find((x) => x.id === tail);
+      const end = new Date(body.end_at).toISOString();
+      if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("end_at must be after start_at");
+      if (list.some((x) => x !== s && x.end_at && Date.parse(x.start_at) < Date.parse(end) && Date.parse(x.end_at) > Date.parse(s.start_at))) {
+        refuse("Overlaps an existing sleep entry");
+      }
+      s.end_at = end;
+      s.end_reason = "manual";
       return out(s);
     }
     if (tail.endsWith("/discard")) {
@@ -176,7 +207,7 @@ function sandbox() {
   const toasts = [];
   const late = [];
   const ctx = {
-    $, t: (k) => k,
+    $,
     document: { createElement: (tag) => element(tag) },
     state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null },
     store: { set() {} }, fillBabySelects() {},
@@ -184,6 +215,10 @@ function sandbox() {
     renderDashboard: () => {}, openLog: async () => {},
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
+    toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
+    fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
+    t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
@@ -226,6 +261,7 @@ function sandbox() {
   }));
   $("view-main").hidden = false;
   $("view-log").hidden = true;
+  $("when-form").at = { value: "", max: "", min: "" }; // the sheet's time picker
   const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
   const retryTimer = () => timers.find((h) => !h.cleared && !h.fired && h.ms === ctx.app.TAP_RETRY_MS);
   const checkTimer = () => timers.find((h) => !h.cleared && !h.fired && h.ms === 2000);
@@ -891,3 +927,263 @@ for (const how of ["switch", "leave", "sign-out"]) {
     assert.equal(recheck(s), undefined);
   });
 }
+
+
+// ---------------- #29: WAKE UP on a sleep past its automatic-stop limit ----------------
+const NAP_START = T0 - 9 * 3600e3; // 9 h ago
+const LIMIT = T0 - 6 * 3600e3; // the 3 h nap limit ran out 6 h ago
+/** Baby A asleep since NAP_START, its status loaded before the limit (the phone kept it on
+ *  screen), so WAKE UP comes after the limit. ``stoppedMeanwhile``: another read (the other
+ *  parent) has since stopped it at the limit on the server. */
+async function overdueOnMain({ stoppedMeanwhile = false } = {}) {
+  const s = sandbox();
+  const nap = { id: "nap", baby_id: "baby-a", start_at: iso(NAP_START), end_at: null, auto_stop_at: iso(LIMIT) };
+  s.server.sleeps["baby-a"].push(nap);
+  await s.app.refreshStatus();
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  if (stoppedMeanwhile) Object.assign(nap, { end_at: iso(LIMIT), end_reason: "auto_limit" });
+  return { s, nap };
+}
+/** Tap WAKE UP: the question is asked and nothing is sent yet. Returns { press }, the pending
+ *  press (wrapped: an async function returning it would wait for it). */
+async function tapAndAsk(s) {
+  const press = s.app.onBigButton();
+  await s.tick();
+  assert.equal(s.$("overdue-dialog").open, true, "the question is asked");
+  assert.match(s.$("overdue-question").textContent, /^overdue\.question /);
+  const vars = JSON.parse(s.$("overdue-question").textContent.slice("overdue.question ".length));
+  assert.equal(vars.time, iso(LIMIT), "the automatic stop time");
+  assert.equal(vars.dur, "dur.hm {\"h\":9,\"m\":\"00\"}", "running 9 h");
+  assert.equal(s.$("overdue-limit").textContent, `overdue.endAtLimit {"time":"${iso(LIMIT)}"}`);
+  assert.equal(s.posts("/stop").length, 0, "nothing sent before the answer");
+  assert.equal(s.$("big-btn").disabled, true);
+  return { press };
+}
+
+test("overdue WAKE UP, \"End it now\": the WAKE UP's tap time is sent and logged", async () => {
+  const { s, nap } = await overdueOnMain();
+  const { press } = await tapAndAsk(s);
+  // The parent reads the question for 20 s: the wake-up is still the moment of the tap.
+  s.clock.phone += 20_000; s.clock.server += 20_000;
+  s.$("overdue-now").click();
+  await press; await s.tick();
+  assert.equal(s.$("overdue-dialog").open, false);
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(T0) }]);
+  assert.equal(nap.end_at, iso(T0).replace("Z", "000+00:00"));
+  assert.equal(nap.end_reason, "button");
+  assert.equal(s.server.sleeps["baby-a"].length, 1, "no second sleep");
+  assert.equal(s.lastToast(), "main.wokeLogged");
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  assert.equal(s.$("big-btn").disabled, false);
+});
+
+test("overdue WAKE UP, \"At the automatic stop time\": the limit is the tap's time; a lost answer and its retry save it once", async () => {
+  const { s, nap } = await overdueOnMain();
+  const { press } = await tapAndAsk(s);
+  s.faults.push({ match: "/sleep/stop", kind: "lost" }); // saved, but the answer is lost
+  s.$("overdue-limit").click();
+  await s.tick();
+  assert.equal(s.lastToast(), "main.tapRetrying");
+  await s.fireRetry();
+  await press; await s.tick();
+  // The retry got "not sleeping" and found the newest sleep ending at exactly the limit.
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(LIMIT) }, { at: iso(LIMIT) }]);
+  assert.equal(Date.parse(nap.end_at), LIMIT);
+  assert.equal(s.server.sleeps["baby-a"].length, 1);
+  assert.equal(s.lastToast(), "main.wokeLogged");
+  assert.ok(!s.toasts.some((x) => x.msg === "Baby is not sleeping"));
+  assert.equal(s.$("big-btn").disabled, false);
+});
+
+// ---- #29, Yotam on PR #157: a WAKE UP never replaces an automatic stop; the app asks instead ----
+/** "End it now" on a sleep another read has already stopped at the limit: the server says
+ *  "not sleeping", and the "stopped automatically: when did the baby wake up?" sheet opens. */
+async function endNowOnAutoStopped() {
+  const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
+  const { press } = await tapAndAsk(s);
+  s.clock.phone += 20_000; s.clock.server += 20_000; // reading the question takes 20 s
+  s.$("overdue-now").click();
+  await press; await s.tick();
+  return { s, nap };
+}
+
+test("overdue WAKE UP, \"End it now\" after the app stopped it: the sheet asks when the baby woke, with the tap time", async () => {
+  const { s, nap } = await endNowOnAutoStopped();
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(T0) }], "sent once, not retried");
+  assert.equal(s.$("when-dialog").open, true);
+  assert.equal(s.app.when.mode, "fixEnd");
+  assert.equal(s.$("when-title").textContent,
+    `when.autoStoppedTitle {"time":"${iso(LIMIT)}","baby":"Synthetic A"}`);
+  assert.equal(s.$("when-pick-label").textContent, "when.wokeAt");
+  assert.equal(s.$("when-options").innerHTML, "", "no quick buttons");
+  assert.equal(s.$("when-form").at.value, iso(T0).slice(0, 16), "the tap time, not the answer's");
+  assert.equal(s.$("when-form").at.min, iso(NAP_START).slice(0, 16));
+  // The automatic end is untouched, and nothing says "not saved" or "not sleeping".
+  assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+  assert.ok(!s.toasts.some((x) => ["Baby is not sleeping", "main.tapNotSaved"].includes(x.msg) || /tapNotSavedEnded/.test(x.msg)));
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  assert.equal(s.$("big-btn").disabled, false);
+});
+
+test("the sheet's Save edits the end to the exact tap time (the server's edit: manual)", async () => {
+  const { s, nap } = await endNowOnAutoStopped();
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  await s.tick();
+  const patches = s.requests.filter((r) => r.method === "PATCH");
+  assert.equal(patches.length, 1);
+  assert.ok(patches[0].url.endsWith("/sleep/nap"));
+  assert.deepEqual(plain(patches[0].body), { end_at: iso(T0) }, "the tap's own minute: its exact time");
+  assert.deepEqual([nap.end_at, nap.end_reason], [iso(T0), "manual"]);
+  assert.equal(s.$("when-dialog").open, false);
+  assert.equal(s.lastToast(), "when.endUpdated");
+});
+
+test("the sheet's Save with another picked time sends that time", async () => {
+  const { s, nap } = await endNowOnAutoStopped();
+  s.$("when-form").at.value = iso(T0 - 2 * 3600e3).slice(0, 16);
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  await s.tick();
+  const [patch] = s.requests.filter((r) => r.method === "PATCH");
+  assert.deepEqual(plain(patch.body), { end_at: new Date(Math.floor((T0 - 2 * 3600e3) / 6e4) * 6e4).toISOString() });
+  assert.equal(nap.end_reason, "manual");
+});
+
+test("the sheet's Save refused by the server: its message shows, the sheet stays, nothing changes", async () => {
+  const { s, nap } = await endNowOnAutoStopped();
+  // The other parent logged a sleep meanwhile that the tap time would overlap.
+  s.server.sleeps["baby-a"].push({ id: "later", baby_id: "baby-a", start_at: iso(T0 - 3600e3), end_at: iso(T0 - 1800e3) });
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  await s.tick();
+  assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
+  assert.equal(s.$("when-dialog").open, true);
+  assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+});
+
+test("the sheet's checks before sending: before the start, or in the future", async () => {
+  const { s } = await endNowOnAutoStopped();
+  s.$("when-form").at.value = iso(NAP_START - 6e4).slice(0, 16);
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  assert.match(s.$("when-error").textContent, /^when\.err\.beforeStart /);
+  s.$("when-form").at.value = iso(s.clock.phone + 3600e3).slice(0, 16);
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  assert.equal(s.$("when-error").textContent, "when.err.pickPast");
+  await s.tick();
+  assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
+});
+
+test("the sheet's Cancel (or a baby switch) keeps the automatic end", async () => {
+  for (const how of ["cancel", "switch"]) {
+    const { s, nap } = await endNowOnAutoStopped();
+    if (how === "cancel") s.$("when-cancel").click(); else s.app.selectBaby("baby-b");
+    await s.tick();
+    assert.equal(s.$("when-dialog").open, false);
+    assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
+    assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+  }
+});
+
+test("overdue WAKE UP, \"At the automatic stop time\" after the app stopped it there: logged, no question", async () => {
+  const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
+  const { press } = await tapAndAsk(s);
+  s.$("overdue-limit").click();
+  await press; await s.tick();
+  assert.equal(s.$("when-dialog").open, false);
+  assert.equal(s.lastToast(), "main.wokeLogged");
+  assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+  assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
+});
+
+test("a WAKE UP whose sleep the other parent ended (not automatically): the message, no question", async () => {
+  const { s, nap } = await overdueOnMain();
+  Object.assign(nap, { end_at: iso(LIMIT - 3600e3), end_reason: "button" });
+  const { press } = await tapAndAsk(s);
+  s.$("overdue-now").click();
+  await press; await s.tick();
+  assert.equal(s.$("when-dialog").open, false);
+  assert.equal(s.lastToast(), `main.tapNotSavedEnded {"time":"${iso(LIMIT - 3600e3)}"}`);
+});
+
+test("overdue WAKE UP, \"End it now\" after a 503: one retry with the same tap time", async () => {
+  const { s, nap } = await overdueOnMain();
+  const { press } = await tapAndAsk(s);
+  s.faults.push({ match: "/sleep/stop", kind: "503" });
+  s.$("overdue-now").click();
+  await s.tick();
+  s.clock.phone += 3000; s.clock.server += 3000;
+  await s.fireRetry();
+  await press; await s.tick();
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(T0) }, { at: iso(T0) }]);
+  assert.equal(Date.parse(nap.end_at), T0);
+  assert.equal(s.lastToast(), "main.wokeLogged");
+});
+
+test("overdue WAKE UP, Cancel (or the sheet closed): nothing is sent, the button works again", async () => {
+  for (const how of ["cancel", "close"]) {
+    const { s, nap } = await overdueOnMain();
+    const { press } = await tapAndAsk(s);
+    if (how === "cancel") s.$("overdue-cancel").click(); else s.$("overdue-dialog").close();
+    await press; await s.tick();
+    assert.equal(s.$("overdue-dialog").open, false);
+    assert.equal(s.posts("/stop").length, 0);
+    assert.equal(nap.end_at, null);
+    assert.equal(s.$("big-text").textContent, "main.wakeUp");
+    assert.equal(s.$("big-btn").disabled, false, "usable again");
+    // Asked again on the next tap.
+    const { press: again } = await tapAndAsk(s);
+    s.$("overdue-now").click();
+    await again;
+    assert.equal(s.posts("/stop").length, 1);
+  }
+});
+
+test("overdue WAKE UP: a baby switch or another screen while asked closes it and sends nothing", async () => {
+  for (const how of ["switch", "leave"]) {
+    const { s } = await overdueOnMain();
+    const { press } = await tapAndAsk(s);
+    if (how === "switch") s.app.selectBaby("baby-b");
+    else { s.$("view-main").hidden = true; s.app.cancelTap(); } // what show() for another screen calls
+    await press; await s.tick();
+    assert.equal(s.$("overdue-dialog").open, false);
+    assert.equal(s.posts("/stop").length, 0);
+    assert.ok(!s.toasts.some((x) => x.msg === "main.wokeLogged"));
+  }
+});
+
+test("WAKE UP within the limit asks nothing", async () => {
+  const s = sandbox();
+  s.server.sleeps["baby-a"].push({ id: "nap", baby_id: "baby-a", start_at: iso(T0 - 3600e3), end_at: null, auto_stop_at: iso(T0 + 1) });
+  await s.app.refreshStatus();
+  await s.app.onBigButton(); await s.tick();
+  assert.equal(s.$("overdue-dialog").open, false);
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(T0) }]);
+});
+
+test("overdue WAKE UP, both tries fail and the last look's read stops it: the sheet asks when the baby woke, never \"Tap again\"", async () => {
+  const { s, nap } = await overdueOnMain();
+  const { press } = await tapAndAsk(s);
+  s.faults.push({ match: "/sleep/stop", kind: "network" }, { match: "/sleep/stop", kind: "network" });
+  s.$("overdue-now").click();
+  await s.tick();
+  await s.fireRetry();
+  // The real server's GET /sleep (the last look) stops the overdue sleep at its limit (#29).
+  Object.assign(nap, { end_at: iso(LIMIT), end_reason: "auto_limit" });
+  await s.fireCheck();
+  await press; await s.tick();
+  assert.equal(s.$("big-text").textContent, "main.sleep", "the button now reads SLEEP");
+  assert.equal(s.$("when-dialog").open, true);
+  assert.equal(s.$("when-form").at.value, iso(T0).slice(0, 16));
+  assert.ok(!s.toasts.some((x) => x.msg === "main.tapNotSaved"), "never \"Tap again\" over a SLEEP button");
+});
+
+test("both tries fail on a sleep still open: still \"Not saved. Tap again.\"", async () => {
+  const { s } = await overdueOnMain();
+  const { press } = await tapAndAsk(s);
+  s.faults.push({ match: "/sleep/stop", kind: "network" }, { match: "/sleep/stop", kind: "network" });
+  s.$("overdue-now").click();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press; await s.tick();
+  assert.equal(s.lastToast(), "main.tapNotSaved");
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+});

@@ -103,6 +103,28 @@ Known weak spots (worth questioning):
 * **One window for every age.** A 2-month-old's 18:30 bedtime with a 19:40 wake is
   handled by rule 3, but young babies' nights often don't fit 19:00–07:00 (#24).
 
+**Automatic stop (#29).** A sleep left open past its limit is ended at its automatic stop
+time the next time a parent reads the status or the log, or logs a new sleep
+(`services/auto_stop.py`, values in `tuning.py`), and from then on counts like any finished
+sleep. The automatic stop time is:
+
+- a **nap**: start + the nap limit of the baby's age band;
+- a **night** (or a resettle judged as night): start + the night limit, or the **night clock
+  cap** if that comes first: `AUTO_STOP_NIGHT_CLOCK_CAP` (09:00) local, on the morning that
+  ends the start's sleep day (§1). A start before 07:00 belongs to the previous sleep day, so
+  its cap is 09:00 the same date; a later start (a night from 17:00, or 19:00–24:00) gets
+  09:00 the next date, so a cap is never minutes after a start. Built from the local clock
+  time, so on a daylight-saving night the real hours differ (rule 8). A resettle forgotten at
+  05:30 stops at 09:00, not 13 h later.
+
+Nap or night comes from these same rules, judging the open sleep as if still running at the
+night limit (rule 9): a sleep started 07:00-17:00 is a nap (rule 5); from 17:00 it is the night
+(rule 3, it would last past 19:30), as in the window, except an early-morning nap (rule 4a).
+So a real 17:30 bedtime is never cut at a nap limit. A consultant's read never closes a sleep
+(a consultant never changes the log), and neither do `/stats`, the export or the chat context:
+they see the sleep as open, as before, until a parent's read or new sleep ends it. No
+definition here changes.
+
 ## 3. Night metrics (per sleep day)
 
 | Column | Definition |
