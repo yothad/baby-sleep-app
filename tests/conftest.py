@@ -23,7 +23,9 @@ import jwt  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from typer.testing import CliRunner, Result  # noqa: E402
 
+from baby_sleep import cli  # noqa: E402
 from baby_sleep.chat.llm import NamedProvider  # noqa: E402
 from baby_sleep.chat.pipeline import ChatDeps  # noqa: E402
 from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
@@ -99,6 +101,17 @@ def client(db_session_factory) -> Iterator[TestClient]:
     app.dependency_overrides[get_db] = _db
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def run_cli(
+    db_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Result]:
+    """Run a ``baby-sleep`` command against the test database:
+    ``run_cli("recompute-stats", "--baby-id", id)``. Shared by test_demo.py and test_cli.py."""
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
+    runner = CliRunner()
+    return lambda *args: runner.invoke(cli.app, list(args))
 
 
 @pytest.fixture
