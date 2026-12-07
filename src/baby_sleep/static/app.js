@@ -115,9 +115,12 @@ async function supabaseFetch(input, init) {
   return new Response(await res.text(), { status: 503, statusText: "Service Unavailable", headers: res.headers });
 }
 /** The ApiError for a refresh that failed for a temporary reason, or null when the refresh
- * failed because Supabase refused the refresh token (supabase-js has then signed out). Same test
- * as supabase-js's own isAuthRetryableFetchError(): no response, or a 5xx. */
+ * failed because Supabase refused the refresh token (supabase-js has then signed out). Temporary:
+ * no response or a 5xx (supabase-js's own isAuthRetryableFetchError()), and a refresh result
+ * supabase-js threw away because the saved session changed meanwhile (another tab, a sign-out):
+ * that says nothing about the refresh token, so never sign out for it. */
 function refreshFailure(error) {
+  if (error?.name === "AuthRefreshDiscardedError") return new ApiError(t("common.err.network"), 0);
   if (error?.name !== "AuthRetryableFetchError") return null;
   return new ApiError(t(error.status ? "common.err.server" : "common.err.network"), error.status || 0);
 }
@@ -279,7 +282,9 @@ async function connect() {
 function onAuthChange(event) {
   if (event === "PASSWORD_RECOVERY") { state.recovering = true; show("reset"); }
   // Only the Log out button signs out on purpose. Any other sign-out means Supabase refused the
-  // session (its refresh token is no longer valid), so the log-in screen says why (#28).
+  // session (its refresh token is no longer valid), so the log-in screen says why (#28). Logging
+  // out in another tab of the app also lands here and shows the message: accepted, it's rare and
+  // the message is still true for this tab.
   if (event === "SIGNED_OUT") { state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
@@ -1509,14 +1514,32 @@ $("install-btn").addEventListener("click", async () => {
 $("install-close").addEventListener("click", () => { store.set("installHintDismissed", "1"); showInstallHint(); });
 showInstallHint();
 
+/** The Log out button: ends the session on Supabase and on this phone. */
+async function logOut() {
+  // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
+  state.loggingOut = true;
+  try {
+    const { error } = await state.sb.auth.signOut();
+    // Offline with an expired access token, signOut() first tries to refresh it, fails, and
+    // returns that error without removing anything (signOut({ scope: "local" }) too: it loads
+    // the session the same way). Log out must still work (a shared phone), so remove the session
+    // saved on this phone with supabase-js's own clean-up, which also sends SIGNED_OUT. It isn't
+    // public API: tests/js/session_refresh.test.cjs runs the vendored supabase-js, so an upgrade
+    // that drops it fails there. The refresh token then expires unused on Supabase (#28).
+    if (error) await state.sb.auth._removeSession();
+  } finally { state.loggingOut = false; }
+}
+
 // ---------------- back to the app (issue #28) ----------------
 /** The app came back to the front (opened from the home screen, switched back to). The access
  * token has often expired by then (it lasts an hour; timers don't run in the background), so
  * refresh the session first, then reload what's on screen. A refresh that fails for a temporary
  * reason keeps the session: the screen's own request then shows its usual error. */
 async function onResume() {
-  if (document.visibilityState !== "visible" || !state.sb) return;
+  if (document.visibilityState !== "visible") return;
+  // Also before the sign-in settings have loaded (no state.sb yet): retryOffline() doesn't need them.
   if (!$("view-offline").hidden) return retryOffline();
+  if (!state.sb) return;
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
@@ -1578,12 +1601,7 @@ document.querySelectorAll(".account-open").forEach((b) => b.addEventListener("cl
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
-$("logout-btn").addEventListener("click", async () => {
-  $("account-dialog").close();
-  // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
-  state.loggingOut = true;
-  try { await state.sb.auth.signOut(); } finally { state.loggingOut = false; }
-});
+$("logout-btn").addEventListener("click", () => { $("account-dialog").close(); logOut(); });
 // Enter sends a comment; Shift+Enter makes a new line.
 for (const form of [$("sleep-comment-form"), $("notes-form")]) {
   form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });

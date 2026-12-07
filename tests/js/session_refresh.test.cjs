@@ -14,7 +14,8 @@
 //     log-in screen with "Please log in again";
 //   - an API 401: refresh and resend; a temporary refresh failure keeps the session; a 401 for
 //     the brand-new token too signs out with "Please log in again";
-//   - Log out: log-in screen without that message;
+//   - Log out (also offline, hours after the token expired): log-in screen without that message,
+//     nothing saved;
 //   - back to the app after hours: the session is refreshed before the API is called.
 // Run by tests/test_session_refresh_js.py (skipped where node is missing): node --test <this file>
 
@@ -81,7 +82,8 @@ const CODE = [
   topLevel("function", "onAuthChange"),
   topLevel("function", "route"),
   topLevel("function", "onResume"),
-  "globalThis.app = { state, screens, views, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume };",
+  topLevel("function", "logOut"),
+  "globalThis.app = { state, screens, views, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure };",
 ].join("\n");
 
 /** A fresh sandbox: the browser bits supabase-js looks for, a virtual clock, and a fake fetch
@@ -252,11 +254,29 @@ test("API 401 even for the brand-new token after a refresh: signed out, \"Please
 test("Log out: the log-in screen, without \"Please log in again\"", async () => {
   const w = world({ refresh: "ok", session: "valid" });
   await w.connect();
-  w.app.state.loggingOut = true; // what the Log out button does around signOut()
-  await w.app.state.sb.auth.signOut();
-  w.app.state.loggingOut = false;
+  await w.app.logOut(); // what the Log out button runs
   assert.equal(w.saved(), null);
   assert.equal(w.app.screens.at(-1), "auth");
+  assert.equal(w.app.state.loggingOut, false);
+});
+
+test("Log out while offline, hours after the token expired: still logs out", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.clock.now += 9 * HOUR; // the access token expired long ago
+  w.refresh = "network"; // and the phone is offline: no refresh, no logout call possible
+  await w.app.logOut();
+  assert.equal(w.saved(), null, "the session saved on the phone is removed");
+  assert.equal(w.app.screens.at(-1), "auth", w.app.screens.join(" | "));
+  assert.ok(!w.app.screens.includes("auth: auth.err.loginAgain"), "no \"Please log in again\" after Log out");
+  assert.equal(w.app.state.loggingOut, false);
+});
+
+test("a refresh supabase-js threw away (session changed meanwhile) is temporary, never a sign-out", () => {
+  const w = world({ session: "none" });
+  const e = w.app.refreshFailure({ name: "AuthRefreshDiscardedError", status: 409 });
+  assert.ok(w.app.isTemporary(e));
+  assert.equal(w.app.refreshFailure({ name: "AuthApiError", status: 400 }), null);
 });
 
 test("back to the app after hours: the session is refreshed before the API is called", async () => {
@@ -289,6 +309,14 @@ test("back to the app after hours while offline: still signed in, the usual erro
 test("back to the app on the \"can't reach the server\" screen: tries again at once", async () => {
   const w = world({ refresh: "ok", session: "valid" });
   await w.connect();
+  w.app.views["view-offline"].hidden = false;
+  await w.app.onResume();
+  assert.equal(w.app.screens.at(-1), "retry");
+});
+
+test("back to the app on that screen before the sign-in settings loaded: tries again at once", async () => {
+  const w = world({ session: "valid" });
+  assert.equal(w.app.state.sb, null); // /api/config failed: no Supabase client yet
   w.app.views["view-offline"].hidden = false;
   await w.app.onResume();
   assert.equal(w.app.screens.at(-1), "retry");
