@@ -80,3 +80,24 @@ def test_baby_options_cut_at_the_names_own_end() -> None:
     app = (STATIC / "app.js").read_text("utf-8")
     # Any attribute order or spacing will do; what matters is that the option has dir="auto".
     assert re.search(r'<option\b[^>]*\bdir="auto"', app)
+
+
+def test_toast_lets_taps_through_except_its_own_button() -> None:
+    """A toast never takes a tap meant for a button under it; its Undo stays tappable (#125).
+
+    The browser check in the PR shows the toast covering the Log button (and Add at 320 px); these
+    two rules are what make the buttons under it work whatever the screen size or language.
+    """
+    assert _declarations(".toast").get("pointer-events") == "none"
+    assert _declarations(".toast-action").get("pointer-events") == "auto"
+
+
+def test_toast_sits_under_the_top_bar() -> None:
+    """The toast is placed from the top, under the top bar and clear of the notch (#125).
+
+    At the bottom it landed on the three main-screen buttons, which move up and down with the
+    phone's height and the dashboard card; the space under the top bar holds only the status text.
+    """
+    rules = _declarations(".toast")
+    assert "bottom" not in rules
+    assert "env(safe-area-inset-top)" in rules.get("top", "")
