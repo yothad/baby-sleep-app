@@ -50,3 +50,17 @@ def test_mistap_minute_matches_the_server() -> None:
     js = (STATIC / "app.js").read_text("utf-8")
     m = re.search(r"^const MISTAP_MINUTES = (\d+);", js, flags=re.M)
     assert m and int(m.group(1)) * 60 == MISTAP_MAX.total_seconds()
+
+
+def test_sign_out_hides_the_toast() -> None:
+    """An Undo toast must not stay over the log-in screen after signing out (review on #117)."""
+    js = (STATIC / "app.js").read_text("utf-8")
+    m = re.search(r'if \(event === "SIGNED_OUT"\) \{([^}]*)\}', js)
+    assert m and '$("toast").hidden = true' in m.group(1)
+
+
+def test_undo_only_after_a_stop() -> None:
+    """Only the double tap's WAKE UP offers Undo (#76); SLEEP and a real WAKE UP don't."""
+    js = (STATIC / "app.js").read_text("utf-8")
+    assert "undo && isSleeping && isMistap(sleep)" in js
+    assert "/reopen`, { method" not in js.split("async function undoMistap")[1].split("\n}\n")[0]

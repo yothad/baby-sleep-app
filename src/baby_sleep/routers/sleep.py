@@ -40,8 +40,8 @@ def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
 
 
 def _out_with_comments(db: DB, s: SleepSession) -> SleepOut:
-    """The sleep with its real comment count, so the app knows right after a start or stop
-    whether the toast may offer to remove it (only a sleep with no note and no comments, #76)."""
+    """The sleep with its real comment count, so the app knows right after a stop whether the
+    toast may offer Undo (only a sleep with no note and no comments, #76)."""
     out = SleepOut.model_validate(s)
     out.comment_count = svc.comment_counts(db, [s.id]).get(s.id, 0)
     return out
@@ -150,7 +150,7 @@ def delete(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> None:
 
 @router.post("/{sleep_id}/reopen")
 def reopen(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> SleepOut:
-    """The baby is still asleep: clear the end time of the most recent sleep (#18, #76, F2).
+    """The baby is still asleep: clear the end time of the most recent sleep (#18, F2).
     409 if a sleep is already running or a later sleep exists."""
     s = _get_owned(db, access.baby.id, sleep_id)
     try:
@@ -162,8 +162,8 @@ def reopen(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> SleepOut:
 
 @router.post("/{sleep_id}/discard", status_code=status.HTTP_204_NO_CONTENT)
 def discard(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> None:
-    """Undo a mistaken SLEEP (or SLEEP → WAKE UP) tap: delete the most recent sleep if it is
-    still open or under a minute long and has no note and no comments (#76). 409 otherwise."""
+    """Undo a mistaken SLEEP → WAKE UP double tap: delete the most recent sleep if it is
+    finished, under a minute long, and has no note and no comments (#76). 409 otherwise."""
     s = _get_owned(db, access.baby.id, sleep_id)
     try:
         svc.discard_session(db, s)

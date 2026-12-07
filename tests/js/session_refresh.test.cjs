@@ -50,7 +50,7 @@ const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: f
 const t = (key) => key;
 const screens = [];
 const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }, "view-log": { hidden: true },
-  "sleep-dialog": { open: false } };
+  "sleep-dialog": { open: false }, toast: { hidden: false } };
 const $ = (id) => views[id];
 function show(view) { screens.push(view); }
 function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }

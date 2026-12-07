@@ -26,12 +26,13 @@ function escapeHtml(s) {
 function emailHtml(email) {
   return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
 }
-// How long a toast with an Undo button stays (#76, #18: "about 8 seconds"); a plain toast is shorter.
+// How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
 const UNDO_MS = 8000;
 /** Show a short message at the bottom. ``action`` ({ label, run }) adds a button (the Undo
- *  after a big-button tap, #76): the toast then stays UNDO_MS, and a tap hides it before
- *  running the action, so a second tap can't run it twice. A newer toast replaces it, and
- *  its button with it. */
+ *  after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
+ *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
+ *  with it. The button also checks the clock: a phone that froze the page (locked screen)
+ *  also freezes the timer, so a toast shown again later must not act on an old tap. */
 function toast(msg, action = null) {
   const box = $("toast");
   box.textContent = "";
@@ -39,13 +40,24 @@ function toast(msg, action = null) {
   text.textContent = msg;
   box.append(text);
   if (action) {
+    const shownAt = Date.now();
     const btn = document.createElement("button");
     btn.type = "button"; btn.className = "toast-action"; btn.textContent = action.label;
-    btn.addEventListener("click", () => { clearTimeout(toast._t); box.hidden = true; action.run(); }, { once: true });
+    btn.addEventListener("click", () => {
+      clearTimeout(toast._t); box.hidden = true;
+      if (Date.now() - shownAt <= UNDO_MS) action.run();
+    }, { once: true });
     box.append(btn);
   }
   box.hidden = false;
+  toast._undo = Boolean(action);
   clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), action ? UNDO_MS : 3200);
+}
+/** Take an Undo toast away (a plain toast stays): when the app goes to the background or
+ *  another baby is chosen, an Undo left on screen would be tapped out of context (QA on #117). */
+function hideUndo() {
+  if (!toast._undo) return;
+  clearTimeout(toast._t); $("toast").hidden = true; toast._undo = false;
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
@@ -362,7 +374,8 @@ function onAuthChange(event) {
   // session (its refresh token is no longer valid), so the log-in screen says why (#28). Logging
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
-  if (event === "SIGNED_OUT") { state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // The toast goes too: an Undo must never be sent after signing out (review on #117).
+  if (event === "SIGNED_OUT") { $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 async function route() {
@@ -724,38 +737,36 @@ function stopTimer() { clearInterval(state.timer); state.timer = null; }
 /** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
  *  null for "now": then the server's clock decides, so a phone whose clock runs fast can't log
  *  a time in the future. Throws the server's message (e.g. an overlap) for the caller to show.
- *  ``undo``: the toast offers Undo (the big button, #76; not the "Earlier…" sheet). */
+ *  ``undo``: after a stop that ended a seconds-long sleep, the toast offers Undo (the big
+ *  button, #76; not the "Earlier…" sheet). */
 async function logStartOrStop(isSleeping, at = null, { undo = false } = {}) {
   const body = at ? { at } : undefined;
   const sleep = await api(babyPath(isSleeping ? "/sleep/stop" : "/sleep/start"), { method: "POST", body });
-  const kind = undo ? undoKind(sleep, isSleeping) : null;
+  const offer = undo && isSleeping && isMistap(sleep);
   toast(t(isSleeping ? "main.wokeLogged" : "main.sleepStarted"),
-    kind ? { label: t("toast.undo"), run: () => undoTap(sleep, kind) } : null);
+    offer ? { label: t("toast.undo"), run: () => undoMistap(sleep) } : null);
 }
 
-// ---------------- Undo after a big-button tap (#76, #18) ----------------
-// A sleep this short is a mistaken tap (SLEEP then WAKE UP a second later). Same minute as
-// MISTAP_MAX in services/sleep.py, which refuses to remove anything longer.
+// ---------------- Undo a SLEEP → WAKE UP double tap (#76) ----------------
+// Yotam (6 Dec): fix the seconds-long "nap" with an undo, not a stats rule. So only a WAKE UP
+// that ended a sleep under a minute old gets Undo, and Undo removes that sleep: nothing is
+// saved. No Undo after SLEEP, and none after a real wake-up (#18 kept reopen in the log).
+// Same minute as MISTAP_MAX in services/sleep.py, which refuses anything longer.
 const MISTAP_MINUTES = 1;
-/** What Undo does after a tap, or null for no Undo:
- *  - after SLEEP: "discard" (delete the sleep just started);
- *  - after WAKE UP: "discard" if the sleep lasted under a minute, so a SLEEP → WAKE UP double
- *    tap is undone in one tap and no seconds-long nap is saved; otherwise "reopen" (clear the
- *    end time, the baby is still asleep).
- *  A sleep with a note or comments is never removed by Undo (only through the log, which
- *  asks first): after SLEEP there's no Undo, after WAKE UP it is reopened instead. */
-function undoKind(sleep, stopped) {
-  const untouched = !sleep.notes && !sleep.comment_count;
-  if (!stopped) return untouched ? "discard" : null;
-  return untouched && sleep.duration_minutes < MISTAP_MINUTES ? "discard" : "reopen";
+/** Whether a just-stopped sleep is a mistaken tap Undo may remove: under a minute, with no
+ *  note and no comments (those are only deleted through the log, which asks first, #18). */
+function isMistap(sleep) {
+  // `!= null` first: an open sleep has no duration, and `null < 1` would be true in JS.
+  return !sleep.notes && !sleep.comment_count && sleep.duration_minutes != null
+    && sleep.duration_minutes < MISTAP_MINUTES;
 }
-/** Run an Undo: POST /sleep/{id}/discard or /reopen, for the baby the tap was for (the
- *  server checks it is still allowed: the most recent sleep, nothing added). Then reload what
- *  is on screen, if that baby is still selected. */
-async function undoTap(sleep, kind) {
+/** Run the Undo: POST /sleep/{id}/discard for the baby the tap was for (the server checks it
+ *  again: the most recent sleep, finished, under a minute, nothing added). Then reload what is
+ *  on screen, if that baby is still selected. */
+async function undoMistap(sleep) {
   try {
-    await api(`/api/babies/${sleep.baby_id}/sleep/${sleep.id}/${kind}`, { method: "POST" });
-    toast(t(kind === "reopen" ? "main.undoneStop" : "main.undoneStart"));
+    await api(`/api/babies/${sleep.baby_id}/sleep/${sleep.id}/discard`, { method: "POST" });
+    toast(t("main.undoneMistap"));
   } catch (e) { toast(e.message); }
   if (state.baby?.id !== sleep.baby_id) return;
   if (!$("view-main").hidden) await refreshStatus();
@@ -1515,13 +1526,17 @@ async function openDeleteConfirm(entry) {
   // Not before the warning is known: a tap must never skip it.
   ok.disabled = true;
   $("delete-dialog").showModal();
-  // A fresh count: a comment may have been added since the log loaded. If it can't be read,
-  // the log's count is used.
-  let comments = entry.comment_count || 0;
-  try { comments = (await api(babyPath(`/comments?${new URLSearchParams({ sleep_session_id: entry.id })}`))).length; }
-  catch { /* keep the log's count */ }
+  // Fresh: a note or a comment may have been added since the log loaded (the other parent,
+  // the consultant). The log row of this sleep, read again, has both: the newest sleep that
+  // starts before 1 ms after its start is this one. If it can't be read, the log's values.
+  let { notes, comment_count: comments = 0 } = entry;
+  try {
+    const until = new Date(Date.parse(entry.start_at) + 1).toISOString();
+    const [row] = await api(babyPath(`/sleep?${new URLSearchParams({ until, limit: "1" })}`));
+    if (row?.id === entry.id) ({ notes, comment_count: comments } = row);
+  } catch { /* keep the log's values */ }
   if (deleting !== entry) return;
-  const text = deleteWarning(Boolean(entry.notes), comments);
+  const text = deleteWarning(Boolean(notes), comments);
   if (text) { warn.textContent = text; warn.hidden = false; }
   ok.disabled = false;
 }
@@ -1866,9 +1881,10 @@ for (const form of [$("sleep-comment-form"), $("notes-form")]) {
   form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
 }
 for (const id of ["baby-select", "baby-select-log"]) {
-  $(id).addEventListener("change", (ev) => { selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
+  $(id).addEventListener("change", (ev) => { hideUndo(); selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
 }
 document.addEventListener("visibilitychange", onResume);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") hideUndo(); });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 boot();

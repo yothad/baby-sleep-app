@@ -1,13 +1,14 @@
-"""Undo a mistaken big-button tap, and reopen a sleep stopped by mistake (#76, #18).
+"""Undo a SLEEP → WAKE UP double tap, and reopen a sleep stopped by mistake (#76, #18).
 
 Two endpoints, both for the most recent sleep only:
 
 * ``POST /sleep/{id}/reopen`` clears the end time: "Still asleep: reopen" on the log's detail
-  sheet (#18), the toast's Undo after WAKE UP (#76), and later F2 ("she was still asleep").
-* ``POST /sleep/{id}/discard`` deletes a sleep that holds nothing but its times: still open,
-  or under a minute long, with no note and no comments. It is the toast's Undo after SLEEP,
-  and after a SLEEP → WAKE UP double tap, so the seconds-long sleep is never saved (#76) and
-  "Naps" doesn't count it. A sleep with a note or comments is never removed this way.
+  sheet (#18), and later F2 ("she was still asleep then").
+* ``POST /sleep/{id}/discard`` is the toast's Undo after a big-button WAKE UP that ended a
+  sleep under a minute long (#76): it deletes that seconds-long sleep, so it is never saved and
+  "Naps" doesn't count it. It only accepts a finished sleep under a minute with no note and no
+  comments; an open sleep of any age, a real sleep, or a sleep with a note or comments is
+  refused (409).
 
 Both follow the same access rules as stop / edit / delete (``write_access``: the baby's
 parents, never the consultant), and every change leaves ``sleep_daily_stats`` exactly as a
@@ -193,27 +194,7 @@ def test_access_matches_stop_and_edit(
     assert client.post(url, headers=world.dad).status_code in (200, 204)
 
 
-# ---------- discard: Undo after SLEEP, and after a SLEEP → WAKE UP double tap ----------
-
-
-def test_undo_start_deletes_the_open_sleep(
-    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
-) -> None:
-    base = _base(world)
-    _manual(client, world, NOW - timedelta(hours=4), 60)
-    with db_session_factory() as db:
-        before = _stats_rows(db, world.baby_id)
-
-    sid = client.post(f"{base}/start", headers=world.mom).json()["id"]
-    r = client.post(f"{base}/{sid}/discard", headers=world.mom)
-    assert r.status_code == 204, r.text
-
-    status = client.get(f"{base}/status", headers=world.mom).json()
-    assert status["is_sleeping"] is False
-    assert len(client.get(base, headers=world.mom).json()) == 1
-    with db_session_factory() as db:
-        assert _stats_rows(db, world.baby_id) == before
-    _assert_stats_match_recompute(db_session_factory, world.baby_id)
+# ---------- discard: Undo after a SLEEP → WAKE UP double tap (#76) ----------
 
 
 def test_double_tap_is_fully_undone_and_naps_unchanged(
@@ -223,8 +204,10 @@ def test_double_tap_is_fully_undone_and_naps_unchanged(
     base = _base(world)
     _manual(client, world, NOW - timedelta(hours=4), 60)
     stats = f"/api/babies/{world.baby_id}/stats"
-    naps_before = client.get(stats, params={"days": 7}, headers=world.mom).json()["today"]
+    today_before = client.get(stats, params={"days": 7}, headers=world.mom).json()["today"]
     log_before = client.get(base, headers=world.mom).json()
+    with db_session_factory() as db:
+        rows_before = _stats_rows(db, world.baby_id)
 
     assert client.post(f"{base}/start", headers=world.mom).status_code == 201
     stopped = client.post(f"{base}/stop", headers=world.mom)
@@ -237,36 +220,65 @@ def test_double_tap_is_fully_undone_and_naps_unchanged(
     r = client.post(f"{base}/{s['id']}/discard", headers=world.mom)
     assert r.status_code == 204, r.text
     assert client.get(base, headers=world.mom).json() == log_before
-    naps_after = client.get(stats, params={"days": 7}, headers=world.mom).json()["today"]
-    assert naps_after == naps_before
+    today_after = client.get(stats, params={"days": 7}, headers=world.mom).json()["today"]
+    assert today_after["day"] == today_before["day"]
     assert client.get(f"{base}/status", headers=world.mom).json()["is_sleeping"] is False
+    with db_session_factory() as db:
+        assert _stats_rows(db, world.baby_id) == rows_before
     _assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
-def test_undo_stop_of_a_real_sleep_reopens_it(
-    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+@pytest.mark.parametrize("started_ago", [timedelta(0), timedelta(minutes=30), timedelta(hours=5)])
+def test_discard_refuses_an_open_sleep_of_any_age(
+    client: TestClient, world: World, started_ago: timedelta
 ) -> None:
-    """Undo after WAKE UP: the sleep (longer than a minute) is reopened, not deleted."""
+    """Blocking 1 (review): an ongoing sleep is never removed by Undo, even one just started
+    (no Undo after SLEEP) or one started hours ago (a toast left on a frozen screen)."""
+    base = _base(world)
+    body = {"at": (datetime.now(UTC) - started_ago).isoformat()} if started_ago else None
+    sid = client.post(f"{base}/start", json=body, headers=world.mom).json()["id"]
+    r = client.post(f"{base}/{sid}/discard", headers=world.mom)
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Only a finished sleep can be undone"
+    status = client.get(f"{base}/status", headers=world.mom).json()
+    assert status["is_sleeping"] is True and status["current"]["id"] == sid
+
+
+@pytest.mark.parametrize(("seconds", "code"), [(59, 204), (59.999, 204), (60, 409), (61, 409)])
+def test_discard_one_minute_boundary(
+    client: TestClient, world: World, seconds: float, code: int
+) -> None:
+    """Under a minute is removed; exactly a minute or more is a real sleep and stays."""
+    base = _base(world)
+    sid = _manual(client, world, NOW - timedelta(hours=1), seconds / 60)
+    r = client.post(f"{base}/{sid}/discard", headers=world.mom)
+    assert r.status_code == code, r.text
+    if code == 409:
+        assert r.json()["detail"] == "Only a sleep shorter than a minute can be undone"
+    assert len(client.get(base, headers=world.mom).json()) == (0 if code == 204 else 1)
+
+
+def test_discard_refuses_a_real_sleep(client: TestClient, world: World) -> None:
+    """A 40-minute sleep stopped with the big button stays: Undo is only for a double tap."""
     base = _base(world)
     body = {"at": (NOW - timedelta(minutes=40)).isoformat()}
     sid = client.post(f"{base}/start", json=body, headers=world.mom).json()["id"]
     assert client.post(f"{base}/stop", headers=world.mom).status_code == 200
-    # Too long to discard: that would delete a real sleep.
     r = client.post(f"{base}/{sid}/discard", headers=world.mom)
     assert r.status_code == 409
     assert r.json()["detail"] == "Only a sleep shorter than a minute can be undone"
-    r = client.post(f"{base}/{sid}/reopen", headers=world.mom)
-    assert r.status_code == 200
-    _assert_stats_match_recompute(db_session_factory, world.baby_id)
+    assert len(client.get(base, headers=world.mom).json()) == 1
 
 
 def test_discard_refuses_a_sleep_with_a_note(client: TestClient, world: World) -> None:
     base = _base(world)
     sid = client.post(f"{base}/start", json={"notes": "synthetic"}, headers=world.mom).json()["id"]
+    stopped = client.post(f"{base}/stop", headers=world.mom).json()
+    assert stopped["notes"] == "synthetic"
     r = client.post(f"{base}/{sid}/discard", headers=world.mom)
     assert r.status_code == 409
     assert r.json()["detail"] == "This sleep has a note or comments"
-    assert client.get(f"{base}/status", headers=world.mom).json()["is_sleeping"] is True
+    assert len(client.get(base, headers=world.mom).json()) == 1
 
 
 def test_discard_refuses_a_sleep_with_comments(client: TestClient, world: World) -> None:
@@ -276,13 +288,17 @@ def test_discard_refuses_a_sleep_with_comments(client: TestClient, world: World)
     assert (
         client.post(f"/api/babies/{world.baby_id}/comments", json=c, headers=world.consultant)
     ).status_code == 201
-    # The stop answer counts the comment, so the app offers reopen instead of discard.
+    # The stop answer counts the comment, so the app offers no Undo.
     stopped = client.post(f"{base}/stop", headers=world.mom).json()
     assert stopped["comment_count"] == 1
     r = client.post(f"{base}/{sid}/discard", headers=world.mom)
     assert r.status_code == 409
     assert r.json()["detail"] == "This sleep has a note or comments"
     assert len(client.get(base, headers=world.mom).json()) == 1
+    comments = client.get(
+        f"/api/babies/{world.baby_id}/comments", params={"sleep_session_id": sid}, headers=world.mom
+    ).json()
+    assert len(comments) == 1
 
 
 def test_discard_refuses_an_older_sleep(client: TestClient, world: World) -> None:
@@ -292,3 +308,29 @@ def test_discard_refuses_an_older_sleep(client: TestClient, world: World) -> Non
     r = client.post(f"{base}/{older}/discard", headers=world.mom)
     assert r.status_code == 409
     assert r.json()["detail"] == "Only the most recent sleep can be undone"
+
+
+def test_discard_checks_the_row_as_saved_now(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Blocking 2 (review): the checks run on the row re-read under a lock, not on the copy
+    loaded before. A note saved by the other parent after that copy was read is seen, and
+    nothing is deleted (the Postgres race with a concurrent comment is in the PR)."""
+    from baby_sleep.models import SleepSession
+    from baby_sleep.services import sleep as svc
+
+    base = _base(world)
+    sid = _manual(client, world, NOW - timedelta(hours=1), 0.5)
+    with db_session_factory() as db:
+        stale = db.get(SleepSession, uuid.UUID(sid))
+        assert stale is not None and stale.notes is None
+        # The other parent adds a note meanwhile (another session, committed).
+        with db_session_factory() as other:
+            row = other.get(SleepSession, uuid.UUID(sid))
+            assert row is not None
+            row.notes = "added meanwhile"
+            other.commit()
+        with pytest.raises(svc.SleepError, match="note or comments"):
+            svc.discard_session(db, stale)
+        db.rollback()
+    assert len(client.get(base, headers=world.mom).json()) == 1

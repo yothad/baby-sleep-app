@@ -1,19 +1,22 @@
-// Undo on the toast after a big-button tap (#76, #18), run in node with a fake page and a
-// fake server that keeps the baby's sleeps the way the real one does.
+// Undo on the toast after a SLEEP → WAKE UP double tap (#76), and the delete confirmation
+// (#18), run in node with a fake page and a fake server that keeps the baby's sleeps the way
+// the real one does.
 //
-// The real functions from app.js (toast, logStartOrStop, undoKind, undoTap, onBigButton,
-// refreshStatus, renderStatus, deleteWarning) run in a small sandbox. It checks:
+// The real functions from app.js (toast, logStartOrStop, isMistap, undoMistap, onBigButton,
+// refreshStatus, renderStatus, openDeleteConfirm, deleteWarning) run in a small sandbox. It checks:
 //   - SLEEP then WAKE UP a second later, then Undo: the seconds-long sleep is removed in one
 //     tap (POST /discard), no sleep is left and the button says SLEEP again (#76);
-//   - Undo after SLEEP removes the sleep just started; Undo after WAKE UP of a real sleep
-//     reopens it (POST /reopen) and the baby is asleep again;
-//   - a sleep with a note gets no Undo after SLEEP; a short sleep with comments is reopened
-//     after WAKE UP, never removed;
+//   - no Undo after SLEEP, none after a real WAKE UP, none for a short sleep with a note or
+//     comments (only what Yotam approved: the double tap);
 //   - the Undo toast stays 8 s (a plain one 3.2 s), a newer toast replaces it and its button,
-//     and a double tap on Undo sends one request;
-//   - the "Earlier…" sheet's start/stop has no Undo; an Undo after switching baby acts on the
-//     baby it was for and leaves the new baby's screen alone;
-//   - the delete confirmation's warning for a note and/or comments (#18).
+//     a double tap on Undo sends one request, and an Undo tapped more than 8 s after it was
+//     shown (a frozen page, the timer paused) does nothing;
+//   - the "Earlier…" sheet's stop has no Undo; an Undo after switching baby acts on the baby
+//     it was for and leaves the new baby's screen alone;
+//   - the Undo toast goes when the app goes to the background or another baby is chosen
+//     (hideUndo), a plain toast doesn't;
+//   - the delete confirmation: Delete is disabled until the fresh note and comment count are
+//     read, and the warning uses those, not the log's older values (#18).
 // Run by tests/test_undo_toast_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -46,8 +49,10 @@ const CODE = [
   constLine("UNDO_MS"),
   constLine("MISTAP_MINUTES"),
   ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "stopTimer", "logStartOrStop", "undoKind", "undoTap", "onBigButton", "deleteWarning"].map(topLevel),
-  "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning };",
+    "renderStatus", "stopTimer", "logStartOrStop", "isMistap", "undoMistap", "onBigButton", "deleteWarning",
+    "openDeleteConfirm", "hideUndo"].map(topLevel),
+  "let deleting = null;",
+  "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning, openDeleteConfirm, hideUndo };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast's
@@ -66,6 +71,7 @@ function element(tag = "div", id = "") {
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c),
     },
     setAttribute(k, v) { this.attrs[k] = String(v); },
+    showModal() { this.open = true; }, close() { this.open = false; },
     addEventListener(ev, fn, opts = {}) { (listeners[ev] ||= []).push({ fn, once: Boolean(opts.once) }); },
     click() {
       const ls = listeners.click || [];
@@ -123,6 +129,7 @@ function fakeServer(clock) {
       return Promise.resolve(out(s));
     }
     if (action === "discard") {
+      if (!s.end_at) return conflict("Only a finished sleep can be undone");
       if (s.notes || s.comment_count) return conflict("This sleep has a note or comments");
       if (!isLatest(baby, s)) return conflict("Only the most recent sleep can be undone");
       if (s.end_at && Date.parse(s.end_at) - Date.parse(s.start_at) >= 6e4) return conflict("Only a sleep shorter than a minute can be undone");
@@ -132,6 +139,15 @@ function fakeServer(clock) {
     throw new Error(`unexpected ${method} ${url}`);
   }
   return { api, sleeps, requests };
+}
+
+/** Date whose now() is the test's clock, so "8 s after the toast" can be simulated. */
+function FakeDate(clock) {
+  class D extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(clock.now); }
+    static now() { return clock.now; }
+  }
+  return D;
 }
 
 function sandbox() {
@@ -151,8 +167,9 @@ function sandbox() {
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
     setInterval: () => 1, clearInterval: () => {},
-    Date, Promise, Map, Error, Boolean,
-    api: server.api,
+    Date: FakeDate(clock), Promise, Map, Error, Boolean, URLSearchParams,
+    api: (url, opts) => (ctx.hold && ctx.hold(url) ? new Promise((resolve, reject) => ctx.held.push({ url, resolve, reject })) : server.api(url, opts)),
+    held: [], hold: null,
   };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
@@ -181,104 +198,103 @@ test("SLEEP then WAKE UP a second later, then Undo: no sleep saved, button back 
   const s = await awakeOnMain();
   await s.press();
   assert.equal(s.toastText(), "main.sleepStarted");
-  assert.ok(s.undoButton(), "Undo after SLEEP");
+  assert.equal(s.undoButton(), null, "no Undo after SLEEP");
   s.clock.now += 1500; // the second tap
   await s.press();
   assert.equal(s.toastText(), "main.wokeLogged");
+  assert.ok(s.undoButton(), "Undo after the double tap's WAKE UP");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
   assert.equal(s.$("big-text").textContent, "main.sleep");
 
+  s.clock.now += 3000;
   s.undoButton().click();
   await s.tick();
   assert.deepEqual(s.server.sleeps["baby-a"], [], "the seconds-long sleep is gone");
   assert.equal(s.server.requests.filter((r) => r.includes("/discard")).length, 1);
   assert.equal(s.server.requests.filter((r) => r.includes("/reopen")).length, 0);
-  assert.equal(s.toastText(), "main.undoneStart");
+  assert.equal(s.toastText(), "main.undoneMistap");
   assert.equal(s.undoButton(), null, "the result toast has no Undo of its own");
   assert.equal(s.$("big-text").textContent, "main.sleep");
   assert.equal(s.ctx.state.status.is_sleeping, false);
 });
 
-test("Undo after SLEEP removes the sleep just started", async () => {
-  const s = await awakeOnMain();
-  await s.press();
-  assert.equal(s.$("big-text").textContent, "main.wakeUp");
-  s.undoButton().click();
-  await s.tick();
-  assert.deepEqual(s.server.sleeps["baby-a"], []);
-  assert.equal(s.toastText(), "main.undoneStart");
-  assert.equal(s.$("big-text").textContent, "main.sleep");
-});
-
-test("Undo after WAKE UP of a real sleep reopens it: still asleep", async () => {
+test("no Undo after a real WAKE UP: the sleep stays (reopen is only in the log)", async () => {
   const s = await awakeOnMain();
   await s.press();
   s.clock.now += 40 * 6e4;
   await s.press();
-  assert.equal(s.$("big-text").textContent, "main.sleep");
-  s.undoButton().click();
-  await s.tick();
-  assert.ok(s.server.requests.some((r) => r.endsWith("/reopen")));
-  assert.equal(s.server.sleeps["baby-a"].length, 1);
-  assert.equal(s.server.sleeps["baby-a"][0].end_at, null);
-  assert.equal(s.toastText(), "main.undoneStop");
-  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  assert.equal(s.toastText(), "main.wokeLogged");
+  assert.equal(s.undoButton(), null);
 });
 
-test("a sleep with a note gets no Undo after SLEEP; a short sleep with comments is reopened, not removed", async () => {
+test("a short sleep with a note or comments gets no Undo", async () => {
   const s = await awakeOnMain();
   s.clock.startNote = "synthetic note";
   await s.press();
-  assert.equal(s.toastText(), "main.sleepStarted");
+  s.clock.now += 1000;
+  await s.press();
   assert.equal(s.undoButton(), null);
-  await s.press(); // stop it
-
-  // undoKind decides from what the server answered for the stop.
-  const kind = (sleep, stopped) => vm.runInContext(`undoKind(${JSON.stringify(sleep)}, ${stopped})`, s.ctx);
-  assert.equal(kind({ notes: null, comment_count: 0, duration_minutes: null }, false), "discard");
-  assert.equal(kind({ notes: "x", comment_count: 0, duration_minutes: null }, false), null);
-  assert.equal(kind({ notes: null, comment_count: 2, duration_minutes: null }, false), null);
-  assert.equal(kind({ notes: null, comment_count: 0, duration_minutes: 0.02 }, true), "discard");
-  assert.equal(kind({ notes: null, comment_count: 1, duration_minutes: 0.02 }, true), "reopen");
-  assert.equal(kind({ notes: "x", comment_count: 0, duration_minutes: 0.02 }, true), "reopen");
-  assert.equal(kind({ notes: null, comment_count: 0, duration_minutes: 1 }, true), "reopen");
+  const mistap = (sleep) => vm.runInContext(`isMistap(${JSON.stringify(sleep)})`, s.ctx);
+  assert.equal(mistap({ notes: null, comment_count: 0, duration_minutes: 0.02 }), true);
+  assert.equal(mistap({ notes: null, comment_count: 1, duration_minutes: 0.02 }), false);
+  assert.equal(mistap({ notes: "x", comment_count: 0, duration_minutes: 0.02 }), false);
+  assert.equal(mistap({ notes: null, comment_count: 0, duration_minutes: 1 }), false);
+  assert.equal(mistap({ notes: null, comment_count: 0, duration_minutes: null }), false, "never an open sleep");
 });
 
-test("the Undo toast stays 8 s, a plain toast 3.2 s; a newer toast replaces the button", async () => {
+/** Baby A after a double tap, with the Undo toast on screen. */
+async function afterDoubleTap() {
   const s = await awakeOnMain();
   await s.press();
-  assert.equal(s.toastTimer().ms, 8000);
-  s.app.toast("plain");
-  assert.equal(s.toastTimer().ms, 3200);
-  assert.equal(s.undoButton(), null, "a newer toast takes the Undo away");
-  // After 8 s the Undo toast hides itself.
-  await s.press(); // stop: a new Undo toast
-  const timer = s.toastTimer();
+  s.clock.now += 1000;
+  await s.press();
   assert.ok(s.undoButton());
+  return s;
+}
+
+test("the Undo toast stays 8 s, a plain toast 3.2 s; a newer toast replaces the button", async () => {
+  const s = await afterDoubleTap();
+  const timer = s.toastTimer();
+  assert.equal(timer.ms, 8000);
   timer.fn();
   assert.equal(s.undoButton(), null);
   assert.equal(s.$("toast").hidden, true);
+  const t = await afterDoubleTap();
+  t.app.toast("plain");
+  assert.equal(t.toastTimer().ms, 3200);
+  assert.equal(t.undoButton(), null, "a newer toast takes the Undo away");
 });
 
 test("a double tap on Undo sends one request", async () => {
-  const s = await awakeOnMain();
-  await s.press();
+  const s = await afterDoubleTap();
   const btn = s.undoButton();
   btn.click(); btn.click();
   await s.tick();
   assert.equal(s.server.requests.filter((r) => r.includes("/discard")).length, 1);
 });
 
-test("the Earlier… sheet's start has no Undo", async () => {
+test("an Undo tapped more than 8 s after the toast appeared does nothing (frozen page)", async () => {
+  const s = await afterDoubleTap();
+  // The phone locked: timers paused, so the toast is still there when it is unlocked later.
+  s.clock.now += 3 * 3600e3;
+  s.undoButton().click();
+  await s.tick();
+  assert.equal(s.server.requests.filter((r) => r.includes("/discard")).length, 0);
+  assert.equal(s.server.sleeps["baby-a"].length, 1);
+  assert.equal(s.$("toast").hidden, true);
+});
+
+test("the Earlier… sheet's stop has no Undo", async () => {
   const s = await awakeOnMain();
-  await s.app.logStartOrStop(false, "2026-12-06T12:40:00Z");
-  assert.equal(s.toastText(), "main.sleepStarted");
+  await s.press();
+  s.clock.now += 1000;
+  await s.app.logStartOrStop(true, new Date(s.clock.now).toISOString());
+  assert.equal(s.toastText(), "main.wokeLogged");
   assert.equal(s.undoButton(), null);
 });
 
 test("an Undo after switching baby acts on the baby it was for, and leaves the new baby's screen", async () => {
-  const s = await awakeOnMain();
-  await s.press(); // baby A asleep
+  const s = await afterDoubleTap();
   const undo = s.undoButton();
   s.ctx.state.baby = BABIES[1];
   s.ctx.state.status = { is_sleeping: false, current: null, last_woke_at: null };
@@ -286,23 +302,80 @@ test("an Undo after switching baby acts on the baby it was for, and leaves the n
   undo.click();
   await s.tick();
   assert.deepEqual(s.server.sleeps["baby-a"], []);
-  const after = s.server.requests.slice(before);
-  assert.deepEqual(after, [`POST /api/babies/baby-a/sleep/s1/discard`], "no status reload for baby B");
+  assert.deepEqual(s.server.requests.slice(before), ["POST /api/babies/baby-a/sleep/s1/discard"], "no status reload for baby B");
 });
 
 test("a refused Undo shows the server's message and reloads the status", async () => {
-  const s = await awakeOnMain();
-  await s.press();
+  const s = await afterDoubleTap();
   // The consultant commented on it meanwhile: the server refuses to remove it.
   s.server.sleeps["baby-a"][0].comment_count = 1;
   s.undoButton().click();
   await s.tick();
   assert.equal(s.toastText(), "This sleep has a note or comments");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
-  assert.equal(s.$("big-text").textContent, "main.wakeUp");
 });
 
-test("the delete confirmation warns about the note and comments that go too (#18)", () => {
+test("hideUndo takes an Undo toast away, not a plain one (background, baby switch)", async () => {
+  const s = await afterDoubleTap();
+  s.app.hideUndo();
+  assert.equal(s.$("toast").hidden, true);
+  assert.equal(s.undoButton(), null);
+  s.app.toast("plain");
+  s.app.hideUndo();
+  assert.equal(s.$("toast").hidden, false, "a plain message stays");
+});
+
+test("hideUndo is wired to going to the background and to the baby menus", () => {
+  assert.match(APP_JS, /visibilitychange", \(\) => \{ if \(document\.visibilityState === "hidden"\) hideUndo\(\); \}\)/);
+  assert.match(APP_JS, /addEventListener\("change", \(ev\) => \{ hideUndo\(\); selectBaby\(ev\.target\.value\)/);
+});
+
+// ---------------- delete confirmation (#18) ----------------
+const LOGGED = { id: "s9", baby_id: "baby-a", start_at: "2026-12-06T11:30:00.123456+00:00", end_at: "2026-12-06T12:30:00+00:00", notes: null, comment_count: 0 };
+
+test("Delete stays disabled until the fresh note and comments are read", async () => {
+  const s = sandbox();
+  s.ctx.hold = (url) => url.includes("/sleep?");
+  const open = s.app.openDeleteConfirm(LOGGED);
+  assert.equal(s.$("delete-dialog").open, true);
+  assert.equal(s.$("delete-confirm").disabled, true, "disabled while the fresh read is pending");
+  const [req] = s.ctx.held;
+  const q = new URL(req.url, "http://x").searchParams;
+  assert.equal(q.get("limit"), "1");
+  assert.ok(Date.parse(q.get("until")) > Date.parse(LOGGED.start_at), "the row itself is included");
+  req.resolve([{ ...LOGGED }]);
+  await open;
+  assert.equal(s.$("delete-confirm").disabled, false);
+  assert.equal(s.$("delete-warning").hidden, true, "nothing to warn about");
+});
+
+test("the warning uses the fresh comment count and note, not the log's", async () => {
+  const s = sandbox();
+  s.ctx.hold = (url) => url.includes("/sleep?");
+  // The log said: no note, no comments. Since then: 2 comments.
+  let open = s.app.openDeleteConfirm(LOGGED);
+  s.ctx.held.shift().resolve([{ ...LOGGED, comment_count: 2 }]);
+  await open;
+  assert.equal(s.$("delete-warning").hidden, false);
+  assert.equal(s.$("delete-warning").textContent, "deleteSleep.comments");
+  // And a note added by the other parent, with 1 comment.
+  open = s.app.openDeleteConfirm(LOGGED);
+  s.ctx.held.shift().resolve([{ ...LOGGED, notes: "added meanwhile", comment_count: 1 }]);
+  await open;
+  assert.equal(s.$("delete-warning").textContent, "deleteSleep.noteAndComments.one");
+});
+
+test("if the fresh read fails, the log's values still give the warning", async () => {
+  const s = sandbox();
+  s.ctx.hold = (url) => url.includes("/sleep?");
+  const open = s.app.openDeleteConfirm({ ...LOGGED, notes: "logged note" });
+  s.ctx.held.shift().reject(new Error("Offline"));
+  await open;
+  assert.equal(s.$("delete-confirm").disabled, false);
+  assert.equal(s.$("delete-warning").textContent, "deleteSleep.note");
+});
+
+test("the delete confirmation's warning texts (#18)", () => {
   const s = sandbox();
   assert.equal(s.app.deleteWarning(false, 0), null);
   assert.equal(s.app.deleteWarning(true, 0), "deleteSleep.note");

@@ -307,6 +307,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   background: transparent; border: 0; color: var(--accent); font-weight: 700; font-size: .9rem;
   padding: 8px 4px; margin: -8px 0; min-height: 40px; white-space: nowrap;
 }
+/* The detail sheet's actions: "Still asleep: reopen" may wrap onto two lines rather than push
+   the row wider than the sheet (Hebrew at 320 px was 7 px too wide, QA on #117). */
+#sleep-dialog .sheet-actions { flex-wrap: wrap; }
+#sleep-dialog .sheet-actions #sleep-reopen { white-space: normal; flex: 0 1 auto; min-width: 0; text-align: center; }
 /* The delete confirmation's warning about the note and comments that go too (#18). */
 .delete-warning { color: #ffcf8b; margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }

@@ -40,6 +40,7 @@ NOT_MOST_RECENT_REOPEN = "Only the most recent sleep can be reopened"
 NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
 HAS_CONTENT = "This sleep has a note or comments"
 TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
+STILL_OPEN = "Only a finished sleep can be undone"
 
 
 def _reject_future(at: datetime | None, message: str) -> None:
@@ -193,10 +194,9 @@ def delete_session(db: Session, session: SleepSession) -> None:
 
 
 # A sleep this short is a mistaken tap (#76): SLEEP then WAKE UP a second later. Only such a
-# sleep (or one still open) may be removed by the toast's Undo; a real sleep is reopened
-# instead, and deleting it goes through the log's confirmation. The app's toast uses the same
-# minute to choose between the two (MISTAP_MINUTES in static/app.js). Not a stats rule: a
-# sleep that is kept counts as it is (sleepstats is unchanged).
+# sleep may be removed by the toast's Undo; deleting any other goes through the log's
+# confirmation (#18). The app offers Undo with the same minute (MISTAP_MINUTES in
+# static/app.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
 MISTAP_MAX = timedelta(minutes=1)
 
 
@@ -217,13 +217,18 @@ def _has_later_sleep(db: Session, session: SleepSession) -> bool:
 def reopen_session(db: Session, session: SleepSession) -> SleepSession:
     """Clear the end time of the baby's most recent sleep: the baby is still asleep (#18).
 
-    Used by "Still asleep: reopen" in the log, by the toast's Undo after WAKE UP (#76), and
-    meant for F2 ("she was still asleep then"). Refused (``SleepError``, 409) when a sleep is
-    already running (this one or another: only one may be open) or a later sleep exists,
-    since reopening it would overlap that one. The note and comments stay. The stats rows of
-    the days the finished sleep touched are rebuilt: an open sleep isn't counted until it
-    ends, exactly as after a fresh start.
+    Used by "Still asleep: reopen" on the log's detail sheet, and meant for F2 ("she was
+    still asleep then"). Refused (``SleepError``, 409) when a sleep is already running (this
+    one or another: only one may be open) or a later sleep exists, since reopening it would
+    overlap that one. The note and comments stay. The stats rows of the days the finished
+    sleep touched are rebuilt: an open sleep isn't counted until it ends, exactly as after a
+    fresh start. The row is read again under a row lock, so the checks see an edit the other
+    parent saved meanwhile (as in ``discard_session``).
     """
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    session = fresh
     if session.end_at is None or get_open_session(db, session.baby_id) is not None:
         raise SleepError(ALREADY_SLEEPING)
     if _has_later_sleep(db, session):
@@ -245,20 +250,31 @@ def reopen_session(db: Session, session: SleepSession) -> SleepSession:
 
 
 def discard_session(db: Session, session: SleepSession) -> None:
-    """Delete a sleep logged by mistake: the toast's Undo after SLEEP or after a double tap.
+    """Delete a sleep logged by mistake: the toast's Undo after a SLEEP → WAKE UP double tap.
 
-    Only a sleep that holds nothing but its times may go this way: the baby's most recent
-    sleep, still open or shorter than ``MISTAP_MAX``, with no note and no comments (deleting
-    those needs the log's confirmation, #18). Anything else is refused with ``SleepError``
-    (409), so a late Undo can never remove a real sleep or someone's comment.
+    Only the baby's most recent sleep, finished and shorter than ``MISTAP_MAX``, with no note
+    and no comments (#76). Anything else is refused with ``SleepError`` (409): an open sleep of
+    any age, a real sleep, or one with a note or comments, whose deletion needs the log's
+    confirmation (#18).
+
+    The row is read again under a row lock first, and every check runs on that fresh row in
+    the same transaction. Otherwise, on Postgres, a comment, note or end time saved by someone
+    else between the checks and the delete could be removed with it (the comments cascade):
+    a comment insert needs a key-share lock on this row, so it waits, then fails on the
+    foreign key once the row is gone. SQLite ignores FOR UPDATE but runs one writer at a time.
     """
-    if session.notes or comment_counts(db, [session.id]).get(session.id, 0):
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    if fresh.end_at is None:
+        raise SleepError(STILL_OPEN)
+    if fresh.notes or comment_counts(db, [fresh.id]).get(fresh.id, 0):
         raise SleepError(HAS_CONTENT)
-    if _has_later_sleep(db, session):
+    if _has_later_sleep(db, fresh):
         raise SleepError(NOT_MOST_RECENT_UNDO)
-    if session.end_at is not None and session.end_at - session.start_at >= MISTAP_MAX:
+    if fresh.end_at - fresh.start_at >= MISTAP_MAX:
         raise SleepError(TOO_LONG_TO_DISCARD)
-    delete_session(db, session)
+    delete_session(db, fresh)
 
 
 def list_sessions(
