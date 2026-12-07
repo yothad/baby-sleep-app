@@ -918,6 +918,31 @@ test("after \"Couldn't confirm\", the status is reloaded once more 8 s later and
   assert.equal(recheck(s), undefined, "only once");
 });
 
+test("the later reload after \"Couldn't confirm\" is an automatic one: if it fails, no extra 5 s retry is chained (#107)", async () => {
+  const s = await unconfirmed();
+  const h = recheck(s);
+  assert.ok(h);
+  s.ctx.state.status = null; // nothing on screen to keep, so a failed reload shows "Try again"
+  s.faults.push({ match: "/sleep/status", kind: "network" });
+  h.fired = true; h.fn(); await s.tick();
+  const statusRetry = s.timers.find((t) => !t.cleared && !t.fired && t.ms === 5000);
+  assert.equal(statusRetry, undefined, "a failed recheck schedules no further status retry");
+});
+
+test("two taps in a row that each end \"Couldn't confirm\": one later reload waiting, not two", async () => {
+  const s = await unconfirmed();
+  assert.ok(recheck(s));
+  s.faults.push({ match: "/sleep/start", kind: "late" }, { match: "/sleep/start", kind: "late" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+  const waiting = s.timers.filter((t) => !t.cleared && !t.fired && t.ms === 8000);
+  assert.equal(waiting.length, 1, "the first tap's later reload was replaced, not left running");
+});
+
 for (const how of ["switch", "leave", "sign-out"]) {
   test(`the later reload after "Couldn't confirm" is cancelled by ${how}`, async () => {
     const s = await unconfirmed();
@@ -1102,6 +1127,45 @@ test("a WAKE UP whose sleep the other parent ended (not automatically): the mess
   assert.equal(s.$("when-dialog").open, false);
   assert.equal(s.lastToast(), `main.tapNotSavedEnded {"time":"${iso(LIMIT - 3600e3)}"}`);
 });
+
+test("the newest sleep was stopped automatically, but it isn't the one tapped for: no sheet, the message instead (#159)", async () => {
+  // The tapped nap was stopped automatically; meanwhile a newer sleep (another one, also
+  // stopped automatically) is the baby's newest. Fixing it with this tap's time would edit
+  // a sleep the parent never pressed WAKE UP for.
+  const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
+  const newer = { id: "newer", baby_id: "baby-a", start_at: iso(LIMIT + 3600e3),
+    end_at: iso(LIMIT + 2 * 3600e3), end_reason: "auto_limit" };
+  s.server.sleeps["baby-a"].push(newer);
+  const { press } = await tapAndAsk(s);
+  s.$("overdue-now").click();
+  await press; await s.tick();
+  assert.equal(s.$("when-dialog").open, false, "no \"when did the baby wake up?\" sheet");
+  assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
+  assert.deepEqual([nap.end_reason, newer.end_reason], ["auto_limit", "auto_limit"]);
+  assert.equal(s.lastToast(), `main.tapNotSavedEnded {"time":"${iso(LIMIT + 2 * 3600e3)}"}`);
+});
+
+for (const how of ["switch", "leave"]) {
+  test(`${how === "switch" ? "a baby switch" : "another screen"} while the app looks for the automatic stop: no sheet (#159)`, async () => {
+    const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
+    const { press } = await tapAndAsk(s);
+    s.faults.push({ match: "/sleep?limit=1", kind: "hold" }); // autoStoppedSleep's read waits
+    s.$("overdue-now").click();
+    await s.tick();
+    const look = s.held.find((h) => h.url.endsWith("/baby-a/sleep?limit=1"));
+    assert.ok(look, "the app is looking for baby A's newest sleep");
+    // The tap itself is over (state.tap is null), so cancelTap has nothing to cancel here:
+    // only the check after this read keeps the sheet off the new screen.
+    if (how === "switch") s.app.selectBaby("baby-b");
+    else { s.$("view-main").hidden = true; s.app.cancelTap(); } // what show() for another screen calls
+    look.release();
+    await press; await s.tick();
+    assert.equal(s.$("when-dialog").open, false, "no sheet for a baby or a screen no longer shown");
+    assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
+    assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+    assert.ok(!s.toasts.some((x) => /tapNotSaved/.test(x.msg)), "no result toast on the new screen");
+  });
+}
 
 test("overdue WAKE UP, \"End it now\" after a 503: one retry with the same tap time", async () => {
   const { s, nap } = await overdueOnMain();

@@ -6,9 +6,11 @@
   ends its sleep day, whichever comes first (DST nights, a resettle forgotten at 05:30).
 * **Lazy close:** ``GET /sleep/status`` and ``GET /sleep`` end an overdue open sleep at
   ``start + limit`` with ``end_reason = auto_limit`` and rebuild the stats once, for a
-  parent only (a consultant never changes the log), also with two readers at once.
+  parent only (a consultant never changes the log), also with two readers at once. A
+  parent's new sleep (SLEEP, add by hand, add several) closes it first too.
 * **WAKE UP on an overdue sleep:** "end it now" or "at the automatic stop time", safe to retry
-  with the same tap time (#122). It never replaces an automatic stop: "not sleeping".
+  with the same tap time (#122). It never replaces an automatic stop: "not sleeping", also
+  when it arrives while the automatic stop holds the row lock (Postgres only).
 * **end_reason on every path:** WAKE UP, add by hand, edit, reopen (#117).
 
 Synthetic babies only. Runs on SQLite, and on Postgres with TEST_DATABASE_URL.
@@ -32,6 +34,7 @@ from baby_sleep.models import (
     SleepDailyStats,
     SleepSession,
     SleepSource,
+    User,
 )
 from baby_sleep.services import auto_stop
 from baby_sleep.services.auto_stop import (
@@ -42,6 +45,7 @@ from baby_sleep.services.auto_stop import (
     limits_for_age,
     night_clock_cap,
 )
+from baby_sleep.services.sleep import NOT_SLEEPING, SleepError, stop_sleep
 from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NO_AGE
 from tests.conftest import World, assert_stats_match_recompute
 
@@ -452,6 +456,29 @@ def test_a_parents_new_sleep_stops_the_overdue_one_first(
     assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
+@pytest.mark.parametrize("how", ["add by hand", "add several"])
+def test_adding_a_sleep_by_hand_stops_the_overdue_one_first(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+    how: str,
+) -> None:
+    """Like SLEEP, a parent's typed-in sleep (one, or several at once) first closes the
+    forgotten nap at its limit (13:00), so a later sleep the same afternoon is saved instead
+    of overlapping a nap that still looks open (#159, item 2)."""
+    client.get(f"{_base(world)}/status", headers=world.consultant)  # a read that closes nothing
+    sleep = {"start_at": at(DAY, 15).isoformat(), "end_at": at(DAY, 16).isoformat()}
+    if how == "add by hand":
+        r = client.post(_base(world), json=sleep, headers=world.mom)
+    else:
+        r = client.post(f"{_base(world)}/bulk", json={"rows": [sleep]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    old = _row(db_session_factory, overdue_nap)
+    assert (old.end_at, old.end_reason) == (at(DAY, 13), EndReason.AUTO_LIMIT)
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
 # ---------- two readers at once ----------
 
 
@@ -590,6 +617,54 @@ def test_a_wake_up_never_replaces_an_automatic_stop(
     )
     assert len(_newest(client, world)) == 2  # nothing added
     assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_a_wake_up_waiting_on_an_automatic_stop_never_replaces_it(
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+) -> None:
+    """The same rule in a race (#159, item 1): mom's read is stopping the nap and holds its
+    row lock when dad's WAKE UP arrives. The WAKE UP reads the open sleep under the same
+    lock, so it waits, then finds nothing open: "not sleeping", and the automatic end stays.
+    Without that lock, Postgres would let the WAKE UP's update through right after the
+    automatic stop and overwrite it with the tap time. SQLite runs one writer at a time, so
+    the race can't happen there and the test needs Postgres (TEST_DATABASE_URL)."""
+    if db_session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("needs Postgres row locks (TEST_DATABASE_URL)")
+    baby_id = uuid.UUID(world.baby_id)
+    outcome: list[object] = []
+
+    def wake_up() -> None:
+        try:
+            with db_session_factory() as s:
+                baby = s.get(Baby, baby_id)
+                dad = s.scalar(select(User).where(User.email == "dad@x.com"))
+                assert baby is not None and dad is not None
+                stop_sleep(s, baby, dad)
+                outcome.append("stopped")
+        except SleepError as e:
+            outcome.append(str(e))
+        except BaseException as e:  # reported below, not lost in the thread
+            outcome.append(e)
+
+    with db_session_factory() as auto:
+        fresh = auto_stop._lock_open(auto, uuid.UUID(overdue_nap))  # the automatic stop's lock
+        assert fresh is not None and fresh.end_at is None
+        dads_tap = threading.Thread(target=wake_up)
+        dads_tap.start()
+        dads_tap.join(timeout=1)
+        assert dads_tap.is_alive(), f"the WAKE UP should wait for the lock, got {outcome}"
+        fresh.end_at, fresh.end_reason, fresh.ended_by_id = at(DAY, 13), EndReason.AUTO_LIMIT, None
+        auto.commit()  # the automatic stop lands and lets go of the lock
+    dads_tap.join(timeout=30)
+    assert outcome == [NOT_SLEEPING]
+    row = _row(db_session_factory, overdue_nap)
+    assert (row.end_at, row.end_reason, row.ended_by_id) == (
+        at(DAY, 13),
+        EndReason.AUTO_LIMIT,
+        None,
+    )
 
 
 def test_fixing_an_automatic_stop_is_the_normal_edit_with_its_checks(

@@ -258,6 +258,28 @@ for (const status of [429, 504, 0]) {
   });
 }
 
+test("a late 504 while the other baby's history still loads: the check reads the question's own baby's chat", async () => {
+  // The check after an unclear failure uses the ids of the visit the question was sent in
+  // (`chat.ids`), not `state.chatIds`, which is the new visit's (null while B loads). With
+  // the new visit's, it would give up before reading A's history (review on #142).
+  const s = sandbox();
+  await s.open();
+  const sent = s.send("Late question about A");
+  s.back(); s.switchTo(BABY_B);
+  s.holdHistory(true);
+  const openingB = s.open(); // B's history is still loading: state.chatIds is null
+  s.holdHistory(false);
+  s.serverSaves(); // the server saved A's turn, then the answer was lost (504)
+  const aGets = () => s.calls.filter((c) => c.method === "GET" && c.baby === BABY_A.id).length;
+  assert.equal(aGets(), 1, "A's history was loaded once, when A's chat opened");
+  await s.answer(504);
+  await sent;
+  assert.equal(aGets(), 2, "after the 504, the app looked in A's history for the saved turn");
+  const get = s.pendingGets.shift();
+  get.resolve(get.rows); await openingB; await settle();
+  assertUntouched(s, "Late question about A", "B's chat after A's late 504");
+});
+
 test("the automatic resend after a 500 still goes to the baby the question was for", async () => {
   const s = sandbox();
   await s.open();
@@ -386,7 +408,10 @@ test("#148: Send waits while the history loads, so a question can't be wiped by 
   const opening = s.open();
   assert.equal(s.button.disabled, true, "Send is usable while the history loads");
   // Enter (requestSubmit) still submits the form: nothing is sent, the text stays in the box.
-  await s.send("During load");
+  // Not awaited: without the guard its POST would wait for an answer forever, and the test
+  // would hang (node reports it as cancelled) instead of failing here (review on #142).
+  s.send("During load");
+  await settle();
   assert.equal(s.posts().length, 0, "a question was sent while the history loads");
   assert.equal(s.form.message.value, "During load");
   const get = s.pendingGets.shift();

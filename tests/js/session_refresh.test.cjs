@@ -423,6 +423,22 @@ test("Try again while supabase-js is still retrying: joins that refresh, opens o
   assert.equal(w.saved().refresh_token, "refresh-1");
 });
 
+test("Try again on the offline screen while supabase-js is still retrying: the refresh that works opens the app once", async () => {
+  // As above, with the offline screen showing, so the TOKEN_REFRESHED retry (#143) runs too.
+  // It goes through retryOffline(), which waits for the "Try again" already running: one
+  // GET /api/me and one main screen, not two (review on #143).
+  const w = world({ refresh: "network", session: "expired" });
+  await w.connect();
+  w.app.views["view-offline"].hidden = false;
+  w.refresh = "ok";
+  const mark = w.requests.length;
+  await w.app.retryOffline();
+  await w.idle();
+  assert.equal(w.app.screens.filter((s) => s === "main").length, 1, w.app.screens.join(" | "));
+  assert.equal(w.since(mark).filter((r) => r.startsWith("GET /api/me")).length, 1, w.since(mark).join(" | "));
+  assert.deepEqual(w.refreshedOk, ["refresh-0"]);
+});
+
 test("a refresh that works after the offline screen showed opens the app at once, without a tap", async () => {
   const w = world({ refresh: "network", session: "expired" });
   await w.connect(); // the offline screen after 10 s; supabase-js keeps retrying until ~25 s

@@ -173,7 +173,11 @@ class UsageReport:
 
     @property
     def near_or_over(self) -> list[UsageLine]:
-        """Lines at or above NEAR_LIMIT_SHARE of their limit: what the cycle report flags."""
+        """Lines at or above NEAR_LIMIT_SHARE of their limit: the ones to act on.
+
+        The table marks them "near limit" / "OVER limit"; this list is for code (and the
+        tests) that need only those lines. The agent cycle doesn't read it: it runs the
+        command on a local database only (agent-cycle step 7, PR #139)."""
         return [x for x in self.lines if x.status in (Status.NEAR, Status.OVER)]
 
     @property
@@ -294,6 +298,9 @@ class UsageService:
 
         lines: list[UsageLine] = []
         for provider, (calls_d, tokens_d, calls_m, tokens_m) in totals.items():
+            # A provider without limits here shows "-" and no warning. Today that is only
+            # "Other", which the table's WARNING line covers; a new LLM_PROVIDER_NAME needs its
+            # limits added to PROVIDER_LIMITS too, or its use goes unchecked (review on #139).
             limits = PROVIDER_LIMITS.get(provider, DailyLimits(None, None))
             name = provider.capitalize()
             lines += [
