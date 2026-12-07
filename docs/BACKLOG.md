@@ -24,6 +24,8 @@ Nothing right now (#54, the demo account, is done).
 
 New issues start as `needs-triage` and wait for the next priorities session.
 
+Review suggestions that were left out of a release (and why) are kept in [NOT_APPLIED.md](NOT_APPLIED.md).
+
 ## Setup (one-time, with Yotam)
 
 Status on 5 Dec 2026:
