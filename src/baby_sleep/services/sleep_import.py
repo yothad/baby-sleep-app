@@ -25,6 +25,7 @@ lines from 0 (the app shows the line number the file itself has, ``SleepImportRo
 
 import csv
 import io
+import re
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -101,8 +102,18 @@ def _check_unpacked_size(data: bytes) -> None:
         raise ImportFileError("too_big", "This Excel file is too big")
 
 
-def _xlsx_table(data: bytes) -> list[list[object]]:
-    """The "Sleep log" sheet of an Excel file (or its first sheet), as rows of cell values."""
+# A table as its non-blank rows, each with its line (spreadsheet row) number in the file.
+Table = list[tuple[int, list[object]]]
+
+
+def _xlsx_table(data: bytes) -> Table:
+    """The non-blank rows of the "Sleep log" sheet of an Excel file (or of its first sheet).
+
+    At most ``tuning.IMPORT_MAX_SHEET_ROWS`` rows are read, blank ones included: openpyxl
+    hands over every empty row before a far-away cell, so a tiny file with one cell at row
+    1,000,000 would otherwise keep the server busy for hours (review of #182). Blank rows
+    aren't kept, and the non-blank ones are counted as they come (no recount per row).
+    """
     _check_unpacked_size(data)
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
@@ -110,37 +121,50 @@ def _xlsx_table(data: bytes) -> list[list[object]]:
         raise ImportFileError("unreadable", "This Excel file can't be opened") from e
     try:
         ws = wb["Sleep log"] if "Sleep log" in wb.sheetnames else wb.worksheets[0]
-        # One row more than the limit after the header is enough to say "too many": a sheet
-        # with thousands of rows isn't read to the end.
-        rows = []
-        for row in ws.iter_rows(values_only=True):
-            rows.append(list(row))
-            if sum(1 for r in rows if not _blank(r)) > BULK_MAX_ROWS + 1:
-                break
+        rows: Table = []
+        for n, values in enumerate(ws.iter_rows(values_only=True), start=1):
+            if n > tuning.IMPORT_MAX_SHEET_ROWS:
+                raise ImportFileError(
+                    "too_big", f"The sheet has more than {tuning.IMPORT_MAX_SHEET_ROWS} rows"
+                )
+            row = list(values)
+            if not _blank(row):
+                rows.append((n, row))
         return rows
+    except ImportFileError:
+        raise
     except Exception as e:
         raise ImportFileError("unreadable", "This Excel file can't be opened") from e
     finally:
         wb.close()
 
 
-def _csv_table(data: bytes) -> list[list[object]]:
-    """A CSV file as rows of text. UTF-8 (with or without the byte order mark Excel adds);
-    the separator is a comma, or a semicolon or tab when the header uses one (Excel in some
-    languages saves CSV with semicolons)."""
+def _csv_table(data: bytes) -> Table:
+    """The non-blank rows of a CSV file, as text. UTF-8 (with or without the byte order mark
+    Excel adds); the separator is a comma, or a semicolon or tab when the header uses one
+    (Excel in some languages saves CSV with semicolons). Lines may end in CRLF, LF or CR
+    alone (Excel for Mac's "CSV (Macintosh)")."""
+    unreadable = "Save the file as CSV UTF-8 and try again"
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as e:
-        raise ImportFileError("unreadable", "Save the file as CSV UTF-8 and try again") from e
-    if "\x00" in text:  # e.g. UTF-16, which decodes as UTF-8 only by accident
-        raise ImportFileError("unreadable", "Save the file as CSV UTF-8 and try again")
-    first = text.split("\n", 1)[0]
+        raise ImportFileError("unreadable", unreadable) from e
+    if "\x00" in text:  # e.g. UTF-16 without a byte order mark, which decodes as UTF-8
+        raise ImportFileError("unreadable", unreadable)
+    first = re.split(r"\r\n|\r|\n", text, maxsplit=1)[0]
     delimiter = max((",", ";", "\t"), key=first.count) if first else ","
-    return [list(row) for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
+    try:
+        # newline="": the csv module then finds the line ends itself, CR alone included.
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+        rows: list[list[object]] = [list(row) for row in reader]
+    except csv.Error as e:  # e.g. a cell longer than the csv module allows (128 KB)
+        raise ImportFileError("unreadable", unreadable) from e
+    # A row's number is its record's number, as a spreadsheet numbers it.
+    return [(n, row) for n, row in enumerate(rows, start=1) if not _blank(row)]
 
 
-def _table(data: bytes) -> list[list[object]]:
-    """The file as rows of cells: an Excel file by its content (phones don't always keep the
+def _table(data: bytes) -> Table:
+    """The file's non-blank rows: an Excel file by its content (phones don't always keep the
     file name), anything else as CSV."""
     if len(data) > tuning.IMPORT_MAX_BYTES:
         raise ImportFileError("too_big", "The file is too big")
@@ -240,9 +264,8 @@ def _cell_text(value: object) -> str:
     return _text(value)[:TEXT_SHOWN_MAX]
 
 
-def _read_lines(table: list[list[object]], tz: ZoneInfo) -> list[_Line]:
+def _read_lines(numbered: Table, tz: ZoneInfo) -> list[_Line]:
     """The file's non-blank lines after the header, read into ``_Line``s."""
-    numbered = [(n, row) for n, row in enumerate(table, start=1) if not _blank(row)]
     if not numbered:
         raise ImportFileError("no_rows", "The file is empty")
     header = numbered[0][1]
@@ -402,7 +425,10 @@ def import_file(
         long = (
             line.start is not None
             and line.end is not None
-            and line.end - line.start > timedelta(minutes=tuning.BULK_LONG_SLEEP_MIN)
+            # In UTC: two times on the same ZoneInfo subtract as wall clocks, which is an
+            # hour off across a clock change (the app measures real minutes too).
+            and line.end.astimezone(UTC) - line.start.astimezone(UTC)
+            > timedelta(minutes=tuning.BULK_LONG_SLEEP_MIN)
         )
         out_rows.append(
             SleepImportRow(

@@ -65,7 +65,7 @@ AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 # several" form and in the preview of an uploaded file. It catches a typo such as 14:30 →
 # 14:15 (meant 15:15), which the form's next-morning rule would read as a 23 h 45 min sleep.
 # A warning, not a block: the parent can save it as it is. The app's form uses the same
-# number (BULK_LONG_MIN in static/app.js; tests/test_bulk_screen.py keeps them equal).
+# number (BULK_LONG_MIN in static/app.js; tests/test_import_screen.py keeps them equal).
 # Unit: minutes. Safe range: about 14 to 20 hours. Lower flags real long nights; higher
 # misses more typos.
 BULK_LONG_SLEEP_MIN = 16 * 60
@@ -80,3 +80,11 @@ IMPORT_MAX_BYTES = 1_000_000
 # unpack to gigabytes (a "zip bomb"), so the sizes inside are checked before the file is
 # read. A 200-row sheet unpacks to well under 1 MB. Unit: bytes. Safe range: 5 MB to 50 MB.
 IMPORT_MAX_UNPACKED_BYTES = 20_000_000
+
+# The most rows read from an uploaded Excel sheet, empty rows included. Reading stops there
+# and the file is refused as too big: openpyxl hands over every empty row before a far-away
+# cell, so without a cap a 5 KB file with one cell at row 1,000,000 would keep the server
+# busy for hours (review of #182). A 200-sleep sheet, or an export of a few months to count
+# its rows for the "too many sleeps" message, is far below. Unit: rows. Safe range: 1,000 to
+# 50,000. Higher lets an odd file take longer before it is refused.
+IMPORT_MAX_SHEET_ROWS = 5_000

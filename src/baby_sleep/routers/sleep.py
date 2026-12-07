@@ -124,7 +124,8 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
     """Add several finished sleeps at once, all or nothing (#38, the "Add several" screen).
 
     201 with what happened to each row: "added", or "duplicate" (the same start and end as a
-    sleep already in the log: skipped, so sending the same rows twice is harmless). 422 when
+    sleep already in the log, to the minute: skipped, so sending the same rows twice is
+    harmless). 422 when
     any row has a problem: nothing is saved, and ``detail`` lists every problem by row
     (``SleepBulkProblem``). Parents only.
     """

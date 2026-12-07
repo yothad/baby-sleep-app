@@ -7,8 +7,8 @@ The rules under test:
   without a timezone offset), nothing is saved and the answer (422) lists every problem with
   its row, in the same shape as FastAPI's own validation errors.
 * **Duplicates are skipped**, not refused: a row with the same start and end as a sleep
-  already in the log is reported as ``duplicate`` and not saved again, so sending the same
-  rows twice is harmless.
+  already in the log, to the minute (a button sleep's seconds don't count), is reported as
+  ``duplicate`` and not saved again, so sending the same rows twice is harmless.
 * **Parents only** (``write_access``): a consultant gets 403; a consultant whose access ended
   and an outsider get 404, like every other baby endpoint.
 * **Stats are rebuilt once** after the save, for all the days the new sleeps touch, and

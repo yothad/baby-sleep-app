@@ -20,6 +20,7 @@ Synthetic babies only.
 
 import csv
 import io
+import time
 import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -501,3 +502,144 @@ def test_a_bad_tag_does_not_hide_an_overlap(client: TestClient, world: World) ->
     assert sorted(_types(rows[0])) == ["bad_tag", "overlaps_existing"]
     # The same times as the logged sleep, but a bad tag: a problem, not a duplicate.
     assert rows[1]["status"] == "problem" and _types(rows[1]) == ["bad_tag"]
+
+
+# ---------- round 2 of the review: odd files must be refused fast, never crash ----------
+
+
+def _sheet_bytes(fill: Any) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "Sleep log"
+    ws.append(["Fell asleep", "Woke up"])
+    fill(ws)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_an_excel_cell_far_down_the_sheet_is_refused_fast(client: TestClient, world: World) -> None:
+    """openpyxl hands over every empty row before a far-away cell: a 5 KB file with one cell
+    at row 1,000,000 must not keep the server busy (it used to take hours)."""
+    data = _sheet_bytes(lambda ws: ws.cell(row=1_000_000, column=1, value="x"))
+    assert len(data) < 10_000
+    began = time.monotonic()
+    r = _upload(client, world, data, dry_run=True, name="far.xlsx")
+    assert time.monotonic() - began < 5
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "too_big"
+
+
+def test_many_formatted_empty_rows_are_refused_fast(client: TestClient, world: World) -> None:
+    def fill(ws: Any) -> None:
+        for n in range(3, 20_003):
+            ws.cell(row=n, column=1).number_format = "yyyy-mm-dd hh:mm"  # a style, no value
+
+    began = time.monotonic()
+    r = _upload(client, world, _sheet_bytes(fill), dry_run=True, name="blank.xlsx")
+    assert time.monotonic() - began < 10
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "too_big"
+
+
+def test_formatted_empty_rows_under_the_cap_are_fine(client: TestClient, world: World) -> None:
+    def fill(ws: Any) -> None:
+        ws.append([_at(9), _at(10)])
+        for n in range(4, tuning.IMPORT_MAX_SHEET_ROWS):
+            ws.cell(row=n, column=1).number_format = "yyyy-mm-dd hh:mm"
+
+    r = _upload(client, world, _sheet_bytes(fill), dry_run=True, name="styled.xlsx")
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1
+
+
+def test_too_many_rows_in_excel_gives_the_real_count(client: TestClient, world: World) -> None:
+    start = DAY - timedelta(days=200)
+
+    def fill(ws: Any) -> None:
+        for i in range(540):
+            ws.append([_at(i * 6, start), _at(i * 6 + 1, start)])
+
+    r = _upload(client, world, _sheet_bytes(fill), dry_run=True, name="big.xlsx")
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["ctx"] == {"max": BULK_MAX_ROWS, "rows": 540}
+
+
+def test_a_csv_with_old_mac_line_endings_is_read(client: TestClient, world: World) -> None:
+    """Excel for Mac's "CSV (Macintosh)" ends lines with CR alone."""
+    data = f"Fell asleep,Woke up\r{_at(9)},{_at(10)}\r{_at(13)},{_at(14)}\r".encode()
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 2
+
+
+def test_a_stray_carriage_return_in_a_cell_is_no_crash(client: TestClient, world: World) -> None:
+    data = f"Fell asleep,Woke up,Notes\n{_at(9)},{_at(10)},one\rtwo\n".encode()
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    # The CR ends the line, as in a CR-only file: "two" is a line of its own, without times.
+    assert [x["status"] for x in r.json()["rows"]] == ["new", "problem"]
+
+
+def test_a_cell_longer_than_the_csv_module_allows_is_unreadable(
+    client: TestClient, world: World
+) -> None:
+    data = _csv([[_at(9), _at(10), "x" * 200_000]])
+    assert len(data) < tuning.IMPORT_MAX_BYTES
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"][0]["type"] == "unreadable"
+
+
+def test_utf16_without_a_byte_order_mark_is_unreadable(client: TestClient, world: World) -> None:
+    data = f"Fell asleep,Woke up\n{_at(9)},{_at(10)}\n".encode("utf-16-le")
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "unreadable"
+
+
+def test_a_date_without_a_time_is_refused(client: TestClient, world: World) -> None:
+    """A date alone would silently mean midnight."""
+    data = _csv([[DAY.strftime("%Y-%m-%d"), _at(10), ""]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert _types(rows[0]) == ["bad_time"]
+
+
+def test_the_exports_apostrophe_is_taken_off_again(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The CSV export writes a note "=1+1" as "'=1+1" (so no spreadsheet runs it). Uploaded
+    as a new sleep, the note is "=1+1" again; an apostrophe before plain text stays."""
+    data = _csv(
+        [[_at(9), _at(10), "'=1+1"], [_at(11), _at(12), "'-tired"], [_at(13), _at(14), "'hi"]]
+    )
+    assert _upload(client, world, data).status_code == 201
+    notes = [s.notes for s in _sleeps(db_session_factory, world.baby_id)]
+    assert notes == ["=1+1", "-tired", "'hi"]
+
+
+def test_excel_times_a_hair_early_are_rounded_to_the_second(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Excel keeps times as fractions of a day, so 20:00 can come back as 19:59:59.6."""
+    start = (DAY + timedelta(hours=20)).replace(tzinfo=None) - timedelta(milliseconds=400)
+    data = _xlsx([[start, start + timedelta(hours=10)]])
+    assert _upload(client, world, data, name="x.xlsx").status_code == 201
+    saved = _sleeps(db_session_factory, world.baby_id)[0]
+    assert saved.start_at == DAY.replace(hour=20).astimezone(UTC)
+
+
+def test_the_long_flag_counts_real_minutes_across_the_spring_change(
+    client: TestClient, world: World
+) -> None:
+    """Jerusalem skipped 02:00-03:00 on 27 Mar 2026: 18:00 → 10:30 is 15 h 30 min asleep (not
+    16 h 30 min), and 17:00 → 10:01 is 16 h 01 min."""
+    data = _csv(
+        [
+            ["2026-03-26 18:00", "2026-03-27 10:30", ""],
+            ["2026-03-27 17:00", "2026-03-28 10:01", ""],
+        ]
+    )
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert [x["long"] for x in rows] == [False, True]
