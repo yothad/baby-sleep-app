@@ -271,6 +271,20 @@
     </form>
   </dialog>
 
+  <!-- ===== Delete a sleep: asks first, and warns when its note or comments go too (#18) ===== -->
+  <dialog id="delete-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 data-i18n="deleteSleep.title">Delete this sleep?</h3>
+      <p class="delete-warning" id="delete-warning" hidden></p>
+      <p class="error" id="delete-error" role="alert"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="delete-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn-ghost danger" id="delete-confirm" data-i18n="common.delete">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ===== "Earlier…": fell asleep / woke up X minutes ago, or fix the start of an ongoing sleep (#17) ===== -->
   <dialog id="when-dialog" class="sheet">
     <form id="when-form" method="dialog" novalidate>
@@ -303,7 +317,7 @@
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
       <p class="error" id="sleep-error" role="alert"></p>
-      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="sleep-close" data-i18n="common.close">Close</button></div>
+      <div class="sheet-actions"><button class="btn-ghost" id="sleep-reopen" data-i18n="sleep.reopen" hidden>Still asleep: reopen</button><span class="spacer"></span><button class="btn-ghost" id="sleep-close" data-i18n="common.close">Close</button></div>
     </div>
   </dialog>
 

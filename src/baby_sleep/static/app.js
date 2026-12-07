@@ -26,9 +26,26 @@ function escapeHtml(s) {
 function emailHtml(email) {
   return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
 }
-function toast(msg) {
-  const box = $("toast"); box.textContent = msg; box.hidden = false;
-  clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), 3200);
+// How long a toast with an Undo button stays (#76, #18: "about 8 seconds"); a plain toast is shorter.
+const UNDO_MS = 8000;
+/** Show a short message at the bottom. ``action`` ({ label, run }) adds a button (the Undo
+ *  after a big-button tap, #76): the toast then stays UNDO_MS, and a tap hides it before
+ *  running the action, so a second tap can't run it twice. A newer toast replaces it, and
+ *  its button with it. */
+function toast(msg, action = null) {
+  const box = $("toast");
+  box.textContent = "";
+  const text = document.createElement("span");
+  text.textContent = msg;
+  box.append(text);
+  if (action) {
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "toast-action"; btn.textContent = action.label;
+    btn.addEventListener("click", () => { clearTimeout(toast._t); box.hidden = true; action.run(); }, { once: true });
+    box.append(btn);
+  }
+  box.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => (box.hidden = true), action ? UNDO_MS : 3200);
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
@@ -706,11 +723,43 @@ function renderStatus() {
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
 /** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
  *  null for "now": then the server's clock decides, so a phone whose clock runs fast can't log
- *  a time in the future. Throws the server's message (e.g. an overlap) for the caller to show. */
-async function logStartOrStop(isSleeping, at = null) {
+ *  a time in the future. Throws the server's message (e.g. an overlap) for the caller to show.
+ *  ``undo``: the toast offers Undo (the big button, #76; not the "Earlier…" sheet). */
+async function logStartOrStop(isSleeping, at = null, { undo = false } = {}) {
   const body = at ? { at } : undefined;
-  if (isSleeping) { await api(babyPath("/sleep/stop"), { method: "POST", body }); toast(t("main.wokeLogged")); }
-  else { await api(babyPath("/sleep/start"), { method: "POST", body }); toast(t("main.sleepStarted")); }
+  const sleep = await api(babyPath(isSleeping ? "/sleep/stop" : "/sleep/start"), { method: "POST", body });
+  const kind = undo ? undoKind(sleep, isSleeping) : null;
+  toast(t(isSleeping ? "main.wokeLogged" : "main.sleepStarted"),
+    kind ? { label: t("toast.undo"), run: () => undoTap(sleep, kind) } : null);
+}
+
+// ---------------- Undo after a big-button tap (#76, #18) ----------------
+// A sleep this short is a mistaken tap (SLEEP then WAKE UP a second later). Same minute as
+// MISTAP_MAX in services/sleep.py, which refuses to remove anything longer.
+const MISTAP_MINUTES = 1;
+/** What Undo does after a tap, or null for no Undo:
+ *  - after SLEEP: "discard" (delete the sleep just started);
+ *  - after WAKE UP: "discard" if the sleep lasted under a minute, so a SLEEP → WAKE UP double
+ *    tap is undone in one tap and no seconds-long nap is saved; otherwise "reopen" (clear the
+ *    end time, the baby is still asleep).
+ *  A sleep with a note or comments is never removed by Undo (only through the log, which
+ *  asks first): after SLEEP there's no Undo, after WAKE UP it is reopened instead. */
+function undoKind(sleep, stopped) {
+  const untouched = !sleep.notes && !sleep.comment_count;
+  if (!stopped) return untouched ? "discard" : null;
+  return untouched && sleep.duration_minutes < MISTAP_MINUTES ? "discard" : "reopen";
+}
+/** Run an Undo: POST /sleep/{id}/discard or /reopen, for the baby the tap was for (the
+ *  server checks it is still allowed: the most recent sleep, nothing added). Then reload what
+ *  is on screen, if that baby is still selected. */
+async function undoTap(sleep, kind) {
+  try {
+    await api(`/api/babies/${sleep.baby_id}/sleep/${sleep.id}/${kind}`, { method: "POST" });
+    toast(t(kind === "reopen" ? "main.undoneStop" : "main.undoneStart"));
+  } catch (e) { toast(e.message); }
+  if (state.baby?.id !== sleep.baby_id) return;
+  if (!$("view-main").hidden) await refreshStatus();
+  else if (!$("view-log").hidden) await openLog({ keepRange: true });
 }
 async function onBigButton() {
   const btn = $("big-btn");
@@ -725,7 +774,7 @@ async function onBigButton() {
   navigator.vibrate?.(40);
   const babyId = state.baby.id;
   try {
-    await logStartOrStop(state.status.is_sleeping);
+    await logStartOrStop(state.status.is_sleeping, null, { undo: true });
     // Now out of date: if reloading it fails, "Try again" (#96). Only for the baby pressed
     // for: after a switch meanwhile, the status is the new baby's (review on #107).
     if (state.baby.id === babyId) state.status = null;
@@ -1350,6 +1399,9 @@ async function openSleep(entry) {
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
+  // "Still asleep: reopen" only on the most recent sleep, when it has ended (#18); the log is
+  // newest first, so that's the first row. The server checks it again (409 otherwise).
+  $("sleep-reopen").hidden = !isParent() || ongoing || state.log?.rows?.[0]?.id !== entry.id;
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
   $("sleep-dialog").showModal();
@@ -1382,6 +1434,19 @@ async function postComment(form, el, params, errEl) {
     await loadThread(el, params);
   } catch (e) { errEl.textContent = e.message; }
   finally { busy(btn, false); }
+}
+
+/** "Still asleep: reopen": clear the end time of the most recent sleep (#18). */
+async function onReopenSleep() {
+  const entry = state.openSleep, btn = $("sleep-reopen");
+  busy(btn, true);
+  $("sleep-error").textContent = "";
+  try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
+  catch (e) { $("sleep-error").textContent = e.message; return; }
+  finally { busy(btn, false); }
+  $("sleep-dialog").close();
+  toast(t("sleep.reopened"));
+  openLog({ keepRange: true });
 }
 
 // ---------------- manual add / edit ----------------
@@ -1433,15 +1498,50 @@ async function onSaveManual(ev) {
   toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
-async function onDeleteManual() {
-  if (!editing) return;
-  const btn = $("manual-delete");
-  if (btn.dataset.confirm !== "1") { btn.dataset.confirm = "1"; btn.textContent = t("manual.tapAgain"); return; }
-  btn.dataset.confirm = ""; btn.textContent = t("common.delete");
-  try { await api(babyPath(`/sleep/${editing.id}`), { method: "DELETE" }); }
-  catch (e) { $("manual-error").textContent = e.message; return; }
-  $("manual-dialog").close(); toast(t("manual.deleted")); openLog({ keepRange: true });
+function onDeleteManual() {
+  if (editing) openDeleteConfirm(editing);
 }
+
+// ---------------- delete a sleep: ask first (#18) ----------------
+// Deleting a sleep also deletes its note and every comment on it, the consultant's too (the
+// database cascades), and it can't be undone. So "Delete this sleep?" asks first, and says
+// so when there is a note or comments (Yotam, 5 Dec).
+let deleting = null;
+async function openDeleteConfirm(entry) {
+  deleting = entry;
+  const warn = $("delete-warning"), ok = $("delete-confirm");
+  $("delete-error").textContent = "";
+  warn.hidden = true; warn.textContent = "";
+  // Not before the warning is known: a tap must never skip it.
+  ok.disabled = true;
+  $("delete-dialog").showModal();
+  // A fresh count: a comment may have been added since the log loaded. If it can't be read,
+  // the log's count is used.
+  let comments = entry.comment_count || 0;
+  try { comments = (await api(babyPath(`/comments?${new URLSearchParams({ sleep_session_id: entry.id })}`))).length; }
+  catch { /* keep the log's count */ }
+  if (deleting !== entry) return;
+  const text = deleteWarning(Boolean(entry.notes), comments);
+  if (text) { warn.textContent = text; warn.hidden = false; }
+  ok.disabled = false;
+}
+/** The warning for a sleep with a note and/or comments, or null when it has neither. */
+function deleteWarning(hasNote, comments) {
+  if (hasNote && comments) return tn("deleteSleep.noteAndComments", comments, { n: comments });
+  if (comments) return tn("deleteSleep.comments", comments, { n: comments });
+  return hasNote ? t("deleteSleep.note") : null;
+}
+async function onConfirmDelete() {
+  const entry = deleting, btn = $("delete-confirm");
+  if (!entry) return;
+  busy(btn, true);
+  try { await api(babyPath(`/sleep/${entry.id}`), { method: "DELETE" }); }
+  catch (e) { $("delete-error").textContent = e.message; busy(btn, false); return; }
+  deleting = null;
+  $("delete-dialog").close(); $("manual-dialog").close();
+  toast(t("manual.deleted")); openLog({ keepRange: true });
+}
+function closeDeleteConfirm() { deleting = null; $("delete-dialog").close(); }
 
 // ---------------- family sheet ----------------
 async function openFamily(preselectRole) {
@@ -1741,6 +1841,9 @@ $("manual-delete").addEventListener("click", onDeleteManual);
 $("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog({ keepRange: true }); });
 $("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
 $("sleep-edit-start").addEventListener("click", () => { $("sleep-dialog").close(); openWhen(state.openSleep); });
+$("sleep-reopen").addEventListener("click", onReopenSleep);
+$("delete-confirm").addEventListener("click", onConfirmDelete);
+$("delete-cancel").addEventListener("click", closeDeleteConfirm);
 $("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
 $("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("notes-error").textContent = ""; $("notes-dialog").showModal(); loadThread($("notes-thread"), { general: true }); });
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());

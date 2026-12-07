@@ -1,7 +1,7 @@
 """Sleep endpoints, all scoped to one baby: /api/babies/{baby_id}/sleep/...
 
-Parents (WriteAccess) can start/stop/add/edit/delete; the consultant (ReadAccess) can only
-read, and only until their access ends.
+Parents (WriteAccess) can start/stop/add/edit/delete/reopen/undo; the consultant
+(ReadAccess) can only read, and only until their access ends.
 """
 
 import uuid
@@ -39,6 +39,14 @@ def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
     return s
 
 
+def _out_with_comments(db: DB, s: SleepSession) -> SleepOut:
+    """The sleep with its real comment count, so the app knows right after a start or stop
+    whether the toast may offer to remove it (only a sleep with no note and no comments, #76)."""
+    out = SleepOut.model_validate(s)
+    out.comment_count = svc.comment_counts(db, [s.id]).get(s.id, 0)
+    return out
+
+
 @router.get("/status")
 def get_status(db: DB, access: ReadAccess) -> SleepStatus:
     current = svc.get_open_session(db, access.baby.id)
@@ -57,7 +65,7 @@ def start(db: DB, access: WriteAccess, body: SleepStart | None = None) -> SleepO
         s = svc.start_sleep(db, access.baby, access.user, at=body.at, notes=body.notes)
     except svc.SleepError as e:
         raise _conflict(e) from e
-    return SleepOut.model_validate(s)
+    return _out_with_comments(db, s)
 
 
 @router.post("/stop")
@@ -67,7 +75,7 @@ def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut
         s = svc.stop_sleep(db, access.baby, access.user, at=body.at)
     except svc.SleepError as e:
         raise _conflict(e) from e
-    return SleepOut.model_validate(s)
+    return _out_with_comments(db, s)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -138,3 +146,26 @@ def edit(db: DB, access: WriteAccess, sleep_id: uuid.UUID, body: SleepUpdate) ->
 def delete(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> None:
     s = _get_owned(db, access.baby.id, sleep_id)
     svc.delete_session(db, s)
+
+
+@router.post("/{sleep_id}/reopen")
+def reopen(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> SleepOut:
+    """The baby is still asleep: clear the end time of the most recent sleep (#18, #76, F2).
+    409 if a sleep is already running or a later sleep exists."""
+    s = _get_owned(db, access.baby.id, sleep_id)
+    try:
+        s = svc.reopen_session(db, s)
+    except svc.SleepError as e:
+        raise _conflict(e) from e
+    return _out_with_comments(db, s)
+
+
+@router.post("/{sleep_id}/discard", status_code=status.HTTP_204_NO_CONTENT)
+def discard(db: DB, access: WriteAccess, sleep_id: uuid.UUID) -> None:
+    """Undo a mistaken SLEEP (or SLEEP → WAKE UP) tap: delete the most recent sleep if it is
+    still open or under a minute long and has no note and no comments (#76). 409 otherwise."""
+    s = _get_owned(db, access.baby.id, sleep_id)
+    try:
+        svc.discard_session(db, s)
+    except svc.SleepError as e:
+        raise _conflict(e) from e

@@ -5,7 +5,7 @@ in the same transaction (see baby_sleep.sleepstats).
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -31,10 +31,15 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-# The same messages for the same mistake on every path (start, stop, edit), so the app
-# can show them as they are in the "Earlier…" sheet.
+# The same messages for the same mistake on every path (start, stop, edit, reopen, undo),
+# so the app can show them as they are (the "Earlier…" sheet, the toast, the log).
 START_IN_FUTURE = "Start time cannot be in the future"
 END_IN_FUTURE = "Wake-up time cannot be in the future"
+ALREADY_SLEEPING = "Baby is already sleeping"
+NOT_MOST_RECENT_REOPEN = "Only the most recent sleep can be reopened"
+NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
+HAS_CONTENT = "This sleep has a note or comments"
+TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
 
 
 def _reject_future(at: datetime | None, message: str) -> None:
@@ -89,7 +94,7 @@ def start_sleep(
     db: Session, baby: Baby, user: User, at: datetime | None = None, notes: str | None = None
 ) -> SleepSession:
     if get_open_session(db, baby.id) is not None:
-        raise SleepError("Baby is already sleeping")
+        raise SleepError(ALREADY_SLEEPING)
     _reject_future(at, START_IN_FUTURE)
     start = at or _now()
     _check_overlap(db, baby.id, start, None)
@@ -105,7 +110,7 @@ def start_sleep(
         db.commit()
     except IntegrityError as e:  # the other parent pressed start at the same moment
         db.rollback()
-        raise SleepError("Baby is already sleeping") from e
+        raise SleepError(ALREADY_SLEEPING) from e
     db.refresh(session)
     return session
 
@@ -185,6 +190,75 @@ def delete_session(db: Session, session: SleepSession) -> None:
     if baby is not None:
         refresh_for_change(db, baby, span)
     db.commit()
+
+
+# A sleep this short is a mistaken tap (#76): SLEEP then WAKE UP a second later. Only such a
+# sleep (or one still open) may be removed by the toast's Undo; a real sleep is reopened
+# instead, and deleting it goes through the log's confirmation. The app's toast uses the same
+# minute to choose between the two (MISTAP_MINUTES in static/app.js). Not a stats rule: a
+# sleep that is kept counts as it is (sleepstats is unchanged).
+MISTAP_MAX = timedelta(minutes=1)
+
+
+def _has_later_sleep(db: Session, session: SleepSession) -> bool:
+    """Whether the baby has a sleep that starts after this one (manual entries included)."""
+    later = db.scalar(
+        select(SleepSession.id)
+        .where(
+            SleepSession.baby_id == session.baby_id,
+            SleepSession.start_at > session.start_at,
+            SleepSession.id != session.id,
+        )
+        .limit(1)
+    )
+    return later is not None
+
+
+def reopen_session(db: Session, session: SleepSession) -> SleepSession:
+    """Clear the end time of the baby's most recent sleep: the baby is still asleep (#18).
+
+    Used by "Still asleep: reopen" in the log, by the toast's Undo after WAKE UP (#76), and
+    meant for F2 ("she was still asleep then"). Refused (``SleepError``, 409) when a sleep is
+    already running (this one or another: only one may be open) or a later sleep exists,
+    since reopening it would overlap that one. The note and comments stay. The stats rows of
+    the days the finished sleep touched are rebuilt: an open sleep isn't counted until it
+    ends, exactly as after a fresh start.
+    """
+    if session.end_at is None or get_open_session(db, session.baby_id) is not None:
+        raise SleepError(ALREADY_SLEEPING)
+    if _has_later_sleep(db, session):
+        raise SleepError(NOT_MOST_RECENT_REOPEN)
+    old = (session.start_at, session.end_at)
+    session.end_at = None
+    session.ended_by_id = None
+    try:
+        db.flush()
+    except IntegrityError as e:  # the other parent pressed start at the same moment
+        db.rollback()
+        raise SleepError(ALREADY_SLEEPING) from e
+    baby = db.get(Baby, session.baby_id)
+    if baby is not None:
+        refresh_for_change(db, baby, old)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def discard_session(db: Session, session: SleepSession) -> None:
+    """Delete a sleep logged by mistake: the toast's Undo after SLEEP or after a double tap.
+
+    Only a sleep that holds nothing but its times may go this way: the baby's most recent
+    sleep, still open or shorter than ``MISTAP_MAX``, with no note and no comments (deleting
+    those needs the log's confirmation, #18). Anything else is refused with ``SleepError``
+    (409), so a late Undo can never remove a real sleep or someone's comment.
+    """
+    if session.notes or comment_counts(db, [session.id]).get(session.id, 0):
+        raise SleepError(HAS_CONTENT)
+    if _has_later_sleep(db, session):
+        raise SleepError(NOT_MOST_RECENT_UNDO)
+    if session.end_at is not None and session.end_at - session.start_at >= MISTAP_MAX:
+        raise SleepError(TOO_LONG_TO_DISCARD)
+    delete_session(db, session)
 
 
 def list_sessions(
