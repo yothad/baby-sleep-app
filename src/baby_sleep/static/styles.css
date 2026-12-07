@@ -101,9 +101,18 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .error { color: #ff8b8f; min-height: 1.2em; margin: 0; font-size: .9rem; }
 
 /* ---------- top bar ---------- */
+/* At 320 px the log's bar ("‹ Families", baby, "Account") is tight (#73). The links keep their
+   width and stay on one line; only the middle item (baby select or title) shrinks, with "…". */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.topbar select { background: transparent; border: 0; font-size: 1.15rem; font-weight: 600; padding: 6px 0; max-width: 60%; }
-.topbar-title { font-size: 1.15rem; font-weight: 600; }
+.topbar .link { flex: none; white-space: nowrap; }
+.topbar select {
+  background: transparent; border: 0; font-size: 1.15rem; font-weight: 600; padding: 6px 0; max-width: 60%;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.topbar-title {
+  font-size: 1.15rem; font-weight: 600;
+  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
 .topbar-spacer { width: 48px; }
 
 /* ---------- main ---------- */
@@ -114,6 +123,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
 .earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
+/* Until the selected baby's status loads (#95): keeps its space, so nothing below jumps. */
+.earlier-link.pending { visibility: hidden; }
 .big-btn {
   width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
   display: grid; place-content: center; gap: 10px; justify-items: center;
@@ -138,6 +149,34 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
    so the bottom buttons stay on screen as before the link was added (#17). */
 @media (max-height: 600px) { .big-btn { width: min(60vw, 320px); } }
 
+/* "Last night" card and "today so far" (#32): two stats per row at 360 px. */
+.dash {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 12px 14px; margin: 4px auto 14px; width: 100%; max-width: 420px; display: grid; gap: 10px;
+}
+.dash-below { margin-top: 12px; }
+.dash-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.dash h3, .dash h4 { margin: 0; font-size: 1rem; font-weight: 600; }
+.dash h4 { color: var(--muted); font-size: .85rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+.dash-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; margin: 0; }
+.dash-stat { display: grid; gap: 1px; min-width: 0; margin: 0; }
+.dash-stat dt { color: var(--muted); font-size: .78rem; }
+.dash-stat dd { margin: 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.dash-stat .typical { display: block; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.dash-note { color: var(--muted); font-size: .8rem; margin: 0; }
+.dash-today { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 8px; }
+/* This week vs last week, in plain words (#34). Changes in normal text, "about the same"
+   muted, so what moved stands out; no colours, because later or shorter isn't bad. */
+.dash-week { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
+.dash-week h5 { margin: 6px 0 0; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.dash-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: .92rem; }
+.dash-changes li { overflow-wrap: anywhere; }
+.dash-changes .change-up, .dash-changes .change-down { font-weight: 600; }
+.dash-changes .change-same, .dash-changes .change-none { color: var(--muted); }
+.dash-toggle { display: inline-flex; background: var(--bg); border-radius: 999px; padding: 2px; }
+.dash-toggle button { background: none; border: 0; border-radius: 999px; padding: 5px 10px; font-size: .78rem; color: var(--muted); }
+.dash-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
+
 .bottom-actions { display: flex; gap: 12px; justify-content: center; padding-bottom: 8px; }
 
 /* invite nudge on the main screen */
@@ -149,10 +188,36 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .nudge-text strong { color: var(--text); font-size: .9rem; }
 .btn-small-accent { background: var(--accent); color: #17132b; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
 .nudge-close { background: none; border: 0; color: var(--muted); padding: 6px; }
+/* where/how chips after WAKE UP (#21): a compact card under the bottom buttons (so it never pushes
+   them off a short screen, #17), above the "last night" card; chips wrap at 320-360 px */
+.tags-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 6px 6px 10px 12px; margin: 4px auto 0; width: 100%; max-width: 420px; display: grid; gap: 6px;
+}
+.tags-head { display: flex; align-items: center; gap: 6px; }
+.tags-head strong { font-size: .9rem; }
+.tags-optional { flex: 1; color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.tag-same {
+  justify-self: start; max-width: 100%; background: var(--surface-2); border: 1px dashed var(--accent);
+  border-radius: 999px; padding: 7px 12px; font-size: .85rem; color: var(--text); text-align: start;
+}
+.tag-group { display: flex; align-items: baseline; gap: 8px; }
+.tag-label { flex: 0 0 3.2em; color: var(--muted); font-size: .8rem; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tag-chip {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  padding: 6px 11px; font-size: .85rem; color: var(--text); white-space: nowrap;
+}
+.tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #17132b; font-weight: 600; }
+.manual-tags { display: grid; gap: 8px; }
 .btn-small {
   flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);
 }
+/* Three equal pill buttons at 320-360 px leave ~70-100 px of text each, so the labels are short
+   ("＋ Add", "☰ Log") and never wrap: a longer translation is cut with "…" rather than making one
+   button taller than the others (#49). min-width: 0 lets flex shrink them below the text width. */
+.bottom-actions .btn-small { min-width: 0; padding-inline: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- log ---------- */
 .log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -160,7 +225,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .log-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
-.day h4 { display: flex; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
+/* "Show older" under the oldest day (#50): full width, an easy target at 320 px. */
+.log-older { width: 100%; color: var(--text); }
+.log-older[disabled] { opacity: .6; }
+.day h4 { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
 .day ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); overflow: hidden; }
 .entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-top: 1px solid var(--line); }
 .entry:first-child { border-top: 0; }
@@ -169,6 +237,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .entry .range { font-variant-numeric: tabular-nums; }
 .entry .dur { color: var(--accent); font-variant-numeric: tabular-nums; }
 .entry .meta { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
+.entry .meta .auto-stopped { color: #f0b86e; } /* stopped by the app at the limit (#29) */
 .entry.ongoing .dur { color: #8592ff; }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
 
@@ -185,6 +254,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 /* "Earlier…" sheet: quick "N min ago" buttons, two or three per row at 360 px. */
 .when-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+/* WAKE UP on an overdue sleep (#29): the two answers one under the other, full width, so a
+   long Hebrew or English label wraps inside its button at 360 px instead of overflowing. */
+.overdue-choices { display: grid; gap: 8px; }
+.overdue-choices button { white-space: normal; text-align: center; }
 .btn-option { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 8px; color: var(--text); font-size: .95rem; }
 .btn-option[disabled] { opacity: .35; }
 .section-label { margin: 6px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
@@ -201,20 +274,37 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble .del { background: none; border: 0; color: var(--muted); font-size: .75rem; padding: 0; margin-inline-start: auto; }
 .comment-form { display: flex !important; gap: 8px; align-items: end; }
-.comment-form textarea { flex: 1; resize: none; min-height: 46px; }
+/* A textarea's default width (about 20 columns) set the comment row's minimum width, which pushed
+   the sheet wider than the screen at 320-360 px; in Hebrew the extra width went off the left edge
+   and cut the Send / Edit / Close buttons (#49). The sheet column may now shrink below that
+   (minmax(0, 1fr)), and so may the textarea inside the row (min-width: 0). */
+.sheet-body { grid-template-columns: minmax(0, 1fr); }
+.comment-form textarea { flex: 1; min-width: 0; resize: none; min-height: 46px; }
+/* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
+   instead of wrapping to a half-hidden second line (#49). */
+.chat-form textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* members */
 .member-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 14px; overflow: hidden; }
 .member-list li { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); }
 .member-list li:first-child { border-top: 0; }
-.member-list .who { flex: 1; display: grid; min-width: 0; }
-.member-list .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.member-list .who .sub { white-space: normal; overflow-wrap: anywhere; }
+/* At 360 px a consultant row has two buttons (Change date, Remove) that left the name ~110 px,
+   cutting the role badge and breaking the email mid-word (#49). Now the name and email keep at
+   least 13rem; when the buttons don't fit beside them they wrap onto their own line, at the end. */
+.member-list li { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
+.member-list .who { flex: 1 1 13rem; display: grid; min-width: 0; }
+/* Name (or invited email) and badge may wrap rather than be cut with "…"; very long addresses
+   break anywhere so they never widen the sheet. */
+.member-list .who span { overflow-wrap: anywhere; }
 .member-list .sub { color: var(--muted); font-size: .8rem; }
 .member-list .sub.ended { color: #ff8b8f; }
 .act { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; font-size: .8rem; white-space: nowrap; color: var(--text); }
 .act.danger { color: #ff8b8f; border-color: #5a2a33; }
-.badge { font-size: .7rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+/* inline-block + nowrap keep "consultant" / "יועץ/ת" in one piece when the name line wraps (#49). */
+.badge {
+  display: inline-block; white-space: nowrap;
+  font-size: .7rem; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted);
+}
 .badge.consultant { color: var(--accent); }
 
 /* consultant client list */
@@ -231,11 +321,32 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .sheet-actions { display: flex; gap: 8px; align-items: center; }
 .spacer { flex: 1; }
 
+/* The toast sits just under the top bar (16 px padding or the notch, + the 36 px bar, + 8 px), over
+   the status text. At the bottom it covered "☰ Log" and "＋ Add" (#125): those buttons move up and
+   down with the phone's height and the dashboard card, so no spot near them is always free.
+   pointer-events: none is the guarantee on every screen: a tap on the toast goes to whatever is
+   under it, and only its own button (Undo) takes taps. */
 .toast {
-  position: fixed; left: 50%; bottom: calc(160px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  position: fixed; left: 50%; top: calc(max(16px, env(safe-area-inset-top)) + 44px); transform: translateX(-50%);
   background: var(--surface-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px;
-  max-width: calc(100% - 32px); font-size: .9rem;
+  max-width: calc(100% - 32px); font-size: .9rem; pointer-events: none;
+  /* Stands out from the timer digits it covers for a few seconds. */
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
+  /* As wide as its text (up to max-width): centred with left: 50%, it would otherwise wrap at
+     half the screen, and "Woke up — logged" + Undo took two lines at 360 px. */
+  width: max-content; display: flex; align-items: center; gap: 12px;
 }
+/* Undo after a big-button tap (#76): a real button, big enough for a thumb at night. */
+.toast-action {
+  background: transparent; border: 0; color: var(--accent); font-weight: 700; font-size: .9rem;
+  padding: 8px 4px; margin: -8px 0; min-height: 40px; white-space: nowrap; pointer-events: auto;
+}
+/* The detail sheet's actions: "Still asleep: reopen" may wrap onto two lines rather than push
+   the row wider than the sheet (Hebrew at 320 px was 7 px too wide, QA on #117). */
+#sleep-dialog .sheet-actions { flex-wrap: wrap; }
+#sleep-dialog .sheet-actions #sleep-reopen { white-space: normal; flex: 0 1 auto; min-width: 0; text-align: center; }
+/* The delete confirmation's warning about the note and comments that go too (#18). */
+.delete-warning { color: #ffcf8b; margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .sheet-actions button { white-space: nowrap; }
 
@@ -244,10 +355,46 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .lang-toggle { position: absolute; top: 0; inset-inline-end: 0; }
 
 /* ---- chat ---- */
-.chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding: 4px 0; }
+/* The list grows with its messages and the page scrolls (no overflow here): app.js scrolls the
+   page to the end so the newest message sits just above the sticky footer (#70). */
+.chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
 .chat-msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; }
 .chat-msg.user { align-self: flex-end; background: var(--accent); color: #17132b; border-end-end-radius: 4px; }
 .chat-msg.assistant { align-self: flex-start; background: var(--surface-2); border-end-start-radius: 4px; }
 .chat-msg.emergency { background: var(--red-deep); color: #fff; }
 .chat-msg.typing { color: var(--muted); font-style: italic; }
-.chat-form { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0; }
+.chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
+.chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
+.chat-retry { background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+/* Send box and error line stay at the bottom of the screen together (#70). While the parent scrolls
+   up, the footer sits at the very bottom, so it keeps clear of the iPhone home indicator itself.
+   The view's own bottom padding is then a plain 16px (not the safe area again), so screens without
+   a home indicator look exactly as before. */
+.chat-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
+#view-chat { padding-bottom: 16px; }
+.chat-footer .error { margin-bottom: 6px; }
+.chat-footer .error:empty { display: none; }
+
+/* ---- add several sleeps (#38) ---- */
+/* One card per sleep: date on its own line, the two times side by side, then the note. At
+   320-360 px a date and two times in one line didn't fit with their labels. */
+.bulk-rows { display: grid; gap: 12px; padding: 8px 0; }
+.bulk-row { display: grid; gap: 10px; margin: 0; padding: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.bulk-row input { background: var(--bg); width: 100%; min-width: 0; }
+.bulk-row.has-problem { border-color: #ff8b8f; }
+.bulk-row.has-warning { border-color: #ffcf8b; }
+.bulk-warning { margin: 0; color: #ffcf8b; font-size: .9rem; }
+.bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.bulk-num { font-weight: 600; flex: 1; }
+.bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }
+.bulk-status.added { color: #9be3b0; }
+.bulk-status.duplicate { color: #ffcf8b; }
+.bulk-remove { padding: 4px 8px; font-size: 1rem; }
+.bulk-times { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.bulk-problem { min-height: 0; }
+.manual-several { justify-self: start; padding: 4px 0; color: var(--accent); }
+/* Buttons and the error stay at the bottom of the screen while the rows scroll (as in the chat). */
+.bulk-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); display: grid; gap: 6px; }
+#view-bulk { padding-bottom: 16px; }
+.bulk-footer .error:empty { display: none; }
+.bulk-summary { margin: 0; }

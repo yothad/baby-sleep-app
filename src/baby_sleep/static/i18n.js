@@ -3,6 +3,7 @@
 //
 // In HTML:  data-i18n="key" (text), data-i18n-placeholder, data-i18n-aria, data-i18n-title.
 // In JS:    t("key", { name: "value" }) fills {name} placeholders. Escape HTML in values first.
+//           tn("key", count, vars) for a sentence about a count: "key.one" etc. (see tn).
 
 const SUPPORTED = ["he", "en"];
 const STORAGE_KEY = "lang";
@@ -37,6 +38,33 @@ export const locale = () => (current === "he" ? "he-IL" : undefined);
 export function t(key, vars = {}) {
   const s = strings[key] ?? fallback[key] ?? key;
   return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+}
+
+/** The plural form ("one", "two", "other", ...) of a count as the app shows it: rounded to
+ *  one decimal, like fmtNum() in app.js, so the words agree with the number on screen.
+ *  A count that isn't whole is always "other" (plural): in Hebrew, as in English, only exactly
+ *  1 takes the singular, so "0.5 יקיצות" (#99, Yotam 6 Dec). Intl.PluralRules alone can't be
+ *  trusted here: CLDR's Hebrew rule files 0.1-0.9 under "one", which gave "0.5 יקיצה".
+ *  Callers pass the value that is displayed, already rounded to one decimal (the server
+ *  rounds wakings diffs, sleepstats/compare.py). The rounding below is only a safety net:
+ *  it uses Math.round and fmtNum uses Intl.NumberFormat, which can disagree on rare floats
+ *  such as 3.9499999999999997, so an unrounded count could get a word that doesn't match. */
+function pluralForm(count) {
+  const shown = Math.round(count * 10) / 10;
+  if (!Number.isInteger(shown)) return "other";
+  return new Intl.PluralRules(current).select(shown);
+}
+
+/** Like t(), for a sentence about a count: "1 more waking" but "2 more wakings".
+ *  Uses "<key>.<form>" when the language has that string, where <form> is the count's
+ *  plural form (see pluralForm: "one", "two", "other", ...), and the key itself otherwise.
+ *  So only the forms that differ need a string: English and Hebrew add "<key>.one".
+ *  `count`: the number as displayed, rounded to one decimal like fmtNum() (see pluralForm). */
+export function tn(key, count, vars = {}) {
+  const formKey = `${key}.${pluralForm(count)}`;
+  // Never mix languages: the English form only when this language lacks the whole key.
+  const has = formKey in strings || (!(key in strings) && formKey in fallback);
+  return t(has ? formKey : key, vars);
 }
 
 /** Translate every marked element under root and set the page direction. */

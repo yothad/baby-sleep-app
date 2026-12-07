@@ -3,6 +3,7 @@
 Run locally:  uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0
 """
 
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -15,9 +16,12 @@ from sqlalchemy import text
 from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
-from baby_sleep.routers import babies, chat, comments, invitations, me, sleep
+from baby_sleep.routers import babies, chat, comments, invitations, me, sleep, stats
 
 STATIC_DIR = Path(__file__).parent / "static"
+# App icons that have a marked twin in static/icons/staging/ (same file names).
+ICON_FILES = ("icon-192.png", "icon-512.png", "icon-maskable-512.png")
+STAGING_SUFFIX = " (staging)"
 log = logging.getLogger("baby_sleep")
 
 SECURITY_HEADERS = {
@@ -71,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         babies.router,
         invitations.router,
         sleep.router,
+        stats.router,
         comments.router,
         chat.router,
     ):
@@ -99,11 +104,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Cache-Control": "no-cache"},
         )
 
-    @app.get("/manifest.webmanifest", include_in_schema=False)
-    def manifest() -> FileResponse:
-        return FileResponse(
-            STATIC_DIR / "manifest.webmanifest", media_type="application/manifest+json"
-        )
+    staging = settings.app_variant == "staging"
+
+    @app.get("/manifest.webmanifest", include_in_schema=False, response_model=None)
+    def manifest() -> FileResponse | JSONResponse:
+        """The PWA manifest; on staging the installed app gets a "(staging)" name."""
+        path = STATIC_DIR / "manifest.webmanifest"
+        if not staging:
+            return FileResponse(path, media_type="application/manifest+json")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["name"] = data["name"] + STAGING_SUFFIX
+        data["short_name"] = data["short_name"] + STAGING_SUFFIX
+        return JSONResponse(data, media_type="application/manifest+json")
+
+    def _icon_route(filename: str) -> Callable[[], FileResponse]:
+        """Serve /icons/<filename>: the marked staging twin on staging, the normal one elsewhere."""
+        folder = STATIC_DIR / "icons" / ("staging" if staging else "")
+
+        def icon() -> FileResponse:
+            return FileResponse(folder / filename, media_type="image/png")
+
+        return icon
+
+    # Registered before the static mount, so these win over the plain files on staging.
+    for filename in ICON_FILES:
+        app.get(f"/icons/{filename}", include_in_schema=False)(_icon_route(filename))
 
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app

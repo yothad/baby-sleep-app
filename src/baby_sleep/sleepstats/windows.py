@@ -4,6 +4,8 @@
 * Averages use complete days only, so a half-logged day can't drag the numbers.
 * Clock times (bedtime, wake time) use the median; durations use the mean, computed from
   sums and counts so it's exact for any window. Nap length uses the median of all naps.
+* ``centers()`` gives the mean *and* the median of the main-screen card's numbers (#32),
+  so the screen can switch between them.
 """
 
 import statistics
@@ -14,7 +16,7 @@ from baby_sleep.planning.contracts import Contract
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.rules import PER_DAY_MAX_WINDOW, WINDOWS
 
-# Medians of clock times are taken on a circle cut at a quiet hour, so 23:50 and 00:10
+# Medians and means of clock times are taken on a circle cut at a quiet hour, so 23:50 and 00:10
 # average to midnight instead of noon.
 BEDTIME_CUT = time(12, 0)  # bedtimes: minutes after noon
 MORNING_CUT = time(0, 0)  # wake times / nap times: minutes after midnight
@@ -57,6 +59,14 @@ def _from_min(m: float, cut: time) -> time:
     return time(total // 60, total % 60)
 
 
+def clock_diff_min(a: time, b: time, cut: time) -> int:
+    """``a`` minus ``b`` in minutes, on the circle cut at ``cut`` (positive = ``a`` later).
+
+    With bedtimes cut at noon, 00:10 is 20 minutes after 23:50, not 23 h 40 min before.
+    """
+    return _to_min(a, cut) - _to_min(b, cut)
+
+
 def median_time(times: list[time], cut: time) -> time | None:
     if not times:
         return None
@@ -76,6 +86,18 @@ def _mean(values: list[int]) -> int | None:
 
 def _median(values: list[int]) -> int | None:
     return round(statistics.median(values)) if values else None
+
+
+def _per_day(values: list[int], n: int) -> float | None:
+    """Mean per complete day with one decimal (wakings, naps): the sum over ``n`` days."""
+    return round(sum(values) / n, 1) if n else None
+
+
+def mean_time(times: list[time], cut: time) -> time | None:
+    """Mean clock time on the circle cut at ``cut`` (23:50 and 00:10 give 00:00)."""
+    if not times:
+        return None
+    return _from_min(statistics.mean(_to_min(t, cut) for t in times), cut)
 
 
 def summarize(rows: list[DailyStats], end: date, days: int) -> WindowSummary:
@@ -102,9 +124,9 @@ def summarize(rows: list[DailyStats], end: date, days: int) -> WindowSummary:
         wake_median=median_time(times("wake_time"), MORNING_CUT),
         night_sleep_mean_min=_mean(vals("night_sleep_min")),
         night_awake_mean_min=_mean(vals("night_awake_min")),
-        wakings_mean=round(sum(vals("night_wakings")) / n, 1) if n else None,
+        wakings_mean=_per_day(vals("night_wakings"), n),
         longest_stretch_median_min=_median(vals("longest_stretch_min")),
-        naps_mean=round(sum(r.naps_count for r in done) / n, 1) if n else None,
+        naps_mean=_per_day([r.naps_count for r in done], n),
         nap_total_mean_min=_mean([r.nap_min_total for r in done]),
         nap_length_median_min=_median([x for r in done for x in r.nap_lengths_min]),
         first_nap_median=median_time(times("first_nap_start"), MORNING_CUT),
@@ -112,6 +134,68 @@ def summarize(rows: list[DailyStats], end: date, days: int) -> WindowSummary:
         first_wake_window_median_min=_median(vals("first_wake_window_min")),
         last_wake_window_median_min=_median(vals("last_wake_window_min")),
         total_sleep_mean_min=_mean(vals("total_sleep_min")),
+    )
+
+
+class WindowCenters(Contract):
+    """Mean and median of the main-screen card's numbers over complete days (#32).
+
+    Clock times are local, on the circles of SLEEP_METRICS §7; durations are whole
+    minutes; wakings and naps per day have one decimal. None when there are no complete
+    days. The values ``summarize()`` also has (e.g. ``bedtime_median``) are the same.
+    """
+
+    bedtime_mean: time | None = None
+    bedtime_median: time | None = None
+    wake_mean: time | None = None
+    wake_median: time | None = None
+    night_sleep_mean_min: int | None = None
+    night_sleep_median_min: int | None = None
+    wakings_mean: float | None = None
+    wakings_median: float | None = None
+    longest_stretch_mean_min: int | None = None
+    longest_stretch_median_min: int | None = None
+    naps_mean: float | None = None
+    naps_median: float | None = None
+    nap_total_mean_min: int | None = None
+    nap_total_median_min: int | None = None
+
+
+def centers(rows: list[DailyStats]) -> WindowCenters:
+    """Mean and median of the card's numbers over the complete days in ``rows``.
+
+    ``rows`` are one window's daily rows (e.g. ``load_daily`` for a summary's start..end);
+    incomplete days are skipped, as in ``summarize()``.
+    """
+    done = [r for r in rows if r.complete]
+
+    def vals(attr: str) -> list[int]:
+        return [v for r in done if (v := getattr(r, attr)) is not None]
+
+    def times(attr: str) -> list[time]:
+        return [v for r in done if (v := getattr(r, attr)) is not None]
+
+    def median1(values: list[int]) -> float | None:
+        return round(statistics.median(values), 1) if values else None
+
+    n = len(done)
+    naps = [r.naps_count for r in done]
+    nap_total = [r.nap_min_total for r in done]
+    return WindowCenters(
+        bedtime_mean=mean_time(times("bedtime"), BEDTIME_CUT),
+        bedtime_median=median_time(times("bedtime"), BEDTIME_CUT),
+        wake_mean=mean_time(times("wake_time"), MORNING_CUT),
+        wake_median=median_time(times("wake_time"), MORNING_CUT),
+        night_sleep_mean_min=_mean(vals("night_sleep_min")),
+        night_sleep_median_min=_median(vals("night_sleep_min")),
+        wakings_mean=_per_day(vals("night_wakings"), n),
+        wakings_median=median1(vals("night_wakings")),
+        longest_stretch_mean_min=_mean(vals("longest_stretch_min")),
+        longest_stretch_median_min=_median(vals("longest_stretch_min")),
+        naps_mean=_per_day(naps, n),
+        naps_median=median1(naps),
+        nap_total_mean_min=_mean(nap_total),
+        nap_total_median_min=_median(nap_total),
     )
 
 

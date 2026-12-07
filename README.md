@@ -8,8 +8,8 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
 - **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. See [docs/SIGNUP_PLAN.md](docs/SIGNUP_PLAN.md) for the funnels and rules.
-- **Languages:** Hebrew and English, with right-to-left layout for Hebrew. Text lives in `src/baby_sleep/static/locales/`.
-- **Chatbot (in progress):** retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
+- **Languages:** English, and Hebrew with right-to-left layout. Text lives in `src/baby_sleep/static/locales/`. New text is added in English first; where a Hebrew translation is missing, the Hebrew screen shows the English text (`static/i18n.js`; full Hebrew pass: #44).
+- **Chatbot (sleep assistant):** live for parents (main screen → 💬 Ask) and still being developed. Retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
 - **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
 
 | Role | Big button | Add / edit sleeps | View log | Comments | Invite |
@@ -19,7 +19,9 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 
 Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under the big button to log it "5 / 10 / 15 / 30 min ago" or at a picked time, and can fix the start of a sleep that's still going (log → the sleep → **Edit start time**).
 
-Everyone who can see the log can also **download it as Excel** (log view → ⬇ Excel): one row per sleep in the baby's local time, daily totals, and all comments.
+**Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
+
+Everyone who can see the log can also **download it as Excel** (log view → ⬇ Excel): one row per sleep in the baby's local time (with where/how it fell asleep), daily totals, and all comments.
 
 ## Quick start (Windows / PowerShell)
 
@@ -42,11 +44,11 @@ uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0 --port 8000
 
 Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without `SMTP_HOST`, invitation links are printed in the server log and shown to the inviter instead of emailed.
 
-Support tasks from the command line: `uv run baby-sleep list`, `add-member`, `remove-member`, `create-user` (pre-register someone; they sign up with the same email to claim it).
+Support tasks from the command line (`uv run baby-sleep --help` lists them all): `list`, `create-user` (pre-register someone; they sign up with the same email to claim it), `create-baby`, `add-member`, `remove-member`, and `recompute-stats` (rebuild the daily sleep numbers after a migration or a rule change), and `usage` (a read-only table of free-tier use against each limit: database size, LLM calls and tokens per provider today and this month in UTC, with "OK / near limit"; Render hours, GitHub Actions minutes and Supabase egress are a reminder to check their dashboards; run it with the production settings for real numbers). For testing: `seed-test-user`, `add-fake-days`, `remove-fake-days`; for the demo account on staging: `demo-setup`, `demo-refresh` ([docs/SETUP.md §8.4](docs/SETUP.md#84-demo-account-on-staging)).
 
 ## Deploying
 
-Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI and nightly encrypted backups.
+Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI and nightly encrypted backups. `main` deploys to the live app; `dev` deploys to a separate staging app with its own Supabase project ([docs/DEVELOPMENT.md §3](docs/DEVELOPMENT.md#3-branches-commits-and-pr-titles)).
 **Step-by-step setup: [docs/SETUP.md](docs/SETUP.md).**
 
 ```
@@ -59,13 +61,14 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup
 
 - **Sign-in by Supabase Auth:** passwords, email confirmation, password resets and login rate limits are handled by Supabase. The backend verifies every request's Supabase token (signature, expiry, audience, issuer).
 - **Invites:** single-use links, stored only as hashes, expiring after 14 days. Each user can send 10 per hour.
-- **CI** (`.github/workflows/ci.yml`) runs on every push:
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main` and `dev`:
   - lint, type-check, and the tests on both SQLite and Postgres;
   - checks that migrations run up and down and match the models;
+  - checks that `requirements.txt` matches `uv.lock`;
   - builds the Docker image.
   Render deploys only after CI passes.
 - **Nightly backup** (`.github/workflows/backup.yml`): `pg_dump`, encrypted with AES-256 using a passphrase only you have, and kept 90 days. Supabase's free plan has no backups of its own.
-- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with missing Supabase settings or SQLite.
+- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
 - **Sentry:** optional error reporting. Set `SENTRY_DSN` to turn it on. No personal data is sent.
 
@@ -105,11 +108,20 @@ src/baby_sleep/
   schemas.py         API request/response models (Pydantic)
   security.py        verifies Supabase access tokens; invite tokens
   deps.py            current user + per-baby access checks (the one choke point)
-  routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments)
-  services/          business logic: family rules, sleep log, email, rate limiting
+  timezones.py       which baby timezone names are accepted
+  tuning.py          fixed values that may need tuning (token clock leeway, auto-stop limits)
+  routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments,
+                     stats, chat)
+  services/          business logic: family rules, sleep log (one or several at once),
+                     automatic stop of a forgotten sleep, stats, Excel export, email,
+                     rate limiting, demo account, chat request ids, free-tier usage report
+  sleepstats/        sleep numbers: night/nap, sleep days, windows, week comparison
+                     (definitions in docs/SLEEP_METRICS.md)
   cli.py             admin commands for support tasks
-  static/            the PWA: index.html, app.js, styles.css, sw.js, manifest, icons,
-                     vendor/ (bundled supabase-js)
+  devtools.py        test user and fake sleep days
+  chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)
+  static/            the PWA: index.html, app.js, i18n.js, styles.css, sw.js, manifest,
+                     locales/, icons, vendor/ (bundled supabase-js)
 migrations/          Alembic
 tests/
 ```
@@ -118,8 +130,10 @@ tests/
 
 ```
 users ──< baby_members (role, access_until) >── babies ──< sleep_sessions ──< comments
+                                                   ├──< sleep_daily_stats (one row per sleep day)
                                                    ├──< invitations
-                                                   └──< comments (general notes)
+                                                   ├──< comments (general notes)
+                                                   └──< chat_messages ──< chat_traces
 ```
 
 - `users.auth_id` links to the Supabase Auth user. Someone signing up with an email that already exists claims that account.
@@ -127,6 +141,8 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.
+- Several finished sleeps can be added at once (`POST /api/babies/{id}/sleep/bulk`, the "Add several" screen, #38): all or nothing, up to 200 rows, every problem listed by row; a row identical to a logged sleep is skipped as a duplicate.
+- `sleep_sessions.end_reason` says how a sleep ended: `button` (WAKE UP), `manual` (typed in) or `auto_limit` (#29: a sleep left open past its age limit, or a night past 09:00, is stopped there the next time a parent reads the status or the log; values in `src/baby_sleep/tuning.py`, rule in `docs/SLEEP_METRICS.md` §2). It is set exactly when `end_at` is; a DB check for that comes in a later PR, so old code keeps working during the deploy and after a rollback.
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 
 ## Roadmap: where future features plug in

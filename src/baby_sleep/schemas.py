@@ -3,23 +3,56 @@
 Kept separate from the DB models so the API contract can evolve independently of the schema.
 """
 
+import enum
+import unicodedata
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import (
+    UUID4,
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
-from baby_sleep.models import AccountType, Role, SleepSource
+from baby_sleep.models import (
+    AccountType,
+    EndReason,
+    FellAsleepHow,
+    FellAsleepWhere,
+    Role,
+    SleepSource,
+)
+from baby_sleep.sleepstats.compare import WeekComparison
+from baby_sleep.sleepstats.daily import DailyStats
+from baby_sleep.sleepstats.windows import WindowSummary
+from baby_sleep.timezones import canonical_timezone
+
+NAIVE_TIME = "datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00"
 
 
-def _require_tz(dt: datetime) -> datetime:
-    """Reject naive datetimes (ambiguous across phones/timezones); store as UTC."""
+def require_tz(dt: datetime) -> datetime:
+    """Reject naive datetimes (ambiguous across phones/timezones); store as UTC.
+
+    Also used by ``services.sleep_bulk``, which reports a naive time as a problem of its row
+    instead of refusing the whole request.
+    """
     if dt.tzinfo is None or dt.utcoffset() is None:
-        raise ValueError("datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00")
+        raise ValueError(NAIVE_TIME)
     return dt.astimezone(UTC)
 
 
-AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
+AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
+
+
+# A timezone this server can load; old names ("Asia/Calcutta") become their current name
+# ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
+TimezoneName = Annotated[str, AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -75,7 +108,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 class BabyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     birth_date: date | None = None
-    timezone: str = Field(default="Asia/Jerusalem", max_length=64)
+    timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
     access_until: FutureDatetime | None = None
 
@@ -186,11 +219,36 @@ class SleepStart(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 
-class SleepStop(BaseModel):
+class SleepTags(BaseModel):
+    """Where and how the baby fell asleep (#21): optional, on any sleep.
+
+    Shared by stop, manual add and edit. ``None`` (or leaving the field out) means "not
+    said". On an edit, a field left out keeps the stored tag and an explicit ``null`` clears
+    it (see :meth:`tag_changes`). Unknown values are refused with 422 by the enums.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    fell_asleep_where: FellAsleepWhere | None = None
+    fell_asleep_how: FellAsleepHow | None = None
+
+    def tag_changes(self) -> dict[str, FellAsleepWhere | FellAsleepHow | None]:
+        """Only the tags this request actually sent, so an edit that leaves one out keeps it.
+
+        ``model_fields_set`` tells "not sent" apart from an explicit ``null`` (= clear).
+        """
+        return {
+            name: getattr(self, name)
+            for name in SleepTags.model_fields
+            if name in self.model_fields_set
+        }
+
+
+class SleepStop(SleepTags):
     at: AwareDatetime | None = None
 
 
-class SleepManualCreate(BaseModel):
+class SleepManualCreate(SleepTags):
     start_at: AwareDatetime
     end_at: AwareDatetime
     notes: str | None = Field(default=None, max_length=2000)
@@ -204,7 +262,7 @@ class SleepManualCreate(BaseModel):
         return self
 
 
-class SleepUpdate(BaseModel):
+class SleepUpdate(SleepTags):
     start_at: AwareDatetime | None = None
     end_at: AwareDatetime | None = None
     notes: str | None = Field(default=None, max_length=2000)
@@ -217,9 +275,98 @@ class SleepOut(ORMModel):
     end_at: datetime | None
     duration_minutes: float | None
     source: SleepSource
+    # How it ended (#29): button (WAKE UP), manual (typed in) or auto_limit (stopped by
+    # the app at the age limit). None while the sleep is open.
+    end_reason: EndReason | None = None
     notes: str | None
+    fell_asleep_where: FellAsleepWhere | None = None  # #21
+    fell_asleep_how: FellAsleepHow | None = None  # #21
     created_by_id: uuid.UUID | None
     comment_count: int = 0
+
+
+class SleepLogOut(SleepOut):
+    """One row of the log screen: a sleep plus where it belongs (#14).
+
+    ``sleep_day`` and ``night`` come from ``sleepstats.label_sleeps``, so the log groups
+    sleeps into the same sleep days as the dashboard and the chatbot (SLEEP_METRICS §1).
+    """
+
+    sleep_day: date  # local date of the sleep day; a 02:30 sleep belongs to the day before
+    night: bool  # True = part of that day's night, False = a nap
+
+
+# ---------- add several sleeps at once (#38) ----------
+
+# The most rows one "Add several" request may carry. Enough for a month of a paper log at
+# 6 sleeps a day (about 180 rows), the largest gap the feature is meant to fill; the whole
+# batch is still checked and saved in one transaction in well under a second, and the
+# answer stays short enough to read row by row. The app's "+ Add row" stops at the same
+# number (BULK_MAX_ROWS in static/app.js; tests/test_bulk_screen.py keeps them equal).
+BULK_MAX_ROWS = 200
+
+
+class SleepBulkRow(BaseModel):
+    """One row of ``POST /sleep/bulk``: a finished sleep, typed in after the fact.
+
+    The times are plain ``datetime`` here, not ``AwareDatetime``: a time without an offset
+    is reported as a problem of its row by ``services.sleep_bulk``, next to the other rows'
+    problems, instead of refusing the whole request with a bare 422 that hides them. The
+    service also checks the order, the future and overlaps, for the same reason.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_at: datetime
+    end_at: datetime
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class SleepBulkCreate(BaseModel):
+    """Body of ``POST /sleep/bulk``: 1 to ``BULK_MAX_ROWS`` rows, saved all or nothing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[SleepBulkRow] = Field(min_length=1, max_length=BULK_MAX_ROWS)
+
+
+class SleepBulkRowResult(BaseModel):
+    """What happened to one row of a saved batch. ``sleep_id`` is the new sleep, or for a
+    duplicate the sleep already in the log that it matched."""
+
+    index: int  # the row's position in the request, from 0
+    status: Literal["added", "duplicate"]
+    sleep_id: uuid.UUID
+
+
+class SleepBulkOut(BaseModel):
+    """Answer to a saved batch (201): how many were added, how many skipped as duplicates."""
+
+    added: int
+    skipped: int
+    rows: list[SleepBulkRowResult]
+
+
+class SleepBulkProblem(BaseModel):
+    """One problem of one row in a refused batch (422, ``detail`` is a list of these).
+
+    The same shape as FastAPI's own validation errors (``loc``, ``msg``, ``type``), so a
+    client reads both the same way: ``loc`` is ``["body", "rows", <index>, <field>]``.
+    ``type`` is a fixed code the app translates; ``msg`` is the English text. ``ctx`` names
+    the other row for an overlap inside the batch: ``{"other_row": <index>}``.
+    """
+
+    loc: list[str | int]
+    type: Literal[
+        "naive_time",
+        "end_before_start",
+        "start_in_future",
+        "end_in_future",
+        "overlaps_existing",
+        "overlaps_row",
+    ]
+    msg: str
+    ctx: dict[str, int] | None = None
 
 
 class SleepStatus(BaseModel):
@@ -228,13 +375,157 @@ class SleepStatus(BaseModel):
     is_sleeping: bool
     current: SleepOut | None
     last_woke_at: datetime | None
+    # When the current sleep would be stopped automatically (start + the age limit, #29),
+    # so WAKE UP after that time can ask "end it now, or at the automatic stop time?". None when
+    # the baby is awake.
+    auto_stop_at: datetime | None = None
+
+
+# ---------- stats (dashboards) ----------
+
+
+class StatsDays(enum.IntEnum):
+    """The dashboard windows, in sleep days: a week, two weeks or a month (#31).
+
+    1/2/3-day windows exist in sleepstats too, but they're for the chatbot. An IntEnum
+    (not ``Literal``) because query strings arrive as text and ``"7"`` must still match.
+    """
+
+    WEEK = 7
+    TWO_WEEKS = 14
+    MONTH = 30
+
+
+class StatsDayOut(DailyStats):
+    """One sleep day, exactly as ``sleepstats`` computed it (``sleep_daily_stats`` row).
+
+    Same fields as :class:`~baby_sleep.sleepstats.daily.DailyStats`, so the dashboard and
+    the chatbot always read the same numbers; definitions in docs/SLEEP_METRICS.md.
+    Durations are minutes, clock times are the baby's local time, ``*_at`` are UTC.
+    """
+
+
+class StatsSummaryOut(WindowSummary):
+    """The window summary from ``sleepstats.summarize()``: medians for clock times, means
+    for durations, over complete days only. ``complete_days`` out of ``days`` lets the
+    screen say "3 of 7 days complete" instead of showing a misleading average.
+
+    ``per_day`` is left out of the response: the daily rows are in ``StatsOut.daily``.
+    """
+
+    per_day: list[DailyStats] = Field(default_factory=list, exclude=True)
+
+
+class MeanMedian[T](BaseModel):
+    """The mean and the median of one number over a window's complete days (null when
+    there are none), so the screen can switch between them (#32)."""
+
+    mean: T | None = None
+    median: T | None = None
+
+
+class StatsCentersOut(BaseModel):
+    """Mean and median of the numbers on the main-screen card (#32), over the window's
+    complete days. Where ``summary`` already has one of them (e.g. ``bedtime_median``,
+    ``night_sleep_mean_min``) the value here is the same number.
+
+    Clock times are local and averaged on the circles of docs/SLEEP_METRICS.md §7
+    (bedtimes from noon, morning times from midnight); durations are minutes; wakings and
+    naps per day have one decimal.
+    """
+
+    bedtime: MeanMedian[time]
+    wake_time: MeanMedian[time]
+    night_sleep_min: MeanMedian[int]
+    night_wakings: MeanMedian[float]
+    longest_stretch_min: MeanMedian[int]
+    naps_count: MeanMedian[float]
+    nap_min_total: MeanMedian[int]
+
+
+class StatsTodayOut(BaseModel):
+    """The current sleep day so far, for "today so far" on the main screen (#32).
+
+    * ``date``: the sleep day ``now`` belongs to (``sleepstats.daily.sleep_day_of``).
+    * ``day``: its ``sleep_daily_stats`` row so far (finished naps, morning wake), or null.
+    * ``night_pending``: a newer night than the window's last one is logged but not over
+      yet (docs/SLEEP_METRICS.md §6), so the card is still showing the night before.
+    * ``awake_since`` (UTC) and ``current_wake_window_min`` (as of the request): the wake
+      window running now. Null while asleep, while the night isn't over, and when the log
+      has no row for today (e.g. nothing logged for days).
+    """
+
+    date: date
+    day: StatsDayOut | None
+    night_pending: bool
+    awake_since: datetime | None
+    current_wake_window_min: int | None
+
+
+class StatsOut(BaseModel):
+    """GET /api/babies/{id}/stats: one window (7, 14 or 30 sleep days).
+
+    ``summary`` and ``centers`` are null and ``daily`` empty until the baby has a
+    completed night. ``daily`` holds the sleep days with any data inside the window,
+    oldest first. ``today`` is the current sleep day, whatever the window.
+    """
+
+    days: StatsDays
+    summary: StatsSummaryOut | None
+    centers: StatsCentersOut | None
+    daily: list[StatsDayOut]
+    today: StatsTodayOut
+
+
+class StatsCompareOut(BaseModel):
+    """GET /api/babies/{id}/stats/compare: this week vs the previous week and vs the last
+    30 days (#34), exactly as ``sleepstats.compare.compare_week`` gives it.
+
+    ``week`` is null until the baby has a completed night. Each comparison says whether
+    there were enough complete days to compare (``enough_data``); when there were, each
+    number has its change (``diff``: minutes, or wakings per night) and a ``direction``:
+    "up", "down" or "same" ("about the same", below the thresholds in
+    ``sleepstats.rules.STABLE``). The screen turns these into plain words.
+    """
+
+    week: WeekComparison | None
 
 
 # ---------- chat ----------
 
 
+# Unicode categories that show nothing on screen: separators (Zs spaces, Zl/Zp line and
+# paragraph separators), control characters (Cc: tab, newline, NUL, ...) and format characters
+# (Cf: zero-width space U+200B, word joiner U+2060, byte-order mark U+FEFF, soft hyphen,
+# RTL/LTR marks, zero-width joiner, ...). Together they include every character str.strip()
+# removes. The phone uses the same rule in app.js (`hasVisibleText`, #119).
+_INVISIBLE_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
+
+
+def _stripped_text(text: str) -> str:
+    """``text`` without surrounding whitespace (``str.strip()``).
+
+    Refused if nothing visible is left: empty, only whitespace (#106), or only invisible
+    characters such as a zero-width space (#119). Invisible characters inside real text (an RTL
+    mark in Hebrew, the joiner in a ZWJ emoji) are kept as typed.
+    """
+    text = text.strip()
+    if all(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in text):
+        raise ValueError("must not be empty or only whitespace or invisible characters")
+    return text
+
+
 class ChatAsk(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    # Stripped with Python's str.strip() before the length check, so a whitespace-only or
+    # invisible-only question is refused (422) like an empty one, before anything is saved or
+    # the LLM is asked (#106, #119). str.strip(), not Pydantic's strip_whitespace: they
+    # disagree on some characters (e.g. "\x1f"), and the chatbot and the request-id hash use
+    # str.strip().
+    message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
+    # Made on the phone with crypto.randomUUID() for each question, and sent again with
+    # every retry of it, so the question is answered once (#71). Must be a random
+    # (version 4) UUID; optional so older app versions keep working.
+    request_id: UUID4 | None = None
 
 
 class ChatMessageOut(ORMModel):

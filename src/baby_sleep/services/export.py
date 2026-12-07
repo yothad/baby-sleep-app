@@ -1,19 +1,25 @@
 """Export a baby's sleep log to Excel (.xlsx).
 
 Three sheets:
-* **Sleep log**: one row per sleep, times in the baby's timezone.
-* **Daily totals**: per day (by the day the sleep started): number of sleeps, total,
-  longest stretch.
+* **Sleep log**: one row per sleep, times in the baby's timezone, with its sleep day and
+  whether it is night or a nap, and where and how the baby fell asleep when the parents said
+  (#21; the last two columns, so the older columns keep their places).
+* **Daily totals**: per sleep day (SLEEP_METRICS §1, #14: the naps of D + the night that
+  starts on the evening of D, so a 02:30 sleep counts for the day before): number of
+  sleeps, naps, night, total, longest stretch. Minutes here are rounded per sleep to
+  whole minutes, as in the daily stats, so they match the dashboard; the "Sleep log"
+  sheet keeps each sleep's minutes to 0.1.
 * **Comments**: everything parents and the consultant wrote.
 
 Values are written as real numbers/dates (not formulas), so the file shows correctly
 in previews (Gmail, WhatsApp, phone viewers) as well as in Excel and Google Sheets.
 """
 
+import enum
 import io
 import uuid
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
@@ -24,6 +30,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, BabyMember, Comment, SleepSession, User, utcnow
+from baby_sleep.services.sleep import sleep_labels
+from baby_sleep.sleepstats.daily import Interval
 
 HEADER_FILL = PatternFill("solid", fgColor="2A2640")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -35,6 +43,11 @@ DUR_FMT = "[h]:mm"
 def _local(dt: datetime | None, tz: ZoneInfo) -> datetime | None:
     """Excel has no timezones: write the baby's local wall-clock time, without tzinfo."""
     return dt.astimezone(tz).replace(tzinfo=None) if dt else None
+
+
+def _tag_text(tag: enum.StrEnum | None) -> str | None:
+    """A where/how tag as plain words ("on_their_own" → "on their own"); empty when not said."""
+    return tag.value.replace("_", " ") if tag else None
 
 
 def _sheet(ws: Worksheet, headers: list[str], widths: list[int]) -> None:
@@ -81,6 +94,10 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
         if c.sleep_session_id:
             comment_count[c.sleep_session_id] += 1
 
+    now = utcnow()
+    # Sleep day and night/nap from sleepstats (#14), the same as the log screen.
+    labels = sleep_labels(db, baby, sessions, now)
+
     wb = Workbook()
 
     # ---- Sleep log ----
@@ -90,7 +107,8 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     _sheet(
         ws,
         [
-            "Date",
+            "Sleep day",
+            "Night or nap",
             "Fell asleep",
             "Woke up",
             "Duration",
@@ -99,16 +117,18 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
             "Notes",
             "Logged by",
             "Comments",
+            "Fell asleep where",
+            "Fell asleep how",
         ],
-        [12, 17, 17, 10, 9, 13, 40, 14, 10],
+        [12, 12, 17, 17, 10, 9, 13, 40, 14, 10, 17, 16],
     )
-    now = utcnow()
     for s in sessions:
         start = s.start_at.astimezone(tz).replace(tzinfo=None)
         minutes = s.duration_minutes
         ws.append(
             [
-                start.date(),
+                labels[s.id].sleep_day,
+                "night" if labels[s.id].night else "nap",
                 start,
                 _local(s.end_at, tz) if s.end_at else "still asleep",
                 (minutes / 1440) if minutes is not None else None,
@@ -117,35 +137,58 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
                 s.notes or "",
                 names.get(s.created_by_id, "") if s.created_by_id else "",
                 comment_count.get(s.id, 0) or None,
+                _tag_text(s.fell_asleep_where),
+                _tag_text(s.fell_asleep_how),
             ]
         )
         r = ws.max_row
         ws.cell(r, 1).number_format = DATE_FMT
-        ws.cell(r, 2).number_format = DT_FMT
         ws.cell(r, 3).number_format = DT_FMT
-        ws.cell(r, 4).number_format = DUR_FMT
+        ws.cell(r, 4).number_format = DT_FMT
+        ws.cell(r, 5).number_format = DUR_FMT
     _finish(ws)
 
     # ---- Daily totals ----
-    days: dict[datetime, list[float]] = defaultdict(list)
+    # Finished sleeps only, as before: (whole minutes, is night) per sleep day. Rounded
+    # per sleep like DailyStats (Interval.minutes), so the totals match the dashboard.
+    days: dict[date, list[tuple[int, bool]]] = defaultdict(list)
     for s in sessions:
         if s.end_at is None or s.duration_minutes is None:
             continue
-        start = s.start_at.astimezone(tz).replace(tzinfo=None)
-        days[start.replace(hour=0, minute=0, second=0, microsecond=0)].append(s.duration_minutes)
+        minutes = Interval(s.start_at, s.end_at).minutes
+        days[labels[s.id].sleep_day].append((minutes, labels[s.id].night))
     wd = wb.create_sheet("Daily totals")
     _sheet(
         wd,
-        ["Date", "Sleeps", "Total sleep", "Total minutes", "Longest stretch"],
-        [12, 8, 12, 13, 15],
+        [
+            "Sleep day",
+            "Sleeps",
+            "Naps (minutes)",
+            "Night (minutes)",
+            "Total sleep",
+            "Total minutes",
+            "Longest stretch",
+        ],
+        [12, 8, 15, 16, 12, 13, 15],
     )
     for day in sorted(days):
-        mins = days[day]
-        wd.append([day.date(), len(mins), sum(mins) / 1440, round(sum(mins), 1), max(mins) / 1440])
+        mins = [m for m, _ in days[day]]
+        night = sum(m for m, is_night in days[day] if is_night)
+        wd.append(
+            [
+                day,
+                len(mins),
+                sum(mins) - night,
+                night,
+                sum(mins) / 1440,
+                sum(mins),
+                max(mins) / 1440,
+            ]
+        )
         r = wd.max_row
         wd.cell(r, 1).number_format = DATE_FMT
-        wd.cell(r, 3).number_format = DUR_FMT
         wd.cell(r, 5).number_format = DUR_FMT
+        wd.cell(r, 7).number_format = DUR_FMT
     _finish(wd)
 
     # ---- Comments ----

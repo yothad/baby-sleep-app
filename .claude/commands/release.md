@@ -1,16 +1,12 @@
 ---
-description: Prepare a release — a PR from dev into main for Yotam to merge.
+description: Weekly release — tidy dev through small reviewed PRs, bump the version, open the release PR (dev → main) for Yotam.
 ---
 
-Prepare a release of the Baby Sleep Log app (`docs/DEVELOPMENT.md` §3).
+Run the `release` agent (`.claude/agents/release.md`) for the Baby Sleep Log app, following `docs/DEVELOPMENT.md` §3 (Releases).
 
-1. `git fetch`; list the commits on `origin/dev` that aren't on `origin/main`. If none, say so and stop.
-2. Check: CI is green on the latest `dev` commit; no open `S1`/`S2` bug was introduced by these changes; the chatbot check passes on `dev`.
-3. Open a PR from `dev` into `main`, titled `release: <YYYY-MM-DD>`, with:
-   - **What's in it:** one line per change, grouped as features / fixes / chatbot / other, with PR links;
-   - **After merging:** any step Yotam must do (e.g. `recompute-stats` on production, a new setting on Render), or "nothing";
-   - **Try on the live app:** the 2–3 most important things to check;
-   - a reminder: **merge with "Create a merge commit", not squash.**
-4. Reply with the PR link and the "after merging" steps.
+- **Weekly:** every Monday morning as a scheduled task, after the nightly cycle. **On demand:** whenever Yotam says "release".
+- If Yotam asks for a quick release ("release now, no tidy-up"), skip Phase 1 and do Phase 2 only.
+- Phase 1 PRs follow the normal loop: `qa` re-test, `reviewer` review, merged into `dev` by the rule in DEVELOPMENT.md §4, or left for Yotam when they have "Needs your OK". At most 5 per week.
+- End with the agent's report: the release PR and its "after merging" steps, the tidy-up PRs, coverage before → after, security findings, branches deleted, issues filed for next week.
 
-Never merge it yourself.
+Never merge into `main`, never push directly to `dev` or `main`, never touch production. The release PR is merged by Yotam, with **"Create a merge commit"**.

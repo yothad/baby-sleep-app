@@ -11,14 +11,11 @@ from baby_sleep.chat.blocks import fit_to_budget, to_slots
 from baby_sleep.chat.checks import check_numbers, extract
 from baby_sleep.chat.contracts import ContextBlock, SafetyConfig
 from baby_sleep.chat.history import build_history, split_summary
-from baby_sleep.chat.llm import NamedProvider
-from baby_sleep.chat.pipeline import ChatDeps
 from baby_sleep.chat.safety import check_emergency, load_safety, rules_for
 from baby_sleep.chat.templates import TemplateError, load_template, render
 from baby_sleep.config import get_settings
-from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult, Message
+from baby_sleep.llm.provider import Message
 from baby_sleep.models import Baby, ChatMessage, ChatTrace, LLMCall, SleepDailyStats
-from baby_sleep.routers.chat import get_chat_deps
 
 # ---------------- safety ----------------
 NORMAL_QUESTIONS = [
@@ -167,38 +164,51 @@ def test_history_starts_fresh_after_a_long_gap() -> None:
 
 
 # ---------------- endpoint ----------------
-class FailingProvider:
-    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:  # type: ignore[no-untyped-def]
-        raise LLMError("429 rate limit")
+def _week_of_nights(now: datetime) -> list[tuple[datetime, datetime]]:
+    """Eight 10-hour nights, 17:00 to 03:00 UTC (19:00/20:00 to 05:00/06:00 Israel).
+
+    The last night starts 17:00 UTC two days before `now`'s UTC date, so it ended at
+    03:00 UTC yesterday: always in the past, whatever the time of day (#65). Anchoring it
+    one day later made it end at 03:00 UTC *today*, which the server rightly refuses as a
+    future end between 00:00 and 03:00 UTC.
+    """
+    last = now.astimezone(UTC).replace(hour=17, minute=0, second=0, microsecond=0)
+    last -= timedelta(days=2)
+    starts = [last - timedelta(days=k) for k in range(7, -1, -1)]
+    return [(s, s + timedelta(hours=10)) for s in starts]
 
 
-@pytest.fixture
-def chat(client):  # type: ignore[no-untyped-def]
-    """Returns a function that installs providers and gives access to them."""
-
-    def _install(*replies: str, fail_first: bool = False) -> FakeProvider:
-        fake = FakeProvider(list(replies) or ["Fine.\n<summary>Fine.</summary>"])
-        chain = [NamedProvider("fake", fake, "fake-model")]
-        if fail_first:
-            chain.insert(0, NamedProvider("down", FailingProvider(), "m"))
-        deps = ChatDeps(settings=get_settings(), chain=chain)
-        client.app.dependency_overrides[get_chat_deps] = lambda: deps
-        return fake
-
-    return _install
+@pytest.mark.parametrize(
+    "now",
+    [
+        "2026-12-06T00:00:00+00:00",
+        "2026-12-06T00:30:00+00:00",
+        "2026-12-06T02:59:59+00:00",
+        "2026-12-06T03:00:00+00:00",
+        "2026-12-06T03:01:00+00:00",
+        "2026-12-06T12:00:00+00:00",
+        "2026-12-06T23:59:59+00:00",
+        "2027-03-26T03:30:00+03:00",  # 00:30 UTC, just after Israel moves its clocks forward
+        "2027-10-31T02:30:00+02:00",  # 00:30 UTC, just after Israel moves them back
+    ],
+)
+def test_week_of_nights_all_end_in_the_past(now: str) -> None:
+    """#65: the chat tests' synthetic week must never contain a night ending in the future."""
+    when = datetime.fromisoformat(now)
+    nights = _week_of_nights(when)
+    assert len(nights) == 8
+    assert all(end <= when for _, end in nights)
+    # still recent: the last night ended within the past 2 days
+    assert when - nights[-1][1] < timedelta(days=2)
 
 
 def _log_week(client, world) -> None:  # type: ignore[no-untyped-def]
-    base = datetime.now(UTC).replace(hour=17, minute=0, second=0, microsecond=0) - timedelta(days=8)
-    for d in range(8):
-        night = base + timedelta(days=d)  # 17:00 UTC = 19:00/20:00 Israel
+    """Log `_week_of_nights` through the manual-add endpoint, as a parent would."""
+    for start, end in _week_of_nights(datetime.now(UTC)):
         r = client.post(
             f"/api/babies/{world.baby_id}/sleep",
             headers=world.mom,
-            json={
-                "start_at": night.isoformat(),
-                "end_at": (night + timedelta(hours=10)).isoformat(),
-            },
+            json={"start_at": start.isoformat(), "end_at": end.isoformat()},
         )
         assert r.status_code == 201, r.text
 

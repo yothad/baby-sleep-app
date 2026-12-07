@@ -16,7 +16,7 @@ Two tracks run in parallel on one codebase:
 2. **Yotam approves what matters; agents may merge the rest into `dev`.** Nothing reaches `main` (production) without Yotam's merge of a release PR. Into `dev` (staging), the agent loop may **squash-merge its own PR** when all of these hold: QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and the PR has **no "Needs your OK"** items. Anything with "Needs your OK" (or `review-unresolved`) waits for Yotam. Agents never push directly to `dev` or `main`, never merge into `main`, never deploy (§4).
 3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
-5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools`, and `chateval/scenarios.py` once the `chatbot-eval` PR is merged).
+5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools` and `chateval/scenarios.py`).
 6. **English only, for now.** Every user-facing string goes through `static/locales/en.json`, never hard-coded. New strings go only in `en.json`; the Hebrew screen shows the English text until a translation is added (`i18n.js` falls back to English). Don't break what already works in Hebrew and right-to-left. A full Hebrew pass is a later backlog task.
 7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `dev` (one migration head only). Every migration must run down cleanly (CI checks this).
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
@@ -142,7 +142,9 @@ Under 70 characters, no full stop at the end. **The PR title follows the same fo
 
 ### Releases: `dev` → `main`
 
-- When Yotam says "release" (`.claude/commands/release.md`), Claude opens a **release PR** from `dev` into `main`, titled `release: <date>`, listing every change since the last release (from the squash commits) and anything needing a step after merging (a backfill, a new setting).
+- **The release agent** (`.claude/agents/release.md`, command `/release`) runs **every Monday morning** (scheduled, after the nightly cycle) and **on demand**. Two phases:
+  1. **Tidy `dev`**, in at most 5 small PRs a week, each through QA and the reviewer: apply worthwhile review suggestions left over from merged PRs; remove stale notes and fix docs that drifted from the code; unify duplicated code; remove dead and deprecated code (checked with `vulture`, never chatbot logic or migrations); add missing tests (guided by a `pytest-cov` coverage report: unit, smoke, e2e); security updates for vulnerable packages (`pip-audit`); delete merged branches. Behaviour never changes in this phase.
+  2. **Release:** bump the version (semantic: minor if any feature, patch otherwise) and open the **release PR** from `dev` into `main`, titled `release: vX.Y.Z (<date>)`, with release notes (grouped changes, coverage, suggestions not applied, steps after merging, what to try on the live app). After Yotam merges, the merge commit is tagged `vX.Y.Z`.
 - Yotam merges it with a **regular merge commit, never squash**. Squashing would make `dev` and `main` look different to git, and every later release would conflict.
 - Nothing needs syncing back: after a release, `main` is a snapshot of `dev`.
 
@@ -218,9 +220,9 @@ Never anything labelled `needs-triage` or `needs-decision`.
 
 ### When it runs and where the report goes
 
-- **Nightly** as a scheduled task (around 02:00 Israel time, while Claude's usage limit is fresh), and **on demand** whenever Yotam asks for a cycle.
+- **Nightly** as a scheduled task ("Baby Sleep nightly agent cycle", 01:42 Israel time, in the cloud environment `baby-sleep-app`, while Claude's usage limit is fresh), and **on demand** whenever Yotam asks for a cycle.
 - **Each cycle keeps going** (next task, next PR) until 2 PRs are waiting, nothing triaged is left, or the usage limit is reached.
-- **The report:** each nightly run is its own session in the Claude app, with a phone notification when it finishes. The report waits there, and Yotam can answer in that session ("#14: option B", "priorities"). Everything it mentions is also on GitHub, so it can equally be picked up in any other session.
+- **The report:** each nightly run continues in Yotam's Claude Code session for this project (no phone notification). The report waits there, and Yotam can answer in that session ("#14: option B", "priorities"). Everything it mentions is also on GitHub, so it can equally be picked up in any other session.
 
 ### Severity (QA uses this in every bug)
 
@@ -256,6 +258,8 @@ A separate **question issue** (label `needs-decision`, template `.github/ISSUE_T
 - Comments explain *why* (a rule, an edge case, a decision), not *what* the line does. Link the issue or `SLEEP_METRICS.md` section when a rule comes from there.
 - Full type hints everywhere (`mypy --strict` passes).
 
+**Tunable fixed values go in `src/baby_sleep/tuning.py`**: one named constant each, with what it does, its unit and a safe range (secrets and per-server settings stay in `config.py`).
+
 **No duplicated code.**
 - Before writing a helper, search for an existing one.
 - Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or `src/baby_sleep/utils/` for generic helpers (dates and timezones, formatting). Front-end helpers go in one shared JS module, not copied between screens.
@@ -275,7 +279,7 @@ Keep as plain functions what Python and FastAPI expect as functions: route handl
 | **Unit** | one function or class, no network, fast | `tests/`, plain pytest; sleep rules and date logic tested against hand-worked examples |
 | **API / integration** | an endpoint with a real database (SQLite, and Postgres in CI), access rules included | `tests/` with the FastAPI test client |
 | **Smoke** | the app starts, health check, main pages and endpoints answer, migrations apply on an empty database | marked `@pytest.mark.smoke`; run first, and against a deploy |
-| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (backlog S0.8); for every change to a flow or a screen |
+| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42, not built yet: until then, cover flows with API tests); for every change to a flow or a screen |
 
 Bug fixes always start with a failing test at the lowest level that shows the bug.
 
@@ -375,6 +379,7 @@ Closes #<issue>
 ## 9. Interfaces between the tracks
 
 - **Sleep numbers:** `sleepstats.summarize()` and `sleep_daily_stats` are the single source for both the dashboards and the chatbot. Neither track computes its own version.
+- **A day = the sleep day** (SLEEP_METRICS §1); never group by calendar date. Screens that list sleeps take each sleep's day and night/nap from `sleepstats.daily.label_sleeps` (#14).
 - **Database:** one migration head. Whoever merges second rebases and renumbers nothing; Alembic handles the order.
 - **Translations:** app strings in `static/locales/`. The chatbot answers in English (Hebrew via translation later, per the plan).
 - **Synthetic data:** both tracks use `devtools` (fake days) and `chateval/scenarios.py` (babies with known numbers). The QA agent checks dashboard numbers against these known values.

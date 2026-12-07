@@ -10,7 +10,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 - Owner: Yotam, a data scientist rather than a software developer. Explain clearly; prefer simple, well-tested code over clever code.
 
 ## Two tracks
-- **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`.
+- **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`. Weekly tidy-up and release: the `release` agent (`.claude/commands/release.md`).
 - **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2). Database, access, deploy/CI, deleting data, env vars and outside services are flagged: plan and build, with the plan and questions under "Needs your OK" in the PR (§2).
 
 ## Commands
@@ -23,6 +23,7 @@ TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
 uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
+uv run baby-sleep usage                   # free-tier use vs limits (read-only; real numbers need the production settings)
 ```
 
 ## Rules that matter most
@@ -36,6 +37,7 @@ uv run baby-sleep recompute-stats         # every agent run, before testing; and
 8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
 9. **Fresh stats first:** every agent, before testing or building, runs `uv run baby-sleep recompute-stats` on its working database (after migrations and loading synthetic data), so the `sleep_daily_stats` table matches the sleep logs. Run it again after changing `sleepstats/` or loading more data.
 10. Unsure, or about to make a big call? Choose the option you recommend, build it, and write the question in the PR under "Needs your OK" (label `needs-decision`); Yotam answers after the cycle (DEVELOPMENT.md §5).
+11. **A day = the sleep day** (`docs/SLEEP_METRICS.md` §1, 07:00 cut); never group by calendar date (#14).
 
 ## Where things are
 | What | Where |
@@ -44,6 +46,7 @@ uv run baby-sleep recompute-stats         # every agent run, before testing; and
 | Business logic | `src/baby_sleep/services/` |
 | Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
 | Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
+| Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py` (secrets and per-server settings stay in `config.py`) |
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |

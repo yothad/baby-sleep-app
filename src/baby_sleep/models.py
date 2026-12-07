@@ -7,6 +7,8 @@ users ──< baby_members >── babies ──< sleep_sessions
                               ├──< invitations
                               ├──< comments
                               └──< chat_messages ──< chat_traces
+chat_requests: one row per chat request id the phone sent (#71), so a question sent twice
+    (automatic retry, "Try again") is asked once
 llm_calls: one row per chatbot answer (cost tracking, no question text)
 chat_traces: everything the LLM saw and said, for accuracy analysis (has text)
 
@@ -42,6 +44,7 @@ from sqlalchemy import (
     Time,
     UniqueConstraint,
     Uuid,
+    false,
     text,
 )
 from sqlalchemy.engine import Dialect
@@ -111,6 +114,69 @@ class SleepSource(enum.StrEnum):
     MANUAL = "manual"  # typed in after the fact
 
 
+class FellAsleepWhere(enum.StrEnum):
+    """Where the baby fell asleep (#21). Optional on every sleep."""
+
+    CRIB = "crib"
+    CONTACT = "contact"  # on a parent: held, in a carrier, in bed next to them
+    STROLLER = "stroller"
+    CAR = "car"
+    OTHER = "other"
+
+
+class FellAsleepHow(enum.StrEnum):
+    """How the baby fell asleep (#21). Optional on every sleep.
+
+    The list is Yotam's answer of 7 Dec on PR #154: "fed" became breast and bottle.
+    Keep it in step with HOW in migration 78a46aac8a81 and SLEEP_TAGS in static/app.js.
+    """
+
+    ON_THEIR_OWN = "on_their_own"
+    BREAST = "breast"  # breastfed to sleep
+    BOTTLE = "bottle"
+    ROCKED = "rocked"
+    OTHER = "other"
+
+
+def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
+    """A short text column limited to ``enum_cls``'s values by a CHECK constraint.
+
+    Not a native Postgres enum type (unlike ``sleep_source``): the categories are new and
+    may still change (on 7 Dec "fed" already became breast / bottle), and swapping a CHECK
+    constraint is one simple step on both databases, while a value can't be removed from a
+    Postgres enum type. SQLite enforces the CHECK too.
+    """
+    return Enum(
+        enum_cls,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=16,
+        values_callable=lambda e: [m.value for m in e],
+    )
+
+
+class EndReason(enum.StrEnum):
+    """How a sleep ended (#29). NULL while the sleep is still open."""
+
+    BUTTON = "button"  # WAKE UP (the big button or "Woke up earlier…")
+    MANUAL = "manual"  # typed in: added by hand, or its end time set or changed in an edit
+    AUTO_LIMIT = "auto_limit"  # stopped by the app at start + the age limit (tuning.py)
+
+
+def _end_reason_on_insert(context: Any) -> EndReason | None:
+    """Default ``end_reason`` for a row inserted without one: a sleep saved already
+    finished was typed in, so ``manual``; an open sleep has none.
+
+    The app sets the reason itself on every path (services/sleep.py, sleep_bulk.py); this
+    covers rows written directly, such as the synthetic data of devtools and the chatbot
+    scenarios. (A database check "finished <=> has a reason" comes in a later PR, once no
+    code that predates this column can still be running: see PR #157.)
+    """
+    end_at = context.get_current_parameters().get("end_at")
+    return EndReason.MANUAL if end_at is not None else None
+
+
 class User(TimestampMixin, Base):
     __tablename__ = "users"
 
@@ -144,6 +210,10 @@ class Baby(TimestampMixin, Base):
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    # The demo account's synthetic baby (#54). Only babies marked here may be refreshed
+    # (and their old data deleted) by `baby-sleep demo-refresh`; leave them out of any
+    # analysis of real families' data. The server default fills existing rows with false.
+    is_demo: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     members: Mapped[list["BabyMember"]] = relationship(
         back_populates="baby", cascade="all, delete-orphan"
@@ -212,12 +282,24 @@ class SleepSession(TimestampMixin, Base):
     source: Mapped[SleepSource] = mapped_column(
         Enum(SleepSource, name="sleep_source", values_callable=lambda e: [m.value for m in e])
     )
+    # How it ended (#29): WAKE UP, typed in, or stopped automatically at the age limit.
+    end_reason: Mapped[EndReason | None] = mapped_column(
+        Enum(EndReason, name="sleep_end_reason", values_callable=lambda e: [m.value for m in e]),
+        default=_end_reason_on_insert,
+    )
     notes: Mapped[str | None] = mapped_column(Text)
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
     ended_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # Where and how the baby fell asleep (#21): optional one-tap tags, NULL = not said.
+    fell_asleep_where: Mapped[FellAsleepWhere | None] = mapped_column(
+        _tag_column_type(FellAsleepWhere, "fell_asleep_where")
+    )
+    fell_asleep_how: Mapped[FellAsleepHow | None] = mapped_column(
+        _tag_column_type(FellAsleepHow, "fell_asleep_how")
     )
 
     baby: Mapped[Baby] = relationship(back_populates="sleep_sessions")
@@ -332,6 +414,9 @@ class SleepDailyStats(Base):
     night_awake_min: Mapped[int | None]
     night_wakings: Mapped[int | None]
     longest_stretch_min: Mapped[int | None]
+    # Rule 7 (#10): the night ended before 04:00 next day (``daily.night_ended_early``).
+    # The server default fills existing rows with false until recompute-stats runs.
+    unusual: Mapped[bool] = mapped_column(default=False, server_default=false())
     # day
     morning_wake: Mapped[time | None] = mapped_column(Time())
     naps_count: Mapped[int] = mapped_column(default=0)
@@ -405,3 +490,50 @@ class ChatTrace(Base):
     # Filled later: a parent's thumbs up/down, and labels from you or an LLM judge.
     feedback: Mapped[int | None]
     label: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+class ChatRequestStatus(enum.StrEnum):
+    IN_PROGRESS = "in_progress"  # the chatbot is answering it right now
+    DONE = "done"  # answered; ``message_id`` is the saved answer
+    FAILED = "failed"  # the chatbot crashed; the same id may be sent again
+
+
+class ChatRequest(Base):
+    """One chat request id sent by the phone, so the same question is never asked twice (#71).
+
+    The phone makes a random id for each question (``crypto.randomUUID()``) and sends it
+    again on an automatic retry or "Try again". The chat router writes this row before
+    calling the chatbot and updates it afterwards; see ``services/chat_requests.py``.
+
+    The id belongs to one question only: the row keeps the baby and a SHA-256 hash of the
+    question (never the text), and the same id with another baby or text is refused.
+    """
+
+    __tablename__ = "chat_requests"
+    __table_args__ = (
+        # Ids are per user: another parent's identical id is a different request.
+        UniqueConstraint("user_id", "request_id", name="uq_chat_requests_user_request"),
+        CheckConstraint("status IN ('in_progress', 'done', 'failed')", name="status_valid"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # When the current attempt started (reset when a failed request is sent again). Rows
+    # older than a day are ignored.
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    baby_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("babies.id", ondelete="CASCADE"), index=True
+    )
+    request_id: Mapped[uuid.UUID] = mapped_column(Uuid)  # made on the phone
+    question_hash: Mapped[str] = mapped_column(String(64))  # SHA-256 hex of the question
+    status: Mapped[str] = mapped_column(String(16), default=ChatRequestStatus.IN_PROGRESS)
+    # The saved answer, once done.
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="SET NULL")
+    )
+    # The parent's saved question, once done (#93), so a replay returns exactly this
+    # question/answer pair. Null on rows from before #93: their question is found from
+    # the answer by time instead (see the service).
+    question_message_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("chat_messages.id", ondelete="SET NULL")
+    )

@@ -27,6 +27,17 @@
     <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
   </section>
 
+  <!-- ===== Can't reach the server (issue #62): shown instead of log in, retries by itself ===== -->
+  <section id="view-offline" class="view center" hidden>
+    <div class="card-narrow text-center">
+      <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
+      <h2 data-i18n="offline.title">Can't reach the server</h2>
+      <p class="muted" data-i18n="offline.text">Your data is safe. Check your connection; we'll keep trying.</p>
+      <button class="btn-primary" id="offline-retry" data-i18n="offline.retry">Try again</button>
+      <p class="muted" id="offline-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+
   <!-- ===== Log in / Sign up ===== -->
   <section id="view-auth" class="view center" hidden>
     <div class="card-narrow">
@@ -177,8 +188,9 @@
         <span class="big-icon" id="big-icon" aria-hidden="true"></span>
         <span class="big-text" id="big-text">…</span>
       </button>
-      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus(). -->
-      <button class="link earlier-link" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
+      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus();
+           "pending" keeps it invisible until the selected baby's status has loaded (#95). -->
+      <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
     </div>
 
     <div id="invite-card" class="nudge" hidden>
@@ -191,10 +203,28 @@
     </div>
 
     <nav class="bottom-actions">
-      <button class="btn-small" id="manual-btn" data-i18n="main.addManually">＋ Add manually</button>
-      <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ View log</button>
+      <button class="btn-small" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
+      <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ Log</button>
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
+
+    <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
+         Below the bottom buttons, like the card under it: the big button and the three actions
+         stay on screen without scrolling (#17), even on a short phone. -->
+    <div id="tags-card" class="tags-card" hidden>
+      <div class="tags-head">
+        <strong id="tags-title"></strong>
+        <span class="tags-optional" data-i18n="common.optional">(optional)</span>
+        <button class="nudge-close" id="tags-close" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+      </div>
+      <button class="tag-same" id="tags-same" type="button" hidden></button>
+      <div id="tags-chips"></div>
+    </div>
+
+    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
+         Below the bottom buttons, so the big button and the three actions stay on screen
+         without scrolling (#17); scroll down for the card. -->
+    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
@@ -206,11 +236,15 @@
     </header>
     <p class="hint" data-i18n="chat.disclaimer">Answers come from your log and general guidance. Not medical advice. English only for now.</p>
     <div id="chat-list" class="chat-list" aria-live="polite"></div>
-    <form id="chat-form" class="comment-form chat-form">
-      <textarea name="message" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about your baby's sleep…" required></textarea>
-      <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
-    </form>
-    <p class="error" id="chat-error" role="alert"></p>
+    <!-- The error line sits with the send box, inside the part that stays at the bottom of the
+         screen, so a failed send's error is always visible (#70). -->
+    <div class="chat-footer">
+      <p class="error" id="chat-error" role="alert"></p>
+      <form id="chat-form" class="comment-form chat-form">
+        <textarea name="message" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
+        <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
+      </form>
+    </div>
   </section>
 
   <!-- ===== Log (parents + consultant) ===== -->
@@ -228,17 +262,45 @@
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
       </div>
     </div>
+    <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
+    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
+  </section>
+
+  <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->
+  <section id="view-bulk" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="bulk-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="bulk.title">Add several sleeps</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <p class="hint" id="bulk-hint"></p>
+    <div id="bulk-rows" class="bulk-rows"></div>
+    <div class="bulk-footer">
+      <p class="error" id="bulk-error" role="alert"></p>
+      <p class="bulk-summary" id="bulk-summary" role="status" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="bulk-add" data-i18n="bulk.addRow">＋ Add row</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-primary" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
+        <button type="button" class="btn-ghost" id="bulk-more" data-i18n="bulk.addMore" hidden>Add more</button>
+        <button type="button" class="btn-primary" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
+      </div>
+    </div>
   </section>
 
   <!-- ===== Manual entry / edit sheet ===== -->
   <dialog id="manual-dialog" class="sheet">
-    <form id="manual-form" method="dialog">
+    <form id="manual-form" method="dialog" novalidate>
       <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
       <label><span data-i18n="field.fellAsleep">Fell asleep</span><input type="datetime-local" name="start_at" required></label>
       <label><span data-i18n="field.wokeUp">Woke up</span><input type="datetime-local" name="end_at" required></label>
       <label><span data-i18n="field.notes">Notes</span><textarea name="notes" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
+      <!-- Where / How the baby fell asleep, optional (#21). Filled by fillTagChips(). -->
+      <div id="manual-tags" class="manual-tags"></div>
       <p class="error" id="manual-error" role="alert"></p>
+      <!-- Only when adding: several sleeps at once, e.g. a weekend away (#38). -->
+      <button type="button" class="link small manual-several" id="manual-several" data-i18n="bulk.open">Add several sleeps at once…</button>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost danger" id="manual-delete" data-i18n="common.delete" hidden>Delete</button>
         <span class="spacer"></span>
@@ -248,12 +310,26 @@
     </form>
   </dialog>
 
+  <!-- ===== Delete a sleep: asks first, and warns when its note or comments go too (#18) ===== -->
+  <dialog id="delete-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 data-i18n="deleteSleep.title">Delete this sleep?</h3>
+      <p class="delete-warning" id="delete-warning" hidden></p>
+      <p class="error" id="delete-error" role="alert"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="delete-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn-ghost danger" id="delete-confirm" data-i18n="common.delete">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ===== "Earlier…": fell asleep / woke up X minutes ago, or fix the start of an ongoing sleep (#17) ===== -->
   <dialog id="when-dialog" class="sheet">
     <form id="when-form" method="dialog" novalidate>
       <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
       <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
-      <label><span data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
+      <label><span id="when-pick-label" data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
       <p class="error" id="when-error" role="alert"></p>
       <div class="sheet-actions">
         <span class="spacer"></span>
@@ -261,6 +337,21 @@
         <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- ===== WAKE UP on a sleep past its automatic-stop limit: end it now or at the limit (#29) ===== -->
+  <dialog id="overdue-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 id="overdue-question"></h3>
+      <div class="overdue-choices">
+        <button type="button" class="btn-primary" id="overdue-now" data-i18n="overdue.endNow">End it now</button>
+        <button type="button" class="btn-ghost" id="overdue-limit"></button>
+      </div>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="overdue-cancel" data-i18n="common.cancel">Cancel</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- ===== One sleep: details + comments ===== -->
@@ -280,7 +371,7 @@
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
       <p class="error" id="sleep-error" role="alert"></p>
-      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="sleep-close" data-i18n="common.close">Close</button></div>
+      <div class="sheet-actions"><button class="btn-ghost" id="sleep-reopen" data-i18n="sleep.reopen" hidden>Still asleep: reopen</button><span class="spacer"></span><button class="btn-ghost" id="sleep-close" data-i18n="common.close">Close</button></div>
     </div>
   </dialog>
 

@@ -65,6 +65,8 @@ services:
     # but every sync:false value comes from the STAGING Supabase project.
     autoDeployTrigger: checksPass
     envVars:
+      - key: APP_VARIANT
+        value: staging   # orange STAGING icons and "(staging)" name
       - key: ENVIRONMENT
         value: prod
       - key: DATABASE_URL

@@ -1,6 +1,6 @@
 [project]
 name = "baby-sleep"
-version = "0.1.0"
+version = "0.2.0"
 description = "Baby sleep log: parents record sleep, a sleep consultant views it."
 readme = "README.md"
 authors = [{ name = "Yotam Hadar" }]
@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.scripts]
-# Admin CLI: create users, babies and memberships (there is no public sign-up).
+# Admin CLI for support tasks (people sign up in the app): `uv run baby-sleep --help`.
 baby-sleep = "baby_sleep.cli:app"
 
 [build-system]

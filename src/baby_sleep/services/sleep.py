@@ -5,13 +5,30 @@ in the same transaction (see baby_sleep.sleepstats).
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import Baby, Comment, SleepSession, SleepSource, User
+from baby_sleep.models import (
+    Baby,
+    Comment,
+    EndReason,
+    FellAsleepHow,
+    FellAsleepWhere,
+    SleepSession,
+    SleepSource,
+    User,
+)
+from baby_sleep.sleepstats.daily import (
+    Interval,
+    SleepLabel,
+    label_sleeps,
+    night_window,
+    sleep_day_of,
+)
 from baby_sleep.sleepstats.store import refresh_for_change
 
 
@@ -23,10 +40,60 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def get_open_session(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
-    return db.scalar(
-        select(SleepSession).where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_(None))
-    )
+# The same messages for the same mistake on every path (start, stop, edit, reopen, undo),
+# so the app can show them as they are (the "Earlier…" sheet, the toast, the log). The big
+# button in app.js also tells the start/stop ones apart by their text (#16), so a change here
+# fails tests/test_tap_time_retry.py until app.js is changed with it.
+START_IN_FUTURE = "Start time cannot be in the future"
+END_IN_FUTURE = "Wake-up time cannot be in the future"
+ALREADY_SLEEPING = "Baby is already sleeping"
+NOT_SLEEPING = "Baby is not sleeping"
+WAKE_BEFORE_START = "Wake-up time must be after the sleep start"
+OVERLAPS = "Overlaps an existing sleep entry"
+NOT_MOST_RECENT_REOPEN = "Only the most recent sleep can be reopened"
+NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
+HAS_CONTENT = "This sleep has a note or comments"
+TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
+STILL_OPEN = "Only a finished sleep can be undone"
+PAST_AUTO_STOP = "This sleep is past its automatic stop time; edit its end time instead"
+
+
+# Where/how the baby fell asleep (#21), by column name: only the tags a request sent
+# (``SleepTags.tag_changes``); a value of None clears that tag.
+TagChanges = dict[str, FellAsleepWhere | FellAsleepHow | None]
+TAG_COLUMNS = ("fell_asleep_where", "fell_asleep_how")
+
+
+def _apply_tags(session: SleepSession, tags: TagChanges | None) -> None:
+    """Set the where/how tags given in ``tags`` on ``session``; the others stay as they are.
+
+    The tags don't change any sleep number, so no stats row needs rebuilding for them.
+    """
+    for name, value in (tags or {}).items():
+        if name not in TAG_COLUMNS:  # a programming error, never user input (schemas forbid it)
+            raise ValueError(f"Not a sleep tag: {name}")
+        setattr(session, name, value)
+
+
+def _reject_future(at: datetime | None, message: str) -> None:
+    """Refuse a time later than the server's clock (UTC); ``None`` means "now" and passes.
+
+    Strict, with no tolerance for a phone clock that runs fast: a wake-up in the future
+    would block the main button until then (issue #11). Manual add has the same rule in
+    ``SleepManualCreate``.
+    """
+    if at is not None and at > _now():
+        raise SleepError(message)
+
+
+def get_open_session(db: Session, baby_id: uuid.UUID, *, lock: bool = False) -> SleepSession | None:
+    """The baby's open (ongoing) sleep, or None. ``lock``: read it under a row lock, with
+    what is saved now (FOR UPDATE on Postgres), so a concurrent automatic stop (#29) and
+    this change can't both write it."""
+    q = select(SleepSession).where(SleepSession.baby_id == baby_id, SleepSession.end_at.is_(None))
+    if lock:
+        q = q.with_for_update().execution_options(populate_existing=True)
+    return db.scalar(q)
 
 
 def get_last_finished(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
@@ -57,17 +124,16 @@ def _check_overlap(
         q = q.where(SleepSession.id != exclude_id)
     clash = db.scalar(q.limit(1))
     if clash is not None:
-        raise SleepError("Overlaps an existing sleep entry")
+        raise SleepError(OVERLAPS)
 
 
 def start_sleep(
     db: Session, baby: Baby, user: User, at: datetime | None = None, notes: str | None = None
 ) -> SleepSession:
     if get_open_session(db, baby.id) is not None:
-        raise SleepError("Baby is already sleeping")
+        raise SleepError(ALREADY_SLEEPING)
+    _reject_future(at, START_IN_FUTURE)
     start = at or _now()
-    if start > _now():
-        raise SleepError("Start time cannot be in the future")
     _check_overlap(db, baby.id, start, None)
     session = SleepSession(
         baby_id=baby.id,
@@ -81,20 +147,37 @@ def start_sleep(
         db.commit()
     except IntegrityError as e:  # the other parent pressed start at the same moment
         db.rollback()
-        raise SleepError("Baby is already sleeping") from e
+        raise SleepError(ALREADY_SLEEPING) from e
     db.refresh(session)
     return session
 
 
-def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) -> SleepSession:
-    session = get_open_session(db, baby.id)
+def stop_sleep(
+    db: Session,
+    baby: Baby,
+    user: User,
+    at: datetime | None = None,
+    tags: TagChanges | None = None,
+) -> SleepSession:
+    """WAKE UP: end the open sleep at ``at`` (or now), ``end_reason = button``, setting any
+    tags sent (#21).
+
+    It never replaces an automatic stop (#29, Yotam on PR #157): when the app already
+    stopped the sleep, this is "not sleeping" like any other WAKE UP with nothing open, and
+    the app offers to fix the end through the normal edit. The open sleep is read under a
+    row lock, so a WAKE UP and an automatic stop at the same moment can't both write.
+    """
+    session = get_open_session(db, baby.id, lock=True)
     if session is None:
-        raise SleepError("Baby is not sleeping")
+        raise SleepError(NOT_SLEEPING)
+    _reject_future(at, END_IN_FUTURE)
     end = at or _now()
     if end <= session.start_at:
-        raise SleepError("Wake-up time must be after the sleep start")
+        raise SleepError(WAKE_BEFORE_START)
     session.end_at = end
+    session.end_reason = EndReason.BUTTON
     session.ended_by_id = user.id
+    _apply_tags(session, tags)
     db.flush()
     refresh_for_change(db, baby, (session.start_at, end))
     db.commit()
@@ -103,17 +186,26 @@ def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) 
 
 
 def add_manual(
-    db: Session, baby: Baby, user: User, start: datetime, end: datetime, notes: str | None
+    db: Session,
+    baby: Baby,
+    user: User,
+    start: datetime,
+    end: datetime,
+    notes: str | None,
+    tags: TagChanges | None = None,
 ) -> SleepSession:
+    """Add a finished sleep typed in afterwards, with its tags if given (#21)."""
     _check_overlap(db, baby.id, start, end)
     session = SleepSession(
         baby_id=baby.id,
         start_at=start,
         end_at=end,
         source=SleepSource.MANUAL,
+        end_reason=EndReason.MANUAL,
         notes=notes,
         created_by_id=user.id,
     )
+    _apply_tags(session, tags)
     db.add(session)
     db.flush()
     refresh_for_change(db, baby, (start, end))
@@ -128,20 +220,41 @@ def update_session(
     start: datetime | None,
     end: datetime | None,
     notes: str | None,
+    tags: TagChanges | None = None,
 ) -> SleepSession:
+    """Change a sleep's times, note and/or tags; anything not sent stays as it is.
+
+    ``tags`` holds only the where/how tags the request sent: None there clears a tag (#21).
+    """
+    # Only the times sent in this request are checked, so editing the notes of an older
+    # entry still works even if it was saved with a future time before this rule.
+    _reject_future(start, START_IN_FUTURE)
+    _reject_future(end, END_IN_FUTURE)
     new_start = start or session.start_at
     new_end = end if end is not None else session.end_at
     if new_end is not None and new_end <= new_start:
         raise SleepError("end_at must be after start_at")
-    _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
     old = (session.start_at, session.end_at)
+    # A note or tag change (e.g. each where/how chip, #21) moves no time: no overlap to check
+    # and no stats row to rebuild.
+    times_changed = (new_start, new_end) != old
+    if times_changed:
+        _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
+    # A new end time typed in makes the sleep "manual" (#29), also for one that was ended
+    # by WAKE UP or stopped automatically. Editing only the start or the note keeps how it
+    # ended (the app's edit sheet sends the end unchanged then).
+    if new_end is None:
+        session.end_reason = None
+    elif new_end != session.end_at:
+        session.end_reason = EndReason.MANUAL
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
         session.notes = notes
+    _apply_tags(session, tags)
     db.flush()
     baby = db.get(Baby, session.baby_id)
-    if baby is not None:
+    if baby is not None and times_changed:
         refresh_for_change(db, baby, old, (new_start, new_end))
     db.commit()
     db.refresh(session)
@@ -158,6 +271,98 @@ def delete_session(db: Session, session: SleepSession) -> None:
     db.commit()
 
 
+# A sleep this short is a mistaken tap (#76): SLEEP then WAKE UP a second later. Only such a
+# sleep may be removed by the toast's Undo; deleting any other goes through the log's
+# confirmation (#18). The app offers Undo with the same minute (MISTAP_MINUTES in
+# static/app.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
+MISTAP_MAX = timedelta(minutes=1)
+
+
+def _has_later_sleep(db: Session, session: SleepSession) -> bool:
+    """Whether the baby has a sleep that starts after this one (manual entries included)."""
+    later = db.scalar(
+        select(SleepSession.id)
+        .where(
+            SleepSession.baby_id == session.baby_id,
+            SleepSession.start_at > session.start_at,
+            SleepSession.id != session.id,
+        )
+        .limit(1)
+    )
+    return later is not None
+
+
+def reopen_session(db: Session, session: SleepSession) -> SleepSession:
+    """Clear the end time of the baby's most recent sleep: the baby is still asleep (#18).
+
+    Used by "Still asleep: reopen" on the log's detail sheet, and meant for F2 ("she was
+    still asleep then"). Refused (``SleepError``, 409) when a sleep is already running (this
+    one or another: only one may be open) or a later sleep exists, since reopening it would
+    overlap that one. The note and comments stay. The stats rows of the days the finished
+    sleep touched are rebuilt: an open sleep isn't counted until it ends, exactly as after a
+    fresh start. The row is read again under a row lock, so the checks see an edit the other
+    parent saved meanwhile (as in ``discard_session``).
+    """
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    session = fresh
+    if session.end_at is None or get_open_session(db, session.baby_id) is not None:
+        raise SleepError(ALREADY_SLEEPING)
+    if _has_later_sleep(db, session):
+        raise SleepError(NOT_MOST_RECENT_REOPEN)
+    baby = db.get(Baby, session.baby_id)
+    # Reopened past its automatic stop time, the next read would end it again at once (and
+    # replace a typed or WAKE UP end with the limit): refuse, and let the parent edit the end
+    # instead (QA and review on #29). Imported here: auto_stop builds on this module.
+    from baby_sleep.services.auto_stop import auto_stop_at
+
+    if baby is not None and _now() >= auto_stop_at(db, baby, session):
+        raise SleepError(PAST_AUTO_STOP)
+    old = (session.start_at, session.end_at)
+    session.end_at = None
+    session.end_reason = None  # open again: it hasn't ended (#29)
+    session.ended_by_id = None
+    try:
+        db.flush()
+    except IntegrityError as e:  # the other parent pressed start at the same moment
+        db.rollback()
+        raise SleepError(ALREADY_SLEEPING) from e
+    if baby is not None:
+        refresh_for_change(db, baby, old)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def discard_session(db: Session, session: SleepSession) -> None:
+    """Delete a sleep logged by mistake: the toast's Undo after a SLEEP → WAKE UP double tap.
+
+    Only the baby's most recent sleep, finished and shorter than ``MISTAP_MAX``, with no note
+    and no comments (#76). Anything else is refused with ``SleepError`` (409): an open sleep of
+    any age, a real sleep, or one with a note or comments, whose deletion needs the log's
+    confirmation (#18).
+
+    The row is read again under a row lock first, and every check runs on that fresh row in
+    the same transaction. Otherwise, on Postgres, a comment, note or end time saved by someone
+    else between the checks and the delete could be removed with it (the comments cascade):
+    a comment insert needs a key-share lock on this row, so it waits, then fails on the
+    foreign key once the row is gone. SQLite ignores FOR UPDATE but runs one writer at a time.
+    """
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    if fresh.end_at is None:
+        raise SleepError(STILL_OPEN)
+    if fresh.notes or comment_counts(db, [fresh.id]).get(fresh.id, 0):
+        raise SleepError(HAS_CONTENT)
+    if _has_later_sleep(db, fresh):
+        raise SleepError(NOT_MOST_RECENT_UNDO)
+    if fresh.end_at - fresh.start_at >= MISTAP_MAX:
+        raise SleepError(TOO_LONG_TO_DISCARD)
+    delete_session(db, fresh)
+
+
 def list_sessions(
     db: Session,
     baby_id: uuid.UUID,
@@ -172,6 +377,48 @@ def list_sessions(
         q = q.where(SleepSession.start_at < until)
     q = q.order_by(SleepSession.start_at.desc()).limit(limit)
     return list(db.scalars(q))
+
+
+def sleep_labels(
+    db: Session, baby: Baby, rows: list[SleepSession], now: datetime | None = None
+) -> dict[uuid.UUID, SleepLabel]:
+    """Sleep day and night/nap of each sleep in ``rows``, keyed by sleep id (#14).
+
+    The labels come from ``sleepstats.label_sleeps``, never a second definition. A label
+    can depend on sleeps outside the page, so they are read as context too, in one query
+    (a page cut by ``until`` or ``limit`` may leave them out):
+
+    * after the newest row, up to the end of its night window: whether a late catnap is
+      night depends on the sleeps after it (SLEEP_METRICS §2, rule 3), and catnaps chain;
+    * before the oldest row, back to 19:00 of its sleep day (every sleep that ends after
+      then): a 04:00-07:00 sleep is a nap only after 60+ min awake since the night's last
+      sleep ended, or since 04:00 if later (rule 4a), so an early nap at the bottom of a
+      page needs that night.
+
+    An ongoing sleep is labelled as if it ended ``now`` (rule 9). Accepted gap: an ongoing
+    sleep that started 17:00-19:00 reads as a nap until it lasts past 19:30 (rule 3),
+    although rule 9 would call it night from 19:00; it corrects itself within 30 minutes.
+    """
+    if not rows:
+        return {}
+    now = now or _now()
+    tz = ZoneInfo(baby.timezone)
+    newest = max(rows, key=lambda r: r.start_at)
+    oldest = min(rows, key=lambda r: r.start_at)
+    _, window_end = night_window(sleep_day_of(newest.start_at.astimezone(tz)), tz)
+    window_start, _ = night_window(sleep_day_of(oldest.start_at.astimezone(tz)), tz)
+    outside = db.scalars(
+        select(SleepSession).where(
+            SleepSession.baby_id == baby.id,
+            ((SleepSession.start_at > newest.start_at) & (SleepSession.start_at < window_end))
+            | ((SleepSession.start_at < oldest.start_at) & (SleepSession.end_at > window_start)),
+        )
+    )
+    in_page = {r.id for r in rows}
+    context = [*rows, *(r for r in outside if r.id not in in_page)]
+    intervals = {r.id: Interval(r.start_at, r.end_at or max(now, r.start_at)) for r in context}
+    labels = label_sleeps(list(intervals.values()), tz)
+    return {r.id: labels[intervals[r.id]] for r in rows}
 
 
 def comment_counts(db: Session, sleep_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:

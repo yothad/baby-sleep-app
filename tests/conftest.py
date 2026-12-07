@@ -1,8 +1,11 @@
 import os
+import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 
 # Tests sign Supabase-style tokens with a shared secret (HS256). Must be set before the
 # app reads its settings.
@@ -19,13 +22,30 @@ os.environ.update(
 import jwt  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from typer.testing import CliRunner, Result  # noqa: E402
 
+from baby_sleep import cli  # noqa: E402
+from baby_sleep.chat.llm import NamedProvider  # noqa: E402
+from baby_sleep.chat.pipeline import ChatDeps  # noqa: E402
+from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
 from baby_sleep.config import Settings, get_settings  # noqa: E402
 from baby_sleep.db import get_db, make_engine  # noqa: E402
+from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult  # noqa: E402
 from baby_sleep.main import create_app  # noqa: E402
-from baby_sleep.models import AccountType, Baby, BabyMember, Base, Role, User  # noqa: E402
+from baby_sleep.models import (  # noqa: E402
+    AccountType,
+    Baby,
+    BabyMember,
+    Base,
+    Role,
+    SleepDailyStats,
+    User,
+)
 from baby_sleep.routers.babies import get_invite_limiter  # noqa: E402
+from baby_sleep.routers.chat import get_chat_deps  # noqa: E402
+from baby_sleep.sleepstats.store import recompute_all  # noqa: E402
 
 get_settings.cache_clear()
 
@@ -41,8 +61,16 @@ def make_token(
     aud: str = "authenticated",
     role: str = "authenticated",
     iss: str = f"{TEST_SUPABASE_URL}/auth/v1",
+    clock_ahead: int = 0,
+    with_nbf: bool = False,
 ) -> str:
-    now = int(time.time())
+    """Sign a Supabase-style test token (HS256).
+
+    ``clock_ahead`` pretends the issuer's clock runs that many seconds ahead of ours, so
+    ``iat`` (and ``nbf`` when ``with_nbf``) lies in our future (#104). ``exp`` is still
+    ``iat + expires_in``.
+    """
+    now = int(time.time()) + clock_ahead
     meta = {}
     if name:
         meta["display_name"] = name
@@ -58,6 +86,8 @@ def make_token(
         "exp": now + expires_in,
         "user_metadata": meta,
     }
+    if with_nbf:
+        payload["nbf"] = now
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
@@ -91,6 +121,17 @@ def client(db_session_factory) -> Iterator[TestClient]:
     app.dependency_overrides[get_db] = _db
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def run_cli(
+    db_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Result]:
+    """Run a ``baby-sleep`` command against the test database:
+    ``run_cli("recompute-stats", "--baby-id", id)``. Shared by test_demo.py and test_cli.py."""
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
+    runner = CliRunner()
+    return lambda *args: runner.invoke(cli.app, list(args))
 
 
 @pytest.fixture
@@ -162,3 +203,85 @@ def world(client, db_session_factory) -> World:
         stranger=auth_headers(ids["stranger@x.com"], "stranger@x.com"),
         consultant_member_id=cm_id,
     )
+
+
+class FailingProvider:
+    """An LLM provider that is always down (the chain moves on to the next one)."""
+
+    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:  # type: ignore[no-untyped-def]
+        raise LLMError("429 rate limit")
+
+
+@pytest.fixture
+def chat(client):  # type: ignore[no-untyped-def]
+    """Returns a function that installs fake LLM providers for the chat endpoint.
+
+    ``chat("reply 1", "reply 2")`` answers with those replies in order; ``fail_first`` puts a
+    provider that is down in front; ``provider=`` installs any object with ``complete()``;
+    ``now=`` fixes the chatbot's clock (``ChatDeps.now``).
+    Shared by test_chat.py and test_chat_requests.py."""
+
+    def _install(
+        *replies: str,
+        fail_first: bool = False,
+        provider: object = None,
+        now: datetime | None = None,
+    ) -> FakeProvider:
+        fake = FakeProvider(list(replies) or ["Fine.\n<summary>Fine.</summary>"])
+        chain = [NamedProvider("fake", provider or fake, "fake-model")]  # type: ignore[arg-type]
+        if fail_first:
+            chain.insert(0, NamedProvider("down", FailingProvider(), "m"))
+        deps = ChatDeps(settings=get_settings(), chain=chain, now=now)
+        client.app.dependency_overrides[get_chat_deps] = lambda: deps
+        return fake
+
+    return _install
+
+
+@pytest.fixture(scope="module")
+def scenarios() -> Iterator[ScenarioWorld]:
+    """The chatbot's synthetic babies (chateval/scenarios.py), in their own throwaway
+    database. Shared by the stats API tests (#31, #32)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        w = ScenarioWorld(str(Path(tmp) / "scenarios.db"))
+        yield w
+        w.close()
+
+
+# ---------- sleep_daily_stats helpers (shared by the tests that write sleeps) ----------
+
+
+def count_stats_rows(factory: sessionmaker[Session], baby_id: str) -> int:
+    """How many ``sleep_daily_stats`` rows the baby has right now."""
+    with factory() as db:
+        n = db.scalar(
+            select(func.count())
+            .select_from(SleepDailyStats)
+            .where(SleepDailyStats.baby_id == uuid.UUID(baby_id))
+        )
+        return n or 0
+
+
+def stats_rows(db: Session, baby_id: str) -> list[tuple[object, ...]]:
+    """Every stored stats row of the baby as plain tuples, without the row id and the time
+    it was written."""
+    rows = db.scalars(
+        select(SleepDailyStats)
+        .where(SleepDailyStats.baby_id == uuid.UUID(baby_id))
+        .order_by(SleepDailyStats.date)
+    )
+    skip = ("id", "computed_at")
+    cols = [c.name for c in SleepDailyStats.__table__.columns if c.name not in skip]
+    return [tuple(getattr(r, c) for c in cols) for r in rows]
+
+
+def assert_stats_match_recompute(factory: sessionmaker[Session], baby_id: str) -> None:
+    """The rows an endpoint left are exactly what ``recompute-stats`` writes from scratch."""
+    with factory() as db:
+        after_change = stats_rows(db, baby_id)
+        baby = db.get(Baby, uuid.UUID(baby_id))
+        assert baby is not None
+        recompute_all(db, baby)
+        db.flush()
+        assert stats_rows(db, baby_id) == after_change
+        db.rollback()
