@@ -44,7 +44,11 @@ export function t(key, vars = {}) {
  *  one decimal, like fmtNum() in app.js, so the words agree with the number on screen.
  *  A count that isn't whole is always "other" (plural): in Hebrew, as in English, only exactly
  *  1 takes the singular, so "0.5 יקיצות" (#99, Yotam 6 Dec). Intl.PluralRules alone can't be
- *  trusted here: CLDR's Hebrew rule files 0.1-0.9 under "one", which gave "0.5 יקיצה". */
+ *  trusted here: CLDR's Hebrew rule files 0.1-0.9 under "one", which gave "0.5 יקיצה".
+ *  Callers pass the value that is displayed, already rounded to one decimal (the server
+ *  rounds wakings diffs, sleepstats/compare.py). The rounding below is only a safety net:
+ *  it uses Math.round and fmtNum uses Intl.NumberFormat, which can disagree on rare floats
+ *  such as 3.9499999999999997, so an unrounded count could get a word that doesn't match. */
 function pluralForm(count) {
   const shown = Math.round(count * 10) / 10;
   if (!Number.isInteger(shown)) return "other";
@@ -54,7 +58,8 @@ function pluralForm(count) {
 /** Like t(), for a sentence about a count: "1 more waking" but "2 more wakings".
  *  Uses "<key>.<form>" when the language has that string, where <form> is the count's
  *  plural form (see pluralForm: "one", "two", "other", ...), and the key itself otherwise.
- *  So only the forms that differ need a string: English and Hebrew add "<key>.one". */
+ *  So only the forms that differ need a string: English and Hebrew add "<key>.one".
+ *  `count`: the number as displayed, rounded to one decimal like fmtNum() (see pluralForm). */
 export function tn(key, count, vars = {}) {
   const formKey = `${key}.${pluralForm(count)}`;
   // Never mix languages: the English form only when this language lacks the whole key.

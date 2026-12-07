@@ -7,7 +7,9 @@
 //     instead of an empty line, and the button works again;
 //   - the automatic retries keep their schedule (3 s, then 6 s, 12 s, ... up to 30 s), and a
 //     failed automatic retry says "Still can't connect" too (same function, same words);
-//   - a retry that gets through leaves the screen and stops the timer.
+//   - a retry that gets through leaves the screen and stops the timer;
+//   - a retry that throws (instead of showing the screen again) still resets the "retrying"
+//     flag and the button, so a later, separate opening of the screen starts with an empty line.
 // Run by tests/test_offline_boot.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -105,4 +107,16 @@ test("a retry that gets through leaves the screen and stops retrying", async () 
   await s.app.retryOffline();
   assert.equal(s.page.view, "main");
   assert.equal(s.live().length, 0);
+});
+
+test("a retry that throws still resets the flag and the button", async () => {
+  const s = sandbox();
+  s.app.showOffline(async () => { throw new Error("unexpected"); });
+  await assert.rejects(s.app.retryOffline(), /unexpected/);
+  assert.equal(s.app.offline.retrying, false, "the flag is reset in finally");
+  assert.equal(s.button.disabled, false, "the button works again");
+  // A later, separate opening of the screen is not a failed retry: the line starts empty.
+  s.show("main");
+  s.app.showOffline(async () => {});
+  assert.equal(s.status(), "");
 });
