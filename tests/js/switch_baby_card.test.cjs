@@ -10,7 +10,9 @@
 //   - if the new baby's status fails, the card is drawn for the new baby anyway, the big
 //     button offers "Try again" (not disabled on "Loading…"), a tap only reloads the status
 //     (it never logs a sleep), and one automatic retry runs after 5 s (#96 item 1);
-//   - a failed refresh with a status already on screen keeps that status usable;
+//   - a failed refresh with a status already on screen keeps that status usable, also after a
+//     press that failed on a network error; a press that ends after a switch never clears
+//     the new baby's status; no automatic retry once the main screen is left;
 //   - "Show older" waiting for a running reload never spins on a finished promise (#96 item 2).
 // Run by tests/test_switch_baby_card.py (skipped where node is missing): node --test <this file>
 
@@ -283,6 +285,48 @@ test("a press the server refused leaves the button usable; a logged press then a
   // The old status is out of date after a logged press: never show it as current.
   assert.equal(s.$("big-text").textContent, "main.retry");
   assert.equal(s.$("big-btn").disabled, false);
+});
+
+test("no automatic retry once the main screen is left before the failure arrives (review on #107)", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  // The parent taps Log while baby B's status is still loading.
+  s.$("view-main").hidden = true;
+  s.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await done; await s.answerStats();
+  assert.equal(s.liveTimers().length, 0);
+});
+
+test("a press for baby A that ends after a switch leaves baby B's status alone (review on #107)", async () => {
+  const s = await onBabyA();
+  const press = s.app.onBigButton(); // baby A is asleep: a stop
+  const stop = s.take("baby-a/sleep/stop");
+  const switched = switchToB(s);
+  s.take("baby-b/sleep/status").resolve(awake);
+  await switched; await s.tick();
+  assert.equal(s.ctx.state.status, awake);
+  stop.resolve({});
+  await s.tick();
+  assert.equal(s.ctx.state.status, awake, "baby B's status is not cleared by baby A's press");
+  // The press then reloads the selected baby's (B's) status as usual.
+  s.take("baby-b/sleep/status").reject(new Error("Offline"));
+  await press; await s.tick();
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  assert.equal(s.$("big-btn").disabled, false);
+});
+
+test("a press failing on a network error keeps the old status usable (the server guards it with 409)", async () => {
+  const s = await onBabyA();
+  const press = s.app.onBigButton();
+  s.take("baby-a/sleep/stop").reject(new TypeError("Failed to fetch"));
+  await s.tick();
+  s.take("baby-a/sleep/status").reject(new TypeError("Failed to fetch"));
+  await press; await s.tick();
+  assert.deepEqual(s.toasts, ["Failed to fetch", "Failed to fetch"]);
+  assert.equal(s.ctx.state.status, asleep);
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  assert.equal(s.$("big-btn").disabled, false);
+  assert.equal(s.liveTimers().length, 0);
 });
 
 test("Show older never spins on a finished load left in logLoading (#96 item 2)", async () => {

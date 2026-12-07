@@ -82,7 +82,8 @@ def test_failed_status_draws_the_new_babys_card_and_offers_retry() -> None:
     catch = status[status.index("catch (e)") : status.index("// Never keep another baby")]
     assert catch.index("if (stale()) return;") < catch.index("showStatusFailed();")
     assert 'renderDashboard($("dash-main"));' in catch
-    assert "if (!auto) state.statusRetry = setTimeout(" in catch
+    # One automatic retry, and only while the main screen is shown (review on #107).
+    assert 'if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(' in catch
     failed = _function("showStatusFailed")
     assert "btn.disabled = false;" in failed
     assert 't("main.retry")' in failed

@@ -582,10 +582,14 @@ async function refreshStatus({ auto = false } = {}) {
     toast(e.message);
     // A status already on screen (e.g. a refresh on coming back to the app, or a press the
     // server refused) stays usable; with none (after a baby switch or a logged press), the
-    // button offers "Try again".
+    // button offers "Try again". A press that failed on a network error may still have
+    // reached the server; keeping the old status is safe, as the server refuses a wrong
+    // start/stop with 409 ("already sleeping" / "not sleeping").
     if (state.status) return renderStatus();
     showStatusFailed();
-    if (!auto) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
+    // Only while the main screen is shown: show() for another screen cancels the retry,
+    // but it may have run before this answer arrived (review on #107).
+    if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
     // The card doesn't need the status: draw this baby's own card (or none) (#95).
     renderDashboard($("dash-main"));
     return;
@@ -659,9 +663,12 @@ async function onBigButton() {
     return refreshStatus();
   }
   navigator.vibrate?.(40);
+  const babyId = state.baby.id;
   try {
     await logStartOrStop(state.status.is_sleeping);
-    state.status = null; // now out of date: if reloading it fails, "Try again" (#96)
+    // Now out of date: if reloading it fails, "Try again" (#96). Only for the baby pressed
+    // for: after a switch meanwhile, the status is the new baby's (review on #107).
+    if (state.baby.id === babyId) state.status = null;
   } catch (e) { toast(e.message); }
   await refreshStatus();
 }
