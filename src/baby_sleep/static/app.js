@@ -1804,15 +1804,21 @@ function fillTagChips(box, sleep, onPick = null) {
   }));
 }
 
+// Give up on a chip's save after this long (as if no answer came): the saves of one card run one
+// after another, so a request that hangs must not hold back every later tap.
+const TAGS_SAVE_TIMEOUT_MS = 10000;
+
 /** Show the chips card for ``sleep`` (just ended), or hide it (null): a new sleep started,
  *  another baby or screen, or a wake-up that may be a mistaken tap (it offers Undo instead). */
 function offerSleepTags(sleep) {
   const card = $("tags-card");
   if (!sleep) { state.tagsFor = null; card.hidden = true; return; }
-  // Saves for this sleep run one after another, so the last tap is what the server keeps.
-  state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve() };
+  // Saves for this sleep run one after another (queue), so the last tap is what the server
+  // keeps. ``saved``: the tags the server has; ``pending``: taps per row not answered yet.
+  state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve(),
+    saved: sleepTags(sleep), pending: { where: 0, how: 0 } };
   $("tags-title").textContent = t("tags.title", { baby: state.baby.name });
-  fillTagChips($("tags-chips"), sleep, (group, value) => saveOfferedTags({ [group]: value }));
+  drawOfferedChips(sleepTags(sleep));
   const last = lastSleepTags(sleep.baby_id);
   const same = $("tags-same");
   const tagged = sleep.fell_asleep_where || sleep.fell_asleep_how;
@@ -1820,27 +1826,44 @@ function offerSleepTags(sleep) {
   same.textContent = t("tags.same", { tags: sleepTagsText(tagsBody(last)) });
   card.hidden = false;
 }
+/** Draw the card's chips with ``tags`` ({ where, how }) pressed; each tap saves that row. */
+function drawOfferedChips(tags) {
+  fillTagChips($("tags-chips"), tagsBody(tags), (group, value) => saveOfferedTags({ [group]: value }));
+}
 /** "Same as last time": press and save both remembered tags in one tap. */
 function onSameTags() {
   const target = state.tagsFor;
-  if (!target) return;
+  if (!target) return Promise.resolve();
   const last = lastSleepTags(target.babyId);
-  fillTagChips($("tags-chips"), tagsBody(last), (group, value) => saveOfferedTags({ [group]: value }));
-  $("tags-same").hidden = true;
+  drawOfferedChips(last);
   return saveOfferedTags(last);
 }
 /** Save the changed tags (``{ where }``, ``{ how }`` or both) on the card's sleep. The baby and
- *  the sleep come from the card, never from what is selected now. */
+ *  the sleep come from the card, never from what is selected now. Only a save the server
+ *  confirmed is remembered for "Same as last time". If it fails (offline, a timeout, the sleep
+ *  deleted on the other phone), the rows go back to what the server has and the toast says so,
+ *  unless a later tap on that row is still on its way (its own answer decides). */
 function saveOfferedTags(changes) {
   const target = state.tagsFor;
   if (!target) return Promise.resolve();
   $("tags-same").hidden = true;
-  rememberSleepTags(target.babyId, changes);
+  const groups = Object.keys(changes);
   const body = {};
-  for (const [group, value] of Object.entries(changes)) body[TAG_FIELDS[group]] = value;
+  for (const group of groups) { body[TAG_FIELDS[group]] = changes[group]; target.pending[group]++; }
   target.queue = target.queue.then(async () => {
-    try { await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body }); }
-    catch (e) { if (state.tagsFor === target) toast(e.message); }
+    let ok = true;
+    try {
+      await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body, timeoutMs: TAGS_SAVE_TIMEOUT_MS });
+      Object.assign(target.saved, changes);
+      rememberSleepTags(target.babyId, changes);
+    } catch { ok = false; }
+    for (const group of groups) target.pending[group]--;
+    if (ok || state.tagsFor !== target) return;
+    toast(t("tags.notSaved"));
+    // Rows with no later tap waiting go back to the saved value.
+    const shown = readTagChips($("tags-chips"));
+    for (const group of groups) if (!target.pending[group]) shown[group] = target.saved[group];
+    drawOfferedChips(shown);
   });
   return target.queue;
 }
@@ -1953,7 +1976,8 @@ async function onSaveManual(ev) {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else await api(babyPath("/sleep"), { method: "POST", body });
   } catch (e) { err.textContent = e.message; return; }
-  rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
+  // "Same as last time" follows the newest sleeps: a fix to an older sleep doesn't change it.
+  if (!editing || state.log?.rows?.[0]?.id === editing.id) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
   $("manual-dialog").close();
   toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });

@@ -219,8 +219,12 @@ def update_session(
     new_end = end if end is not None else session.end_at
     if new_end is not None and new_end <= new_start:
         raise SleepError("end_at must be after start_at")
-    _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
     old = (session.start_at, session.end_at)
+    # A note or tag change (e.g. each where/how chip, #21) moves no time: no overlap to check
+    # and no stats row to rebuild.
+    times_changed = (new_start, new_end) != old
+    if times_changed:
+        _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
@@ -228,7 +232,7 @@ def update_session(
     _apply_tags(session, tags)
     db.flush()
     baby = db.get(Baby, session.baby_id)
-    if baby is not None:
+    if baby is not None and times_changed:
         refresh_for_change(db, baby, old, (new_start, new_end))
     db.commit()
     db.refresh(session)

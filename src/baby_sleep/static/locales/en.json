@@ -249,6 +249,7 @@
   "tags.how.rocked": "Rocked",
   "tags.how.other": "Other",
   "tags.same": "Same as last time: {tags}",
+  "tags.notSaved": "Not saved. Tap again.",
   "tags.logWhereOther": "other place",
   "tags.logHowOther": "other way",
   "deleteSleep.title": "Delete this sleep?",

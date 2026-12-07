@@ -249,6 +249,7 @@
   "tags.how.rocked": "נדנוד",
   "tags.how.other": "אחר",
   "tags.same": "כמו בפעם הקודמת: {tags}",
+  "tags.notSaved": "לא נשמר. נסו שוב.",
   "tags.logWhereOther": "מקום אחר",
   "tags.logHowOther": "דרך אחרת",
   "deleteSleep.title": "למחוק את השינה הזו?",

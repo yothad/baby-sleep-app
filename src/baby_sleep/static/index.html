@@ -193,17 +193,6 @@
       <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
     </div>
 
-    <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags(). -->
-    <div id="tags-card" class="tags-card" hidden>
-      <div class="tags-head">
-        <strong id="tags-title"></strong>
-        <span class="tags-optional" data-i18n="common.optional">(optional)</span>
-        <button class="nudge-close" id="tags-close" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
-      </div>
-      <button class="tag-same" id="tags-same" type="button" hidden></button>
-      <div id="tags-chips"></div>
-    </div>
-
     <div id="invite-card" class="nudge" hidden>
       <div class="nudge-text">
         <strong data-i18n="main.logTogether">Log together</strong>
@@ -218,6 +207,19 @@
       <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ Log</button>
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
+
+    <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
+         Below the bottom buttons, like the card under it: the big button and the three actions
+         stay on screen without scrolling (#17), even on a short phone. -->
+    <div id="tags-card" class="tags-card" hidden>
+      <div class="tags-head">
+        <strong id="tags-title"></strong>
+        <span class="tags-optional" data-i18n="common.optional">(optional)</span>
+        <button class="nudge-close" id="tags-close" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+      </div>
+      <button class="tag-same" id="tags-same" type="button" hidden></button>
+      <div id="tags-chips"></div>
+    </div>
 
     <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
          Below the bottom buttons, so the big button and the three actions stay on screen

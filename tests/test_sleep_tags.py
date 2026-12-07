@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import BabyMember
-from tests.conftest import World
+from tests.conftest import World, assert_stats_match_recompute
 
 
 def _base(world: World) -> str:
@@ -217,3 +217,32 @@ def test_outsider_gets_404(client: TestClient, world: World) -> None:
         == 404
     )
     assert _log_row(client, world, s["id"], world.mom)["fell_asleep_where"] == "crib"
+
+
+def test_a_tag_only_edit_rebuilds_no_stats(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each chip tap is a PATCH; it moves no time, so no stats row is rebuilt (review on #154).
+    A time change still rebuilds them."""
+    from baby_sleep.services import sleep as sleep_service
+
+    s = _add(client, world)
+    rebuilt: list[object] = []
+    real = sleep_service.refresh_for_change
+    monkeypatch.setattr(
+        sleep_service,
+        "refresh_for_change",
+        lambda *a, **kw: rebuilt.append(a) or real(*a, **kw),
+    )
+    url = f"{_base(world)}/{s['id']}"
+    assert (
+        client.patch(url, json={"fell_asleep_where": "crib"}, headers=world.mom).status_code == 200
+    )
+    assert rebuilt == []
+    r = client.patch(url, json={"start_at": _iso(115)}, headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert len(rebuilt) == 1
+    assert_stats_match_recompute(db_session_factory, world.baby_id)

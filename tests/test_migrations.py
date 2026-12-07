@@ -224,7 +224,25 @@ def test_sleep_tags_columns_are_add_only(db_url: str) -> None:
         def indexes() -> set[str]:
             return {str(i["name"]) for i in inspect(engine).get_indexes("sleep_sessions")}
 
+        def one_open_index_sql() -> str:
+            """The one-open-sleep index as the database stores it: its WHERE must survive
+            SQLite's table rebuild, or a baby could have two running sleeps."""
+            sql = (
+                "SELECT indexdef FROM pg_indexes WHERE indexname = :n"
+                if engine.dialect.name == "postgresql"
+                else "SELECT sql FROM sqlite_master WHERE name = :n"
+            )
+            with engine.connect() as c:
+                found = c.execute(text(sql), {"n": "uq_sleep_sessions_one_open_per_baby"})
+                return str(found.scalar_one())
+
+        def assert_partial_unique(definition: str) -> None:
+            normal = " ".join(definition.replace('"', "").split()).upper()
+            assert normal.startswith("CREATE UNIQUE INDEX"), definition
+            assert "WHERE" in normal and "END_AT IS NULL" in normal, definition
+
         indexes_at_head = indexes()
+        assert_partial_unique(one_open_index_sql())
         assert {"ix_sleep_sessions_baby_start", "uq_sleep_sessions_one_open_per_baby"} <= (
             indexes_at_head
         )
@@ -233,10 +251,12 @@ def test_sleep_tags_columns_are_add_only(db_url: str) -> None:
         assert not {"fell_asleep_where", "fell_asleep_how"} & columns()
         assert _counts(engine)["sleep_sessions"] == sleeps
         assert indexes() == indexes_at_head
+        assert_partial_unique(one_open_index_sql())
 
         command.upgrade(cfg, TAGS_REV)
         assert {"fell_asleep_where", "fell_asleep_how"} <= columns()
         assert indexes() == indexes_at_head
+        assert_partial_unique(one_open_index_sql())
         checks = {str(ck["name"]) for ck in inspect(engine).get_check_constraints("sleep_sessions")}
         assert {
             "ck_sleep_sessions_fell_asleep_where",

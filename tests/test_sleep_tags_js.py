@@ -61,9 +61,12 @@ def test_page_has_the_card_and_the_sheet_chips() -> None:
     html = (STATIC / "index.html").read_text("utf-8")
     for el in ("tags-card", "tags-title", "tags-same", "tags-chips", "tags-close", "manual-tags"):
         assert f'id="{el}"' in html, el
-    # The card sits between the big button and the bottom buttons, not in a modal.
-    main = html.split('id="view-main"')[1].split("</section>")[0]
-    assert main.index('id="big-btn"') < main.index('id="tags-card"') < main.index("bottom-actions")
+    # The card sits under the bottom buttons (not in a modal, not above them): on a short phone
+    # the big button and the three buttons must stay on screen without scrolling (#17, QA on
+    # PR #154). It comes before the "last night" card.
+    main = html.split('id="view-main"')[1].split('id="view-chat"')[0]
+    assert main.index('id="big-btn"') < main.index("bottom-actions") < main.index('id="tags-card"')
+    assert main.index('id="tags-card"') < main.index('id="dash-main"')
 
 
 def test_chips_wrap_at_small_widths() -> None:
