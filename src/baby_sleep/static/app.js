@@ -1336,19 +1336,25 @@ async function openChat() {
   state.chatIds = null;
   show("chat");
   $("chat-error").textContent = "";
-  // A question from an earlier visit may still be waiting for its answer: it no longer owns
-  // the Send button (#102).
-  busy($("chat-form").querySelector("button"), false);
+  // Send waits until the history has loaded (or failed): loading it replaces the list, which
+  // would wipe a question sent meanwhile, and its answer would then have nowhere to go (#148).
+  // This visit now owns the button, even if an earlier visit's question is still waiting (#102).
+  const btn = $("chat-form").querySelector("button");
+  busy(btn, true);
   const list = $("chat-list");
   list.innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   let rows;
   try { rows = await api(babyPath("/chat")); }
-  catch (e) { if (!over()) { list.innerHTML = ""; $("chat-error").textContent = e.message; } return; }
-  // A slow history from a visit the parent has already left must not replace the current one.
+  catch (e) {
+    // A slow history from a visit the parent has already left must not touch the current one.
+    if (!over()) { list.innerHTML = ""; $("chat-error").textContent = e.message; busy(btn, false); }
+    return;
+  }
   if (over()) return;
   // Messages already on screen, so a failed send can tell a new saved question from old ones.
   state.chatIds = new Set(rows.map((r) => r.id));
   list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
+  busy(btn, false);
   scrollChatToEnd();
 }
 
@@ -1365,10 +1371,12 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * the server is still answering: that one returns null here and is saved a few seconds later.
  * Returns null if the question isn't there. Throws if the conversation can't be loaded, or if it
  * never loaded when the chat opened (then an older identical question can't be told apart).
- * `chatPath`: the conversation of the baby the question was sent for (see askChat). */
-async function savedChatTurn(text, chatPath) {
-  if (!state.chatIds) throw new Error("chat history not loaded");
-  const fresh = (await api(chatPath)).filter((r) => !state.chatIds.has(r.id));
+ * `chat`: the conversation the question was sent in ({ path, ids }, see askChat). Its own ids,
+ * not state.chatIds: after the parent leaves, state.chatIds is another visit's (maybe another
+ * baby's), and would make an older identical question look new (#102). */
+async function savedChatTurn(text, chat) {
+  if (!chat.ids) throw new Error("chat history not loaded");
+  const fresh = (await api(chat.path)).filter((r) => !chat.ids.has(r.id));
   const question = fresh.find((r) => r.role === "user" && r.content === text);
   const answer = fresh.filter((r) => r.role === "assistant").pop();
   return question ? { question, answer } : null;
@@ -1411,14 +1419,16 @@ const hasVisibleText = (text) => /[^\p{Z}\p{Cc}\p{Cf}]/u.test(text);
  *   "Try again". If the check itself fails, the error is thrown too.
  * - 4xx (daily limit, signed out, invalid message): never resent; the server refused before
  *   saving anything and would refuse again.
- * `chatPath`: the baby's /chat path, fixed when the question was sent. Every resend and check
- * goes to that baby, even if the parent has switched baby meanwhile (#102); it keeps going after
- * they leave the chat, so the question is answered once and shows the next time it opens. */
-async function askChat(text, requestId, chatPath) {
+ * `chat`: the conversation the question was sent in, fixed at send time: `path`, the baby's
+ * /chat path, and `ids`, the messages on screen in that visit (Set, or null if its history didn't
+ * load). Every resend and check goes to that baby, even if the parent has switched baby meanwhile
+ * (#102); it keeps going after they leave the chat, so the question is answered once and shows
+ * the next time the chat opens. */
+async function askChat(text, requestId, chat) {
   const body = { message: text, request_id: requestId };
   let resent = false, answeringSince = null;
   for (;;) {
-    try { return await api(chatPath, { method: "POST", body }); }
+    try { return await api(chat.path, { method: "POST", body }); }
     catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         answeringSince ??= Date.now();
@@ -1434,7 +1444,7 @@ async function askChat(text, requestId, chatPath) {
         continue;
       }
       let saved;
-      try { saved = await savedChatTurn(text, chatPath); } catch { throw e; }
+      try { saved = await savedChatTurn(text, chat); } catch { throw e; }
       if (saved) return saved;
       throw e;
     }
@@ -1473,10 +1483,14 @@ async function onChatSend(ev) {
   ev.preventDefault();
   const form = ev.target, text = form.message.value.trim();
   if (!hasVisibleText(text)) return;
+  const btn = form.querySelector("button"), list = $("chat-list");
+  // Enter submits the form even while Send is disabled: the history is still loading (#148) or
+  // a question is still waiting. Keep the text in the box; it can be sent once Send is back.
+  if (btn.disabled) return;
   // This question belongs to this visit and this baby (#102): the parent can tap Back, switch
   // baby and open the chat again before the answer arrives.
-  const over = state.chatVisitOver, babyId = state.baby.id, chatPath = babyPath("/chat");
-  const btn = form.querySelector("button"), list = $("chat-list");
+  const over = state.chatVisitOver, babyId = state.baby.id;
+  const chat = { path: babyPath("/chat"), ids: state.chatIds };
   busy(btn, true); $("chat-error").textContent = "";
   list.querySelector(".empty")?.remove();
   // Sending again replaces an earlier failed question, so it never shows twice.
@@ -1498,11 +1512,11 @@ async function onChatSend(ev) {
     // "Try again" after an unclear failure: the first request may have been saved since (the
     // server was still answering it). Show that instead of asking twice. If the check fails
     // (likely still offline), just send: the send will say so.
-    let turn = resending ? await savedChatTurn(text, chatPath).catch(() => null) : null;
-    turn ??= await askChat(text, requestId, chatPath);
+    let turn = resending ? await savedChatTurn(text, chat).catch(() => null) : null;
+    turn ??= await askChat(text, requestId, chat);
     if (over()) { showLateChatTurn(turn, babyId); return; }
-    state.chatIds?.add(turn.question.id);
-    if (turn.answer) { state.chatIds?.add(turn.answer.id); typing.outerHTML = chatBubble(turn.answer); }
+    chat.ids?.add(turn.question.id);
+    if (turn.answer) { chat.ids?.add(turn.answer.id); typing.outerHTML = chatBubble(turn.answer); }
     else typing.remove();
   } catch (e) {
     // The parent has left this visit: the error line and the text box now belong to another

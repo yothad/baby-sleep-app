@@ -14,7 +14,8 @@
 //     put back in the text box, no "not sent" bubble, the Send button stays usable;
 //   - nothing is ever sent (or resent, or checked) for the other baby;
 //   - for the same baby, the answered question shows once, and is never sent again;
-//   - a slow history from a visit already left doesn't replace the current one;
+//   - a slow history from a visit already left doesn't replace the current one, or fail into it;
+//   - Send waits while the history loads (#148), so a question sent then can't be wiped;
 //   - in a single visit, answers and failures still show as before.
 // Run by tests/test_chat_late_answer.py (skipped where node is missing): node --test <this file>
 
@@ -58,6 +59,7 @@ const CODE = [
   constLine("CHAT_ANSWERING_POLL_MS"),
   constLine("CHAT_ANSWERING_MAX_WAIT_MS"),
   constLine("newChatRequestId"),
+  constLine("hasVisibleText"),
   topLevel("function", "startChatVisit", true),
   topLevel("function", "openChat"),
   topLevel("function", "savedChatTurn"),
@@ -171,17 +173,27 @@ function sandbox() {
     pendingPosts.push({ ...d, baby: babyOf(url), body: opts.body });
     return d.promise;
   };
+  /** The server saves the oldest waiting question's turn in that baby's history, but its
+   * response is still on its way (released by the next `answer()`). */
+  const serverSaves = () => {
+    const p = pendingPosts[0];
+    assert.ok(p, "no question is waiting for an answer");
+    const question = { id: `q${nextId++}`, role: "user", content: p.body.message };
+    const reply = { id: `a${nextId++}`, role: "assistant", content: `Answer to: ${p.body.message}` };
+    history[p.baby].push(question, reply);
+    p.turn = { question, answer: reply };
+  };
   /** The oldest waiting POST gets its answer: a saved turn (also added to that baby's history,
    * as the server saves it before answering), or an HTTP status to fail with. */
   const answer = async (statusOrNothing) => {
-    const p = pendingPosts.shift();
-    assert.ok(p, "no question is waiting for an answer");
-    if (typeof statusOrNothing === "number") p.reject(new ctx.app.ApiError(`HTTP ${statusOrNothing}`, statusOrNothing));
-    else {
-      const question = { id: `q${nextId++}`, role: "user", content: p.body.message };
-      const reply = { id: `a${nextId++}`, role: "assistant", content: `Answer to: ${p.body.message}` };
-      history[p.baby].push(question, reply);
-      p.resolve({ question, answer: reply });
+    if (typeof statusOrNothing === "number") {
+      const p = pendingPosts.shift();
+      assert.ok(p, "no question is waiting for an answer");
+      p.reject(new ctx.app.ApiError(`HTTP ${statusOrNothing}`, statusOrNothing));
+    } else {
+      if (!pendingPosts[0]?.turn) serverSaves();
+      const p = pendingPosts.shift();
+      p.resolve(p.turn);
     }
     for (let i = 0; i < 5; i++) await settle();
   };
@@ -196,7 +208,7 @@ function sandbox() {
     return sent;
   };
   return {
-    ctx, list, view, error, button, form, history, calls, pendingGets, answer, open, back, switchTo, send,
+    ctx, list, view, error, button, form, history, calls, pendingGets, serverSaves, answer, open, back, switchTo, send,
     holdHistory: (on) => { holdHistory = on; },
     posts: () => calls.filter((c) => c.method === "POST"),
   };
@@ -293,6 +305,26 @@ test("same baby reopened after the answer was saved: it isn't shown twice", asyn
   assert.deepEqual(s.list.texts(), ["Late question", "Answer to: Late question"]);
 });
 
+test("same baby reopened: the history already has the saved turn when the old answer arrives", async () => {
+  // The order the duplicate check is for: the server saves the turn, the reopened chat's
+  // history returns it, and only then does the old question's response arrive.
+  const s = sandbox();
+  await s.open();
+  const sent = s.send("Late question");
+  s.back();
+  s.holdHistory(true);
+  const reopened = s.open();
+  s.serverSaves();
+  const get = s.pendingGets.shift();
+  get.resolve(s.history[BABY_A.id].slice());
+  await reopened; await settle();
+  assert.deepEqual(s.list.texts(), ["Late question", "Answer to: Late question"]);
+  await s.answer(); await sent; // the same saved turn, now from the old POST
+  assertUntouched(s, null, "same baby");
+  assert.deepEqual(s.list.texts(), ["Late question", "Answer to: Late question"], "the turn shows twice");
+  assert.equal(s.posts().length, 1);
+});
+
 test("a newer question waiting in the reopened chat keeps its own bubble and answer", async () => {
   const s = sandbox();
   await s.open();
@@ -330,6 +362,67 @@ test("a slow history from a visit already left doesn't replace the current chat"
   a.resolve(a.rows); await firstOpen; await settle();
   assert.ok(!s.list.texts().includes("A's saved question"), "A's history replaced B's chat");
   assert.deepEqual(s.list.texts(), ["chat.empty"]);
+});
+
+test("a slow history from a visit already left that then fails doesn't touch the current chat", async () => {
+  const s = sandbox();
+  s.history[BABY_B.id].push({ id: "b1", role: "user", content: "B's saved question" });
+  s.holdHistory(true);
+  const firstOpen = s.open(); // A's history is slow, and will fail
+  s.back(); s.switchTo(BABY_B);
+  const secondOpen = s.open();
+  const [a, b] = s.pendingGets.splice(0);
+  b.resolve(b.rows); await secondOpen;
+  a.reject(new s.ctx.app.ApiError("common.err.network", 0)); await firstOpen; await settle();
+  assert.equal(s.error.textContent, "", "A's failed history wrote into B's error line");
+  assert.deepEqual(s.list.texts(), ["B's saved question"], "A's failed history cleared B's chat");
+  assert.equal(s.button.disabled, false);
+});
+
+test("#148: Send waits while the history loads, so a question can't be wiped by it", async () => {
+  const s = sandbox();
+  s.history[BABY_A.id].push({ id: "old1", role: "user", content: "Saved question" }, { id: "old2", role: "assistant", content: "Saved answer" });
+  s.holdHistory(true);
+  const opening = s.open();
+  assert.equal(s.button.disabled, true, "Send is usable while the history loads");
+  // Enter (requestSubmit) still submits the form: nothing is sent, the text stays in the box.
+  await s.send("During load");
+  assert.equal(s.posts().length, 0, "a question was sent while the history loads");
+  assert.equal(s.form.message.value, "During load");
+  const get = s.pendingGets.shift();
+  get.resolve(get.rows); await opening; await settle();
+  assert.equal(s.button.disabled, false, "Send stays disabled after the history loaded");
+  s.holdHistory(false);
+  const sent = s.send(s.form.message.value);
+  await s.answer(); await sent;
+  assertUntouched(s, null, "after the answer");
+  assert.deepEqual(s.list.texts(), ["Saved question", "Saved answer", "During load", "Answer to: During load"]);
+  assert.equal(s.posts().length, 1);
+});
+
+test("#148: if the history fails to load, Send works again", async () => {
+  const s = sandbox();
+  s.holdHistory(true);
+  const opening = s.open();
+  assert.equal(s.button.disabled, true);
+  s.pendingGets.shift().reject(new s.ctx.app.ApiError("common.err.network", 0));
+  await opening; await settle();
+  assert.equal(s.error.textContent, "common.err.network");
+  assert.equal(s.button.disabled, false, "Send stays disabled after the history failed");
+});
+
+test("#148: reopening while an earlier visit's question waits, Send is disabled only while loading", async () => {
+  const s = sandbox();
+  await s.open();
+  const sent = s.send("Late question");
+  s.back(); s.holdHistory(true);
+  const reopened = s.open();
+  assert.equal(s.button.disabled, true);
+  const get = s.pendingGets.shift();
+  get.resolve(get.rows); await reopened; await settle();
+  assert.equal(s.button.disabled, false, "the earlier visit's question still holds Send");
+  await s.answer(); await sent;
+  assert.equal(s.button.disabled, false);
 });
 
 test("in one visit, an answer and a failure still show as before", async () => {

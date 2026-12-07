@@ -48,7 +48,9 @@ function sandbox() {
   const error = { textContent: "" };
   const posts = [];
   const ctx = {
-    state: { chatIds: new Set() },
+    // One chat visit that never ends, for one baby (the visit rules: chat_late_answer.test.cjs).
+    state: { chatIds: new Set(), baby: { id: "b1" }, chatVisitOver: () => false },
+    babyPath: (p) => `/api/babies/b1${p}`,
     t: (k) => k,
     busy: () => {},
     scrollChatToEnd: () => {},
