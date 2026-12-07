@@ -1,0 +1,323 @@
+// Staying signed in (#28), run in node with the real supabase-js and a fake Supabase + API.
+//
+// The installed app used to land people on the log-in screen after a while: when the access
+// token had expired and refreshing it failed for a temporary reason (no network, Supabase or our
+// server restarting), the app signed out or showed log-in. This loads the vendored supabase-js
+// (static/vendor/supabase-*.js) and the real session code from app.js (newSupabaseClient,
+// supabaseFetch, refreshFailure, token, apiFetch, api, onAuthChange, route, onResume) into one
+// sandbox, with a fake fetch that plays Supabase Auth and our API, and a virtual clock (so
+// supabase-js's retry back-off and "hours later" take no real time). It checks:
+//   - expired access token + valid refresh token: refreshed, the app opens, still signed in;
+//   - the refresh fails for a temporary reason (no network, 500, 503, 429): the "can't reach the
+//     server" screen, the session kept, and the app opens once the refresh works;
+//   - Supabase refuses the refresh token (refresh_token_not_found, invalid_grant): signed out,
+//     log-in screen with "Please log in again";
+//   - an API 401: refresh and resend; a temporary refresh failure keeps the session; a 401 for
+//     the brand-new token too signs out with "Please log in again";
+//   - Log out (also offline, hours after the token expired): log-in screen without that message,
+//     nothing saved;
+//   - back to the app after hours: the session is refreshed before the API is called.
+// Run by tests/test_session_refresh_js.py (skipped where node is missing): node --test <this file>
+
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
+const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
+const VENDOR = fs.readdirSync(path.join(STATIC, "vendor")).find((f) => /^supabase-[\d.]+\.js$/.test(f));
+const SUPABASE_JS = fs.readFileSync(path.join(STATIC, "vendor", VENDOR), "utf8");
+
+const SB_URL = "https://sbtest.supabase.co";
+const STORAGE_KEY = "sb-sbtest-auth-token"; // supabase-js: sb-<first part of the host>-auth-token
+const HOUR = 3600 * 1000;
+
+/** Source of a top-level `function name` / `async function name` / `class name` in app.js: from
+ * its first line to the first `}` at the start of a line (as in tests/js/chat_request_id.test.cjs). */
+function topLevel(kind, name) {
+  const start = new RegExp(`^(?:async\\s+)?${kind}\\s+${name}\\b`, "m").exec(APP_JS);
+  assert.ok(start, `${name} not found in app.js`);
+  const end = /^\}/m.exec(APP_JS.slice(start.index));
+  return APP_JS.slice(start.index, start.index + end.index + 1);
+}
+
+// What the code under test calls but this test doesn't check: recorded into `screens`.
+const STUBS = `
+const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: false };
+const t = (key) => key;
+const screens = [];
+const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }, "view-log": { hidden: true },
+  "sleep-dialog": { open: false } };
+const $ = (id) => views[id];
+function show(view) { screens.push(view); }
+function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }
+function showOffline() { screens.push("offline"); }
+async function retryOffline() { screens.push("retry"); }
+async function pendingInviteInfo() { return null; }
+const isConsultantAccount = () => false;
+const isParent = () => true;
+function openLog() { screens.push("log"); }
+const store = { get: () => null };
+function fillBabySelects() {}
+function openMain() { screens.push("main"); }
+async function refreshStatus() {
+  try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
+  catch (e) { screens.push("toast: " + e.message); }
+}
+`;
+
+const CODE = [
+  STUBS,
+  topLevel("class", "ApiError"),
+  topLevel("function", "newSupabaseClient"),
+  topLevel("function", "supabaseFetch"),
+  topLevel("function", "refreshFailure"),
+  topLevel("function", "token"),
+  topLevel("function", "apiFetch"),
+  topLevel("function", "api"),
+  topLevel("function", "isTemporary"),
+  topLevel("function", "onAuthChange"),
+  topLevel("function", "route"),
+  topLevel("function", "onResume"),
+  topLevel("function", "logOut"),
+  "globalThis.app = { state, screens, views, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure };",
+].join("\n");
+
+/** A fresh sandbox: the browser bits supabase-js looks for, a virtual clock, and a fake fetch
+ * playing Supabase Auth (`refresh` says how it answers a refresh) and our API. */
+function world({ refresh = "ok", session = "expired" } = {}) {
+  const clock = { now: Date.UTC(2026, 11, 6, 3, 0, 0) };
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(...a) { if (a.length) super(...a); else super(clock.now); }
+    static now() { return clock.now; }
+  }
+  const storage = new Map();
+  const tokens = new Map(); // access token -> expiry (ms); what our API accepts
+  const requests = []; // "POST refresh", "GET /api/me access-1", ...
+  const w = { clock, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set() };
+
+  const issue = () => {
+    w.issued += 1;
+    const access = `access-${w.issued}`;
+    tokens.set(access, clock.now + HOUR);
+    return { access_token: access, refresh_token: `refresh-${w.issued}`, token_type: "bearer", expires_in: 3600,
+      expires_at: Math.floor((clock.now + HOUR) / 1000), user: { id: "00000000-0000-0000-0000-000000000031", email: "synthetic.parent@example.com" } };
+  };
+  const json = (status, body) => new Response(body === null ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  async function fakeFetch(input, init = {}) {
+    const url = String(input?.url ?? input);
+    const method = init.method || "GET";
+    if (url.startsWith(`${SB_URL}/auth/v1/token?grant_type=refresh_token`)) {
+      requests.push("POST refresh");
+      const kind = w.refresh;
+      if (kind === "network") throw new TypeError("Failed to fetch");
+      if (kind === "500" || kind === "503") return json(Number(kind), { message: "upstream error" });
+      if (kind === "429") return json(429, { code: "over_request_rate_limit", message: "Request rate limit reached" });
+      if (kind === "not_found") return json(400, { code: "refresh_token_not_found", message: "Invalid Refresh Token: Refresh Token Not Found" });
+      if (kind === "invalid_grant") return json(400, { error: "invalid_grant", error_description: "Invalid Refresh Token: Already Used" });
+      return json(200, issue());
+    }
+    if (url.startsWith(`${SB_URL}/auth/v1/logout`)) { requests.push("POST logout"); return json(204, null); }
+    if (url.startsWith("/api/")) {
+      const auth = new Headers(init.headers).get("Authorization") || "";
+      const access = auth.replace(/^Bearer /, "");
+      requests.push(`${method} ${url} ${access || "-"}`);
+      const ok = tokens.has(access) && tokens.get(access) > clock.now && !w.rotatedOut.has(access) && !w.deactivated;
+      if (!ok) return json(401, { detail: "Not authenticated" });
+      if (url === "/api/me") return json(200, { account_type: "parent", babies: [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" }] });
+      return json(200, { is_sleeping: false });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  }
+
+  const ctx = {
+    // supabase-js logs each failed refresh; the test checks the outcome instead.
+    console: { ...console, warn() {}, error() {}, debug() {} }, URL, Response, Headers, Request, AbortController, TextEncoder, TextDecoder, atob, btoa,
+    crypto: globalThis.crypto, structuredClone, queueMicrotask, Date: FakeDate,
+    // Every timer fires at once and moves the virtual clock on by its delay: supabase-js's retry
+    // back-off (up to ~25 s) takes no real time, and the 60 s "don't retry yet" pause can pass.
+    setTimeout: (fn, ms = 0, ...a) => { clock.now += Math.max(0, Number(ms) || 0); return setTimeout(fn, 0, ...a); },
+    clearTimeout, setInterval: () => 0, clearInterval: () => {},
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    document: { visibilityState: "visible" },
+    location: { href: "https://app.test/", hash: "", search: "", origin: "https://app.test", pathname: "/" },
+    addEventListener() {}, removeEventListener() {}, WebSocket: class {},
+    fetch: fakeFetch,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(SUPABASE_JS, ctx);
+  vm.runInContext(CODE, ctx);
+
+  // The session saved by an earlier visit: access-0 expired an hour ago, or still good.
+  const expiresAt = session === "expired" ? clock.now - HOUR : clock.now + HOUR;
+  if (session !== "none") {
+    tokens.set("access-0", expiresAt);
+    storage.set(STORAGE_KEY, JSON.stringify({ access_token: "access-0", refresh_token: "refresh-0", token_type: "bearer",
+      expires_in: 3600, expires_at: Math.floor(expiresAt / 1000), user: { id: "00000000-0000-0000-0000-000000000031" } }));
+  }
+  const app = ctx.app;
+  w.app = app;
+  w.saved = () => JSON.parse(storage.get(STORAGE_KEY) || "null");
+  /** What connect() does once /api/config answered. */
+  w.connect = async () => {
+    app.state.sb = app.newSupabaseClient({ supabase_url: SB_URL, supabase_publishable_key: "sb_publishable_test" });
+    app.state.sb.auth.onAuthStateChange(app.onAuthChange);
+    await app.route();
+  };
+  return w;
+}
+
+test("expired access token + valid refresh token: refreshed, the app opens, still signed in", async () => {
+  const w = world({ refresh: "ok", session: "expired" });
+  await w.connect();
+  assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+  assert.ok(!w.app.screens.some((s) => s.startsWith("auth")), w.app.screens.join(" | "));
+  assert.equal(w.saved().refresh_token, "refresh-1", "the new session is saved");
+  const me = w.requests.filter((r) => r.startsWith("GET /api/me"));
+  assert.deepEqual(me, ["GET /api/me access-1"], "the API is only called with the refreshed token");
+  assert.ok(w.requests.indexOf("POST refresh") < w.requests.indexOf(me[0]));
+});
+
+for (const kind of ["network", "500", "503", "429"]) {
+  test(`refresh fails (${kind}): "can't reach the server", session kept, opens once it works`, async () => {
+    const w = world({ refresh: kind, session: "expired" });
+    await w.connect();
+    assert.deepEqual([...w.app.screens], ["offline"], "not the log-in screen");
+    assert.equal(w.saved()?.refresh_token, "refresh-0", "the saved session is kept");
+    assert.ok(!w.requests.includes("POST logout"));
+    assert.ok(!w.requests.some((r) => r.startsWith("GET /api/me")), "no API call with the expired token");
+
+    // The phone is back online. supabase-js waits 60 s before retrying the same refresh token;
+    // the retry screen's timer reaches that soon (3, 6, 12, 24, 30 s...).
+    w.refresh = "ok";
+    w.clock.now += 61 * 1000;
+    await w.app.route();
+    assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+    assert.equal(w.saved().refresh_token, "refresh-1");
+  });
+}
+
+for (const kind of ["not_found", "invalid_grant"]) {
+  test(`Supabase refuses the refresh token (${kind}): signed out, "Please log in again"`, async () => {
+    const w = world({ refresh: kind, session: "expired" });
+    await w.connect();
+    assert.equal(w.saved(), null, "the session is removed");
+    assert.ok(w.app.screens.includes("auth: auth.err.loginAgain"), w.app.screens.join(" | "));
+    assert.ok(!w.app.screens.includes("offline") && !w.app.screens.includes("main"), w.app.screens.join(" | "));
+  });
+}
+
+test("API 401 for a token the server no longer takes: refreshed and resent, still signed in", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  assert.equal(w.app.screens.at(-1), "main");
+  w.rotatedOut.add("access-0"); // e.g. Supabase rotated its signing key
+  const body = await w.app.api("/api/babies/b1/sleep/status");
+  assert.deepEqual(body, { is_sleeping: false });
+  assert.deepEqual(w.requests.slice(-3), ["GET /api/babies/b1/sleep/status access-0", "POST refresh", "GET /api/babies/b1/sleep/status access-1"]);
+  assert.equal(w.saved().refresh_token, "refresh-1");
+});
+
+for (const kind of ["network", "503"]) {
+  test(`API 401, then the refresh fails (${kind}): a temporary error, still signed in`, async () => {
+    const w = world({ refresh: "ok", session: "valid" });
+    await w.connect();
+    w.rotatedOut.add("access-0");
+    w.refresh = kind;
+    await assert.rejects(w.app.api("/api/babies/b1/sleep/status"), (e) => {
+      assert.ok(w.app.isTemporary(e), `temporary, got status ${e.status}`);
+      assert.equal(e.message, kind === "network" ? "common.err.network" : "common.err.server");
+      return true;
+    });
+    assert.equal(w.saved()?.refresh_token, "refresh-0", "the saved session is kept");
+    assert.ok(!w.requests.includes("POST logout"));
+    assert.ok(!w.app.screens.some((s) => s.startsWith("auth")), w.app.screens.join(" | "));
+  });
+}
+
+test("API 401 even for the brand-new token after a refresh: signed out, \"Please log in again\"", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.deactivated = true; // the server refuses this account whatever the token
+  await assert.rejects(w.app.api("/api/babies/b1/sleep/status"), (e) => e.status === 401 && e.message === "auth.err.loginAgain");
+  assert.deepEqual(w.requests.slice(-3, -1), ["POST refresh", "GET /api/babies/b1/sleep/status access-1"], "one refresh, one resend");
+  assert.equal(w.saved(), null, "the session is removed");
+  assert.equal(w.app.screens.at(-1), "auth: auth.err.loginAgain");
+});
+
+test("Log out: the log-in screen, without \"Please log in again\"", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  await w.app.logOut(); // what the Log out button runs
+  assert.equal(w.saved(), null);
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.equal(w.app.state.loggingOut, false);
+});
+
+test("Log out while offline, hours after the token expired: still logs out", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.clock.now += 9 * HOUR; // the access token expired long ago
+  w.refresh = "network"; // and the phone is offline: no refresh, no logout call possible
+  await w.app.logOut();
+  assert.equal(w.saved(), null, "the session saved on the phone is removed");
+  assert.equal(w.app.screens.at(-1), "auth", w.app.screens.join(" | "));
+  assert.ok(!w.app.screens.includes("auth: auth.err.loginAgain"), "no \"Please log in again\" after Log out");
+  assert.equal(w.app.state.loggingOut, false);
+});
+
+test("a refresh supabase-js threw away (session changed meanwhile) is temporary, never a sign-out", () => {
+  const w = world({ session: "none" });
+  const e = w.app.refreshFailure({ name: "AuthRefreshDiscardedError", status: 409 });
+  assert.ok(w.app.isTemporary(e));
+  assert.equal(w.app.refreshFailure({ name: "AuthApiError", status: 400 }), null);
+});
+
+test("back to the app after hours: the session is refreshed before the API is called", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  assert.equal(w.app.screens.at(-1), "main");
+  w.clock.now += 9 * HOUR; // the phone slept; timers didn't run, access-0 expired long ago
+  const before = w.requests.length;
+  await w.app.onResume();
+  await new Promise((r) => setTimeout(r, 0)); // refreshStatus() runs without being awaited
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(w.requests.slice(before), ["POST refresh", "GET /api/babies/b1/sleep/status access-1"],
+    "refresh first, then the API with the new token (never a 401 round trip)");
+  assert.equal(w.app.screens.at(-1), "status shown");
+});
+
+test("back to the app after hours while offline: still signed in, the usual error", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.clock.now += 9 * HOUR;
+  w.refresh = "network";
+  await w.app.onResume();
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(w.app.screens.at(-1), "toast: common.err.network", w.app.screens.join(" | "));
+  assert.equal(w.saved()?.refresh_token, "refresh-0", "the saved session is kept");
+  assert.ok(!w.app.screens.some((s) => s.startsWith("auth")));
+});
+
+test("back to the app on the \"can't reach the server\" screen: tries again at once", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.app.views["view-offline"].hidden = false;
+  await w.app.onResume();
+  assert.equal(w.app.screens.at(-1), "retry");
+});
+
+test("back to the app on that screen before the sign-in settings loaded: tries again at once", async () => {
+  const w = world({ session: "valid" });
+  assert.equal(w.app.state.sb, null); // /api/config failed: no Supabase client yet
+  w.app.views["view-offline"].hidden = false;
+  await w.app.onResume();
+  assert.equal(w.app.screens.at(-1), "retry");
+});

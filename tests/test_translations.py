@@ -146,12 +146,17 @@ def test_only_the_shared_api_helper_calls_fetch() -> None:
     into "Please try again later" messages. A screen that calls fetch() itself
     skips that and shows the raw text again: the Excel export did (QA on PR #68).
     There is no browser test harness yet (#42), so this reads the source.
+
+    The one other fetch is supabaseFetch(), the fetch supabase-js uses for sign-in (#28): it
+    never reaches a screen, supabase-js turns its failures into its own errors.
     """
     js = (STATIC / "app.js").read_text("utf-8")
-    calls = _fetch_calls(js)
+    supabase_fetch = _function_span(js, "supabaseFetch")
+    calls = [at for at in _fetch_calls(js) if at not in supabase_fetch]
     lines = [js.count("\n", 0, at) + 1 for at in calls]
     assert len(calls) == 1, f"Use apiFetch() or api() instead of fetch (lines {lines})"
     assert calls[0] in _function_span(js, "apiFetch"), f"fetch outside apiFetch (line {lines[0]})"
+    assert len(_fetch_calls(js[supabase_fetch.start : supabase_fetch.stop])) == 1
 
 
 def test_fetch_rule_finds_every_way_of_calling_fetch() -> None:
