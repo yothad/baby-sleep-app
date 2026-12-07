@@ -37,7 +37,9 @@ function constLine(name) {
 
 const CODE = [
   constLine("offline"),
-  ...["showOffline", "retryOffline", "stopOfflineRetry", "busy"].map(topLevel),
+  // forgetFailedRefresh() is about supabase-js (tests/js/session_refresh.test.cjs); not signed in here.
+  "const state = { sb: null };",
+  ...["showOffline", "retryOffline", "stopOfflineRetry", "busy", "forgetFailedRefresh"].map(topLevel),
   "globalThis.app = { showOffline, retryOffline, offline };",
 ].join("\n");
 
