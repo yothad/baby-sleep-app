@@ -12,7 +12,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat"];
+  "add-family", "main", "log", "chat", "bulk"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, chatVisitOver: null };
@@ -279,7 +279,10 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
     const d = (await res.json().catch(() => ({}))).detail;
-    throw new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
+    const e = new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
+    // The list itself, for a screen that shows each problem in its place ("Add several", #38).
+    if (Array.isArray(d)) e.detail = d;
+    throw e;
   }
   return res;
 }
@@ -1795,6 +1798,7 @@ function openManual(entry = null) {
   const f = $("manual-form");
   $("manual-title").textContent = t(entry ? "manual.editTitle" : "manual.addTitle");
   $("manual-delete").hidden = !entry;
+  $("manual-several").hidden = Boolean(entry); // "Add several" is for adding only (#38)
   $("manual-error").textContent = "";
   const end = entry ? new Date(entry.end_at) : new Date();
   const start = entry ? new Date(entry.start_at) : new Date(end - 60 * 6e4);
@@ -1839,6 +1843,169 @@ async function onSaveManual(ev) {
 }
 function onDeleteManual() {
   if (editing) openDeleteConfirm(editing);
+}
+
+// ---------------- add several sleeps at once (#38) ----------------
+// Rows of date, fell asleep, woke up and note, saved together with POST /sleep/bulk: all or
+// nothing. The server checks every row (future, wake-up before start, overlaps with the log
+// and with the other rows) and answers with each problem by row, which is shown under that
+// row; nothing is saved until every row is fine. A row identical to a sleep already in the
+// log is skipped and marked "Duplicate, skipped". The times are on the baby's clock, like
+// the Add sheet (#12): fromBabyInput() turns each into an instant, DST nights included.
+
+/** The most rows one save may carry: BULK_MAX_ROWS in schemas.py (tests keep them equal). */
+const BULK_MAX_ROWS = 200;
+// The screen's rows and, once saved, the server's answer. Kept while the parent steps away
+// (Back keeps what was typed), and started afresh for another baby or after a save.
+let bulk = null;
+// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row.
+const BULK_PROBLEM_KEYS = {
+  naive_time: "bulk.err.naive",
+  end_before_start: "bulk.err.endBeforeStart",
+  start_in_future: "bulk.err.startFuture",
+  end_in_future: "bulk.err.endFuture",
+  overlaps_existing: "bulk.err.overlapsLog",
+  overlaps_row: "bulk.err.overlapsRow",
+};
+
+/** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
+function bulkEmptyRow(date) {
+  return { date, start: "", end: "", notes: "", problems: [], status: null };
+}
+/** "2026-03-26" -> "2026-03-27": the next calendar day (no clock involved). */
+function bulkNextDate(date) {
+  return new Date(Date.parse(`${date}T12:00:00Z`) + 864e5).toISOString().slice(0, 10);
+}
+/** A row the parent hasn't started: no times and no note (the date is always prefilled). */
+function bulkRowIsBlank(row) {
+  return !row.start && !row.end && !row.notes.trim();
+}
+/** The instants (ms) a row means on the baby's clock, or NaN for a field that isn't a real
+ *  time. A wake-up earlier on the clock than the fell-asleep time is the next morning
+ *  (20:00 → 06:00 is a night), so one date per row is enough. The same time for both is
+ *  left on the same day: the server then says the wake-up must be after the start. */
+function bulkRowTimes(row) {
+  const startMs = fromBabyInput(`${row.date}T${row.start}`);
+  const endDate = row.end && row.start && row.end < row.start ? bulkNextDate(row.date) : row.date;
+  return { startMs, endMs: fromBabyInput(`${endDate}T${row.end}`) };
+}
+/** The request body for the rows that aren't blank, which row of the screen each one is
+ *  (`sent[i]` = screen row of request row i), and the rows that can't be sent (a missing or
+ *  half-typed date or time): screen row -> problem text. */
+function bulkPayload(rows) {
+  const body = { rows: [] }, sent = [], local = new Map();
+  rows.forEach((row, i) => {
+    if (bulkRowIsBlank(row)) return;
+    const { startMs, endMs } = bulkRowTimes(row);
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) { local.set(i, t("bulk.err.pickTimes")); return; }
+    body.rows.push({ start_at: new Date(startMs).toISOString(), end_at: new Date(endMs).toISOString(),
+      notes: row.notes.trim() || null });
+    sent.push(i);
+  });
+  return { body, sent, local };
+}
+/** The text for one problem from the server, in the app's language. An overlap with another
+ *  row names it by its number on the screen. An unknown problem (e.g. the server's own check
+ *  of a too-long note) shows the server's text. */
+function bulkProblemText(problem, sent) {
+  const key = BULK_PROBLEM_KEYS[problem.type];
+  if (!key) return String(problem.msg || "").replace(/^Value error, /, "");
+  const other = problem.ctx?.other_row;
+  return t(key, other === undefined ? {} : { n: sent[other] + 1 });
+}
+/** Open the screen, keeping unsaved rows of the same baby. */
+function openBulk() {
+  if (!bulk || bulk.babyId !== state.baby.id || bulk.result) {
+    bulk = { babyId: state.baby.id, rows: [bulkEmptyRow(toBabyInput(Date.now()).slice(0, 10))], result: null };
+  }
+  show("bulk");
+  $("bulk-hint").textContent = t("bulk.hint", { baby: state.baby.name });
+  $("bulk-error").textContent = "";
+  renderBulk();
+}
+/** Draw the rows from `bulk` (the fields, each row's problems or, after saving, its result). */
+function renderBulk() {
+  const done = Boolean(bulk.result);
+  const today = toBabyInput(Date.now()).slice(0, 10);
+  const field = (i, f, type, value, extra = "") =>
+    `<input type="${type}" data-i="${i}" data-f="${f}" value="${escapeHtml(value)}" ${extra}>`;
+  $("bulk-rows").innerHTML = bulk.rows.map((r, i) => `
+    <fieldset class="bulk-row${r.problems.length ? " has-problem" : ""}" ${done ? "disabled" : ""}>
+      <div class="bulk-row-head">
+        <span class="bulk-num">${escapeHtml(t("bulk.row", { n: i + 1 }))}</span>
+        ${r.status ? `<span class="bulk-status ${r.status}">${escapeHtml(t(r.status === "added" ? "bulk.status.added" : "bulk.status.duplicate"))}</span>` : ""}
+        ${done || bulk.rows.length < 2 ? "" : `<button type="button" class="link bulk-remove" data-remove="${i}" aria-label="${escapeHtml(t("bulk.removeRow", { n: i + 1 }))}">✕</button>`}
+      </div>
+      <label><span>${escapeHtml(t("bulk.date"))}</span>${field(i, "date", "date", r.date, `max="${today}"`)}</label>
+      <div class="bulk-times">
+        <label><span>${escapeHtml(t("field.fellAsleep"))}</span>${field(i, "start", "time", r.start)}</label>
+        <label><span>${escapeHtml(t("field.wokeUp"))}</span>${field(i, "end", "time", r.end)}</label>
+      </div>
+      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
+      ${r.problems.map((p) => `<p class="error bulk-problem">${escapeHtml(p)}</p>`).join("")}
+    </fieldset>`).join("");
+  $("bulk-add").hidden = done;
+  $("bulk-add").disabled = bulk.rows.length >= BULK_MAX_ROWS;
+  $("bulk-save").hidden = done;
+  $("bulk-more").hidden = !done;
+  $("bulk-done").hidden = !done;
+  const summary = $("bulk-summary");
+  summary.hidden = !done;
+  summary.textContent = done ? bulkSummary(bulk.result) : "";
+}
+/** "Added 3 sleeps." and, when there were any, "1 duplicate skipped." */
+function bulkSummary({ added, skipped }) {
+  const parts = [tn("bulk.added", added, { n: added })];
+  if (skipped) parts.push(tn("bulk.skipped", skipped, { n: skipped }));
+  return parts.join(" ");
+}
+/** Typing in a field: keep the value in `bulk` (no redraw, so the keyboard stays put). */
+function onBulkInput(ev) {
+  const { i, f } = ev.target.dataset;
+  if (bulk && f && bulk.rows[i]) bulk.rows[i][f] = ev.target.value;
+}
+/** "+ Add row": a new row on the date of the last one (a gap is usually filled in order). */
+function onBulkAddRow() {
+  if (bulk.rows.length >= BULK_MAX_ROWS) return;
+  bulk.rows.push(bulkEmptyRow(bulk.rows.at(-1)?.date || toBabyInput(Date.now()).slice(0, 10)));
+  renderBulk();
+  $("bulk-rows").lastElementChild?.querySelector("[data-f=start]")?.focus();
+}
+function onBulkRowsClick(ev) {
+  const btn = ev.target.closest("[data-remove]");
+  if (!btn || !bulk || bulk.result) return;
+  bulk.rows.splice(Number(btn.dataset.remove), 1);
+  renderBulk();
+}
+/** "Save all": rows that can't be sent are marked here; the rest go to the server, which saves
+ *  all of them or, if any has a problem, none, and says which. */
+async function onSaveBulk() {
+  const err = $("bulk-error"), btn = $("bulk-save");
+  err.textContent = "";
+  for (const r of bulk.rows) r.problems = [];
+  const { body, sent, local } = bulkPayload(bulk.rows);
+  for (const [i, text] of local) bulk.rows[i].problems.push(text);
+  if (local.size) { err.textContent = t("bulk.err.fixRows"); renderBulk(); return; }
+  if (!body.rows.length) { err.textContent = t("bulk.err.empty"); renderBulk(); return; }
+  const forBaby = bulk;
+  busy(btn, true);
+  let answer;
+  try { answer = await api(babyPath("/sleep/bulk"), { method: "POST", body }); }
+  catch (e) {
+    if (bulk !== forBaby) return;
+    const perRow = e.status === 422 && e.detail?.filter((p) => p.loc?.[1] === "rows" && Number.isInteger(p.loc[2]));
+    if (perRow?.length) {
+      for (const p of perRow) bulk.rows[sent[p.loc[2]]]?.problems.push(bulkProblemText(p, sent));
+      err.textContent = t("bulk.err.fixRows");
+    } else err.textContent = e.message;
+    renderBulk();
+    return;
+  } finally { busy(btn, false); }
+  if (bulk !== forBaby) return;
+  // Blank rows weren't sent; drop them so the list shows what was saved.
+  bulk.rows = sent.map((i, n) => ({ ...bulk.rows[i], status: answer.rows.find((x) => x.index === n)?.status ?? null }));
+  bulk.result = answer;
+  renderBulk(); // the summary under the rows says what was saved (no toast over the buttons)
 }
 
 // ---------------- delete a sleep: ask first (#18) ----------------
@@ -2189,6 +2356,14 @@ $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDi
 $("manual-form").addEventListener("submit", onSaveManual);
 $("manual-cancel").addEventListener("click", () => $("manual-dialog").close());
 $("manual-delete").addEventListener("click", onDeleteManual);
+$("manual-several").addEventListener("click", () => { $("manual-dialog").close(); openBulk(); });
+$("bulk-back").addEventListener("click", openMain);
+$("bulk-rows").addEventListener("input", onBulkInput);
+$("bulk-rows").addEventListener("click", onBulkRowsClick);
+$("bulk-add").addEventListener("click", onBulkAddRow);
+$("bulk-save").addEventListener("click", onSaveBulk);
+$("bulk-more").addEventListener("click", openBulk);
+$("bulk-done").addEventListener("click", () => openLog());
 $("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog({ keepRange: true }); });
 $("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
 $("sleep-edit-start").addEventListener("click", () => { $("sleep-dialog").close(); openWhen(state.openSleep); });

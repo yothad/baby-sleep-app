@@ -1,0 +1,247 @@
+// The "Add several sleeps" screen (#38), run in node with the real functions from app.js, a fake
+// page and a fake server.
+//
+// It checks:
+//   - each row's date and times are read on the baby's clock (fromBabyInput, #12), and a wake-up
+//     earlier on the clock than the fell-asleep time is the next morning, also on the nights the
+//     clocks change (Jerusalem: 27 Mar 2026 forward, 25 Oct 2026 back);
+//   - blank rows are not sent, half-typed rows are marked before anything is sent;
+//   - the server's per-row problems (422, nothing saved) land under the right row of the screen,
+//     even with a blank row in between, and an overlap names the other row by its screen number;
+//   - after a save each row shows "added" or "duplicate, skipped", with a summary.
+// Run by tests/test_bulk_screen.py (skipped where node is missing): node --test <this file>
+
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
+const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
+
+/** Source of a top-level `function name` / `async function name` in app.js. */
+function topLevel(name) {
+  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
+  assert.ok(start, `${name} not found in app.js`);
+  const end = /^\}/m.exec(APP_JS.slice(start.index));
+  return APP_JS.slice(start.index, start.index + end.index + 1);
+}
+/** A top-level `const name = ...;` from app.js (one line, or an object literal up to `};`). */
+function constDecl(name) {
+  const m = new RegExp(`^const ${name} = (?:\\{[\\s\\S]*?^\\};|.*;)$`, "m").exec(APP_JS);
+  assert.ok(m, `const ${name} not found in app.js`);
+  return m[0];
+}
+/** The "helpers" block of app.js: formatters, escapeHtml, the baby-clock picker conversions. */
+function helpers() {
+  const start = APP_JS.indexOf("// ---------------- helpers");
+  const end = APP_JS.indexOf("// ---------------- sign-in session");
+  assert.ok(start >= 0 && end > start, "helpers block not found in app.js");
+  return APP_JS.slice(start, end);
+}
+
+const CODE = [
+  helpers(),
+  "toast = () => {};",
+  "let bulk = null;",
+  constDecl("BULK_MAX_ROWS"),
+  constDecl("BULK_PROBLEM_KEYS"),
+  ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkPayload", "bulkProblemText",
+    "openBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
+  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, openBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, get bulk() { return bulk; } };",
+].join("\n");
+
+const NOW = Date.UTC(2026, 11, 7, 12, 0); // a fixed, synthetic moment
+
+/** A fake page. `answer(body)` plays the server: return a value, or throw like apiFetch. */
+function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skipped: 0, rows: [] }) } = {}) {
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(NOW); }
+    static now() { return NOW; }
+  }
+  const els = {};
+  const $ = (id) => (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", lastElementChild: null });
+  const calls = [];
+  const fmt = (k, v = {}) => (v.n !== undefined ? `${k}:${v.n}` : k);
+  const ctx = {
+    $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
+    state: { baby: { id: "baby-a", name: "Mia", timezone } },
+    VIEWS: ["main", "bulk"], window: { scrollTo() {} }, document: {},
+    stopOfflineRetry() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
+    babyPath: (p) => `/api/babies/baby-a${p}`,
+    api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(opts.body); },
+    Date: FakeDate, Math, Number, Promise, Intl, Map, String, JSON, Array, Object,
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(CODE, ctx);
+  return { app: ctx.app, $, calls };
+}
+/** Fill the screen's rows: [date, fell asleep, woke up, note]. */
+function fill(s, rows) {
+  s.app.openBulk();
+  s.app.bulk.rows = rows.map(([date, start, end, notes = ""]) => ({ ...s.app.bulkEmptyRow(date), start, end, notes }));
+}
+const iso = (ms) => new Date(ms).toISOString();
+/** A value from the sandbox as plain data of this realm, so deepEqual compares contents. */
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+test("a night is read on the baby's clock and ends the next morning", () => {
+  const s = sandbox();
+  const { startMs, endMs } = s.app.bulkRowTimes({ date: "2026-12-01", start: "20:00", end: "06:30" });
+  assert.equal(iso(startMs), "2026-12-01T18:00:00.000Z"); // Jerusalem winter: UTC+2
+  assert.equal(iso(endMs), "2026-12-02T04:30:00.000Z");
+});
+
+test("a nap stays on its date; the same time twice stays on the same day", () => {
+  const s = sandbox();
+  let r = s.app.bulkRowTimes({ date: "2026-12-01", start: "13:00", end: "14:30" });
+  assert.equal(r.endMs - r.startMs, 90 * 6e4);
+  r = s.app.bulkRowTimes({ date: "2026-12-01", start: "13:00", end: "13:00" });
+  assert.equal(r.endMs, r.startMs); // the server says "wake-up must be after the start"
+});
+
+test("the spring-forward night is 9 hours, the autumn one 11 (20:00 to 06:00)", () => {
+  const s = sandbox();
+  const spring = s.app.bulkRowTimes({ date: "2026-03-26", start: "20:00", end: "06:00" });
+  assert.equal(iso(spring.startMs), "2026-03-26T18:00:00.000Z");
+  assert.equal(iso(spring.endMs), "2026-03-27T03:00:00.000Z"); // 06:00 on the summer clock, UTC+3
+  assert.equal((spring.endMs - spring.startMs) / 36e5, 9);
+  const autumn = s.app.bulkRowTimes({ date: "2026-10-24", start: "20:00", end: "06:00" });
+  assert.equal((autumn.endMs - autumn.startMs) / 36e5, 11);
+});
+
+test("the baby's zone counts, not the phone's", () => {
+  const s = sandbox({ timezone: "America/New_York" });
+  const { startMs } = s.app.bulkRowTimes({ date: "2026-12-01", start: "20:00", end: "06:00" });
+  assert.equal(iso(startMs), "2026-12-02T01:00:00.000Z");
+});
+
+test("blank rows are skipped, half-typed ones are marked, notes are trimmed", () => {
+  const s = sandbox();
+  const rows = [
+    { ...s.app.bulkEmptyRow("2026-12-01"), start: "20:00", end: "06:00", notes: "  grandma  " },
+    s.app.bulkEmptyRow("2026-12-02"),
+    { ...s.app.bulkEmptyRow("2026-12-02"), start: "13:00", end: "" },
+    { ...s.app.bulkEmptyRow("2026-12-03"), start: "13:00", end: "14:00" },
+  ];
+  const { body, sent, local } = s.app.bulkPayload(rows);
+  assert.deepEqual(plain(sent), [0, 3]);
+  assert.equal(body.rows.length, 2);
+  assert.equal(body.rows[0].notes, "grandma");
+  assert.equal(body.rows[1].notes, null);
+  assert.deepEqual(plain([...local.keys()]), [2]);
+  assert.equal(local.get(2), "bulk.err.pickTimes");
+});
+
+test("a half-typed row is marked and nothing is sent", async () => {
+  const s = sandbox();
+  fill(s, [["2026-12-01", "20:00", "06:00"], ["2026-12-02", "13:00", ""]]);
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 0);
+  assert.deepEqual(plain(s.app.bulk.rows[1].problems), ["bulk.err.pickTimes"]);
+  assert.equal(s.$("bulk-error").textContent, "bulk.err.fixRows");
+});
+
+test("nothing filled in: nothing sent, and the screen says so", async () => {
+  const s = sandbox();
+  s.app.openBulk();
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.$("bulk-error").textContent, "bulk.err.empty");
+});
+
+test("the server's problems land under the right rows, overlaps name the screen row", async () => {
+  const detail = [
+    { loc: ["body", "rows", 0, "start_at"], type: "overlaps_row", msg: "Overlaps row 2 of this batch", ctx: { other_row: 1 } },
+    { loc: ["body", "rows", 1, "start_at"], type: "overlaps_row", msg: "Overlaps row 1 of this batch", ctx: { other_row: 0 } },
+    { loc: ["body", "rows", 2, "end_at"], type: "end_in_future", msg: "Wake-up time cannot be in the future", ctx: null },
+    { loc: ["body", "rows", 2, "notes"], type: "string_too_long", msg: "String should have at most 2000 characters" },
+  ];
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("…"), { status: 422, detail }); } });
+  // Screen rows 1 and 4 overlap; row 2 is blank, so it isn't sent: request rows 0, 1, 2 are
+  // screen rows 0, 2, 3.
+  fill(s, [
+    ["2026-12-01", "20:00", "06:00"],
+    ["2026-12-02", "", ""],
+    ["2026-12-01", "23:00", "23:30"],
+    ["2026-12-07", "13:00", "14:30"],
+  ]);
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].url, "/api/babies/baby-a/sleep/bulk");
+  assert.equal(s.calls[0].method, "POST");
+  assert.equal(s.calls[0].body.rows.length, 3);
+  const problems = plain(s.app.bulk.rows.map((r) => r.problems));
+  assert.deepEqual(problems, [
+    ["bulk.err.overlapsRow:3"],
+    [],
+    ["bulk.err.overlapsRow:1"],
+    ["bulk.err.endFuture", "String should have at most 2000 characters"],
+  ]);
+  assert.equal(s.$("bulk-error").textContent, "bulk.err.fixRows");
+  assert.equal(s.app.bulk.result, null); // nothing saved: the rows stay editable
+  assert.match(s.$("bulk-rows").innerHTML, /bulk-problem">bulk.err.overlapsRow:3</);
+  assert.equal(s.$("bulk-save").hidden, false);
+});
+
+test("any other failure shows its message and keeps the rows", async () => {
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("Can't reach the server"), { status: 0 }); } });
+  fill(s, [["2026-12-01", "20:00", "06:00"]]);
+  await s.app.onSaveBulk();
+  assert.equal(s.$("bulk-error").textContent, "Can't reach the server");
+  assert.equal(s.app.bulk.rows.length, 1);
+  assert.equal(s.app.bulk.result, null);
+});
+
+test("after saving, each row says added or duplicate, and blank rows are gone", async () => {
+  const answer = { added: 1, skipped: 1, rows: [
+    { index: 0, status: "duplicate", sleep_id: "s0" }, { index: 1, status: "added", sleep_id: "s1" }] };
+  const s = sandbox({ answer: () => answer });
+  fill(s, [["2026-12-01", "20:00", "06:00"], ["2026-12-02", "", ""], ["2026-12-02", "13:00", "14:00"]]);
+  await s.app.onSaveBulk();
+  assert.deepEqual(plain(s.app.bulk.rows.map((r) => r.status)), ["duplicate", "added"]);
+  assert.equal(s.$("bulk-summary").textContent, "bulk.added.one:1 bulk.skipped.one:1");
+  assert.equal(s.$("bulk-summary").hidden, false);
+  assert.equal(s.$("bulk-save").hidden, true);
+  assert.equal(s.$("bulk-done").hidden, false);
+  const html = s.$("bulk-rows").innerHTML;
+  assert.match(html, /bulk-status duplicate">bulk.status.duplicate</);
+  assert.match(html, /<fieldset class="bulk-row" disabled>/);
+  // Opening the screen again starts a fresh form.
+  s.app.openBulk();
+  assert.equal(s.app.bulk.result, null);
+  assert.equal(s.app.bulk.rows.length, 1);
+});
+
+test("typed rows are kept when the parent steps away and comes back", () => {
+  const s = sandbox();
+  s.app.openBulk();
+  s.app.onBulkInput({ target: { dataset: { i: "0", f: "start" }, value: "20:15" } });
+  s.app.openBulk();
+  assert.equal(s.app.bulk.rows[0].start, "20:15");
+});
+
+test("+ Add row copies the last date and stops at the limit", () => {
+  const s = sandbox();
+  s.app.openBulk();
+  assert.equal(s.app.bulk.rows[0].date, "2026-12-07"); // today on the baby's clock
+  s.app.bulk.rows[0].date = "2026-11-20";
+  s.app.onBulkAddRow();
+  assert.equal(s.app.bulk.rows[1].date, "2026-11-20");
+  while (s.app.bulk.rows.length < 200) s.app.onBulkAddRow();
+  assert.equal(s.$("bulk-add").disabled, true);
+  s.app.onBulkAddRow();
+  assert.equal(s.app.bulk.rows.length, 200);
+});
+
+test("text typed into a row can't break the page", () => {
+  const s = sandbox();
+  fill(s, [["2026-12-01", "20:00", "06:00", '"><img src=x onerror=alert(1)>']]);
+  s.app.renderBulk();
+  const html = s.$("bulk-rows").innerHTML;
+  assert.ok(!html.includes("<img"), html);
+  assert.match(html, /value="&quot;&gt;&lt;img src=x onerror=alert\(1\)&gt;"/);
+});

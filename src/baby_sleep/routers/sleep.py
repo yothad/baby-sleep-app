@@ -14,6 +14,9 @@ from baby_sleep.deps import DB, ReadAccess, WriteAccess
 from baby_sleep.models import SleepSession
 from baby_sleep.schemas import (
     AwareDatetime,
+    SleepBulkCreate,
+    SleepBulkOut,
+    SleepBulkProblem,
     SleepLogOut,
     SleepManualCreate,
     SleepOut,
@@ -23,6 +26,7 @@ from baby_sleep.schemas import (
     SleepUpdate,
 )
 from baby_sleep.services import sleep as svc
+from baby_sleep.services import sleep_bulk
 from baby_sleep.services.export import build_workbook
 
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
@@ -85,6 +89,29 @@ def add_manual(db: DB, access: WriteAccess, body: SleepManualCreate) -> SleepOut
     except svc.SleepError as e:
         raise _conflict(e) from e
     return SleepOut.model_validate(s)
+
+
+@router.post(
+    "/bulk",
+    status_code=status.HTTP_201_CREATED,
+    responses={422: {"description": "Nothing saved; `detail` lists each row's problems"}},
+)
+def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut:
+    """Add several finished sleeps at once, all or nothing (#38, the "Add several" screen).
+
+    201 with what happened to each row: "added", or "duplicate" (the same start and end as a
+    sleep already in the log: skipped, so sending the same rows twice is harmless). 422 when
+    any row has a problem: nothing is saved, and ``detail`` lists every problem by row
+    (``SleepBulkProblem``). Parents only.
+    """
+    try:
+        return sleep_bulk.add_bulk(db, access.baby, access.user, body.rows)
+    except sleep_bulk.BulkRowsInvalid as e:
+        problems: list[SleepBulkProblem] = e.problems
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[p.model_dump() for p in problems],
+        ) from e
 
 
 @router.get("")
