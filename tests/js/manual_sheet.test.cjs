@@ -12,7 +12,8 @@
 //     open for 2 minutes;
 //   - a wake-up that really is in the future is refused before sending, with the translated
 //     message, judged by the clock at the moment of saving;
-//   - an empty time gets the translated "Pick a time." instead of the browser's tooltip.
+//   - an empty time gets the translated "Pick a time." instead of the browser's tooltip, and so
+//     does a 5-digit year such as "20260-12-07T02:22" (#113; it used to throw, nothing shown).
 // Run by tests/test_manual_sheet.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -40,8 +41,9 @@ function constLine(name) {
 
 const CODE = [
   "let editing = null;",
-  constLine("toLocalInput"),
-  constLine("fromLocalInput"),
+  constLine("tz"),
+  ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
+  constLine("toBabyInput"),
   ...["openManual", "onSaveManual"].map(topLevel),
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
@@ -100,7 +102,7 @@ function sandbox(startMs) {
     await ctx.app.onSaveManual({ preventDefault() {}, target: form });
     return "submitted";
   }
-  return { ctx, app: ctx.app, $, form, calls, toasts, save, setNow: (ms) => { now = ms; }, local: (ms) => vm.runInContext(`toLocalInput(${ms})`, ctx) };
+  return { ctx, app: ctx.app, $, form, calls, toasts, save, setNow: (ms) => { now = ms; }, local: (ms) => vm.runInContext(`toBabyInput(${ms})`, ctx) };
 }
 
 const OPENED = Date.UTC(2026, 11, 7, 12, 43, 20); // a fixed, synthetic moment
@@ -169,4 +171,20 @@ test("a server refusal is still shown as before", async () => {
   await s.save();
   assert.equal(s.$("manual-error").textContent, "That overlaps another sleep");
   assert.equal(s.$("manual-dialog").open, true);
+});
+
+test("a 5-digit year gets 'Pick a time.' instead of a silent RangeError (#113)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  s.form.start_at.value = "20260-12-07T02:22"; // Chromium's year segment takes up to 6 digits
+  s.form.end_at.value = "2026-12-07T03:00";
+  assert.equal(await s.save(), "submitted");
+  assert.equal(s.$("manual-error").textContent, "when.err.pickTime");
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.$("manual-dialog").open, true);
+  s.form.start_at.value = "2026-12-07T02:22";
+  s.form.end_at.value = "20270-01-01T10:00"; // the same in "Woke up" (no `max` since #109)
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "when.err.pickTime");
+  assert.equal(s.calls.length, 0);
 });

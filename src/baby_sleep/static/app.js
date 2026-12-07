@@ -77,9 +77,65 @@ function fmtClock(ms) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
-const toLocalInput = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
-const fromLocalInput = (v) => new Date(v).toISOString();
-const toDateInput = (d) => toLocalInput(d).slice(0, 10);
+// ---- datetime-local pickers in the baby's timezone (#12) ----
+// A `datetime-local` value ("2026-12-03T10:00") is a wall-clock time with no zone. The log,
+// the status line and the error messages show times in the baby's timezone (tz()), so every
+// sleep picker (Add/Edit, "Earlier…", Edit start time) reads and writes in that zone too,
+// whatever the phone's own zone is. Before #12 they used the phone's zone, so a parent in
+// London typing 10:00 for a baby in Jerusalem saved a sleep the log showed at 12:00.
+
+/** "YYYY-MM-DDTHH:MM": the wall clock of instant `d` (Date, ms or ISO) in `timeZone`
+ *  (an IANA name; undefined = the phone's zone). Seconds are dropped, like the picker does. */
+function zonedInput(d, timeZone) {
+  // One formatter per named zone, kept (building one is the slow part). The phone's own zone
+  // (undefined) isn't kept: it can change while the app is open, e.g. after a flight.
+  const formats = (zonedInput.formats ||= new Map());
+  let fmt = timeZone ? formats.get(timeZone) : null;
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric",
+      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    if (timeZone) formats.set(timeZone, fmt);
+  }
+  const p = {};
+  for (const { type, value } of fmt.formatToParts(new Date(d))) p[type] = value;
+  // Some older engines print midnight as "24" despite h23; a picker needs "00".
+  if (p.hour === "24") p.hour = "00";
+  return `${p.year.padStart(4, "0")}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+/** How far `timeZone`'s clock is ahead of UTC at instant `ms`, in ms (Jerusalem in winter: +2 h). */
+function zoneOffsetMs(ms, timeZone) {
+  const wall = zonedInput(ms, timeZone);
+  return Date.parse(`${wall}:00Z`) - Math.floor(ms / 6e4) * 6e4;
+}
+/** The instant (ms) a picker value means in the baby's zone, or NaN when it isn't a real
+ *  time: empty, half-typed, or a 5-digit year such as "20260-12-07T02:22" (#113).
+ *  Clock changes follow the usual rule (JavaScript Temporal's "compatible" option):
+ *  - a time that happens twice (clocks go back, e.g. 01:30 on New York's November night)
+ *    means the first one, the time before the clocks went back;
+ *  - a time that doesn't exist (clocks go forward, e.g. 02:30 in Jerusalem's spring gap)
+ *    moves forward by the gap, so 02:30 becomes 03:30, the same instant as "02:30 by the
+ *    winter clock". The log then shows 03:30, which is what the clock on the wall said.
+ *  (Edit sends a field left at its prefill as the stored time, so an untouched time in the
+ *  second pass of a repeated hour isn't moved to the first: see onSaveManual.) */
+function fromBabyInput(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
+  if (!m) return NaN;
+  const [y, mo, d, h, mi, s] = m.slice(1).map(Number);
+  const wall = Date.UTC(y, mo - 1, d, h, mi, s || 0);
+  // Date.UTC rolls 31 Feb over into March; a picker never sends that, but don't guess.
+  if (Number.isNaN(wall) || new Date(wall).getUTCDate() !== d || new Date(wall).getUTCMonth() !== mo - 1) return NaN;
+  // The zone's offset a day before and a day after: no zone changes its clock twice in
+  // 48 hours, so one of these is the offset that applies (both, on an ordinary day).
+  const before = zoneOffsetMs(wall - 864e5, tz()), after = zoneOffsetMs(wall + 864e5, tz());
+  const fits = [wall - before, wall - after].filter((ms) => zonedInput(ms, tz()) === value.slice(0, 16));
+  if (fits.length) return Math.min(...fits); // two fits: the earlier of a repeated hour
+  return wall - before; // in a gap: read by the clock before the change, i.e. moved forward
+}
+/** A picker value for instant `d` (Date, ms or ISO), on the baby's clock. */
+const toBabyInput = (d) => zonedInput(d, tz());
+/** A date-only value ("2026-12-07") on the phone's own clock: birth dates and access end
+ *  dates are days the person picks, not baby clock times (and endOfDayIso is the phone's too). */
+const toDateInput = (d) => zonedInput(d, undefined).slice(0, 10);
 const endOfDayIso = (dateStr) => new Date(`${dateStr}T23:59:59`).toISOString(); // phone's timezone
 const inWeeks = (n) => toDateInput(new Date(Date.now() + n * 7 * 864e5));
 
@@ -726,14 +782,15 @@ async function openWhen(sleepToEdit = null) {
   }).join("");
   $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => onWhenQuick(Number(b.dataset.min))));
 
-  // The picker uses the phone's timezone, like "Add manually" (see issue #12).
+  // The picker, its prefill and its max/min are on the baby's clock, like the status line
+  // ("Awake since …") and the error messages (#12).
   // Only minutes before the current one can be picked (Yotam, 5 Dec): "now" has its own
   // button, and anything later is the future. So the picker starts one minute ago.
   const f = $("when-form");
   const lastPickable = new Date(Date.now() - 6e4);
-  f.at.value = toLocalInput(when.mode === "editStart" ? sleepToEdit.start_at : lastPickable);
-  f.at.max = toLocalInput(lastPickable);
-  f.at.min = when.earliest !== null ? toLocalInput(when.earliest) : "";
+  f.at.value = toBabyInput(when.mode === "editStart" ? sleepToEdit.start_at : lastPickable);
+  f.at.max = toBabyInput(lastPickable);
+  f.at.min = when.earliest !== null ? toBabyInput(when.earliest) : "";
   $("when-dialog").showModal();
 }
 
@@ -757,15 +814,16 @@ function onWhenQuick(minutesAgo) {
   saveWhen(new Date(ms).toISOString());
 }
 
-/** "Save" with a picked time (phone timezone, see #12): check it, then send it. */
+/** "Save" with a picked time (on the baby's clock, #12): check it, then send it. */
 function onWhenSubmit(ev) {
   ev.preventDefault();
   const value = $("when-form").at.value;
   // The form has `novalidate`, so these messages (from the locale files) show instead of
   // the browser's own tooltips, which aren't translated and can't explain an overlap.
-  if (!value) { $("when-error").textContent = t("when.err.pickTime"); return; }
-  let ms = new Date(fromLocalInput(value)).getTime();
-  // A picked time must be before the current minute (phone clock): not now, not later.
+  let ms = fromBabyInput(value);
+  // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
+  if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
+  // A picked time must be before the current minute (by the real clock): not now, not later.
   if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) { $("when-error").textContent = t("when.err.pickPast"); return; }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
   // minute means "right when the baby woke", so use the exact wake-up time.
@@ -1336,8 +1394,9 @@ function openManual(entry = null) {
   $("manual-error").textContent = "";
   const end = entry ? new Date(entry.end_at) : new Date();
   const start = entry ? new Date(entry.start_at) : new Date(end - 60 * 6e4);
-  f.start_at.value = toLocalInput(start);
-  f.end_at.value = toLocalInput(end);
+  // On the baby's clock, like the log (#12).
+  f.start_at.value = toBabyInput(start);
+  f.end_at.value = toBabyInput(end);
   // No `max` on the fields (#77): set once here, it went stale while the sheet stayed open and
   // the browser then refused a valid recent wake-up. onSaveManual checks at the moment of saving.
   f.notes.value = entry?.notes || "";
@@ -1351,10 +1410,21 @@ async function onSaveManual(ev) {
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
   // tooltips. The server keeps its own future check (by its clock) and shows its message.
-  if (!f.start_at.value || !f.end_at.value) { err.textContent = t("when.err.pickTime"); return; }
+  // The fields are on the baby's clock (#12): turn them into real instants before comparing.
+  const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
+  // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
-  if (new Date(f.end_at.value).getTime() > Date.now()) { err.textContent = t("when.err.future"); return; }
-  const body = { start_at: fromLocalInput(f.start_at.value), end_at: fromLocalInput(f.end_at.value), notes: f.notes.value.trim() || null };
+  if (endMs > Date.now()) { err.textContent = t("when.err.future"); return; }
+  // Editing: a field still showing its prefill sends the stored time unchanged. The picker
+  // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
+  // it would move an untouched time (a note-only edit could then overlap the sleep before).
+  const kept = (field, stored) => (editing && f[field].value === toBabyInput(stored) ? stored : null);
+  const body = {
+    start_at: kept("start_at", editing?.start_at) ?? new Date(startMs).toISOString(),
+    end_at: kept("end_at", editing?.end_at) ?? new Date(endMs).toISOString(),
+    notes: f.notes.value.trim() || null,
+  };
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else await api(babyPath("/sleep"), { method: "POST", body });
