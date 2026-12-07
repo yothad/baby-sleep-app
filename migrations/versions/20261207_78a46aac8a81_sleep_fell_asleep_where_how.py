@@ -2,7 +2,8 @@
 
 Two optional tags on every sleep (#21, approved by Yotam on 7 Dec):
 * ``fell_asleep_where``: crib / contact / stroller / car / other
-* ``fell_asleep_how``: on_their_own / fed / rocked / other
+* ``fell_asleep_how``: on_their_own / breast / bottle / rocked / other (Yotam on PR #154,
+  7 Dec: "fed" split into breast and bottle)
 
 Short text columns with a CHECK constraint on the allowed values, not native Postgres
 enum types: the list may still change, and a CHECK is easy to swap on both databases
@@ -27,7 +28,7 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 WHERE = ('crib', 'contact', 'stroller', 'car', 'other')
-HOW = ('on_their_own', 'fed', 'rocked', 'other')
+HOW = ('on_their_own', 'breast', 'bottle', 'rocked', 'other')
 
 
 def upgrade() -> None:

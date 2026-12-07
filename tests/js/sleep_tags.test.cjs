@@ -10,13 +10,14 @@
 //     the ✕ hides it;
 //   - the phone remembers each baby's last choice: "Same as last time" is offered from the second
 //     wake-up on, sends both tags in one tap, and is per baby;
-//   - the log text ("Crib · Fed", "other place" / "other way");
+//   - the log text ("Crib · Breast", "other place" / "other way");
 //   - a save that fails (offline, a timeout) puts the row back to what the server has, says
 //     "not saved", and isn't remembered; saves go out one at a time in tap order, each with a
 //     time limit, and a failure doesn't undo a later tap on that row;
 //   - openMain (a baby switch, back from the log) hides the card;
 //   - the edit sheet shows the sleep's tags, and Save sends both (null = cleared); a new sleep
-//     starts with none pressed; only the add sheet and the newest sleep's edit are remembered.
+//     starts with none pressed; only the add sheet and the newest finished sleep's edit are
+//     remembered (a running sleep may come first in the log).
 // Run by tests/test_sleep_tags_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -154,13 +155,13 @@ test("after WAKE UP the card offers the chips, and each tap saves that tag at on
 
   // Another chip in the same row replaces it; the other row is untouched.
   w.els["tags-chips"].chip("where", "contact").click();
-  w.els["tags-chips"].chip("how", "fed").click();
+  w.els["tags-chips"].chip("how", "breast").click();
   await flush();
-  eq(w.els["tags-chips"].pressed(), { where: ["contact"], how: ["fed"] });
-  eq(w.calls.slice(1).map((c) => c.body), [{ fell_asleep_where: "contact" }, { fell_asleep_how: "fed" }]);
+  eq(w.els["tags-chips"].pressed(), { where: ["contact"], how: ["breast"] });
+  eq(w.calls.slice(1).map((c) => c.body), [{ fell_asleep_where: "contact" }, { fell_asleep_how: "breast" }]);
 
   // A tap on the pressed chip clears it (null).
-  w.els["tags-chips"].chip("how", "fed").click();
+  w.els["tags-chips"].chip("how", "breast").click();
   await flush();
   eq(w.els["tags-chips"].pressed(), { where: ["contact"], how: [] });
   eq(w.calls.at(-1).body, { fell_asleep_how: null });
@@ -228,9 +229,9 @@ test("'Same as last time' sends both remembered tags in one tap, per baby", asyn
 
 test("a remembered value the app no longer knows is ignored", () => {
   const w = sandbox();
-  w.storage.set("sleepTags:baby-a", JSON.stringify({ where: "sofa", how: "fed" }));
+  w.storage.set("sleepTags:baby-a", JSON.stringify({ where: "sofa", how: "breast" }));
   w.app.toastLogged(true, stopped(), true);
-  assert.match(w.$("tags-same").textContent, /"tags":"tags\.how\.fed"/);
+  assert.match(w.$("tags-same").textContent, /"tags":"tags\.how\.breast"/);
   w.storage.set("sleepTags:baby-a", "not json");
   w.app.toastLogged(true, stopped(), true);
   assert.equal(w.$("tags-same").hidden, true);
@@ -239,18 +240,18 @@ test("a remembered value the app no longer knows is ignored", () => {
 test("the log text names the tags, and 'other' reads as other place / other way", () => {
   const w = sandbox();
   assert.equal(w.app.sleepTagsText(stopped()), "");
-  assert.equal(w.app.sleepTagsText(stopped({ fell_asleep_where: "crib", fell_asleep_how: "fed" })), "tags.where.crib · tags.how.fed");
+  assert.equal(w.app.sleepTagsText(stopped({ fell_asleep_where: "crib", fell_asleep_how: "breast" })), "tags.where.crib · tags.how.breast");
   assert.equal(w.app.sleepTagsText(stopped({ fell_asleep_how: "rocked" })), "tags.how.rocked");
   assert.equal(w.app.sleepTagsText(stopped({ fell_asleep_where: "other", fell_asleep_how: "other" })), "tags.logWhereOther · tags.logHowOther");
 });
 
 test("the edit sheet shows the sleep's tags and Save sends both; clearing sends null", async () => {
   const w = sandbox();
-  const entry = stopped({ fell_asleep_where: "crib", fell_asleep_how: "fed" });
+  const entry = stopped({ fell_asleep_where: "crib", fell_asleep_how: "breast" });
   w.ctx.state.log = { rows: [entry] }; // the newest sleep: its tags become "last time"
   w.app.openManual(entry);
-  eq(w.els["manual-tags"].pressed(), { where: ["crib"], how: ["fed"] });
-  w.els["manual-tags"].chip("how", "fed").click(); // clear
+  eq(w.els["manual-tags"].pressed(), { where: ["crib"], how: ["breast"] });
+  w.els["manual-tags"].chip("how", "breast").click(); // clear
   w.els["manual-tags"].chip("where", "car").click();
   assert.equal(w.calls.length, 0, "the sheet saves only on Save");
   await w.app.onSaveManual({ preventDefault() {}, target: w.form });
@@ -263,7 +264,7 @@ test("the edit sheet shows the sleep's tags and Save sends both; clearing sends 
 
 test("adding a sleep starts with no chips pressed and sends the ones chosen", async () => {
   const w = sandbox();
-  w.storage.set("sleepTags:baby-a", JSON.stringify({ where: "crib", how: "fed" }));
+  w.storage.set("sleepTags:baby-a", JSON.stringify({ where: "crib", how: "breast" }));
   w.app.openManual();
   eq(w.els["manual-tags"].pressed(), { where: [], how: [] }, "nothing is saved without a tap");
   w.els["manual-tags"].chip("how", "rocked").click();
@@ -275,25 +276,25 @@ test("adding a sleep starts with no chips pressed and sends the ones chosen", as
 
 test("a failed save puts the chip back, says 'not saved' and remembers nothing", async () => {
   const w = sandbox();
-  w.app.toastLogged(true, stopped({ fell_asleep_how: "fed" }), true);
+  w.app.toastLogged(true, stopped({ fell_asleep_how: "breast" }), true);
   w.ctx.fail = true;
   w.els["tags-chips"].chip("where", "crib").click();
   assert.deepEqual(w.els["tags-chips"].pressed().where, ["crib"], "pressed while saving");
   await flush();
-  eq(w.els["tags-chips"].pressed(), { where: [], how: ["fed"] }, "back to what the server has");
+  eq(w.els["tags-chips"].pressed(), { where: [], how: ["breast"] }, "back to what the server has");
   assert.equal(w.toasts.at(-1).m, "tags.notSaved");
   assert.equal(w.storage.get("sleepTags:baby-a"), undefined, "a choice that wasn't saved isn't remembered");
   // Clearing a saved tag that fails puts it back too.
-  w.els["tags-chips"].chip("how", "fed").click();
+  w.els["tags-chips"].chip("how", "breast").click();
   await flush();
-  eq(w.els["tags-chips"].pressed(), { where: [], how: ["fed"] });
+  eq(w.els["tags-chips"].pressed(), { where: [], how: ["breast"] });
   // Tapping again once online saves it (a tap, not a clear).
   w.ctx.fail = false;
   w.els["tags-chips"].chip("where", "crib").click();
   await flush();
   eq(w.calls.at(-1).body, { fell_asleep_where: "crib" });
   assert.equal(JSON.parse(w.storage.get("sleepTags:baby-a")).where, "crib");
-  eq(w.els["tags-chips"].pressed(), { where: ["crib"], how: ["fed"] });
+  eq(w.els["tags-chips"].pressed(), { where: ["crib"], how: ["breast"] });
 });
 
 test("'Same as last time' that fails releases both rows", async () => {
@@ -343,4 +344,31 @@ test("editing an older sleep doesn't change 'Same as last time'", async () => {
   await w.app.onSaveManual({ preventDefault() {}, target: w.form });
   assert.equal(w.calls[0].body.fell_asleep_where, "car");
   assert.equal(w.storage.get("sleepTags:baby-a"), undefined);
+});
+
+test("after a saved tap, a failed one goes back to the saved chip, not to none", async () => {
+  const w = sandbox();
+  w.app.toastLogged(true, stopped(), true);
+  w.els["tags-chips"].chip("where", "crib").click();
+  await flush();
+  w.ctx.fail = true;
+  w.els["tags-chips"].chip("where", "car").click();
+  await flush();
+  eq(w.els["tags-chips"].pressed().where, ["crib"]);
+  assert.equal(JSON.parse(w.storage.get("sleepTags:baby-a")).where, "crib");
+  // "bottle" is one of the How chips (Yotam, 7 Dec: breast / bottle instead of fed).
+  w.ctx.fail = false;
+  w.els["tags-chips"].chip("how", "bottle").click();
+  await flush();
+  eq(w.calls.at(-1).body, { fell_asleep_how: "bottle" });
+});
+
+test("editing the newest finished sleep is remembered while the baby sleeps again", async () => {
+  const w = sandbox();
+  const justEnded = stopped({ id: "ended" });
+  w.ctx.state.log = { rows: [stopped({ id: "running", end_at: null, duration_minutes: null }), justEnded] };
+  w.app.openManual(justEnded);
+  w.els["manual-tags"].chip("how", "bottle").click();
+  await w.app.onSaveManual({ preventDefault() {}, target: w.form });
+  assert.equal(JSON.parse(w.storage.get("sleepTags:baby-a")).how, "bottle");
 });

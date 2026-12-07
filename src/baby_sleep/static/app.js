@@ -1736,13 +1736,13 @@ function entryHtml(r, now) {
 
 // ---------------- where and how the baby fell asleep (#21) ----------------
 // Two optional tags on every sleep, for the consultant ("two naps in the crib, on their own").
-// Yotam (7 Dec): where = crib / contact / stroller / car / other; how = on their own / fed /
-// rocked / other (the same lists as FellAsleepWhere / FellAsleepHow in models.py).
+// Yotam (7 Dec): where = crib / contact / stroller / car / other; how = on their own / breast /
+// bottle / rocked / other (the same lists as FellAsleepWhere / FellAsleepHow in models.py).
 // After WAKE UP, a small card under the button offers them as chips: each tap saves at once
 // (PATCH), tapping a pressed chip clears it, and nothing is needed to carry on. The phone
 // remembers each baby's last choice, so "Same as last time" logs both in one tap. The edit sheet
 // has the same chips with the sleep's own tags.
-const SLEEP_TAGS = { where: ["crib", "contact", "stroller", "car", "other"], how: ["on_their_own", "fed", "rocked", "other"] };
+const SLEEP_TAGS = { where: ["crib", "contact", "stroller", "car", "other"], how: ["on_their_own", "breast", "bottle", "rocked", "other"] };
 const TAG_FIELDS = { where: "fell_asleep_where", how: "fell_asleep_how" };
 
 /** The tags of a sleep from the API, as { where, how } (null when not said). */
@@ -1750,7 +1750,7 @@ const sleepTags = (sleep) => ({ where: sleep?.fell_asleep_where ?? null, how: sl
 /** { where, how } as the API's body fields. */
 const tagsBody = (tags) => ({ [TAG_FIELDS.where]: tags.where ?? null, [TAG_FIELDS.how]: tags.how ?? null });
 
-/** The tags as words for the log ("Crib · Fed"); "" when none. "Other" alone would be unclear
+/** The tags as words for the log ("Crib · Breast"); "" when none. "Other" alone would be unclear
  *  there, so it reads "other place" / "other way". */
 function sleepTagsText(sleep) {
   const { where, how } = sleepTags(sleep);
@@ -1976,8 +1976,9 @@ async function onSaveManual(ev) {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else await api(babyPath("/sleep"), { method: "POST", body });
   } catch (e) { err.textContent = e.message; return; }
-  // "Same as last time" follows the newest sleeps: a fix to an older sleep doesn't change it.
-  if (!editing || state.log?.rows?.[0]?.id === editing.id) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
+  // "Same as last time" follows the newest finished sleep (the log is newest first, and a
+  // running sleep may come before it): a fix to an older sleep doesn't change it.
+  if (!editing || state.log?.rows?.find((r) => r.end_at)?.id === editing.id) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
   $("manual-dialog").close();
   toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });

@@ -1,7 +1,7 @@
 """Where and how the baby fell asleep (#21): two optional tags on every sleep.
 
 ``fell_asleep_where`` (crib / contact / stroller / car / other) and ``fell_asleep_how``
-(on_their_own / fed / rocked / other) can be set when stopping a sleep, adding one by
+(on_their_own / breast / bottle / rocked / other) can be set when stopping a sleep, adding one by
 hand, or editing one; they come back in every sleep response and in the log. Leaving a
 tag out of an edit keeps it, sending ``null`` clears it. Parents only; a consultant
 reads them. Synthetic babies only.
@@ -84,16 +84,16 @@ def test_tags_set_on_manual_add(client: TestClient, world: World) -> None:
 
 
 def test_edit_changes_one_tag_and_keeps_the_other(client: TestClient, world: World) -> None:
-    s = _add(client, world, fell_asleep_where="car", fell_asleep_how="fed")
+    s = _add(client, world, fell_asleep_where="car", fell_asleep_how="breast")
     r = client.patch(
         f"{_base(world)}/{s['id']}", json={"fell_asleep_where": "contact"}, headers=world.mom
     )
     assert r.status_code == 200, r.text
-    assert (r.json()["fell_asleep_where"], r.json()["fell_asleep_how"]) == ("contact", "fed")
+    assert (r.json()["fell_asleep_where"], r.json()["fell_asleep_how"]) == ("contact", "breast")
 
 
 def test_edit_with_null_clears_a_tag(client: TestClient, world: World) -> None:
-    s = _add(client, world, fell_asleep_where="car", fell_asleep_how="fed")
+    s = _add(client, world, fell_asleep_where="car", fell_asleep_how="breast")
     r = client.patch(f"{_base(world)}/{s['id']}", json={"fell_asleep_how": None}, headers=world.mom)
     assert r.status_code == 200, r.text
     assert (r.json()["fell_asleep_where"], r.json()["fell_asleep_how"]) == ("car", None)
@@ -132,7 +132,8 @@ def test_tags_can_be_set_on_a_running_sleep(client: TestClient, world: World) ->
     "body",
     [
         {"fell_asleep_where": "sofa"},
-        {"fell_asleep_how": "breast"},  # not in the 7 Dec list
+        {"fell_asleep_how": "fed"},  # replaced by breast / bottle (Yotam, 7 Dec)
+        {"fell_asleep_how": "patting"},  # not in the list
         {"fell_asleep_where": "Crib"},  # values are exact
         {"fell_asleep_how": ""},
         {"fell_asleep_where": 1},
@@ -200,7 +201,9 @@ def test_consultant_after_access_ended_sees_nothing(
     )
     base = _base(world)
     assert client.get(base, headers=world.consultant).status_code == 404
-    r = client.patch(f"{base}/{s['id']}", json={"fell_asleep_how": "fed"}, headers=world.consultant)
+    r = client.patch(
+        f"{base}/{s['id']}", json={"fell_asleep_how": "bottle"}, headers=world.consultant
+    )
     assert r.status_code == 404
 
 

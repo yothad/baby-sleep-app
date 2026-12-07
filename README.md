@@ -19,7 +19,7 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 
 Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under the big button to log it "5 / 10 / 15 / 30 min ago" or at a picked time, and can fix the start of a sleep that's still going (log → the sleep → **Edit start time**).
 
-**Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / fed / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
+**Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
 
 Everyone who can see the log can also **download it as Excel** (log view → ⬇ Excel): one row per sleep in the baby's local time (with where/how it fell asleep), daily totals, and all comments.
 

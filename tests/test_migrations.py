@@ -274,10 +274,11 @@ def test_sleep_tags_columns_are_add_only(db_url: str) -> None:
                 ).scalar_one()
                 assert rls is True
 
-        for column, bad in (("fell_asleep_where", "sofa"), ("fell_asleep_how", "breast")):
+        for column, bad in (("fell_asleep_where", "sofa"), ("fell_asleep_how", "fed")):
             with pytest.raises(IntegrityError), engine.begin() as c:
                 c.execute(text(f"UPDATE sleep_sessions SET {column} = :v"), {"v": bad})  # noqa: S608
-        with engine.begin() as c:  # an allowed value is fine
-            c.execute(text("UPDATE sleep_sessions SET fell_asleep_how = 'rocked'"))
+        with engine.begin() as c:  # allowed values are fine
+            for good in ("breast", "bottle", "rocked"):
+                c.execute(text("UPDATE sleep_sessions SET fell_asleep_how = :v"), {"v": good})
     finally:
         engine.dispose()

@@ -125,10 +125,15 @@ class FellAsleepWhere(enum.StrEnum):
 
 
 class FellAsleepHow(enum.StrEnum):
-    """How the baby fell asleep (#21). Optional on every sleep."""
+    """How the baby fell asleep (#21). Optional on every sleep.
+
+    The list is Yotam's answer of 7 Dec on PR #154: "fed" became breast and bottle.
+    Keep it in step with HOW in migration 78a46aac8a81 and SLEEP_TAGS in static/app.js.
+    """
 
     ON_THEIR_OWN = "on_their_own"
-    FED = "fed"
+    BREAST = "breast"  # breastfed to sleep
+    BOTTLE = "bottle"
     ROCKED = "rocked"
     OTHER = "other"
 
@@ -137,9 +142,9 @@ def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
     """A short text column limited to ``enum_cls``'s values by a CHECK constraint.
 
     Not a native Postgres enum type (unlike ``sleep_source``): the categories are new and
-    may still change (e.g. "fed" split into breast/bottle), and swapping a CHECK constraint
-    is one simple step on both databases, while a value can't be removed from a Postgres
-    enum type. SQLite enforces the CHECK too.
+    may still change (on 7 Dec "fed" already became breast / bottle), and swapping a CHECK
+    constraint is one simple step on both databases, while a value can't be removed from a
+    Postgres enum type. SQLite enforces the CHECK too.
     """
     return Enum(
         enum_cls,
