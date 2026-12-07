@@ -10,7 +10,7 @@ Closes #<issue>
 - [ ] failing test added first: `<test name>`
 - [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
 - [ ] chatbot check (if shared files changed): tests · `chat_eval --fake` · notes
-- [ ] UI checked: 360 px · English · empty/sparse states (screenshots below)
+- [ ] UI checked: 360 px · English · empty/sparse states (screenshots shown in the cycle report)
 
 ## How to try it after merging
 1. <steps Yotam can follow on the staging app after merging into `dev`, with what he should see>

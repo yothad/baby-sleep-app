@@ -1,6 +1,6 @@
 # Sleep metrics: how the sleep log becomes numbers
 
-The chatbot, the coming dashboard and any analysis all read the same numbers, computed
+The chatbot, the dashboards (main-screen card, week comparison) and any analysis all read the same numbers, computed
 by `src/baby_sleep/sleepstats/`. This page lists **every modelling decision**, why it was
 made, and the alternatives, so each one can be questioned and changed.
 
