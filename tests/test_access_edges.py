@@ -3,7 +3,9 @@
 ``deps.py`` and ``security.py`` are the single choke point for "who is calling, and may
 they touch this baby?" (CLAUDE.md rule 3), so each branch there gets a test: odd tokens,
 an account whose email changed, two first requests racing, Supabase's key server being
-down, and the consultant's ``access_until`` boundary. Synthetic users only.
+down, and the consultant's ``access_until`` boundary. Also the family screen's ids: a member
+or invitation of another family is 404 through your own baby, a consultant can't revoke a
+parent's invitation or change another consultant's dates. Synthetic users only.
 """
 
 import uuid
@@ -218,3 +220,121 @@ def test_managing_members_of_someone_elses_baby_is_404(client: TestClient, world
     # Nothing changed for the real consultant.
     babies = client.get("/api/me", headers=world.consultant).json()["babies"]
     assert [(b["name"], b["has_access"]) for b in babies] == [("Gili", True)]
+
+
+# ---------- a member or an invitation of another family, through your own baby ----------
+# The baby in the URL is one the caller may manage, but the member or invitation id belongs
+# to another family. The router checks that the id is this baby's (``_target`` / ``revoke``),
+# so nobody can end, remove or revoke something in a family they aren't in by pairing their
+# own baby id with someone else's id.
+
+
+def _member_id(factory: sessionmaker[Session], baby_id: str, email: str) -> str:
+    with factory() as s:
+        m = s.scalar(
+            select(BabyMember)
+            .join(User, User.id == BabyMember.user_id)
+            .where(BabyMember.baby_id == uuid.UUID(baby_id), User.email == email)
+        )
+        assert m is not None
+        return str(m.id)
+
+
+def _invite(client: TestClient, h: dict[str, str], baby_id: str, email: str) -> str:
+    r = client.post(
+        f"/api/babies/{baby_id}/invitations", json={"email": email, "role": "parent"}, headers=h
+    )
+    assert r.status_code == 201, r.text
+    return str(r.json()["id"])
+
+
+def _pending(client: TestClient, h: dict[str, str], baby_id: str) -> list[str]:
+    r = client.get(f"/api/babies/{baby_id}/members", headers=h)
+    assert r.status_code == 200, r.text
+    return [i["id"] for i in r.json()["invitations"]]
+
+
+def test_a_member_of_another_family_is_404_through_your_own_baby(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Mom manages her own baby, but the member id is the stranger's, in the other family:
+    404 for changing it and for removing it, and the stranger is still a parent there."""
+    strangers = _member_id(db_session_factory, world.other_baby_id, "stranger@x.com")
+    url = f"/api/babies/{world.baby_id}/members/{strangers}"
+    r = client.patch(url, json={"end_now": True}, headers=world.mom)
+    assert (r.status_code, r.json()["detail"]) == (404, "Member not found")
+    assert client.delete(url, headers=world.mom).status_code == 404
+    unknown = f"/api/babies/{world.baby_id}/members/{uuid.uuid4()}"
+    assert client.patch(unknown, json={"end_now": True}, headers=world.mom).status_code == 404
+    babies = client.get("/api/me", headers=world.stranger).json()["babies"]
+    assert [(b["name"], b["role"], b["has_access"]) for b in babies] == [("Other", "parent", True)]
+
+
+def test_an_invitation_of_another_family_is_404_through_your_own_baby(
+    client: TestClient, world: World
+) -> None:
+    """The stranger's pending invitation can't be revoked through mom's baby (404), nor by
+    an unknown id, and it stays pending in the stranger's family."""
+    theirs = _invite(client, world.stranger, world.other_baby_id, "their-partner@x.com")
+    r = client.delete(f"/api/babies/{world.baby_id}/invitations/{theirs}", headers=world.mom)
+    assert (r.status_code, r.json()["detail"]) == (404, "Invitation not found")
+    unknown = f"/api/babies/{world.baby_id}/invitations/{uuid.uuid4()}"
+    assert client.delete(unknown, headers=world.mom).status_code == 404
+    assert _pending(client, world.stranger, world.other_baby_id) == [theirs]
+
+
+def test_a_consultant_cannot_revoke_an_invitation_a_parent_sent(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """In their own family a consultant may revoke only invitations they sent themselves:
+    a parent's is refused (403) and stays pending."""
+    with db_session_factory() as s:  # free a parent seat so mom can invite
+        dad = s.get(
+            BabyMember, uuid.UUID(_member_id(db_session_factory, world.baby_id, "dad@x.com"))
+        )
+        assert dad is not None
+        s.delete(dad)
+        s.commit()
+    moms = _invite(client, world.mom, world.baby_id, "grandma@x.com")
+    r = client.delete(f"/api/babies/{world.baby_id}/invitations/{moms}", headers=world.consultant)
+    assert (r.status_code, r.json()["detail"]) == (403, "Not allowed")
+    assert _pending(client, world.mom, world.baby_id) == [moms]
+
+
+def test_a_consultant_cannot_change_another_consultants_access(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A family with an earlier consultant (access ended) and the current one. The current
+    consultant can't touch the earlier one's dates (403: only parents, or the consultant
+    themself). The earlier one can't extend their own access while another consultant is
+    active (the one-active-consultant limit), and nothing changes."""
+    ended = datetime.now(UTC) - timedelta(days=1)
+    with db_session_factory() as s:
+        earlier = _user_row(s, "earlier-consultant@x.com")
+        member = BabyMember(
+            baby_id=uuid.UUID(world.baby_id),
+            user_id=earlier.id,
+            role=Role.CONSULTANT,
+            access_until=ended,
+        )
+        s.add(member)
+        s.commit()
+        earlier_auth, member_id = earlier.auth_id, str(member.id)
+    url = f"/api/babies/{world.baby_id}/members/{member_id}"
+    later = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    r = client.patch(url, json={"access_until": later}, headers=world.consultant)
+    assert (r.status_code, r.json()["detail"]) == (403, "Not allowed")
+    earlier_h = auth_headers(earlier_auth, "earlier-consultant@x.com")
+    r = client.patch(url, json={"access_until": later}, headers=earlier_h)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == "This family already has an active consultant"
+    with db_session_factory() as s:
+        row = s.get(BabyMember, uuid.UUID(member_id))
+        assert row is not None and row.access_until == ended
+
+
+def _user_row(s: Session, email: str) -> User:
+    u = User(auth_id=uuid.uuid4(), email=email, display_name=email.split("@")[0])
+    s.add(u)
+    s.flush()
+    return u

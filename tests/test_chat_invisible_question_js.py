@@ -61,14 +61,20 @@ def test_app_and_server_agree_on_invisible_characters(tmp_path: Path) -> None:
     out = tmp_path / "invisible.json"
     run = _run_node(env={**os.environ, "LIST_INVISIBLE_CODE_POINTS": str(out)})
     assert run.returncode == 0, run.stdout + run.stderr
-    app = set(json.loads(out.read_text()))
+    listed = json.loads(out.read_text())
+    app, node_unassigned = set(listed["invisible"]), set(listed["unassigned"])
     server = {
         cp
         for cp in range(sys.maxunicode + 1)
         if not 0xD800 <= cp <= 0xDFFF and _server_refuses(chr(cp))
     }
     assert server, "the server refuses nothing?"
-    # node's and Python's Unicode tables can be a version apart: ignore code points that one
-    # of them doesn't know yet (unassigned, "Cn", in Python).
-    differ = {cp for cp in app ^ server if unicodedata.category(chr(cp)) != "Cn"}
+    # node's and Python's Unicode tables can be a version apart: ignore code points that
+    # either of them doesn't know yet (unassigned, "Cn"), so a newer table on one side (a CI
+    # update) doesn't fail the test while the code is fine (review on #140).
+    differ = {
+        cp
+        for cp in app ^ server
+        if unicodedata.category(chr(cp)) != "Cn" and cp not in node_unassigned
+    }
     assert not differ, sorted(f"U+{cp:04X}" for cp in differ)
