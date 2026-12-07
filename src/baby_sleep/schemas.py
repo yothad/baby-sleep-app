@@ -20,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from baby_sleep.models import AccountType, Role, SleepSource
+from baby_sleep.models import AccountType, FellAsleepHow, FellAsleepWhere, Role, SleepSource
 from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
@@ -212,11 +212,36 @@ class SleepStart(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
 
 
-class SleepStop(BaseModel):
+class SleepTags(BaseModel):
+    """Where and how the baby fell asleep (#21): optional, on any sleep.
+
+    Shared by stop, manual add and edit. ``None`` (or leaving the field out) means "not
+    said". On an edit, a field left out keeps the stored tag and an explicit ``null`` clears
+    it (see :meth:`tag_changes`). Unknown values are refused with 422 by the enums.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    fell_asleep_where: FellAsleepWhere | None = None
+    fell_asleep_how: FellAsleepHow | None = None
+
+    def tag_changes(self) -> dict[str, FellAsleepWhere | FellAsleepHow | None]:
+        """Only the tags this request actually sent, so an edit that leaves one out keeps it.
+
+        ``model_fields_set`` tells "not sent" apart from an explicit ``null`` (= clear).
+        """
+        return {
+            name: getattr(self, name)
+            for name in SleepTags.model_fields
+            if name in self.model_fields_set
+        }
+
+
+class SleepStop(SleepTags):
     at: AwareDatetime | None = None
 
 
-class SleepManualCreate(BaseModel):
+class SleepManualCreate(SleepTags):
     start_at: AwareDatetime
     end_at: AwareDatetime
     notes: str | None = Field(default=None, max_length=2000)
@@ -230,7 +255,7 @@ class SleepManualCreate(BaseModel):
         return self
 
 
-class SleepUpdate(BaseModel):
+class SleepUpdate(SleepTags):
     start_at: AwareDatetime | None = None
     end_at: AwareDatetime | None = None
     notes: str | None = Field(default=None, max_length=2000)
@@ -244,6 +269,8 @@ class SleepOut(ORMModel):
     duration_minutes: float | None
     source: SleepSource
     notes: str | None
+    fell_asleep_where: FellAsleepWhere | None = None  # #21
+    fell_asleep_how: FellAsleepHow | None = None  # #21
     created_by_id: uuid.UUID | None
     comment_count: int = 0
 

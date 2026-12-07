@@ -188,6 +188,28 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .nudge-text strong { color: var(--text); font-size: .9rem; }
 .btn-small-accent { background: var(--accent); color: #17132b; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
 .nudge-close { background: none; border: 0; color: var(--muted); padding: 6px; }
+/* where/how chips after WAKE UP (#21): a compact card under the bottom buttons (so it never pushes
+   them off a short screen, #17), above the "last night" card; chips wrap at 320-360 px */
+.tags-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  padding: 6px 6px 10px 12px; margin: 4px auto 0; width: 100%; max-width: 420px; display: grid; gap: 6px;
+}
+.tags-head { display: flex; align-items: center; gap: 6px; }
+.tags-head strong { font-size: .9rem; }
+.tags-optional { flex: 1; color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.tag-same {
+  justify-self: start; max-width: 100%; background: var(--surface-2); border: 1px dashed var(--accent);
+  border-radius: 999px; padding: 7px 12px; font-size: .85rem; color: var(--text); text-align: start;
+}
+.tag-group { display: flex; align-items: baseline; gap: 8px; }
+.tag-label { flex: 0 0 3.2em; color: var(--muted); font-size: .8rem; }
+.tag-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tag-chip {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  padding: 6px 11px; font-size: .85rem; color: var(--text); white-space: nowrap;
+}
+.tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #17132b; font-weight: 600; }
+.manual-tags { display: grid; gap: 8px; }
 .btn-small {
   flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);

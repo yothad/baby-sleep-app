@@ -164,6 +164,7 @@ function sandbox() {
     state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, log: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => { ctx.logReloads = (ctx.logReloads || 0) + 1; },
+    offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     fmtTime: (iso) => iso, fmtClock: () => "0:00",
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },

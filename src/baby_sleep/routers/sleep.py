@@ -75,7 +75,7 @@ def start(db: DB, access: WriteAccess, body: SleepStart | None = None) -> SleepO
 def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut:
     body = body or SleepStop()
     try:
-        s = svc.stop_sleep(db, access.baby, access.user, at=body.at)
+        s = svc.stop_sleep(db, access.baby, access.user, at=body.at, tags=body.tag_changes())
     except svc.SleepError as e:
         raise _conflict(e) from e
     return _out_with_comments(db, s)
@@ -84,7 +84,15 @@ def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut
 @router.post("", status_code=status.HTTP_201_CREATED)
 def add_manual(db: DB, access: WriteAccess, body: SleepManualCreate) -> SleepOut:
     try:
-        s = svc.add_manual(db, access.baby, access.user, body.start_at, body.end_at, body.notes)
+        s = svc.add_manual(
+            db,
+            access.baby,
+            access.user,
+            body.start_at,
+            body.end_at,
+            body.notes,
+            tags=body.tag_changes(),
+        )
     except svc.SleepError as e:
         raise _conflict(e) from e
     return SleepOut.model_validate(s)
@@ -161,7 +169,9 @@ def export_excel(db: DB, access: ReadAccess) -> Response:
 def edit(db: DB, access: WriteAccess, sleep_id: uuid.UUID, body: SleepUpdate) -> SleepOut:
     s = _get_owned(db, access.baby.id, sleep_id)
     try:
-        s = svc.update_session(db, s, body.start_at, body.end_at, body.notes)
+        s = svc.update_session(
+            db, s, body.start_at, body.end_at, body.notes, tags=body.tag_changes()
+        )
     except svc.SleepError as e:
         raise _conflict(e) from e
     return SleepOut.model_validate(s)

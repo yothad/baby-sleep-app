@@ -2,7 +2,8 @@
 
 Three sheets:
 * **Sleep log**: one row per sleep, times in the baby's timezone, with its sleep day and
-  whether it is night or a nap.
+  whether it is night or a nap, and where and how the baby fell asleep when the parents said
+  (#21; the last two columns, so the older columns keep their places).
 * **Daily totals**: per sleep day (SLEEP_METRICS §1, #14: the naps of D + the night that
   starts on the evening of D, so a 02:30 sleep counts for the day before): number of
   sleeps, naps, night, total, longest stretch. Minutes here are rounded per sleep to
@@ -14,6 +15,7 @@ Values are written as real numbers/dates (not formulas), so the file shows corre
 in previews (Gmail, WhatsApp, phone viewers) as well as in Excel and Google Sheets.
 """
 
+import enum
 import io
 import uuid
 from collections import defaultdict
@@ -41,6 +43,11 @@ DUR_FMT = "[h]:mm"
 def _local(dt: datetime | None, tz: ZoneInfo) -> datetime | None:
     """Excel has no timezones: write the baby's local wall-clock time, without tzinfo."""
     return dt.astimezone(tz).replace(tzinfo=None) if dt else None
+
+
+def _tag_text(tag: enum.StrEnum | None) -> str | None:
+    """A where/how tag as plain words ("on_their_own" → "on their own"); empty when not said."""
+    return tag.value.replace("_", " ") if tag else None
 
 
 def _sheet(ws: Worksheet, headers: list[str], widths: list[int]) -> None:
@@ -110,8 +117,10 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
             "Notes",
             "Logged by",
             "Comments",
+            "Fell asleep where",
+            "Fell asleep how",
         ],
-        [12, 12, 17, 17, 10, 9, 13, 40, 14, 10],
+        [12, 12, 17, 17, 10, 9, 13, 40, 14, 10, 17, 16],
     )
     for s in sessions:
         start = s.start_at.astimezone(tz).replace(tzinfo=None)
@@ -128,6 +137,8 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
                 s.notes or "",
                 names.get(s.created_by_id, "") if s.created_by_id else "",
                 comment_count.get(s.id, 0) or None,
+                _tag_text(s.fell_asleep_where),
+                _tag_text(s.fell_asleep_how),
             ]
         )
         r = ws.max_row

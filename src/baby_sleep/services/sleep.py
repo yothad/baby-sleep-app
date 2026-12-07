@@ -12,7 +12,15 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import Baby, Comment, SleepSession, SleepSource, User
+from baby_sleep.models import (
+    Baby,
+    Comment,
+    FellAsleepHow,
+    FellAsleepWhere,
+    SleepSession,
+    SleepSource,
+    User,
+)
 from baby_sleep.sleepstats.daily import (
     Interval,
     SleepLabel,
@@ -46,6 +54,23 @@ NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
 HAS_CONTENT = "This sleep has a note or comments"
 TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
 STILL_OPEN = "Only a finished sleep can be undone"
+
+
+# Where/how the baby fell asleep (#21), by column name: only the tags a request sent
+# (``SleepTags.tag_changes``); a value of None clears that tag.
+TagChanges = dict[str, FellAsleepWhere | FellAsleepHow | None]
+TAG_COLUMNS = ("fell_asleep_where", "fell_asleep_how")
+
+
+def _apply_tags(session: SleepSession, tags: TagChanges | None) -> None:
+    """Set the where/how tags given in ``tags`` on ``session``; the others stay as they are.
+
+    The tags don't change any sleep number, so no stats row needs rebuilding for them.
+    """
+    for name, value in (tags or {}).items():
+        if name not in TAG_COLUMNS:  # a programming error, never user input (schemas forbid it)
+            raise ValueError(f"Not a sleep tag: {name}")
+        setattr(session, name, value)
 
 
 def _reject_future(at: datetime | None, message: str) -> None:
@@ -121,7 +146,14 @@ def start_sleep(
     return session
 
 
-def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) -> SleepSession:
+def stop_sleep(
+    db: Session,
+    baby: Baby,
+    user: User,
+    at: datetime | None = None,
+    tags: TagChanges | None = None,
+) -> SleepSession:
+    """End the baby's running sleep at ``at`` (default: now), setting any tags sent (#21)."""
     session = get_open_session(db, baby.id)
     if session is None:
         raise SleepError(NOT_SLEEPING)
@@ -131,6 +163,7 @@ def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) 
         raise SleepError(WAKE_BEFORE_START)
     session.end_at = end
     session.ended_by_id = user.id
+    _apply_tags(session, tags)
     db.flush()
     refresh_for_change(db, baby, (session.start_at, end))
     db.commit()
@@ -139,8 +172,15 @@ def stop_sleep(db: Session, baby: Baby, user: User, at: datetime | None = None) 
 
 
 def add_manual(
-    db: Session, baby: Baby, user: User, start: datetime, end: datetime, notes: str | None
+    db: Session,
+    baby: Baby,
+    user: User,
+    start: datetime,
+    end: datetime,
+    notes: str | None,
+    tags: TagChanges | None = None,
 ) -> SleepSession:
+    """Add a finished sleep typed in afterwards, with its tags if given (#21)."""
     _check_overlap(db, baby.id, start, end)
     session = SleepSession(
         baby_id=baby.id,
@@ -150,6 +190,7 @@ def add_manual(
         notes=notes,
         created_by_id=user.id,
     )
+    _apply_tags(session, tags)
     db.add(session)
     db.flush()
     refresh_for_change(db, baby, (start, end))
@@ -164,7 +205,12 @@ def update_session(
     start: datetime | None,
     end: datetime | None,
     notes: str | None,
+    tags: TagChanges | None = None,
 ) -> SleepSession:
+    """Change a sleep's times, note and/or tags; anything not sent stays as it is.
+
+    ``tags`` holds only the where/how tags the request sent: None there clears a tag (#21).
+    """
     # Only the times sent in this request are checked, so editing the notes of an older
     # entry still works even if it was saved with a future time before this rule.
     _reject_future(start, START_IN_FUTURE)
@@ -173,15 +219,20 @@ def update_session(
     new_end = end if end is not None else session.end_at
     if new_end is not None and new_end <= new_start:
         raise SleepError("end_at must be after start_at")
-    _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
     old = (session.start_at, session.end_at)
+    # A note or tag change (e.g. each where/how chip, #21) moves no time: no overlap to check
+    # and no stats row to rebuild.
+    times_changed = (new_start, new_end) != old
+    if times_changed:
+        _check_overlap(db, session.baby_id, new_start, new_end, exclude_id=session.id)
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
         session.notes = notes
+    _apply_tags(session, tags)
     db.flush()
     baby = db.get(Baby, session.baby_id)
-    if baby is not None:
+    if baby is not None and times_changed:
         refresh_for_change(db, baby, old, (new_start, new_end))
     db.commit()
     db.refresh(session)
