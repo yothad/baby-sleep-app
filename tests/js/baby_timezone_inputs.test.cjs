@@ -9,7 +9,8 @@
 // wrong instants.
 //
 // The phone's timezone is the process's TZ: tests/test_baby_timezone_inputs.py runs this file
-// under TZ=Europe/London and TZ=America/New_York (`TZ=Europe/London node --test <this file>`).
+// under TZ=Europe/London and TZ=America/New_York (`TZ=Europe/London node --test <this file>`);
+// without TZ every case is skipped.
 // The babies are in Asia/Jerusalem and America/New_York, so one case has the baby in the
 // phone's zone. DST edge dates: Jerusalem's spring gap (27 Mar 2026, 02:00 -> 03:00) and autumn
 // overlap (25 Oct 2026, 02:00 -> 01:00, the same night London's clocks go back), and New York's
@@ -110,9 +111,10 @@ const iso = (ms) => new Date(ms).toISOString();
 const JLM = "Asia/Jerusalem";
 const NYC = "America/New_York";
 
-test(`phone TZ is set for this run (${PHONE_TZ})`, () => {
-  assert.ok(process.env.TZ, "run with TZ=Europe/London or TZ=America/New_York (see the .py wrapper)");
-});
+// Without TZ the phone's zone is whatever the machine has (it could even be the baby's, and
+// then the bug can't show), so the whole file is skipped rather than half-meaningful.
+const NO_TZ = !process.env.TZ && "run with TZ=Europe/London or TZ=America/New_York (see the .py wrapper)";
+const tzTest = (name, fn) => test(name, { skip: NO_TZ }, fn);
 
 // ---------- Add / Edit sheet ----------
 
@@ -120,7 +122,7 @@ for (const [babyTz, nowIso, wantStartUtc] of [
   [JLM, "2026-12-03T12:00:00Z", "2026-12-03T08:00:00.000Z"], // Jerusalem is UTC+2 in December
   [NYC, "2026-12-03T20:00:00Z", "2026-12-03T15:00:00.000Z"], // New York is UTC-5
 ]) {
-  test(`Add 10:00-10:30 for a baby in ${babyTz}: saved at 10:00 baby time, the log shows 10:00`, async () => {
+  tzTest(`Add 10:00-10:30 for a baby in ${babyTz}: saved at 10:00 baby time, the log shows 10:00`, async () => {
     const s = sandbox(babyTz, Date.parse(nowIso));
     s.run("openManual")();
     s.manual.start_at.value = "2026-12-03T10:00";
@@ -134,7 +136,7 @@ for (const [babyTz, nowIso, wantStartUtc] of [
     assert.equal(s.shown(s.calls[0].body.end_at), "10:30");
   });
 
-  test(`Edit round-trips for a baby in ${babyTz}: the fields show the log's times, Save keeps them`, async () => {
+  tzTest(`Edit round-trips for a baby in ${babyTz}: the fields show the log's times, Save keeps them`, async () => {
     const s = sandbox(babyTz, Date.parse(nowIso));
     const entry = { id: "s1", start_at: wantStartUtc, end_at: iso(Date.parse(wantStartUtc) + 30 * MIN), notes: null };
     s.run("openManual")(entry);
@@ -146,7 +148,7 @@ for (const [babyTz, nowIso, wantStartUtc] of [
     assert.equal(s.calls[0].body.end_at, entry.end_at);
   });
 
-  test(`Add opens at "now" on the baby's clock (${babyTz})`, () => {
+  tzTest(`Add opens at "now" on the baby's clock (${babyTz})`, () => {
     const s = sandbox(babyTz, Date.parse(nowIso) + 25 * 1000);
     s.run("openManual")();
     const nowShown = s.shown(nowIso);
@@ -154,7 +156,7 @@ for (const [babyTz, nowIso, wantStartUtc] of [
   });
 }
 
-test("the Save-time future check (#109) compares real instants, not wall clocks", async () => {
+tzTest("the Save-time future check (#109) compares real instants, not wall clocks", async () => {
   // 12:00 UTC = 14:00 in Jerusalem, 12:00 in London, 07:00 in New York.
   const now = Date.parse("2026-12-03T12:00:00Z");
   const s = sandbox(JLM, now);
@@ -185,7 +187,7 @@ test("the Save-time future check (#109) compares real instants, not wall clocks"
 
 // ---------- DST edges ----------
 
-test("Jerusalem's spring gap: 02:30 on 27 Mar 2026 doesn't exist; it moves forward to 03:30", async () => {
+tzTest("Jerusalem's spring gap: 02:30 on 27 Mar 2026 doesn't exist; it moves forward to 03:30", async () => {
   const s = sandbox(JLM, Date.parse("2026-03-27T12:00:00Z"));
   s.run("openManual")();
   s.manual.start_at.value = "2026-03-27T01:30"; // +02:00
@@ -197,7 +199,7 @@ test("Jerusalem's spring gap: 02:30 on 27 Mar 2026 doesn't exist; it moves forwa
   assert.equal(s.shown(end_at), "03:30"); // what the clock on the wall said at that instant
 });
 
-test("Jerusalem's autumn overlap: 01:30 on 25 Oct 2026 happens twice; the first one is used", async () => {
+tzTest("Jerusalem's autumn overlap: 01:30 on 25 Oct 2026 happens twice; the first one is used", async () => {
   const s = sandbox(JLM, Date.parse("2026-10-25T12:00:00Z"));
   s.run("openManual")();
   s.manual.start_at.value = "2026-10-24T23:00"; // +03:00
@@ -212,7 +214,7 @@ test("Jerusalem's autumn overlap: 01:30 on 25 Oct 2026 happens twice; the first 
   assert.equal(s.calls[1].body.start_at, "2026-10-24T22:30:00.000Z"); // the first 01:30 (+03:00)
 });
 
-test("New York's gap (8 Mar 2026) and overlap (1 Nov 2026)", async () => {
+tzTest("New York's gap (8 Mar 2026) and overlap (1 Nov 2026)", async () => {
   const s = sandbox(NYC, Date.parse("2026-11-02T12:00:00Z"));
   s.run("openManual")();
   s.manual.start_at.value = "2026-03-08T01:30"; // -05:00
@@ -229,7 +231,7 @@ test("New York's gap (8 Mar 2026) and overlap (1 Nov 2026)", async () => {
   assert.equal(s.calls[1].body.end_at, "2026-11-01T08:00:00.000Z");
 });
 
-test("every sleep across the DST nights opens in Edit with the times the log shows", () => {
+tzTest("every sleep across the DST nights opens in Edit with the times the log shows", () => {
   let seenRepeated = 0;
   for (const [babyTz, fromIso] of [[JLM, "2026-03-26T18:00:00Z"], [JLM, "2026-10-24T18:00:00Z"],
     [NYC, "2026-03-08T02:00:00Z"], [NYC, "2026-11-01T02:00:00Z"], [JLM, "2026-03-28T22:00:00Z"]]) { // the last: London's change
@@ -250,7 +252,7 @@ test("every sleep across the DST nights opens in Edit with the times the log sho
 
 // ---------- "Earlier…" sheet and Edit start time ----------
 
-test('"Earlier…" opens at one minute ago on the baby\'s clock; max/min match "Awake since"', async () => {
+tzTest('"Earlier…" opens at one minute ago on the baby\'s clock; max/min match "Awake since"', async () => {
   const now = Date.parse("2026-12-05T23:51:20Z"); // 01:51 in Jerusalem on the 6th, 18:51 in New York
   const lastWoke = "2026-12-05T23:35:42Z"; // "Awake since 01:35"
   const s = sandbox(JLM, now);
@@ -279,7 +281,7 @@ test('"Earlier…" opens at one minute ago on the baby\'s clock; max/min match "
   assert.equal(s.calls.at(-1).body.at, "2026-12-05T23:45:00.000Z");
 });
 
-test('"Earlier…": a 5-digit year gets "Pick a time." instead of a silent RangeError (#113)', async () => {
+tzTest('"Earlier…": a 5-digit year gets "Pick a time." instead of a silent RangeError (#113)', async () => {
   const s = sandbox(JLM, Date.parse("2026-12-05T23:51:20Z"));
   await s.run("openWhen")();
   s.whenForm.at.value = "20270-01-01T10:00";
@@ -291,7 +293,7 @@ test('"Earlier…": a 5-digit year gets "Pick a time." instead of a silent Range
   assert.equal(s.$("when-error").textContent, "when.err.pickTime");
 });
 
-test("Edit start time opens at the sleep's start as the log shows it, and saves the same instant", async () => {
+tzTest("Edit start time opens at the sleep's start as the log shows it, and saves the same instant", async () => {
   const now = Date.parse("2026-12-03T20:00:00Z");
   const s = sandbox(NYC, now);
   const sleep = { id: "s9", start_at: "2026-12-03T19:12:00Z", end_at: null }; // 14:12 in New York
@@ -303,4 +305,53 @@ test("Edit start time opens at the sleep's start as the log shows it, and saves 
   await s.submitWhen();
   assert.equal(s.calls.at(-1).method, "PATCH");
   assert.equal(s.calls.at(-1).body.start_at, "2026-12-03T19:00:00.000Z");
+});
+
+// ---------- Edit keeps an untouched time exactly (review of #116) ----------
+
+tzTest("a note-only Edit sends the stored times unchanged, seconds included", async () => {
+  const s = sandbox(JLM, Date.parse("2026-12-03T12:00:00Z"));
+  // A big-button sleep: real seconds. The sleep before it ended at 10:00:20 local time, so
+  // re-reading "10:00" as 10:00:00 would overlap it and the server would refuse the edit.
+  const entry = { id: "s2", start_at: "2026-12-03T08:00:42Z", end_at: "2026-12-03T09:12:07Z", notes: null };
+  s.run("openManual")(entry);
+  s.manual.notes.value = "teething";
+  await s.saveManual();
+  assert.equal(s.calls[0].method, "PATCH");
+  assert.equal(s.calls[0].body.start_at, entry.start_at);
+  assert.equal(s.calls[0].body.end_at, entry.end_at);
+  assert.equal(s.calls[0].body.notes, "teething");
+});
+
+tzTest("Edit: only the field that was changed is re-read from the picker", async () => {
+  const s = sandbox(JLM, Date.parse("2026-12-03T12:00:00Z"));
+  const entry = { id: "s3", start_at: "2026-12-03T08:00:42Z", end_at: "2026-12-03T09:12:07Z", notes: null };
+  s.run("openManual")(entry);
+  s.manual.end_at.value = "2026-12-03T11:30"; // 09:30 UTC
+  await s.saveManual();
+  assert.equal(s.calls[0].body.start_at, entry.start_at);
+  assert.equal(s.calls[0].body.end_at, "2026-12-03T09:30:00.000Z");
+});
+
+tzTest("Edit of a sleep in the second pass of a repeated hour, saved unchanged, stays put", async () => {
+  // 01:30 on 25 Oct 2026 in Jerusalem happens at 22:30 UTC (+03:00) and again at 23:30 UTC
+  // (+02:00). Re-reading the picker would pick the first; the stored times are kept instead.
+  const s = sandbox(JLM, Date.parse("2026-10-26T12:00:00Z"));
+  const entry = { id: "s4", start_at: "2026-10-24T23:30:00Z", end_at: "2026-10-24T23:50:00Z", notes: null };
+  s.run("openManual")(entry);
+  assert.equal(s.manual.start_at.value, "2026-10-25T01:30");
+  assert.equal(s.manual.end_at.value, "2026-10-25T01:50");
+  await s.saveManual();
+  assert.equal(s.calls[0].body.start_at, entry.start_at);
+  assert.equal(s.calls[0].body.end_at, entry.end_at);
+});
+
+tzTest('an engine that prints midnight as "24" still fills the picker with 00:xx', () => {
+  const s = sandbox(JLM, Date.parse("2026-12-03T12:00:00Z"));
+  // Wrap Intl.DateTimeFormat so hour "00" comes out as "24", like the old hour12:false bug.
+  s.run(`Intl = Object.assign(Object.create(Intl), { DateTimeFormat: class extends Intl.DateTimeFormat {
+    formatToParts(d) { return super.formatToParts(d).map((p) => (p.type === "hour" && p.value === "00" ? { ...p, value: "24" } : p)); }
+  } }); zonedInput.formats = new Map();`);
+  assert.equal(s.run("toBabyInput")("2026-12-02T22:15:00Z"), "2026-12-03T00:15"); // 00:15 in Jerusalem
+  assert.equal(s.run("fromBabyInput")("2026-12-03T00:15"), Date.parse("2026-12-02T22:15:00Z"));
 });

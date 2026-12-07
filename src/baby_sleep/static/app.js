@@ -87,10 +87,19 @@ function fmtClock(ms) {
 /** "YYYY-MM-DDTHH:MM": the wall clock of instant `d` (Date, ms or ISO) in `timeZone`
  *  (an IANA name; undefined = the phone's zone). Seconds are dropped, like the picker does. */
 function zonedInput(d, timeZone) {
+  // One formatter per named zone, kept (building one is the slow part). The phone's own zone
+  // (undefined) isn't kept: it can change while the app is open, e.g. after a flight.
+  const formats = (zonedInput.formats ||= new Map());
+  let fmt = timeZone ? formats.get(timeZone) : null;
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric",
+      month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+    if (timeZone) formats.set(timeZone, fmt);
+  }
   const p = {};
-  const fmt = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric",
-    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
   for (const { type, value } of fmt.formatToParts(new Date(d))) p[type] = value;
+  // Some older engines print midnight as "24" despite h23; a picker needs "00".
+  if (p.hour === "24") p.hour = "00";
   return `${p.year.padStart(4, "0")}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
 /** How far `timeZone`'s clock is ahead of UTC at instant `ms`, in ms (Jerusalem in winter: +2 h). */
@@ -105,7 +114,9 @@ function zoneOffsetMs(ms, timeZone) {
  *    means the first one, the time before the clocks went back;
  *  - a time that doesn't exist (clocks go forward, e.g. 02:30 in Jerusalem's spring gap)
  *    moves forward by the gap, so 02:30 becomes 03:30, the same instant as "02:30 by the
- *    winter clock". The log then shows 03:30, which is what the clock on the wall said. */
+ *    winter clock". The log then shows 03:30, which is what the clock on the wall said.
+ *  (Edit sends a field left at its prefill as the stored time, so an untouched time in the
+ *  second pass of a repeated hour isn't moved to the first: see onSaveManual.) */
 function fromBabyInput(value) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
   if (!m) return NaN;
@@ -812,7 +823,7 @@ function onWhenSubmit(ev) {
   let ms = fromBabyInput(value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
   if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
-  // A picked time must be before the current minute (phone clock): not now, not later.
+  // A picked time must be before the current minute (by the real clock): not now, not later.
   if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) { $("when-error").textContent = t("when.err.pickPast"); return; }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
   // minute means "right when the baby woke", so use the exact wake-up time.
@@ -1405,7 +1416,15 @@ async function onSaveManual(ev) {
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
   if (endMs > Date.now()) { err.textContent = t("when.err.future"); return; }
-  const body = { start_at: new Date(startMs).toISOString(), end_at: new Date(endMs).toISOString(), notes: f.notes.value.trim() || null };
+  // Editing: a field still showing its prefill sends the stored time unchanged. The picker
+  // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
+  // it would move an untouched time (a note-only edit could then overlap the sleep before).
+  const kept = (field, stored) => (editing && f[field].value === toBabyInput(stored) ? stored : null);
+  const body = {
+    start_at: kept("start_at", editing?.start_at) ?? new Date(startMs).toISOString(),
+    end_at: kept("end_at", editing?.end_at) ?? new Date(endMs).toISOString(),
+    notes: f.notes.value.trim() || null,
+  };
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else await api(babyPath("/sleep"), { method: "POST", body });
