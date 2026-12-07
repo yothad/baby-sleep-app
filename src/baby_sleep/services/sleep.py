@@ -5,7 +5,7 @@ in the same transaction (see baby_sleep.sleepstats).
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -31,10 +31,16 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-# The same messages for the same mistake on every path (start, stop, edit), so the app
-# can show them as they are in the "Earlier…" sheet.
+# The same messages for the same mistake on every path (start, stop, edit, reopen, undo),
+# so the app can show them as they are (the "Earlier…" sheet, the toast, the log).
 START_IN_FUTURE = "Start time cannot be in the future"
 END_IN_FUTURE = "Wake-up time cannot be in the future"
+ALREADY_SLEEPING = "Baby is already sleeping"
+NOT_MOST_RECENT_REOPEN = "Only the most recent sleep can be reopened"
+NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
+HAS_CONTENT = "This sleep has a note or comments"
+TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
+STILL_OPEN = "Only a finished sleep can be undone"
 
 
 def _reject_future(at: datetime | None, message: str) -> None:
@@ -89,7 +95,7 @@ def start_sleep(
     db: Session, baby: Baby, user: User, at: datetime | None = None, notes: str | None = None
 ) -> SleepSession:
     if get_open_session(db, baby.id) is not None:
-        raise SleepError("Baby is already sleeping")
+        raise SleepError(ALREADY_SLEEPING)
     _reject_future(at, START_IN_FUTURE)
     start = at or _now()
     _check_overlap(db, baby.id, start, None)
@@ -105,7 +111,7 @@ def start_sleep(
         db.commit()
     except IntegrityError as e:  # the other parent pressed start at the same moment
         db.rollback()
-        raise SleepError("Baby is already sleeping") from e
+        raise SleepError(ALREADY_SLEEPING) from e
     db.refresh(session)
     return session
 
@@ -185,6 +191,90 @@ def delete_session(db: Session, session: SleepSession) -> None:
     if baby is not None:
         refresh_for_change(db, baby, span)
     db.commit()
+
+
+# A sleep this short is a mistaken tap (#76): SLEEP then WAKE UP a second later. Only such a
+# sleep may be removed by the toast's Undo; deleting any other goes through the log's
+# confirmation (#18). The app offers Undo with the same minute (MISTAP_MINUTES in
+# static/app.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
+MISTAP_MAX = timedelta(minutes=1)
+
+
+def _has_later_sleep(db: Session, session: SleepSession) -> bool:
+    """Whether the baby has a sleep that starts after this one (manual entries included)."""
+    later = db.scalar(
+        select(SleepSession.id)
+        .where(
+            SleepSession.baby_id == session.baby_id,
+            SleepSession.start_at > session.start_at,
+            SleepSession.id != session.id,
+        )
+        .limit(1)
+    )
+    return later is not None
+
+
+def reopen_session(db: Session, session: SleepSession) -> SleepSession:
+    """Clear the end time of the baby's most recent sleep: the baby is still asleep (#18).
+
+    Used by "Still asleep: reopen" on the log's detail sheet, and meant for F2 ("she was
+    still asleep then"). Refused (``SleepError``, 409) when a sleep is already running (this
+    one or another: only one may be open) or a later sleep exists, since reopening it would
+    overlap that one. The note and comments stay. The stats rows of the days the finished
+    sleep touched are rebuilt: an open sleep isn't counted until it ends, exactly as after a
+    fresh start. The row is read again under a row lock, so the checks see an edit the other
+    parent saved meanwhile (as in ``discard_session``).
+    """
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    session = fresh
+    if session.end_at is None or get_open_session(db, session.baby_id) is not None:
+        raise SleepError(ALREADY_SLEEPING)
+    if _has_later_sleep(db, session):
+        raise SleepError(NOT_MOST_RECENT_REOPEN)
+    old = (session.start_at, session.end_at)
+    session.end_at = None
+    session.ended_by_id = None
+    try:
+        db.flush()
+    except IntegrityError as e:  # the other parent pressed start at the same moment
+        db.rollback()
+        raise SleepError(ALREADY_SLEEPING) from e
+    baby = db.get(Baby, session.baby_id)
+    if baby is not None:
+        refresh_for_change(db, baby, old)
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def discard_session(db: Session, session: SleepSession) -> None:
+    """Delete a sleep logged by mistake: the toast's Undo after a SLEEP → WAKE UP double tap.
+
+    Only the baby's most recent sleep, finished and shorter than ``MISTAP_MAX``, with no note
+    and no comments (#76). Anything else is refused with ``SleepError`` (409): an open sleep of
+    any age, a real sleep, or one with a note or comments, whose deletion needs the log's
+    confirmation (#18).
+
+    The row is read again under a row lock first, and every check runs on that fresh row in
+    the same transaction. Otherwise, on Postgres, a comment, note or end time saved by someone
+    else between the checks and the delete could be removed with it (the comments cascade):
+    a comment insert needs a key-share lock on this row, so it waits, then fails on the
+    foreign key once the row is gone. SQLite ignores FOR UPDATE but runs one writer at a time.
+    """
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    if fresh.end_at is None:
+        raise SleepError(STILL_OPEN)
+    if fresh.notes or comment_counts(db, [fresh.id]).get(fresh.id, 0):
+        raise SleepError(HAS_CONTENT)
+    if _has_later_sleep(db, fresh):
+        raise SleepError(NOT_MOST_RECENT_UNDO)
+    if fresh.end_at - fresh.start_at >= MISTAP_MAX:
+        raise SleepError(TOO_LONG_TO_DISCARD)
+    delete_session(db, fresh)
 
 
 def list_sessions(

@@ -50,6 +50,9 @@ function helpers() {
 
 const CODE = [
   helpers(),
+  // The helpers block holds the real toast(), which builds DOM nodes (Undo button, #76); it
+  // isn't under test here (see undo_toast.test.cjs), so a no-op stands in for it.
+  "toast = () => {};",
   "let editing = null;",
   constLine("EARLIER_MINUTES"),
   constLine("when"),

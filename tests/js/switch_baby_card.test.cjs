@@ -48,7 +48,8 @@ const CODE = [
   constLine("LOG_PAGE_DAYS"),
   constLine("daysBefore"),
   ...["startRequest", "selectBaby", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "stopTimer", "logStartOrStop", "onBigButton", "renderDashboard", "loadOlder"].map(topLevel),
+    "renderStatus", "stopTimer", "logStartOrStop", "isMistap", "onBigButton", "renderDashboard", "loadOlder"].map(topLevel),
+  constLine("MISTAP_MINUTES"),
   "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard, loadOlder,",
   "  setLogLoading: (p) => { logLoading = p; } };",
 ].join("\n");

@@ -218,7 +218,8 @@ def test_show_older_uses_until_since_and_one_sleep_probe() -> None:
 def test_edits_reload_the_range_already_shown() -> None:
     """Editing a sleep from an older page must not throw the parent back to 30 days."""
     js = _js()
-    for fn in ("onSaveManual", "onDeleteManual", "saveWhen"):
+    # Deleting happens in the confirmation (#18); reopening in the detail sheet (#18).
+    for fn in ("onSaveManual", "onConfirmDelete", "onReopenSleep", "saveWhen"):
         assert "openLog({ keepRange: true })" in _function(fn), fn
     # Closing a sleep (comment counts) and coming back to the app keep the range too.
     assert "close(); openLog({ keepRange: true }); });" in js

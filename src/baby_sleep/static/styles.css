@@ -298,7 +298,21 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   position: fixed; left: 50%; bottom: calc(160px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   background: var(--surface-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px;
   max-width: calc(100% - 32px); font-size: .9rem;
+  /* As wide as its text (up to max-width): centred with left: 50%, it would otherwise wrap at
+     half the screen, and "Woke up — logged" + Undo took two lines at 360 px. */
+  width: max-content; display: flex; align-items: center; gap: 12px;
 }
+/* Undo after a big-button tap (#76): a real button, big enough for a thumb at night. */
+.toast-action {
+  background: transparent; border: 0; color: var(--accent); font-weight: 700; font-size: .9rem;
+  padding: 8px 4px; margin: -8px 0; min-height: 40px; white-space: nowrap;
+}
+/* The detail sheet's actions: "Still asleep: reopen" may wrap onto two lines rather than push
+   the row wider than the sheet (Hebrew at 320 px was 7 px too wide, QA on #117). */
+#sleep-dialog .sheet-actions { flex-wrap: wrap; }
+#sleep-dialog .sheet-actions #sleep-reopen { white-space: normal; flex: 0 1 auto; min-width: 0; text-align: center; }
+/* The delete confirmation's warning about the note and comments that go too (#18). */
+.delete-warning { color: #ffcf8b; margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .sheet-actions button { white-space: nowrap; }
 
