@@ -250,7 +250,7 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal }); }
   // fetch only throws when no response arrived (or it was given up on). Its own text ("Failed
   // to fetch") means nothing to a parent (issue #48).
-  catch { throw new ApiError(t("common.err.network"), 0); }
+  catch { throw noAnswer(signal); }
   if (res.status === 401 && accessToken) {
     if (retry) {
       // Our server refused the access token: get a new one and send the request once more.
@@ -275,13 +275,21 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   }
   return res;
 }
+/** The "no connection" ApiError (status 0) for a request that got no answer. ``timedOut`` is
+ *  set when apiFetch's time limit gave up on it: such a request may still reach the server and
+ *  be saved, unlike one that failed to connect (the big button's last look, #16). */
+function noAnswer(signal) {
+  const e = new ApiError(t("common.err.network"), 0);
+  e.timedOut = Boolean(signal?.aborted);
+  return e;
+}
 /** ``promise``, or a temporary ApiError (status 0, "no connection") once ``signal`` aborts
  *  first: apiFetch's time limit for steps fetch can't be told to stop (Supabase's token
  *  refresh). Without a signal, the promise as it is. */
 function beforeDeadline(promise, signal) {
   if (!signal) return promise;
   return new Promise((resolve, reject) => {
-    const giveUp = () => reject(new ApiError(t("common.err.network"), 0));
+    const giveUp = () => reject(noAnswer(signal));
     if (signal.aborted) return giveUp();
     signal.addEventListener("abort", giveUp, { once: true });
     promise.then(resolve, reject);
@@ -770,9 +778,13 @@ function stopTimer() { clearInterval(state.timer); state.timer = null; }
  *  button, #76; not the "Earlier…" sheet). ``babyId``: the baby to log for (the big button
  *  passes the one it was tapped for); ``timeoutMs``: see apiFetch. */
 async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = state.baby.id, timeoutMs = null } = {}) {
+  toastLogged(isSleeping, await postStartOrStop(isSleeping, at, { babyId, timeoutMs }), undo);
+}
+/** POST /sleep/stop (isSleeping) or /sleep/start for ``babyId``, with ``at`` if given; returns
+ *  the saved sleep. */
+function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null }) {
   const body = at ? { at } : undefined;
-  const sleep = await api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
-  toastLogged(isSleeping, sleep, undo);
+  return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
 }
 /** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
  *  big-button WAKE UP that ended a seconds-long sleep (#76). */
@@ -829,6 +841,10 @@ async function undoMistap(sleep) {
 const TAP_RETRY_MS = 3000;
 // Give up waiting for an answer after this long and count it as failed (then retry once).
 const TAP_TIMEOUT_MS = 15000;
+// After the retry also failed, look once more whether the tap was saved after all (a slow
+// server finishing the first request late, QA on #122): this long after, with its own limit.
+const TAP_CHECK_WAIT_MS = 2000;
+const TAP_CHECK_TIMEOUT_MS = 8000;
 // No retry for a tap older than this (the phone was locked during the wait, which pauses timers).
 const TAP_MAX_AGE_MS = 60_000;
 // The server's messages (services/sleep.py) for a time later than the server's clock.
@@ -869,22 +885,29 @@ async function onBigButton() {
   await refreshStatus();
   // After the status reload, whose own error toast would otherwise replace this one.
   if (result === "failed") toast(t("main.tapNotSaved"), null, 6000);
+  // A request that timed out may still be saved later: say so instead of "Not saved", and the
+  // status just reloaded shows what the server has now.
+  if (result === "unconfirmed") toast(t("main.tapUnconfirmed"), null, 6000);
 }
 /** Send a big-button tap, retrying once after a temporary failure. Returns "saved", "refused"
- *  (the server said no: its message is shown), "failed" (no luck twice: the caller says "Not
- *  saved. Tap again.") or "cancelled" (baby switch, another screen, sign-out: cancelTap). */
+ *  (the server said no: its message is shown), "failed" (no luck twice, and the tap isn't on
+ *  the server: the caller says "Not saved. Tap again."), "unconfirmed" (no luck twice, and it
+ *  can't be told whether a request still lands: "Couldn't confirm it was saved") or
+ *  "cancelled" (baby switch, another screen, sign-out: cancelTap). After a cancel nothing is
+ *  shown any more, not even a late success: it would land on another baby's screen. */
 async function saveTap(tap) {
-  try { await sendTap(tap); return "saved"; }
+  try { return tapSaved(tap, await sendTap(tap)); }
   catch (e) {
-    if (!isTemporary(e)) { if (!tap.cancelled) toast(e.message); return "refused"; }
+    if (tap.cancelled) return "cancelled";
+    if (!isTemporary(e)) { toast(e.message); return "refused"; }
+    noteTimeout(tap, e);
   }
-  if (tap.cancelled) return "cancelled";
-  // Shown through the wait and the retry (a success or failure toast replaces it).
-  toast(t("main.tapRetrying"), null, TAP_RETRY_MS + TAP_TIMEOUT_MS);
-  await new Promise((resolve) => { tap.wake = resolve; tap.timer = setTimeout(resolve, TAP_RETRY_MS); });
+  // Shown through the wait, the retry and the last check (a later toast replaces it).
+  toast(t("main.tapRetrying"), null, TAP_RETRY_MS + TAP_TIMEOUT_MS + TAP_CHECK_WAIT_MS + TAP_CHECK_TIMEOUT_MS);
+  await tapPause(tap, TAP_RETRY_MS);
   if (tap.cancelled) return "cancelled";
   if (Date.now() - tap.tappedAt > TAP_MAX_AGE_MS) return "failed";
-  try { await sendTap(tap); return "saved"; }
+  try { return tapSaved(tap, await sendTap(tap)); }
   catch (e) {
     if (tap.cancelled) return "cancelled";
     // The first request may have reached the server after all (only its answer was lost):
@@ -893,37 +916,71 @@ async function saveTap(tap) {
     // error for a tap that was saved. Otherwise the server's message is shown.
     const landedHints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
     if (e instanceof ApiError && e.status === 409 && landedHints.includes(e.message)) {
-      const sleep = await tapThatLanded(tap);
-      if (sleep) { toastLogged(tap.isSleeping, sleep, true); return "saved"; }
+      const sleep = await tapThatLanded(tap).catch(() => null);
+      if (tap.cancelled) return "cancelled";
+      if (sleep) return tapSaved(tap, sleep);
     }
-    if (isTemporary(e)) return "failed";
-    toast(e.message);
-    return "refused";
+    if (!isTemporary(e)) { toast(e.message); return "refused"; }
+    noteTimeout(tap, e);
   }
+  return lastLook(tap);
 }
-/** POST the tap with its time; when the server refuses that time as in the future (a phone
- *  clock that runs fast, see above), send it once more without a time, unless the tap was
- *  cancelled meanwhile (another baby, another screen, signed out). */
+/** Both tries failed for a temporary reason. A slow server may still have saved the first one
+ *  (it finishes after the app stopped waiting, QA on #122), so look once more, shortly after
+ *  and under its own time limit, before saying anything: saved, "failed" when the server
+ *  answered and has no such sleep while nothing can still land, else "unconfirmed". */
+async function lastLook(tap) {
+  await tapPause(tap, TAP_CHECK_WAIT_MS);
+  if (tap.cancelled) return "cancelled";
+  let sleep = null, checked = false;
+  if (tap.at) {
+    try { sleep = await tapThatLanded(tap, TAP_CHECK_TIMEOUT_MS); checked = true; } catch { /* unsure */ }
+  }
+  if (tap.cancelled) return "cancelled";
+  if (sleep) return tapSaved(tap, sleep);
+  // Not found is only a sure "not saved" when neither try was given up on while in flight.
+  return checked && !tap.timedOut ? "failed" : "unconfirmed";
+}
+/** The tap was saved as ``sleep``: its toast (with Undo after a double tap, #117), unless the
+ *  tap was cancelled meanwhile. */
+function tapSaved(tap, sleep) {
+  if (tap.cancelled) return "cancelled";
+  toastLogged(tap.isSleeping, sleep, true);
+  return "saved";
+}
+/** Remember that a try was given up on by the time limit: that request may still land. */
+function noteTimeout(tap, e) { if (e.timedOut) tap.timedOut = true; }
+/** Wait ``ms``, or less when the tap is cancelled (cancelTap wakes it). */
+function tapPause(tap, ms) {
+  return new Promise((resolve) => { tap.wake = resolve; tap.timer = setTimeout(resolve, ms); });
+}
+/** POST the tap with its time and return the saved sleep (no toast: saveTap decides). When
+ *  the server refuses that time as in the future (a phone clock that runs fast, see above),
+ *  send it once more without a time, unless the tap was cancelled meanwhile (another baby,
+ *  another screen, signed out).
+ *  Known gap (QA S4-3 on #122): after that fallback the tap has no time of its own, so if the
+ *  fallback's answer is lost the retry's 409 can't be matched to it and shows the server's
+ *  message; the status reload then shows the truth (one sleep, no duplicate). Matching it
+ *  would need the server's clock, which the app doesn't know. */
 async function sendTap(tap) {
-  const opts = { undo: true, babyId: tap.babyId, timeoutMs: TAP_TIMEOUT_MS };
-  try { return await logStartOrStop(tap.isSleeping, tap.at, opts); }
+  const opts = { babyId: tap.babyId, timeoutMs: TAP_TIMEOUT_MS };
+  try { return await postStartOrStop(tap.isSleeping, tap.at, opts); }
   catch (e) {
     if (!(tap.at && e instanceof ApiError && e.status === 409 && FUTURE_REFUSALS.includes(e.message))) throw e;
     if (tap.cancelled) throw e;
     // From now on (the retry too) the server's clock decides.
     tap.at = null;
-    return logStartOrStop(tap.isSleeping, null, opts);
+    return postStartOrStop(tap.isSleeping, null, opts);
   }
 }
 /** This tap's sleep if the tap is already saved: among the baby's 2 newest sleeps (the other
  *  parent may have added one on top), a sleep that starts at exactly the tap time (open or
  *  already ended by the other parent) for SLEEP, or that ended at exactly the tap time for
- *  WAKE UP. Null otherwise, or when unsure (the tap was sent without a time, or the check
- *  itself failed). */
-async function tapThatLanded(tap) {
+ *  WAKE UP. Null otherwise, or when the tap was sent without a time. Throws (an ApiError) when
+ *  the check itself fails. */
+async function tapThatLanded(tap, timeoutMs = TAP_TIMEOUT_MS) {
   if (!tap.at) return null;
-  let rows;
-  try { rows = await api(`/api/babies/${tap.babyId}/sleep?limit=2`, { timeoutMs: TAP_TIMEOUT_MS }); } catch { return null; }
+  const rows = await api(`/api/babies/${tap.babyId}/sleep?limit=2`, { timeoutMs });
   const want = Date.parse(tap.at);
   const same = (iso) => iso != null && Date.parse(iso) === want;
   return (rows || []).find((s) => (tap.isSleeping ? same(s.end_at) : same(s.start_at))) ?? null;
@@ -938,6 +995,10 @@ function cancelTap() {
   clearTimeout(tap.timer);
   tap.wake?.();
   state.tap = null;
+  // "Trying again…" would stay up to ~30 s over the next screen, though nothing will be tried
+  // (QA on #122). Any other toast (e.g. the Undo, which hideUndo handles) stays.
+  const box = $("toast");
+  if (!box.hidden && box.textContent === t("main.tapRetrying")) { clearTimeout(toast._t); box.hidden = true; }
 }
 
 // ---------------- "Earlier…": fell asleep / woke up X min ago, fix an ongoing start (#17) ----------------

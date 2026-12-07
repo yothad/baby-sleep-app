@@ -79,6 +79,7 @@ const CODE = [
   topLevel("function", "token"),
   topLevel("function", "apiFetch"),
   topLevel("function", "beforeDeadline"),
+  topLevel("function", "noAnswer"),
   topLevel("function", "api"),
   topLevel("function", "isTemporary"),
   topLevel("function", "onAuthChange"),

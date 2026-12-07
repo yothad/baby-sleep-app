@@ -24,6 +24,10 @@
 //     meanwhile) is never resent without a time: the tap counts as saved only when the first
 //     request landed (one of the 2 newest sleeps at exactly the tap time), else the message
 //     shows; the first send falls back only on "in the future" (review on #122);
+//   - after both tries failed, one last look (QA on #122): a slow server that saved the tap
+//     late counts as saved; a failed look, or a try given up on while in flight, says
+//     "Couldn't confirm it was saved" (not "Not saved"); a cancel hides "trying again…" and
+//     drops any later toast of the cancelled tap;
 //   - apiFetch's time limit covers the token, the request and the 401 refresh + resend, and its
 //     timer is cleared after a normal answer.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
@@ -55,10 +59,10 @@ function constLine(name) {
 const CODE = [
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
-    "TAP_MAX_AGE_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
+    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
-    "saveTap", "sendTap", "tapThatLanded", "cancelTap", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "beforeDeadline"].map((n) => topLevel(n)),
+    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "beforeDeadline"].map((n) => topLevel(n)),
   "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS };",
 ].join("\n");
 
@@ -166,6 +170,7 @@ function sandbox() {
   const faults = [];
   const held = [];
   const toasts = [];
+  const late = [];
   const ctx = {
     $, t: (k) => k,
     document: { createElement: (tag) => element(tag) },
@@ -193,6 +198,10 @@ function sandbox() {
     if (fault === "503") return Promise.reject(new ApiError("common.err.server", 503));
     if (fault === "network") return Promise.reject(new ApiError("common.err.network", 0));
     if (fault === "422") return Promise.reject(new ApiError("Input should be a valid datetime", 422));
+    if (fault === "late") { // the app gives up (time limit); the server saves it later, on s.landLate()
+      late.push(() => { try { server.handle(method, url, opts.body); } catch { /* e.g. a 409 */ } });
+      return Promise.reject(Object.assign(new ApiError("common.err.network", 0), { timedOut: true }));
+    }
     if (fault === "409x") return Promise.reject(new ApiError("Some other conflict", 409));
     if (fault === "lost") {
       try { server.handle(method, url, opts.body); } catch { /* the answer is lost either way */ }
@@ -214,11 +223,13 @@ function sandbox() {
   $("view-log").hidden = true;
   const tick = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
   const retryTimer = () => timers.find((h) => !h.cleared && !h.fired && h.ms === ctx.app.TAP_RETRY_MS);
+  const checkTimer = () => timers.find((h) => !h.cleared && !h.fired && h.ms === 2000);
+  const fireCheck = async () => { const h = checkTimer(); assert.ok(h, "the last look is waiting"); h.fired = true; h.fn(); await tick(); };
   const fireRetry = async () => { const h = retryTimer(); assert.ok(h, "a retry is waiting"); h.fired = true; h.fn(); await tick(); };
   const posts = (part) => requests.filter((r) => r.method === "POST" && r.url.endsWith(part));
   const lastToast = () => toasts.at(-1)?.msg ?? null;
   const undoButton = () => ($("toast").hidden ? null : $("toast").children.find((c) => c.className === "toast-action") ?? null);
-  return { ctx, app: ctx.app, $, clock, server, timers, faults, held, requests, toasts, tick, retryTimer, fireRetry, posts, lastToast, undoButton };
+  return { ctx, app: ctx.app, $, clock, server, timers, faults, checkTimer, fireCheck, landLate: () => late.shift()(), held, requests, toasts, tick, retryTimer, fireRetry, posts, lastToast, undoButton };
 }
 
 /** Baby A awake, on the main screen with its status loaded. */
@@ -287,7 +298,9 @@ test("two failures: \"Not saved. Tap again.\", no third request, the button work
   const press = s.app.onBigButton();
   await s.tick();
   await s.fireRetry();
+  await s.fireCheck(); // the last look: the server answers, no such sleep
   await press;
+  assert.ok(s.requests.some((r) => r.url.endsWith("/sleep?limit=2")), "looked once more");
   assert.equal(s.posts("/start").length, 2);
   assert.equal(s.retryTimer(), undefined, "no further retry");
   assert.equal(s.lastToast(), "main.tapNotSaved");
@@ -650,4 +663,130 @@ test("apiFetch clears its time limit after a normal answer", async () => {
   const timers = s.timers.filter((h) => h.ms === 15000);
   assert.equal(timers.length, 1);
   assert.equal(timers[0].cleared, true);
+});
+
+// ---------------- round 3 (QA on #122) ----------------
+for (const kind of ["start", "stop"]) {
+  test(`a slow server saves the ${kind} after both tries timed out: the last look finds it, saved`, async () => {
+    const s = kind === "start" ? await awakeOnMain() : await asleepOnMain();
+    s.faults.push({ match: `/sleep/${kind}`, kind: "late" }, { match: `/sleep/${kind}`, kind: "late" });
+    const press = s.app.onBigButton();
+    await s.tick();
+    await s.fireRetry();
+    // ~33 s: both tries given up on. The server now finishes the first request.
+    s.landLate();
+    await s.fireCheck();
+    await press;
+    s.landLate(); // the retry finishes too: refused (409), harmless
+    const rows = s.server.sleeps["baby-a"];
+    assert.equal(rows.length, 1, "one sleep");
+    const field = kind === "start" ? "start_at" : "end_at";
+    assert.equal(Date.parse(rows[0][field]), T0, "at the tap time");
+    assert.equal(s.lastToast(), kind === "start" ? "main.sleepStarted" : "main.wokeLogged");
+    assert.ok(!s.toasts.some((x) => x.msg === "main.tapNotSaved"), "never \"Not saved\" for a saved tap");
+    const lookups = s.requests.filter((r) => r.url.endsWith("/sleep?limit=2"));
+    assert.equal(lookups.length, 1, "one last look");
+    assert.equal(lookups[0].timeoutMs, 8000, "under its own short limit");
+    assert.equal(s.$("big-text").textContent, kind === "start" ? "main.wakeUp" : "main.sleep");
+  });
+}
+
+test("the last look itself fails: \"Couldn't confirm it was saved\", and the status is reloaded", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "network" }, { match: "/sleep/start", kind: "network" },
+    { match: "/sleep?limit", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  const statusBefore = s.requests.filter((r) => r.url.endsWith("/status")).length;
+  await s.fireCheck();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+  assert.ok(!s.toasts.some((x) => x.msg === "main.tapNotSaved"));
+  assert.equal(s.requests.filter((r) => r.url.endsWith("/status")).length, statusBefore + 1, "status reloaded");
+  assert.equal(s.$("big-btn").disabled, false);
+});
+
+test("a try was given up on in flight and the last look finds nothing (yet): unconfirmed, not \"Not saved\"", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "late" }, { match: "/sleep/start", kind: "503" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+});
+
+test("a fast-clock tap (sent without a time) that fails twice: unconfirmed, no lookup by time", async () => {
+  const s = await awakeOnMain();
+  s.clock.phone = T0 + 2 * 6e4;
+  // 1st: refused (future), then the fallback fails; the retry (without a time) fails too.
+  s.faults.push({ match: "/sleep/start", kind: "pass" /* reaches the server: refused as in the future */ }, { match: "/sleep/start", kind: "network" },
+    { match: "/sleep/start", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.ok(!s.requests.some((r) => r.url.includes("/sleep?limit")));
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+});
+
+test("a cancel hides \"trying again…\" (baby switch, leaving the screen); other toasts stay", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "503" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  assert.equal(s.$("toast").hidden, false);
+  s.app.selectBaby("baby-b");
+  await press; await s.tick();
+  assert.equal(s.$("toast").hidden, true, "no \"trying again\" over baby B");
+
+  const u = await awakeOnMain();
+  u.faults.push({ match: "/sleep/start", kind: "network" });
+  const p2 = u.app.onBigButton();
+  await u.tick();
+  vm.runInContext('toast("plain")', u.ctx); // e.g. another message meanwhile
+  u.app.cancelTap(); // what show("log") calls
+  await p2; await u.tick();
+  assert.equal(u.$("toast").hidden, false, "a different toast is left alone");
+});
+
+test("a cancelled tap shows no late toast: neither the success nor the refusal", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "hold" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  s.app.cancelTap(); // baby switch / sign-out while the request is out
+  const before = s.toasts.length;
+  s.held.shift().release(); // the server saved it: correct, but not shown
+  await press; await s.tick();
+  assert.equal(s.server.sleeps["baby-a"].length, 1);
+  assert.equal(s.toasts.length, before, "no \"Sleep started\" on the next screen");
+
+  const u = await awakeOnMain();
+  u.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 - 6e4), end_at: null });
+  u.faults.push({ match: "/sleep/start", kind: "hold" });
+  const p2 = u.app.onBigButton();
+  await u.tick();
+  u.app.cancelTap();
+  const n = u.toasts.length;
+  u.held.shift().release(); // refused: already sleeping
+  await p2; await u.tick();
+  assert.equal(u.toasts.length, n, "no late refusal either");
+});
+
+test("the token refresh after a 401 never answers: the time limit ends the call (temporary)", async () => {
+  const s = sandbox();
+  const { limit } = fetchWorld(s);
+  s.ctx.state.sb.auth.refreshSession = () => new Promise(() => {});
+  let n = 0;
+  s.ctx.fetch = async () => { n++; return { status: 401, ok: false }; };
+  const call = s.app.apiFetch("/api/x", { method: "POST", body: {}, timeoutMs: 15000 });
+  await s.tick();
+  assert.equal(n, 1);
+  limit().fn();
+  await assert.rejects(call, (e) => e.status === 0 && e.timedOut === true);
+  assert.equal(n, 1, "no resend without a new token");
 });
