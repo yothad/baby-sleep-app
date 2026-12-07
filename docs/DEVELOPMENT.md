@@ -16,7 +16,7 @@ Two tracks run in parallel on one codebase:
 2. **Yotam approves what matters; agents may merge the rest into `dev`.** Nothing reaches `main` (production) without Yotam's merge of a release PR. Into `dev` (staging), the agent loop may **squash-merge its own PR** when all of these hold: QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and the PR has **no "Needs your OK"** items. Anything with "Needs your OK" (or `review-unresolved`) waits for Yotam. Agents never push directly to `dev` or `main`, never merge into `main`, never deploy (§4).
 3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
-5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools`, and `chateval/scenarios.py` once the `chatbot-eval` PR is merged).
+5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools` and `chateval/scenarios.py`).
 6. **English only, for now.** Every user-facing string goes through `static/locales/en.json`, never hard-coded. New strings go only in `en.json`; the Hebrew screen shows the English text until a translation is added (`i18n.js` falls back to English). Don't break what already works in Hebrew and right-to-left. A full Hebrew pass is a later backlog task.
 7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `dev` (one migration head only). Every migration must run down cleanly (CI checks this).
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
@@ -277,7 +277,7 @@ Keep as plain functions what Python and FastAPI expect as functions: route handl
 | **Unit** | one function or class, no network, fast | `tests/`, plain pytest; sleep rules and date logic tested against hand-worked examples |
 | **API / integration** | an endpoint with a real database (SQLite, and Postgres in CI), access rules included | `tests/` with the FastAPI test client |
 | **Smoke** | the app starts, health check, main pages and endpoints answer, migrations apply on an empty database | marked `@pytest.mark.smoke`; run first, and against a deploy |
-| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (backlog S0.8); for every change to a flow or a screen |
+| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42, not built yet: until then, cover flows with API tests); for every change to a flow or a screen |
 
 Bug fixes always start with a failing test at the lowest level that shows the bug.
 

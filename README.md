@@ -8,8 +8,8 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
 - **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. See [docs/SIGNUP_PLAN.md](docs/SIGNUP_PLAN.md) for the funnels and rules.
-- **Languages:** Hebrew and English, with right-to-left layout for Hebrew. Text lives in `src/baby_sleep/static/locales/`.
-- **Chatbot (in progress):** retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
+- **Languages:** English, and Hebrew with right-to-left layout. Text lives in `src/baby_sleep/static/locales/`. New text is added in English first; where a Hebrew translation is missing, the Hebrew screen shows the English text (`static/i18n.js`; full Hebrew pass: #44).
+- **Chatbot (sleep assistant):** live for parents (main screen → 💬 Ask) and still being developed. Retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
 - **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
 
 | Role | Big button | Add / edit sleeps | View log | Comments | Invite |
@@ -42,11 +42,11 @@ uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0 --port 8000
 
 Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without `SMTP_HOST`, invitation links are printed in the server log and shown to the inviter instead of emailed.
 
-Support tasks from the command line: `uv run baby-sleep list`, `add-member`, `remove-member`, `create-user` (pre-register someone; they sign up with the same email to claim it).
+Support tasks from the command line (`uv run baby-sleep --help` lists them all): `list`, `create-user` (pre-register someone; they sign up with the same email to claim it), `create-baby`, `add-member`, `remove-member`, and `recompute-stats` (rebuild the daily sleep numbers after a migration or a rule change). For testing: `seed-test-user`, `add-fake-days`, `remove-fake-days`; for the demo account on staging: `demo-setup`, `demo-refresh` ([docs/SETUP.md §8.4](docs/SETUP.md#84-demo-account-on-staging)).
 
 ## Deploying
 
-Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI and nightly encrypted backups.
+Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI and nightly encrypted backups. `main` deploys to the live app; `dev` deploys to a separate staging app with its own Supabase project ([docs/DEVELOPMENT.md §3](docs/DEVELOPMENT.md#3-branches-commits-and-pr-titles)).
 **Step-by-step setup: [docs/SETUP.md](docs/SETUP.md).**
 
 ```
@@ -59,13 +59,14 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup
 
 - **Sign-in by Supabase Auth:** passwords, email confirmation, password resets and login rate limits are handled by Supabase. The backend verifies every request's Supabase token (signature, expiry, audience, issuer).
 - **Invites:** single-use links, stored only as hashes, expiring after 14 days. Each user can send 10 per hour.
-- **CI** (`.github/workflows/ci.yml`) runs on every push:
+- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main` and `dev`:
   - lint, type-check, and the tests on both SQLite and Postgres;
   - checks that migrations run up and down and match the models;
+  - checks that `requirements.txt` matches `uv.lock`;
   - builds the Docker image.
   Render deploys only after CI passes.
 - **Nightly backup** (`.github/workflows/backup.yml`): `pg_dump`, encrypted with AES-256 using a passphrase only you have, and kept 90 days. Supabase's free plan has no backups of its own.
-- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with missing Supabase settings or SQLite.
+- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
 - **Sentry:** optional error reporting. Set `SENTRY_DSN` to turn it on. No personal data is sent.
 
@@ -105,11 +106,18 @@ src/baby_sleep/
   schemas.py         API request/response models (Pydantic)
   security.py        verifies Supabase access tokens; invite tokens
   deps.py            current user + per-baby access checks (the one choke point)
-  routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments)
-  services/          business logic: family rules, sleep log, email, rate limiting
+  timezones.py       which baby timezone names are accepted
+  routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments,
+                     stats, chat)
+  services/          business logic: family rules, sleep log, stats, Excel export, email,
+                     rate limiting, demo account, chat request ids
+  sleepstats/        sleep numbers: night/nap, sleep days, windows, week comparison
+                     (definitions in docs/SLEEP_METRICS.md)
   cli.py             admin commands for support tasks
-  static/            the PWA: index.html, app.js, styles.css, sw.js, manifest, icons,
-                     vendor/ (bundled supabase-js)
+  devtools.py        test user and fake sleep days
+  chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)
+  static/            the PWA: index.html, app.js, i18n.js, styles.css, sw.js, manifest,
+                     locales/, icons, vendor/ (bundled supabase-js)
 migrations/          Alembic
 tests/
 ```
@@ -118,8 +126,10 @@ tests/
 
 ```
 users ──< baby_members (role, access_until) >── babies ──< sleep_sessions ──< comments
+                                                   ├──< sleep_daily_stats (one row per sleep day)
                                                    ├──< invitations
-                                                   └──< comments (general notes)
+                                                   ├──< comments (general notes)
+                                                   └──< chat_messages ──< chat_traces
 ```
 
 - `users.auth_id` links to the Supabase Auth user. Someone signing up with an email that already exists claims that account.

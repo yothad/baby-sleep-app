@@ -46,11 +46,10 @@ def test_manual_sheet_in_node() -> None:
 
 
 def test_manual_form_uses_its_own_translated_checks() -> None:
-    """No browser tooltip: the form opts out, and no stale ``max`` is set at open time."""
+    """No browser tooltip: the form opts out of the browser's own checks. That no stale
+    ``max`` blocks a recent wake-up is tested by behaviour in the node test above."""
     html = (STATIC / "index.html").read_text("utf-8")
     assert re.search(r'<form id="manual-form"[^>]*\bnovalidate\b', html)
-    js = (STATIC / "app.js").read_text("utf-8")
-    assert "f.end_at.max = toLocalInput(new Date());" not in js
 
 
 def _iso_minutes_from_now(n: int) -> str:
