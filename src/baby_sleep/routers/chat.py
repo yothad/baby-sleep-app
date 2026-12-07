@@ -58,7 +58,7 @@ def _check_daily_limit(db: DB, user_id: uuid.UUID, deps: ChatDeps) -> None:
 
 
 def _turn(question: ChatMessage | None, reply: ChatMessage) -> ChatTurnOut:
-    if question is None:  # pragma: no cover - answer() always saves it
+    if question is None:  # never expected: answer() always saves it
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Question was not saved")
     return ChatTurnOut(
         question=ChatMessageOut.model_validate(question),
@@ -90,7 +90,7 @@ def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
     except ChatRequestError as e:
         raise HTTPException(e.status, str(e)) from None
     try:
-        with QuestionWatch(db) as watch:  # which question answer() saves (#93)
+        with QuestionWatch(db, user.id, baby.id) as watch:  # the question answer() saves (#93)
             reply = answer(db, baby, user, body.message, deps)
     except Exception:
         if tracked is not None:
