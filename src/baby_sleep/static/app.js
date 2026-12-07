@@ -14,7 +14,7 @@ const store = {
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
-  members: null, openSleep: null, dashTimer: null, log: null };
+  members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -83,16 +83,57 @@ const toDateInput = (d) => toLocalInput(d).slice(0, 10);
 const endOfDayIso = (dateStr) => new Date(`${dateStr}T23:59:59`).toISOString(); // phone's timezone
 const inWeeks = (n) => toDateInput(new Date(Date.now() + n * 7 * 864e5));
 
-// ---------------- API ----------------
-async function token() {
-  const { data } = await state.sb.auth.getSession();
-  return data.session?.access_token || null;
-}
+// ---------------- sign-in session (issue #28) ----------------
+// People stay signed in until they log out. supabase-js keeps the session (a short-lived access
+// token plus a long-lived refresh token) in localStorage and swaps an expired access token for a
+// new one with the refresh token. That swap can fail for two very different reasons:
+//   - temporary (no network, Supabase answering 5xx): supabase-js keeps the session, and we show
+//     "can't reach the server" (or the screen's usual error) and try again later;
+//   - Supabase says the refresh token is no longer valid (invalid_grant, refresh_token_not_found,
+//     session_not_found, ...): supabase-js removes the session, and we show log-in with
+//     "Please log in again".
+
 /** An API call that failed. `status` is the HTTP status, or 0 when no response arrived at all
  * (offline, server unreachable, connection dropped). `message` is ready to show the user. */
 class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
+/** The Supabase client, with the session kept in localStorage and refreshed automatically. */
+function newSupabaseClient(cfg) {
+  return window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+    global: { fetch: supabaseFetch },
+  });
+}
+/** The fetch function supabase-js uses. A 429 ("too many requests") answer to a token refresh
+ * is temporary, but supabase-js treats every 4xx there as "this refresh token is dead" and signs
+ * out. Passed on as a 503 it counts as a server error: supabase-js keeps the session, retries. */
+async function supabaseFetch(input, init) {
+  const res = await fetch(input, init);
+  const url = String(input?.url ?? input);
+  if (res.status !== 429 || !url.includes("grant_type=refresh_token")) return res;
+  return new Response(await res.text(), { status: 503, statusText: "Service Unavailable", headers: res.headers });
+}
+/** The ApiError for a refresh that failed for a temporary reason, or null when the refresh
+ * failed because Supabase refused the refresh token (supabase-js has then signed out). Same test
+ * as supabase-js's own isAuthRetryableFetchError(): no response, or a 5xx. */
+function refreshFailure(error) {
+  if (error?.name !== "AuthRetryableFetchError") return null;
+  return new ApiError(t(error.status ? "common.err.server" : "common.err.network"), error.status || 0);
+}
+/** The access token for an API call, or null when signed out.
+ * getSession() first swaps an access token that has expired (or is about to) for a new one. If
+ * that fails for a temporary reason it returns no session but keeps it saved: throw a temporary
+ * ApiError then, so the person sees "can't reach the server" and not the log-in screen. */
+async function token() {
+  const { data, error } = await state.sb.auth.getSession();
+  if (data.session) return data.session.access_token;
+  const failure = refreshFailure(error);
+  if (failure) throw failure;
+  return null;
+}
+
+// ---------------- API ----------------
 /** Sends one request to our API and returns the Response when it succeeded (2xx).
  * Throws an ApiError whose message is ready to show when it didn't: no connection, a server
  * error, or the server's own text for a 4xx. api() (JSON) and the Excel export (a file) both use
@@ -110,8 +151,18 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true 
   // to a parent (issue #48).
   catch { throw new ApiError(t("common.err.network"), 0); }
   if (res.status === 401 && accessToken) {
-    if (retry) { await state.sb.auth.refreshSession(); return apiFetch(path, { method, body, retry: false, auth }); }
-    await state.sb.auth.signOut();
+    if (retry) {
+      // Our server refused the access token: get a new one and send the request once more.
+      const { data, error } = await state.sb.auth.refreshSession();
+      if (data.session) return apiFetch(path, { method, body, retry: false, auth });
+      // No network or Supabase down: keep the session; the caller shows "try again" (#28).
+      const failure = refreshFailure(error);
+      if (failure) throw failure;
+    }
+    // Either Supabase refused the refresh token, or our server refused even the brand-new access
+    // token Supabase just issued (an account that was deactivated). Both are final answers, so
+    // sign out (locally: this works offline too), and the log-in screen says why.
+    await state.sb.auth.signOut({ scope: "local" });
     throw new ApiError(t("auth.err.loginAgain"), 401);
   }
   // A server error (a crash, Render restarting, a proxy error page) has no message meant for the
@@ -213,13 +264,8 @@ async function connect() {
     $("config-error").textContent = cfg?.error || t("auth.configError");
     return;
   }
-  state.sb = window.supabase.createClient(cfg.supabase_url, cfg.supabase_publishable_key, {
-    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
-  });
-  state.sb.auth.onAuthStateChange((event) => {
-    if (event === "PASSWORD_RECOVERY") { state.recovering = true; show("reset"); }
-    if (event === "SIGNED_OUT") { state.me = state.baby = null; showAuth(); }
-  });
+  state.sb = newSupabaseClient(cfg);
+  state.sb.auth.onAuthStateChange(onAuthChange);
   // Errors from email links (e.g. expired confirmation link) arrive in the URL hash.
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get("error_description")) {
@@ -229,9 +275,21 @@ async function connect() {
   await route();
 }
 
+/** Supabase Auth events: a password-reset link was opened, or the session ended. */
+function onAuthChange(event) {
+  if (event === "PASSWORD_RECOVERY") { state.recovering = true; show("reset"); }
+  // Only the Log out button signs out on purpose. Any other sign-out means Supabase refused the
+  // session (its refresh token is no longer valid), so the log-in screen says why (#28).
+  if (event === "SIGNED_OUT") { state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+}
+
 async function route() {
   if (state.recovering) return show("reset");
-  if (!(await token())) return showAuth();
+  // token() throws only when an expired access token couldn't be refreshed for a temporary
+  // reason (e.g. it expired while the phone was offline): retry, don't ask to log in (#28).
+  let signedIn;
+  try { signedIn = Boolean(await token()); } catch { return showOffline(route); }
+  if (!signedIn) return showAuth();
   try { state.me = await api("/api/me"); } catch (e) {
     // Only a real "not signed in" answer leads to the log-in screen (apiFetch signs out on 401).
     if (isTemporary(e)) return showOffline(route);
@@ -278,8 +336,11 @@ function selectBaby(id) {
 }
 
 // ---------------- auth screens ----------------
-async function showAuth() {
+/** The log-in / sign-up screen. `notice` (e.g. "Please log in again") is shown under the log-in
+ * form. */
+async function showAuth(notice = "") {
   show("auth");
+  if (notice) $("login-error").textContent = notice;
   const inv = await pendingInviteInfo().catch(() => null);
   const banner = $("invite-banner");
   if (inv && inv.status === "pending") {
@@ -1448,6 +1509,21 @@ $("install-btn").addEventListener("click", async () => {
 $("install-close").addEventListener("click", () => { store.set("installHintDismissed", "1"); showInstallHint(); });
 showInstallHint();
 
+// ---------------- back to the app (issue #28) ----------------
+/** The app came back to the front (opened from the home screen, switched back to). The access
+ * token has often expired by then (it lasts an hour; timers don't run in the background), so
+ * refresh the session first, then reload what's on screen. A refresh that fails for a temporary
+ * reason keeps the session: the screen's own request then shows its usual error. */
+async function onResume() {
+  if (document.visibilityState !== "visible" || !state.sb) return;
+  if (!$("view-offline").hidden) return retryOffline();
+  try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
+  catch { /* temporary: keep going, the request below reports it */ }
+  if (!state.baby) return;
+  if (!$("view-main").hidden) refreshStatus();
+  else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
+}
+
 // ---------------- wiring ----------------
 $("tab-login").addEventListener("click", () => setAuthTab("login"));
 $("tab-signup").addEventListener("click", () => setAuthTab("signup"));
@@ -1502,7 +1578,12 @@ document.querySelectorAll(".account-open").forEach((b) => b.addEventListener("cl
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
-$("logout-btn").addEventListener("click", async () => { $("account-dialog").close(); await state.sb.auth.signOut(); });
+$("logout-btn").addEventListener("click", async () => {
+  $("account-dialog").close();
+  // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
+  state.loggingOut = true;
+  try { await state.sb.auth.signOut(); } finally { state.loggingOut = false; }
+});
 // Enter sends a comment; Shift+Enter makes a new line.
 for (const form of [$("sleep-comment-form"), $("notes-form")]) {
   form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
@@ -1510,11 +1591,7 @@ for (const form of [$("sleep-comment-form"), $("notes-form")]) {
 for (const id of ["baby-select", "baby-select-log"]) {
   $(id).addEventListener("change", (ev) => { selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
 }
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || !state.baby) return;
-  if (!$("view-main").hidden) refreshStatus();
-  else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
-});
+document.addEventListener("visibilitychange", onResume);
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 boot();
