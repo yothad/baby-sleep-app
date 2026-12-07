@@ -21,6 +21,7 @@ Synthetic babies only.
 import csv
 import io
 import time
+import tracemalloc
 import uuid
 import zipfile
 from datetime import UTC, datetime, timedelta
@@ -643,3 +644,54 @@ def test_the_long_flag_counts_real_minutes_across_the_spring_change(
     )
     rows = _upload(client, world, data, dry_run=True).json()["rows"]
     assert [x["long"] for x in rows] == [False, True]
+
+
+def test_a_stray_cell_in_the_last_column_does_not_blow_up_memory(
+    client: TestClient, world: World
+) -> None:
+    """openpyxl pads every row to the sheet's widest column: 5,000 one-cell rows plus one cell
+    in column 16,384 used about 700 MB before only the first columns were read."""
+    start = DAY - timedelta(days=400)
+
+    def fill(ws: Any) -> None:
+        for i in range(tuning.IMPORT_MAX_SHEET_ROWS - 2):
+            ws.append([_at(i * 2, start)])
+        ws.cell(row=2, column=16_384, value="far")
+
+    data = _sheet_bytes(fill)
+    tracemalloc.start()
+    try:
+        began = time.monotonic()
+        r = _upload(client, world, data, dry_run=True, name="wide.xlsx")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert time.monotonic() - began < 20
+    assert peak < 150_000_000, peak  # was about 700 MB
+    assert r.status_code == 422
+    # Every non-blank row is still counted for the message.
+    assert r.json()["detail"][0]["ctx"] == {
+        "max": BULK_MAX_ROWS,
+        "rows": tuning.IMPORT_MAX_SHEET_ROWS - 2,
+    }
+
+
+def test_only_the_first_columns_of_a_sheet_are_read() -> None:
+    from baby_sleep.services.sleep_import import _xlsx_table
+
+    def fill(ws: Any) -> None:
+        ws.append([_at(9), _at(10)])
+        ws.cell(row=3, column=16_384, value="far")
+
+    table = _xlsx_table(_sheet_bytes(fill))
+    assert max(len(row) for _, row in table.rows) <= tuning.IMPORT_MAX_COLUMNS
+    # The header and the sleep; the row holding only the far cell is blank where it is read.
+    assert table.count == 2
+
+
+def test_semicolons_with_old_mac_line_endings(client: TestClient, world: World) -> None:
+    """The separator is found on the first line, also when lines end in CR alone."""
+    data = f"Fell asleep;Woke up;Notes\r{_at(9)};{_at(10)};a, b\r".encode()
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"][0]["notes"] == "a, b"

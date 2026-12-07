@@ -102,17 +102,29 @@ def _check_unpacked_size(data: bytes) -> None:
         raise ImportFileError("too_big", "This Excel file is too big")
 
 
-# A table as its non-blank rows, each with its line (spreadsheet row) number in the file.
-Table = list[tuple[int, list[object]]]
+@dataclass(frozen=True)
+class Table:
+    """A file's non-blank rows, each with its line (spreadsheet row) number in the file, and
+    how many non-blank rows the file has. ``rows`` may stop early (an Excel sheet keeps only
+    the header and one row more than the limit), ``count`` never does, so "the file has 540
+    sleeps" gives the real number."""
+
+    rows: list[tuple[int, list[object]]]
+    count: int
 
 
 def _xlsx_table(data: bytes) -> Table:
     """The non-blank rows of the "Sleep log" sheet of an Excel file (or of its first sheet).
 
-    At most ``tuning.IMPORT_MAX_SHEET_ROWS`` rows are read, blank ones included: openpyxl
-    hands over every empty row before a far-away cell, so a tiny file with one cell at row
-    1,000,000 would otherwise keep the server busy for hours (review of #182). Blank rows
-    aren't kept, and the non-blank ones are counted as they come (no recount per row).
+    Limits, because a tiny file can otherwise use hours of CPU or more memory than the
+    server has (reviews of #182):
+
+    * at most ``tuning.IMPORT_MAX_SHEET_ROWS`` rows are read, blank ones included (openpyxl
+      hands over every empty row before a far-away cell);
+    * only the first ``tuning.IMPORT_MAX_COLUMNS`` columns (openpyxl pads every row to the
+      sheet's widest column, so one cell in column 16,384 would make each row 16,384 cells);
+    * blank rows aren't kept, and after the header and one row more than ``BULK_MAX_ROWS``
+      the rest are only counted, not kept.
     """
     _check_unpacked_size(data)
     try:
@@ -121,16 +133,21 @@ def _xlsx_table(data: bytes) -> Table:
         raise ImportFileError("unreadable", "This Excel file can't be opened") from e
     try:
         ws = wb["Sleep log"] if "Sleep log" in wb.sheetnames else wb.worksheets[0]
-        rows: Table = []
-        for n, values in enumerate(ws.iter_rows(values_only=True), start=1):
+        rows: list[tuple[int, list[object]]] = []
+        count = 0
+        cells = ws.iter_rows(values_only=True, max_col=tuning.IMPORT_MAX_COLUMNS)
+        for n, values in enumerate(cells, start=1):
             if n > tuning.IMPORT_MAX_SHEET_ROWS:
                 raise ImportFileError(
                     "too_big", f"The sheet has more than {tuning.IMPORT_MAX_SHEET_ROWS} rows"
                 )
             row = list(values)
-            if not _blank(row):
+            if _blank(row):
+                continue
+            count += 1
+            if count <= BULK_MAX_ROWS + 2:  # the header, the limit and one more
                 rows.append((n, row))
-        return rows
+        return Table(rows, count)
     except ImportFileError:
         raise
     except Exception as e:
@@ -160,7 +177,8 @@ def _csv_table(data: bytes) -> Table:
     except csv.Error as e:  # e.g. a cell longer than the csv module allows (128 KB)
         raise ImportFileError("unreadable", unreadable) from e
     # A row's number is its record's number, as a spreadsheet numbers it.
-    return [(n, row) for n, row in enumerate(rows, start=1) if not _blank(row)]
+    kept = [(n, row) for n, row in enumerate(rows, start=1) if not _blank(row)]
+    return Table(kept, len(kept))
 
 
 def _table(data: bytes) -> Table:
@@ -264,8 +282,9 @@ def _cell_text(value: object) -> str:
     return _text(value)[:TEXT_SHOWN_MAX]
 
 
-def _read_lines(numbered: Table, tz: ZoneInfo) -> list[_Line]:
+def _read_lines(table: Table, tz: ZoneInfo) -> list[_Line]:
     """The file's non-blank lines after the header, read into ``_Line``s."""
+    numbered = table.rows
     if not numbered:
         raise ImportFileError("no_rows", "The file is empty")
     header = numbered[0][1]
@@ -281,11 +300,11 @@ def _read_lines(numbered: Table, tz: ZoneInfo) -> list[_Line]:
     data = numbered[1:]
     if not data:
         raise ImportFileError("no_rows", "The file has no sleeps under its header")
-    if len(data) > BULK_MAX_ROWS:
+    if table.count - 1 > BULK_MAX_ROWS:  # the header doesn't count
         raise ImportFileError(
             "too_many_rows",
             f"At most {BULK_MAX_ROWS} sleeps per file",
-            {"max": BULK_MAX_ROWS, "rows": len(data)},
+            {"max": BULK_MAX_ROWS, "rows": table.count - 1},
         )
 
     def cell(row: list[object], name: str) -> object:

@@ -88,3 +88,10 @@ IMPORT_MAX_UNPACKED_BYTES = 20_000_000
 # its rows for the "too many sleeps" message, is far below. Unit: rows. Safe range: 1,000 to
 # 50,000. Higher lets an odd file take longer before it is refused.
 IMPORT_MAX_SHEET_ROWS = 5_000
+
+# The most columns read from an uploaded Excel sheet. openpyxl pads every row to the sheet's
+# widest column, so one stray cell in the last column (16,384) would make every row 16,384
+# cells and a 30 KB file use about 700 MB of memory (review of #182; the free server has
+# 512 MB). The export, and so the template, has 12 columns. Columns beyond this are ignored.
+# Unit: columns. Safe range: 20 to 200.
+IMPORT_MAX_COLUMNS = 50

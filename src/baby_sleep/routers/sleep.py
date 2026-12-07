@@ -125,9 +125,8 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
 
     201 with what happened to each row: "added", or "duplicate" (the same start and end as a
     sleep already in the log, to the minute: skipped, so sending the same rows twice is
-    harmless). 422 when
-    any row has a problem: nothing is saved, and ``detail`` lists every problem by row
-    (``SleepBulkProblem``). Parents only.
+    harmless). 422 when any row has a problem: nothing is saved, and ``detail`` lists every
+    problem by row (``SleepBulkProblem``). Parents only.
     """
     _close_overdue_for_parent(db, access)  # as for start (#29)
     try:
