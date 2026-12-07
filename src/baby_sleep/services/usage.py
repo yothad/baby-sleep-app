@@ -15,6 +15,15 @@ Counting: one ``llm_calls`` row is one chatbot answer that used an LLM (rows wit
 model, e.g. FAQ, cache and data answers, made no LLM call and aren't counted). When an
 answer failed the numbers check and was retried, its row holds the tokens of both
 requests but counts as one call, so "calls" can be slightly below the provider's count.
+Requests that failed (e.g. a 429 rate-limit error) still count against Groq's daily limit
+but leave no trace in ``llm_calls``: an answer that fell back to Gemini is logged with the
+Gemini model only, and an answer where every provider failed has no model at all. So the
+Groq numbers here are a lower bound.
+
+Provider: ``llm_calls`` stores the model name only. The configured models decide which
+provider served it (``provider_for``); without LLM settings, known model names do
+(``MODEL_NAME_PROVIDERS``). Calls from an unknown model show as "Other", which has no
+limit to compare with, and the table prints a warning line about them.
 
 The limits below are the providers' published free-tier numbers. They change from time to
 time: each constant says where it comes from and when it was read; update it there.
@@ -35,7 +44,10 @@ from baby_sleep.models import LLMCall
 
 # Supabase free plan: 500 MB database per project.
 # https://supabase.com/pricing  (also docs/LLM_LEARNING_PLAN.md, "Supabase free tier limits")
-DATABASE_LIMIT_BYTES = 500 * 1024 * 1024
+# The page doesn't say whether "MB" means 1,000,000 or 1,048,576 bytes. We use the smaller
+# (decimal MB, 500,000,000 bytes), so the warning comes early rather than late; the table
+# shows MB in the same decimal unit.
+DATABASE_LIMIT_BYTES = 500 * 1000 * 1000
 
 # Groq free plan, model openai/gpt-oss-120b (the model in render.yaml): 1,000 requests and
 # 200,000 tokens per day (and 30 requests / 8,000 tokens per minute, see
@@ -46,6 +58,9 @@ GROQ_TOKENS_PER_DAY = 200_000
 
 # Gemini API free tier, Flash models: about 250 requests per day; no daily token limit
 # (only per minute). https://ai.google.dev/gemini-api/docs/rate-limits  (differs per model)
+# UNCERTAIN: Google has cut its free daily quotas more than once, and the limit depends on
+# the exact model in LLM_FALLBACK_MODEL. Check the rate-limits page above (or the AI Studio
+# usage page) for that model and lower this number if it's smaller.
 GEMINI_REQUESTS_PER_DAY = 250
 GEMINI_TOKENS_PER_DAY: int | None = None
 
@@ -78,12 +93,32 @@ PROVIDER_LIMITS: dict[str, DailyLimits] = {
     "gemini": DailyLimits(GEMINI_REQUESTS_PER_DAY, GEMINI_TOKENS_PER_DAY),
 }
 
+# Known model names → provider, used when a model isn't in the LLM settings (e.g. a shell
+# with only DATABASE_URL, or rows from a model that's no longer configured). A model whose
+# name contains the text on the left counts against that provider. Groq's free models are
+# open-weight ones (https://console.groq.com/docs/models).
+MODEL_NAME_PROVIDERS: dict[str, str] = {
+    "gemini": "gemini",
+    "gpt-oss": "groq",
+    "llama": "groq",
+    "qwen": "groq",
+}
+
+OTHER_PROVIDER = "other"
+
 DASHBOARD_REMINDER = (
     f"Not readable here, check the dashboards: Render free hours "
     f"({RENDER_FREE_HOURS_PER_MONTH} h/month, both services share them) at "
     f"dashboard.render.com > Billing; GitHub Actions minutes "
     f"({GITHUB_ACTIONS_MINUTES_PER_MONTH:,} min/month) at github.com/settings/billing; "
     f"Supabase egress ({SUPABASE_EGRESS_GB_PER_MONTH} GB/month) at the project's Usage page."
+)
+
+UNKNOWN_MODEL_WARNING = (
+    "WARNING: {calls:,} LLM call(s) this month came from a model this report doesn't know "
+    '(the "Other" lines), so they are counted against no limit. Set LLM_MODEL_SMALL / '
+    "LLM_FALLBACK_MODEL as on the server, or add the model to MODEL_NAME_PROVIDERS in "
+    "services/usage.py."
 )
 
 
@@ -112,6 +147,13 @@ class UsageLine:
         return self.used / self.limit if self.limit else None
 
     @property
+    def percent(self) -> int | None:
+        """The share as a whole percentage, rounded DOWN so it agrees with the status:
+        79.5% shows as 79% (OK) and 249/250 as 99% (near limit), never 80% OK or 100% near.
+        Integer arithmetic avoids float surprises (e.g. 0.29 * 100 = 28.999…)."""
+        return self.used * 100 // self.limit if self.limit else None
+
+    @property
     def status(self) -> Status:
         share = self.share
         if share is None:
@@ -134,6 +176,15 @@ class UsageReport:
         """Lines at or above NEAR_LIMIT_SHARE of their limit: what the cycle report flags."""
         return [x for x in self.lines if x.status in (Status.NEAR, Status.OVER)]
 
+    @property
+    def unknown_model_calls(self) -> int:
+        """Calls this month from models no provider was found for (the "Other" lines)."""
+        return sum(
+            x.used
+            for x in self.lines
+            if x.service == OTHER_PROVIDER.capitalize() and x.what == "calls this month"
+        )
+
     def as_table(self) -> str:
         """A short fixed-width text table, plus the dashboard reminder."""
         header = ("Service", "What", "Used", "Limit", "Use", "Status")
@@ -143,7 +194,7 @@ class UsageReport:
                 x.what,
                 _fmt(x.used, x.unit),
                 _fmt(x.limit, x.unit) if x.limit else "-",
-                f"{x.share:.0%}" if x.share is not None else "-",
+                f"{x.percent}%" if x.percent is not None else "-",
                 x.status.value,
             )
             for x in self.lines
@@ -154,26 +205,31 @@ class UsageReport:
             for r in rows
         )
         title = f"Free-tier usage (today = {self.today} UTC, since 00:00 UTC; month = {self.month})"
-        return f"{title}\n{body}\n\n{DASHBOARD_REMINDER}"
+        warning = ""
+        if self.unknown_model_calls:
+            warning = "\n\n" + UNKNOWN_MODEL_WARNING.format(calls=self.unknown_model_calls)
+        return f"{title}\n{body}{warning}\n\n{DASHBOARD_REMINDER}"
 
 
 def _fmt(n: int, unit: str) -> str:
-    """Bytes as MB with one decimal; counts with thousands separators."""
-    return f"{n / 1024 / 1024:.1f} MB" if unit == "bytes" else f"{n:,}"
+    """Bytes as decimal MB (like DATABASE_LIMIT_BYTES) with one decimal; counts with
+    thousands separators."""
+    return f"{n / 1_000_000:.1f} MB" if unit == "bytes" else f"{n:,}"
 
 
 def provider_for(model: str, settings: Settings) -> str:
     """Which provider served ``model``: ``llm_calls`` stores only the model name.
 
     The configured models decide first (LLM_MODEL_SMALL / LARGE → LLM_PROVIDER_NAME,
-    LLM_FALLBACK_MODEL → LLM_FALLBACK_NAME). Rows from a model that's no longer configured
-    fall back to the name ("gemini…" → gemini), else "other".
+    LLM_FALLBACK_MODEL → LLM_FALLBACK_NAME). Otherwise a known name decides
+    (MODEL_NAME_PROVIDERS: "gpt-oss…" → groq, "gemini…" → gemini), else "other".
     """
     if model in (settings.llm_model_small, settings.llm_model_large):
         return settings.llm_provider_name.lower()
     if settings.llm_fallback_model and model == settings.llm_fallback_model:
         return settings.llm_fallback_name.lower()
-    return "gemini" if "gemini" in model.lower() else "other"
+    name = model.lower()
+    return next((p for part, p in MODEL_NAME_PROVIDERS.items() if part in name), OTHER_PROVIDER)
 
 
 class UsageService:

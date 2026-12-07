@@ -23,7 +23,7 @@ TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
 uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
-uv run baby-sleep usage                   # free-tier use vs limits (read-only; the cycle report's "Free-tier watch")
+uv run baby-sleep usage                   # free-tier use vs limits (read-only; real numbers need the production settings)
 ```
 
 ## Rules that matter most
