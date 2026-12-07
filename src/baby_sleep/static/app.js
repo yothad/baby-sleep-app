@@ -14,7 +14,7 @@ const store = {
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
-  members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false };
+  members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -33,7 +33,7 @@ function toast(msg) {
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
   if (view !== "offline") stopOfflineRetry();
-  if (view !== "main") { stopTimer(); clearInterval(state.dashTimer); state.dashTimer = null; }
+  if (view !== "main") { stopTimer(); stopStatusRetry(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
@@ -332,12 +332,21 @@ function selectBaby(id) {
   // while this baby's status loads, or if loading it fails (#89).
   state.status = null;
   stopTimer();
+  stopStatusRetry();
   $("big-btn").disabled = true;
   $("big-btn").classList.remove("sleeping");
+  $("big-btn").setAttribute("aria-label", t("common.loading"));
   $("big-text").textContent = t("common.loading");
   $("big-icon").textContent = "";
   $("status-label").textContent = t("common.loading");
   $("status-timer").innerHTML = "&nbsp;";
+  // The last-night card and the "Woke up / Fell asleep earlier…" link are the previous
+  // baby's too: hide them until this baby's own answers arrive, so a slow or failed
+  // request never leaves one baby's numbers under another baby's name (#95).
+  const card = $("dash-main");
+  card.hidden = true;
+  card.innerHTML = "";
+  hideEarlierLink();
 }
 
 // ---------------- auth screens ----------------
@@ -558,16 +567,59 @@ async function openMain() {
   clearInterval(state.dashTimer);
   state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
 }
-async function refreshStatus() {
+// After a failed status, one automatic retry this long after (#96); then "Try again" waits
+// for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
+const STATUS_RETRY_MS = 5000;
+/** Load the selected baby's status, then draw the button and the card. ``auto``: this is
+ *  the automatic retry, which doesn't schedule another one. */
+async function refreshStatus({ auto = false } = {}) {
+  stopStatusRetry();
   const stale = startRequest("status");
   let status;
   try { status = await api(babyPath("/sleep/status")); }
-  catch (e) { if (!stale()) toast(e.message); return; }
+  catch (e) {
+    if (stale()) return;
+    toast(e.message);
+    // A status already on screen (e.g. a refresh on coming back to the app, or a press the
+    // server refused) stays usable; with none (after a baby switch or a logged press), the
+    // button offers "Try again".
+    if (state.status) return renderStatus();
+    showStatusFailed();
+    if (!auto) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
+    // The card doesn't need the status: draw this baby's own card (or none) (#95).
+    renderDashboard($("dash-main"));
+    return;
+  }
   // Never keep another baby's status: the big button acts on state.status (#89).
   if (stale()) return;
   state.status = status;
   renderStatus();
   renderDashboard($("dash-main"));
+}
+/** Hide the "Woke up / Fell asleep earlier…" link (its text depends on the status) and
+ *  empty it, until renderStatus draws it for the selected baby (#95). It keeps its space
+ *  (CSS: visibility), so nothing below jumps. */
+function hideEarlierLink() {
+  const link = $("earlier-btn");
+  link.classList.add("pending");
+  link.textContent = "";
+}
+function stopStatusRetry() { clearTimeout(state.statusRetry); state.statusRetry = null; }
+/** The status didn't load (#96): instead of staying disabled on "Loading…", the big button
+ *  says "Try again" and a tap reloads the status. Without a status it can't log anything
+ *  (it doesn't know whether the baby is asleep), and the "…earlier" link stays hidden. */
+function showStatusFailed() {
+  state.status = null;
+  stopTimer();
+  const btn = $("big-btn");
+  btn.disabled = false;
+  btn.classList.remove("sleeping");
+  btn.setAttribute("aria-label", t("main.retryAria"));
+  $("big-text").textContent = t("main.retry");
+  $("big-icon").textContent = "↻";
+  $("status-label").textContent = t("main.statusFailed");
+  $("status-timer").innerHTML = "&nbsp;";
+  hideEarlierLink();
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
@@ -577,6 +629,7 @@ function renderStatus() {
   $("big-icon").textContent = s.is_sleeping ? "☀" : "☾";
   btn.setAttribute("aria-label", t(s.is_sleeping ? "main.ariaStop" : "main.ariaStart"));
   $("earlier-btn").textContent = t(s.is_sleeping ? "main.earlierWake" : "main.earlierSleep");
+  $("earlier-btn").classList.remove("pending");
   stopTimer();
   const since = s.is_sleeping ? s.current.start_at : s.last_woke_at;
   $("status-label").textContent = s.is_sleeping ? t("main.asleepSince", { time: fmtTime(since) })
@@ -598,8 +651,18 @@ async function logStartOrStop(isSleeping, at = null) {
 async function onBigButton() {
   const btn = $("big-btn");
   btn.disabled = true;
+  // No status (it failed to load): the button is "Try again" (#96).
+  if (!state.status) {
+    $("big-text").textContent = t("common.loading");
+    $("big-icon").textContent = "";
+    $("status-label").textContent = t("common.loading");
+    return refreshStatus();
+  }
   navigator.vibrate?.(40);
-  try { await logStartOrStop(state.status.is_sleeping); } catch (e) { toast(e.message); }
+  try {
+    await logStartOrStop(state.status.is_sleeping);
+    state.status = null; // now out of date: if reloading it fails, "Try again" (#96)
+  } catch (e) { toast(e.message); }
   await refreshStatus();
 }
 
@@ -1093,8 +1156,11 @@ async function loadOlder() {
   if (btn) { btn.disabled = true; btn.textContent = t("common.loading"); }
   const babyId = state.baby.id;
   // A reload after an edit is still running: let it finish first, then continue below
-  // what it brought (otherwise one of the two answers would be dropped).
-  while (logLoading) await logLoading.catch(() => {});
+  // what it brought (otherwise one of the two answers would be dropped). Wait again only
+  // if a *different* load started meanwhile: openLog clears logLoading when its load ends,
+  // but if a finished promise were ever left there, a plain `while (logLoading)` would
+  // spin forever and freeze the page (#96).
+  for (let seen = null; logLoading && logLoading !== seen;) { seen = logLoading; await seen.catch(() => {}); }
   if (state.baby.id !== babyId || state.log?.babyId !== babyId || !state.log.older) return;
   const { rows, older, since } = state.log;
   await loadLogPage({

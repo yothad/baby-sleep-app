@@ -1,0 +1,300 @@
+// Switching baby on the main screen (#95, #96), run in node with a fake page and a fake server.
+//
+// The real functions from app.js (selectBaby, refreshStatus, showStatusFailed, renderStatus,
+// onBigButton, renderDashboard, startRequest, loadOlder) run in a small sandbox. The fake
+// server holds every request until the test answers it, so a test can make the new baby's
+// status slow or failing and answer the previous baby's requests late. It checks:
+//   - right after a switch, the last-night card and the "…earlier" link are hidden and empty:
+//     the previous baby's numbers are never shown under the new baby's name (#95);
+//   - a late answer for the previous baby never puts its card back;
+//   - if the new baby's status fails, the card is drawn for the new baby anyway, the big
+//     button offers "Try again" (not disabled on "Loading…"), a tap only reloads the status
+//     (it never logs a sleep), and one automatic retry runs after 5 s (#96 item 1);
+//   - a failed refresh with a status already on screen keeps that status usable;
+//   - "Show older" waiting for a running reload never spins on a finished promise (#96 item 2).
+// Run by tests/test_switch_baby_card.py (skipped where node is missing): node --test <this file>
+
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
+
+/** Source of a top-level `function name` / `async function name` in app.js: from its first
+ * line to the first `}` at the start of a line (app.js's layout, as in chat_request_id.test.cjs). */
+function topLevel(name) {
+  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
+  assert.ok(start, `${name} not found in app.js`);
+  const end = /^\}/m.exec(APP_JS.slice(start.index));
+  return APP_JS.slice(start.index, start.index + end.index + 1);
+}
+/** A one-line top-level `const name = ...;` from app.js. */
+function constLine(name) {
+  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
+  assert.ok(m, `const ${name} not found in app.js`);
+  return m[0];
+}
+
+const CODE = [
+  "let logLoading = null;",
+  constLine("latestRequest"),
+  constLine("STATUS_RETRY_MS"),
+  constLine("DASH_DAYS"),
+  constLine("LOG_PAGE_DAYS"),
+  constLine("daysBefore"),
+  ...["startRequest", "selectBaby", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+    "renderStatus", "stopTimer", "logStartOrStop", "onBigButton", "renderDashboard", "loadOlder"].map(topLevel),
+  "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard, loadOlder,",
+  "  setLogLoading: (p) => { logLoading = p; } };",
+].join("\n");
+
+/** A page element with just what these functions touch. */
+function element(id) {
+  const classes = new Set();
+  return {
+    id, hidden: false, disabled: false, textContent: "", innerHTML: "", attrs: {},
+    classList: {
+      add: (c) => classes.add(c), remove: (c) => classes.delete(c),
+      toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c),
+    },
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+  };
+}
+
+const BABIES = [
+  { id: "baby-a", name: "Synthetic A", has_access: true, timezone: "UTC" },
+  { id: "baby-b", name: "Synthetic B", has_access: true, timezone: "UTC" },
+];
+
+/** The sandbox. Every api() call waits in `calls` until the test answers it. */
+function sandbox() {
+  const els = {};
+  const $ = (id) => (els[id] ||= element(id));
+  const calls = [];
+  const toasts = [];
+  const timers = [];
+  const ctx = {
+    $, t: (k) => k, toast: (m) => toasts.push(m),
+    state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, log: null },
+    store: { set() {} },
+    fillBabySelects() {},
+    babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
+    // The card's content is not under test here: it says whose numbers it holds.
+    fillDashboard: (el, data) => { el.hidden = false; el.innerHTML = `card of ${data.baby}`; },
+    fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    navigator: {},
+    setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
+    clearTimeout: (h) => { if (h) h.cleared = true; },
+    setInterval: () => 1, clearInterval: () => {},
+    Date, Promise, Map, Error,
+    api: (url, opts = {}) => new Promise((resolve, reject) => calls.push({ url, method: opts.method || "GET", resolve, reject })),
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(CODE, ctx);
+  const tick = () => new Promise((r) => setImmediate(r));
+  /** The oldest open request whose URL contains `part`, removed from the queue. */
+  const take = (part) => {
+    const i = calls.findIndex((c) => c.url.includes(part));
+    assert.ok(i >= 0, `no open request for ${part}; open: ${calls.map((c) => c.url).join(", ")}`);
+    return calls.splice(i, 1)[0];
+  };
+  /** Answer every open stats request (card + week) for the baby in its URL. */
+  const answerStats = async () => {
+    const stats = calls.filter((x) => x.url.includes("/stats"));
+    for (const c of stats) calls.splice(calls.indexOf(c), 1);
+    for (const c of stats) {
+      const baby = c.url.split("/")[3];
+      c.resolve(c.url.includes("compare") ? { week: null } : { baby });
+    }
+    await tick(); await tick();
+  };
+  const liveTimers = () => timers.filter((h) => !h.cleared && !h.fired);
+  const fire = async (h) => { h.fired = true; h.fn(); await tick(); };
+  return { ctx, app: ctx.app, $, calls, toasts, take, tick, answerStats, liveTimers, fire };
+}
+
+const awake = { is_sleeping: false, current: null, last_woke_at: "2026-12-06T10:30:00Z" };
+const asleep = { is_sleeping: true, current: { start_at: "2026-12-06T19:30:00Z" }, last_woke_at: null };
+
+/** Baby A on the main screen with its status and card loaded. */
+async function onBabyA() {
+  const s = sandbox();
+  const done = s.app.refreshStatus();
+  s.take("baby-a/sleep/status").resolve(asleep);
+  await done; await s.tick();
+  await s.answerStats();
+  assert.equal(s.$("dash-main").innerHTML, "card of baby-a");
+  assert.equal(s.$("earlier-btn").textContent, "main.earlierWake");
+  return s;
+}
+
+/** Switch to baby B the way the baby menu does (selectBaby, then the main screen's refresh). */
+function switchToB(s) {
+  s.app.selectBaby("baby-b");
+  return s.app.refreshStatus();
+}
+
+const cardShown = (s) => (s.$("dash-main").hidden ? null : s.$("dash-main").innerHTML);
+const linkShown = (s) => (s.$("earlier-btn").classList.contains("pending") ? null : s.$("earlier-btn").textContent);
+
+test("right after a switch, the previous baby's card and link are gone (#95)", async () => {
+  const s = await onBabyA();
+  switchToB(s);
+  assert.equal(cardShown(s), null);
+  assert.equal(s.$("dash-main").innerHTML, "");
+  assert.equal(linkShown(s), null);
+  assert.equal(s.$("earlier-btn").textContent, "");
+  assert.equal(s.$("big-btn").disabled, true);
+  assert.equal(s.$("big-text").textContent, "common.loading");
+});
+
+test("slow status: nothing of baby A while waiting, then baby B's own card and link", async () => {
+  const s = await onBabyA();
+  // A card refresh for baby A is still running when the switch happens (the minute timer).
+  s.app.renderDashboard(s.$("dash-main"));
+  const done = switchToB(s);
+  // Baby A's late answer arrives first: it must not bring A's card back.
+  await s.answerStats();
+  assert.equal(cardShown(s), null);
+  s.take("baby-b/sleep/status").resolve(awake);
+  await done; await s.tick();
+  assert.equal(linkShown(s), "main.earlierSleep");
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  await s.answerStats();
+  assert.equal(cardShown(s), "card of baby-b");
+});
+
+test("failed status: baby B's card anyway, and a 'Try again' button (#95, #96)", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  s.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await done; await s.tick();
+  assert.deepEqual(s.toasts, ["Server error"]);
+  assert.equal(linkShown(s), null);
+  assert.equal(s.$("big-btn").disabled, false);
+  assert.equal(s.$("big-text").textContent, "main.retry");
+  assert.equal(s.$("big-btn").attrs["aria-label"], "main.retryAria");
+  assert.equal(s.$("status-label").textContent, "main.statusFailed");
+  assert.equal(s.ctx.state.status, null);
+  // The card is drawn for baby B (it doesn't need the status), never baby A's.
+  assert.ok(s.calls.every((c) => c.url.includes("baby-b")), s.calls.map((c) => c.url).join());
+  await s.answerStats();
+  assert.equal(cardShown(s), "card of baby-b");
+});
+
+test("a tap on 'Try again' only reloads the status: it never logs a sleep", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  s.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await done; await s.answerStats();
+  const tap = s.app.onBigButton();
+  assert.equal(s.$("big-btn").disabled, true);
+  assert.equal(s.$("big-text").textContent, "common.loading");
+  assert.ok(s.calls.every((c) => c.method === "GET"), "no POST while the status is unknown");
+  s.take("baby-b/sleep/status").resolve(awake);
+  await tap; await s.tick();
+  assert.equal(s.$("big-btn").disabled, false);
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  assert.equal(linkShown(s), "main.earlierSleep");
+  // The pending automatic retry was dropped: the status is here.
+  assert.equal(s.liveTimers().length, 0);
+});
+
+test("one automatic retry 5 s after a failure, and only one", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  s.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await done; await s.answerStats();
+  const [retry] = s.liveTimers();
+  assert.ok(retry, "a retry is scheduled");
+  assert.equal(retry.ms, 5000);
+  await s.fire(retry);
+  s.take("baby-b/sleep/status").reject(new Error("Still failing"));
+  await s.tick(); await s.answerStats();
+  assert.equal(s.$("big-text").textContent, "main.retry");
+  assert.equal(s.liveTimers().length, 0, "no endless retries: the next one waits for a tap");
+  // And when the automatic retry works, the button is back without a tap.
+  const t = await onBabyA();
+  const d2 = switchToB(t);
+  t.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await d2; await t.answerStats();
+  await t.fire(t.liveTimers()[0]);
+  t.take("baby-b/sleep/status").resolve(asleep);
+  await t.tick(); await t.tick();
+  assert.equal(t.$("big-text").textContent, "main.wakeUp");
+  assert.equal(linkShown(t), "main.earlierWake");
+});
+
+test("switching baby again cancels a retry scheduled for the previous one", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  s.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await done; await s.answerStats();
+  assert.equal(s.liveTimers().length, 1);
+  s.app.selectBaby("baby-a");
+  assert.equal(s.liveTimers().length, 0);
+});
+
+test("a late failure for the previous baby changes nothing for the new one", async () => {
+  const s = await onBabyA();
+  const first = switchToB(s);
+  s.app.selectBaby("baby-a");
+  const second = s.app.refreshStatus();
+  s.take("baby-b/sleep/status").reject(new Error("Server error"));
+  await first; await s.tick();
+  assert.deepEqual(s.toasts, []);
+  assert.equal(s.$("big-text").textContent, "common.loading");
+  s.take("baby-a/sleep/status").resolve(asleep);
+  await second; await s.tick();
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  assert.equal(s.liveTimers().length, 0);
+});
+
+test("a failed refresh with a status on screen keeps it usable (coming back to the app)", async () => {
+  const s = await onBabyA();
+  const done = s.app.refreshStatus();
+  s.take("baby-a/sleep/status").reject(new Error("Offline"));
+  await done; await s.tick();
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  assert.equal(s.$("big-btn").disabled, false);
+  assert.equal(linkShown(s), "main.earlierWake");
+  assert.equal(cardShown(s), "card of baby-a");
+  assert.equal(s.liveTimers().length, 0);
+});
+
+test("a press the server refused leaves the button usable; a logged press then a failed reload offers 'Try again'", async () => {
+  const s = await onBabyA();
+  let press = s.app.onBigButton();
+  s.take("/sleep/stop").reject(new Error("Overlaps another sleep"));
+  await s.tick();
+  s.take("baby-a/sleep/status").reject(new Error("Offline"));
+  await press; await s.tick();
+  assert.equal(s.$("big-btn").disabled, false);
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  press = s.app.onBigButton();
+  s.take("/sleep/stop").resolve({});
+  await s.tick();
+  s.take("baby-a/sleep/status").reject(new Error("Offline"));
+  await press; await s.tick();
+  // The old status is out of date after a logged press: never show it as current.
+  assert.equal(s.$("big-text").textContent, "main.retry");
+  assert.equal(s.$("big-btn").disabled, false);
+});
+
+test("Show older never spins on a finished load left in logLoading (#96 item 2)", async () => {
+  const s = sandbox();
+  s.ctx.state.log = { babyId: "baby-a", older: null, rows: [], since: "2026-11-01T00:00:00Z" };
+  // A finished load that (by a future mistake) was never cleared. With the old
+  // `while (logLoading)` loop this never returns (it starves the event loop, so the race
+  // below can't fire either): the pytest wrapper's 60 s timeout then fails the test.
+  s.app.setLogLoading(Promise.resolve());
+  const result = await Promise.race([
+    s.app.loadOlder().then(() => "returned"),
+    new Promise((r) => setTimeout(() => r("stuck"), 1000)),
+  ]);
+  assert.equal(result, "returned");
+});

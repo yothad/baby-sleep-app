@@ -232,7 +232,8 @@ def test_show_older_waits_for_a_running_reload() -> None:
     """Review on PR #91: Show older tapped during a reload must not drop the edit."""
     assert "logLoading = load;" in _function("openLog")
     older = _function("loadOlder")
-    wait = older.index("while (logLoading) await logLoading")
+    # #96: waits again only for a *different* load, so it can't spin on a finished one.
+    wait = older.index("logLoading && logLoading !== seen")
     assert wait < older.index("const { rows, older, since } = state.log;")
 
 
@@ -251,7 +252,8 @@ def test_late_answers_are_dropped_in_status_and_log() -> None:
     """#89: same pattern as the stats card (#88), error path included."""
     status = _function("refreshStatus")
     assert 'startRequest("status")' in status
-    assert "if (!stale()) toast(e.message)" in status
+    # The error path is dropped too when stale (#89), before any toast or "Try again" (#96).
+    assert status.index("if (stale()) return;") < status.index("toast(e.message)")
     # The answer is checked before it replaces state.status (the big button reads it).
     assert status.index("if (stale()) return;") < status.index("state.status = status")
     page = _function("loadLogPage")
@@ -269,7 +271,7 @@ def test_late_answers_are_dropped_in_status_and_log() -> None:
 def test_service_worker_cache_was_bumped() -> None:
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 23  # dev was at v22 (#79)
+    assert version >= 25  # v24 is #103 (stay signed in); this PR is v25 (#95)
 
 
 # ---------- plurals ----------
