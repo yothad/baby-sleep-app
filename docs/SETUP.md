@@ -141,7 +141,7 @@ You don't need to create any tables. The app does that on its first deploy.
    ```
 5. Open `https://baby-sleep-XXXX.onrender.com/api/health` (your URL is at the top of the service page). You should see:
    ```json
-   {"status":"ok","database":"ok","version":"0.1.0"}
+   {"status":"ok","database":"ok","version":"0.2.0"}
    ```
 6. Check that **Settings → Build & Deploy → Auto-Deploy** says **After CI Checks Pass**. If it doesn't, set it.
 
