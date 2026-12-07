@@ -48,6 +48,7 @@ const CODE = [
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
     "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "isMistap", "openManual", "onSaveManual"].map(topLevel),
   "let editing = null;",
+  "let addingFor = null;",
   "globalThis.app = { sleepTagsText, offerSleepTags, onSameTags, toastLogged, openManual, onSaveManual, readTagChips, openMain };",
 ].join("\n");
 
@@ -111,7 +112,7 @@ function sandbox() {
     $, t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k),
     toast: (m, action) => toasts.push({ m, action }),
     undoMistap() {}, refreshStatus() {}, openLog() {},
-    show() {}, refreshInviteCard() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
+    show() {}, refreshInviteCard() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,

@@ -15,7 +15,9 @@ const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "
   "add-family", "main", "log", "chat", "bulk"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
-  tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null };
+  tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
+  // Questions about the log (#30): the one on screen, and those already shown in this run.
+  prompt: null, promptsShown: new Set() };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -724,6 +726,7 @@ async function openMain() {
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
   refreshInviteCard();
+  checkPrompt(); // "Was this right?" / "Did you forget…?" (#30)
   // The card's wake window is "as of" the server's clock: refresh it every minute.
   clearInterval(state.dashTimer);
   state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
@@ -1143,6 +1146,8 @@ function cancelTap() {
 //   "editStart" – "Edit start time" on an ongoing sleep     (PATCH /sleep/{id}, start_at only, stays open)
 //   "fixEnd"    – a WAKE UP met a sleep the app had just stopped automatically (#29): "When did
 //                 the baby wake up?", prefilled with the tap time (PATCH /sleep/{id}, end_at only)
+//   "review"    – "Was this right?" about an automatic stop, asked when the app opens (#30):
+//                 That's right / Still asleep / a wake-up time (POST /sleep/prompt/review)
 const EARLIER_MINUTES = [5, 10, 15, 30];
 // earliest: the first allowed time (ms) or null if unknown; strict: the time must be *after* it.
 // pressedAt: for "fixEnd", when WAKE UP was tapped (that minute may be picked, though it is now).
@@ -1178,6 +1183,7 @@ async function openWhen(sleepToEdit = null) {
 
   $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
   $("when-pick-label").textContent = t("when.pickTime");
+  $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
   // "Now" is only offered for start/stop: moving a running sleep's start to "now" would
   // wipe out the sleep so far, which is never the fix a parent is after.
@@ -1209,6 +1215,7 @@ function fixAutoStop(sleep, pressedAt) {
   when.earliest = Date.parse(sleep.start_at); when.strict = true;
   $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: state.baby.name });
   $("when-pick-label").textContent = t("when.wokeAt");
+  $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
   $("when-options").innerHTML = "";
   const f = $("when-form");
@@ -1223,7 +1230,7 @@ function whenProblem(ms) {
   if (ms > Date.now()) return t("when.err.future");
   if (when.earliest === null) return null;
   if (when.strict ? ms <= when.earliest : ms < when.earliest) {
-    const key = when.mode === "stop" || when.mode === "fixEnd" ? "when.err.beforeStart" : "when.err.beforeLastWake";
+    const key = ["stop", "fixEnd", "review"].includes(when.mode) ? "when.err.beforeStart" : "when.err.beforeLastWake";
     return t(key, { time: fmtTime(when.earliest) });
   }
   return null;
@@ -1247,6 +1254,9 @@ function onWhenSubmit(ev) {
   let ms = fromBabyInput(value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
   if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
+  if (when.mode === "review" && Math.floor(ms / 6e4) === Math.floor(Date.parse(when.sleep.end_at) / 6e4)) {
+    return answerReview("right"); // the time left as the app stopped it: nothing to change (#30)
+  }
   if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
     // The tap's own minute (the prefill): the exact tap time, which is never in the future.
     ms = when.pressedAt;
@@ -1261,6 +1271,7 @@ function onWhenSubmit(ev) {
   }
   const problem = whenProblem(ms);
   if (problem) { $("when-error").textContent = problem; return; }
+  if (when.mode === "review") return answerReview("woke_at", new Date(ms).toISOString());
   saveWhen(new Date(ms).toISOString());
 }
 
@@ -1284,6 +1295,106 @@ async function saveWhen(at) {
   $("when-dialog").close();
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
+// ---------------- questions about the log (#30) ----------------
+// When a parent opens the app (or comes back to it), the server may have one question:
+//   "review_auto_stop" – "Was this right?" after an automatic stop (#29): the "Earlier…" sheet
+//                        in "review" mode (That's right / Still asleep / a wake-up time);
+//   "missing_night"    – "No night sleep logged for last night. Add it now?";
+//   "forgot_sleep"     – "Awake 6h 10m, longer than usual. Did you forget to log a sleep?".
+// The last two use #prompt-dialog; "Add it" opens the Add sheet, prefilled, which then saves
+// through the question's endpoint. Whoever answers first resolves it for both parents (the
+// server). "Not now" (or closing the sheet) waits until the app is next opened from scratch:
+// each question is shown at most once per run (state.promptsShown). Consultants never get one.
+// The server's answer when the other parent has answered first (services/prompts.py, 409);
+// tests/test_log_prompts.py keeps the two equal.
+const ALREADY_ANSWERED = "This question has already been answered";
+const promptKey = (p) => `${state.baby.id}:${p.kind}:${p.gap_key}`;
+const promptPath = (p) => babyPath(`/sleep/prompt/${p.kind === "missing_night" ? "missing-night" : "forgot-sleep"}`);
+
+/** Ask the question the server has for this baby, if any, on the main screen. Quiet on any
+ *  failure (the question can wait for the next open), and never over another sheet or while
+ *  a big-button tap is still being saved. */
+async function checkPrompt() {
+  const busyScreen = () => $("view-main").hidden || state.tap || document.querySelector("dialog[open]");
+  if (!isParent() || busyScreen()) return;
+  const stale = startRequest("prompt");
+  let res;
+  try { res = await api(babyPath("/sleep/prompt")); } catch { return; }
+  const p = res?.prompt;
+  if (stale() || !p || busyScreen() || state.promptsShown.has(promptKey(p))) return;
+  state.promptsShown.add(promptKey(p));
+  state.prompt = p;
+  if (p.kind === "review_auto_stop") openReview(p);
+  else openGapPrompt(p);
+}
+
+/** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" in the "Earlier…"
+ *  sheet: the picker holds the automatic end; "That's right" and "Still asleep" (only when the
+ *  server says the sleep can be reopened) are the quick buttons. */
+function openReview(p) {
+  const sleep = p.sleep;
+  when.mode = "review"; when.sleep = sleep; when.busy = false; when.pressedAt = null;
+  when.earliest = Date.parse(sleep.start_at); when.strict = true;
+  $("when-title").textContent = t(p.night ? "prompt.review.night" : "prompt.review.nap",
+    { baby: state.baby.name, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
+  $("when-pick-label").textContent = t("when.wokeAt");
+  $("when-cancel").textContent = t("prompt.notNow");
+  $("when-error").textContent = "";
+  const answers = [["right", "prompt.review.right"]].concat(p.can_still_asleep ? [["still_asleep", "prompt.review.stillAsleep"]] : []);
+  $("when-options").innerHTML = answers.map(([a, key]) => `<button type="button" class="btn-option" data-answer="${a}">${t(key)}</button>`).join("");
+  $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => answerReview(b.dataset.answer)));
+  const f = $("when-form");
+  f.at.value = toBabyInput(sleep.end_at);
+  f.at.max = toBabyInput(Date.now() - 6e4);
+  f.at.min = toBabyInput(when.earliest);
+  $("when-dialog").showModal();
+}
+
+/** Send the answer to "Was this right?" ("right", "woke_at" with an ISO time, "still_asleep"). */
+async function answerReview(answer, wokeAt = null) {
+  if (when.busy) return; // a double tap must not answer twice
+  when.busy = true;
+  $("when-error").textContent = "";
+  const body = { sleep_id: when.sleep.id, answer, ...(answer === "woke_at" ? { woke_at: wokeAt } : {}) };
+  try { await api(babyPath("/sleep/prompt/review"), { method: "POST", body }); }
+  catch (e) {
+    if (e.message !== ALREADY_ANSWERED) { $("when-error").textContent = e.message; return; }
+    answer = "answered";
+  } finally { when.busy = false; }
+  $("when-dialog").close();
+  toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered" }[answer]));
+  refreshStatus();
+}
+
+/** "No night sleep logged for last night" / "Awake 6h 10m, longer than usual…": Add it / No. */
+function openGapPrompt(p) {
+  const night = p.kind === "missing_night";
+  $("prompt-question").textContent = night
+    ? t("prompt.night.question", { baby: state.baby.name, day: fmtSleepDay(p.night_date) })
+    : t("prompt.forgot.question", { baby: state.baby.name, dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
+  $("prompt-add").textContent = t(night ? "prompt.night.add" : "prompt.forgot.add");
+  $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: state.baby.name });
+  $("prompt-error").textContent = "";
+  $("prompt-dialog").showModal();
+}
+
+/** "No": the log is right as it is; not asked again, on either parent's phone. */
+async function onPromptNo() {
+  const p = state.prompt, btn = $("prompt-no");
+  busy(btn, true);
+  try { await api(promptPath(p), { method: "POST", body: { gap_key: p.gap_key, answer: "no" } }); }
+  catch (e) { if (e.message !== ALREADY_ANSWERED) { $("prompt-error").textContent = e.message; return; } }
+  finally { busy(btn, false); }
+  $("prompt-dialog").close();
+}
+
+/** "Add it": the Add sheet, prefilled with the server's suggestion, saving through the question. */
+function onPromptAdd() {
+  const p = state.prompt;
+  $("prompt-dialog").close();
+  openManual(null, p);
+}
+
 async function refreshInviteCard() {
   const card = $("invite-card");
   card.hidden = true;
@@ -2040,15 +2151,22 @@ async function onReopenSleep() {
 
 // ---------------- manual add / edit ----------------
 let editing = null;
-function openManual(entry = null) {
+// The question being answered with "Add it" (#30), or null for a plain add / edit.
+let addingFor = null;
+/** The Add / Edit sheet. ``entry``: the sleep to edit, or null to add one. ``prompt``: a
+ *  "missing_night" / "forgot_sleep" question (#30) whose "Add it" opened the sheet: its title,
+ *  the server's suggested times, and saving through the question's endpoint. */
+function openManual(entry = null, prompt = null) {
   editing = entry;
+  addingFor = prompt;
   const f = $("manual-form");
-  $("manual-title").textContent = t(entry ? "manual.editTitle" : "manual.addTitle");
+  $("manual-title").textContent = t(entry ? "manual.editTitle"
+    : prompt ? (prompt.kind === "missing_night" ? "prompt.night.addTitle" : "prompt.forgot.addTitle") : "manual.addTitle");
   $("manual-delete").hidden = !entry;
-  $("manual-several").hidden = Boolean(entry); // "Add several" is for adding only (#38)
+  $("manual-several").hidden = Boolean(entry || prompt); // "Add several" is for adding only (#38)
   $("manual-error").textContent = "";
-  const end = entry ? new Date(entry.end_at) : new Date();
-  const start = entry ? new Date(entry.start_at) : new Date(end - 60 * 6e4);
+  const end = entry ? new Date(entry.end_at) : prompt?.suggested_end ? new Date(prompt.suggested_end) : new Date();
+  const start = entry ? new Date(entry.start_at) : prompt?.suggested_start ? new Date(prompt.suggested_start) : new Date(end - 60 * 6e4);
   // On the baby's clock, like the log (#12).
   f.start_at.value = toBabyInput(start);
   f.end_at.value = toBabyInput(end);
@@ -2085,8 +2203,13 @@ async function onSaveManual(ev) {
   };
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
+    else if (addingFor) await api(promptPath(addingFor), { method: "POST", body: { gap_key: addingFor.gap_key, answer: "add", sleep: body } });
     else await api(babyPath("/sleep"), { method: "POST", body });
-  } catch (e) { err.textContent = e.message; return; }
+  } catch (e) {
+    // The other parent answered first: nothing was added (the server checked), just close.
+    if (addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
+    err.textContent = e.message; return;
+  }
   // "Same as last time" follows the newest finished sleep (the log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
   if (!editing || state.log?.rows?.find((r) => r.end_at)?.id === editing.id) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
@@ -2608,7 +2731,7 @@ async function onResume() {
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
-  if (!$("view-main").hidden) refreshStatus();
+  if (!$("view-main").hidden) { await refreshStatus(); checkPrompt(); }
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 }
 
@@ -2645,6 +2768,9 @@ $("overdue-now").addEventListener("click", () => answerOverdue("now"));
 $("overdue-limit").addEventListener("click", () => answerOverdue("limit"));
 $("overdue-cancel").addEventListener("click", () => answerOverdue(null));
 $("overdue-dialog").addEventListener("close", () => answerOverdue(null));
+$("prompt-add").addEventListener("click", onPromptAdd);
+$("prompt-no").addEventListener("click", onPromptNo);
+$("prompt-later").addEventListener("click", () => $("prompt-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);

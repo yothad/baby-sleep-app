@@ -400,3 +400,90 @@ def test_sleep_end_reason_backfill_and_round_trip(db_url: str) -> None:
         assert reasons()["open"] is None
     finally:
         engine.dispose()
+
+
+PROMPTS_REV, BEFORE_PROMPTS = "9d15c4e74b9a", "3cbada8c26ac"
+
+
+def test_prompt_columns_and_table_are_add_only(db_url: str) -> None:
+    """9d15c4e74b9a (#30) adds sleep_sessions.reviewed_at (existing rows NULL: their
+    automatic stops are asked about once) and the prompt_dismissals table, with its CHECK on
+    the kinds, its unique (baby, kind, gap) and, on Postgres, row level security. Down
+    removes both and keeps every sleep (and #154's CHECKs); up again works.
+
+    Rows are written through explicit SQL, never the ORM model, so a later migration adding
+    columns doesn't break this test."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+
+        def columns() -> set[str]:
+            return {c["name"] for c in inspect(engine).get_columns("sleep_sessions")}
+
+        def tables() -> set[str]:
+            return set(inspect(engine).get_table_names())
+
+        def count(sql: str) -> int:
+            with engine.connect() as c:
+                return int(c.execute(text(sql)).scalar_one())
+
+        sleeps = count("SELECT count(*) FROM sleep_sessions")
+        assert sleeps > 0
+        assert count("SELECT count(*) FROM sleep_sessions WHERE reviewed_at IS NOT NULL") == 0
+        command.downgrade(cfg, BEFORE_PROMPTS)
+        assert "reviewed_at" not in columns() and "prompt_dismissals" not in tables()
+        assert count("SELECT count(*) FROM sleep_sessions") == sleeps
+        checks = {str(ck["name"]) for ck in inspect(engine).get_check_constraints("sleep_sessions")}
+        assert {
+            "ck_sleep_sessions_fell_asleep_where",
+            "ck_sleep_sessions_end_after_start",
+        } <= checks
+        command.upgrade(cfg, PROMPTS_REV)
+        assert "reviewed_at" in columns() and "prompt_dismissals" in tables()
+        assert count("SELECT count(*) FROM sleep_sessions") == sleeps
+
+        with engine.connect() as c:
+            baby_id, user_id = c.execute(
+                text("SELECT baby_id, user_id FROM baby_members LIMIT 1")
+            ).one()
+        dismissals = table(
+            "prompt_dismissals",
+            *(column(n, Uuid()) for n in ("id", "baby_id", "dismissed_by_id")),
+            column("kind", String()),
+            column("gap_key", String()),
+            column("dismissed_at", UTCDateTime()),
+        )
+
+        def insert(kind: str, gap: str) -> None:
+            with engine.begin() as c:
+                c.execute(
+                    dismissals.insert().values(
+                        id=uuid.uuid4(),
+                        baby_id=uuid.UUID(str(baby_id)),
+                        dismissed_by_id=uuid.UUID(str(user_id)),
+                        kind=kind,
+                        gap_key=gap,
+                        dismissed_at=datetime(2026, 12, 7, 8, tzinfo=UTC),
+                    )
+                )
+
+        insert("missing_night", "2026-12-06")
+        insert("forgot_sleep", "2026-12-06")  # another kind, same key: fine
+        with pytest.raises(IntegrityError):
+            insert("missing_night", "2026-12-06")  # the same question twice
+        with pytest.raises(IntegrityError):
+            insert("not_a_kind", "x")
+        assert count("SELECT count(*) FROM prompt_dismissals") == 2
+        if engine.dialect.name == "postgresql":
+            rls = count(
+                "SELECT CASE WHEN relrowsecurity THEN 1 ELSE 0 END FROM pg_class"
+                " WHERE relname = 'prompt_dismissals'"
+            )
+            assert rls == 1
+        fks = inspect(engine).get_foreign_keys("prompt_dismissals")
+        ondelete = {fk["referred_table"]: fk["options"].get("ondelete") for fk in fks}
+        assert ondelete == {"babies": "CASCADE", "users": "SET NULL"}
+    finally:
+        engine.dispose()

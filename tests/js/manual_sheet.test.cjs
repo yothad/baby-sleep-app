@@ -41,6 +41,7 @@ function constLine(name) {
 
 const CODE = [
   "let editing = null;",
+  "let addingFor = null;",
   constLine("tz"),
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),

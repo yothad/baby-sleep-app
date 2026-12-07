@@ -54,6 +54,7 @@ const CODE = [
   // isn't under test here (see undo_toast.test.cjs), so a no-op stands in for it.
   "toast = () => {};",
   "let editing = null;",
+  "let addingFor = null;",
   constLine("EARLIER_MINUTES"),
   constLine("when"),
   ...["openManual", "onSaveManual", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen"].map(topLevel),

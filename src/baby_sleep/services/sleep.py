@@ -278,7 +278,7 @@ def delete_session(db: Session, session: SleepSession) -> None:
 MISTAP_MAX = timedelta(minutes=1)
 
 
-def _has_later_sleep(db: Session, session: SleepSession) -> bool:
+def has_later_sleep(db: Session, session: SleepSession) -> bool:
     """Whether the baby has a sleep that starts after this one (manual entries included)."""
     later = db.scalar(
         select(SleepSession.id)
@@ -292,8 +292,15 @@ def _has_later_sleep(db: Session, session: SleepSession) -> bool:
     return later is not None
 
 
-def reopen_session(db: Session, session: SleepSession) -> SleepSession:
+def reopen_session(
+    db: Session, session: SleepSession, still_asleep_at: datetime | None = None
+) -> SleepSession:
     """Clear the end time of the baby's most recent sleep: the baby is still asleep (#18).
+
+    ``still_asleep_at``: the parent answered "Still asleep" to "Was this right?" after an
+    automatic stop (#30). It is stored as ``reviewed_at``, so the automatic stop counts again
+    from it (``auto_stop.auto_stop_at``) and the reopen is allowed although the usual limit
+    has passed. A plain reopen (None) clears ``reviewed_at``: the usual limit applies.
 
     Used by "Still asleep: reopen" on the log's detail sheet, and meant for F2 ("she was
     still asleep then"). Refused (``SleepError``, 409) when a sleep is already running (this
@@ -309,7 +316,7 @@ def reopen_session(db: Session, session: SleepSession) -> SleepSession:
     session = fresh
     if session.end_at is None or get_open_session(db, session.baby_id) is not None:
         raise SleepError(ALREADY_SLEEPING)
-    if _has_later_sleep(db, session):
+    if has_later_sleep(db, session):
         raise SleepError(NOT_MOST_RECENT_REOPEN)
     baby = db.get(Baby, session.baby_id)
     # Reopened past its automatic stop time, the next read would end it again at once (and
@@ -317,6 +324,7 @@ def reopen_session(db: Session, session: SleepSession) -> SleepSession:
     # instead (QA and review on #29). Imported here: auto_stop builds on this module.
     from baby_sleep.services.auto_stop import auto_stop_at
 
+    session.reviewed_at = still_asleep_at
     if baby is not None and _now() >= auto_stop_at(db, baby, session):
         raise SleepError(PAST_AUTO_STOP)
     old = (session.start_at, session.end_at)
@@ -356,7 +364,7 @@ def discard_session(db: Session, session: SleepSession) -> None:
         raise SleepError(STILL_OPEN)
     if fresh.notes or comment_counts(db, [fresh.id]).get(fresh.id, 0):
         raise SleepError(HAS_CONTENT)
-    if _has_later_sleep(db, fresh):
+    if has_later_sleep(db, fresh):
         raise SleepError(NOT_MOST_RECENT_UNDO)
     if fresh.end_at - fresh.start_at >= MISTAP_MAX:
         raise SleepError(TOO_LONG_TO_DISCARD)

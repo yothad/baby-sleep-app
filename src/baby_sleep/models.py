@@ -6,6 +6,7 @@ users ──< baby_members >── babies ──< sleep_sessions
                               ├──< sleep_daily_stats  (derived from sleep_sessions)
                               ├──< invitations
                               ├──< comments
+                              ├──< prompt_dismissals  ("don't ask this again", #30)
                               └──< chat_messages ──< chat_traces
 chat_requests: one row per chat request id the phone sent (#71), so a question sent twice
     (automatic retry, "Try again") is asked once
@@ -138,7 +139,7 @@ class FellAsleepHow(enum.StrEnum):
     OTHER = "other"
 
 
-def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
+def _tag_column_type(enum_cls: type[enum.StrEnum], name: str, length: int = 16) -> Enum:
     """A short text column limited to ``enum_cls``'s values by a CHECK constraint.
 
     Not a native Postgres enum type (unlike ``sleep_source``): the categories are new and
@@ -151,7 +152,7 @@ def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
         name=name,
         native_enum=False,
         create_constraint=True,
-        length=16,
+        length=length,
         values_callable=lambda e: [m.value for m in e],
     )
 
@@ -301,6 +302,12 @@ class SleepSession(TimestampMixin, Base):
     fell_asleep_how: Mapped[FellAsleepHow | None] = mapped_column(
         _tag_column_type(FellAsleepHow, "fell_asleep_how")
     )
+    # When a parent answered "Was this right?" about an automatic stop (#30, approved by
+    # Yotam on 7 Dec). NULL = not answered: an auto_limit sleep with NULL here is asked
+    # about the next time a parent opens the app. On a sleep reopened with "Still asleep",
+    # it is the moment of that answer, and the automatic stop counts again from it
+    # (services/auto_stop.py, ``STILL_ASLEEP_EXTRA_MIN``); a new automatic stop clears it.
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     baby: Mapped[Baby] = relationship(back_populates="sleep_sessions")
 
@@ -309,6 +316,45 @@ class SleepSession(TimestampMixin, Base):
         if self.end_at is None:
             return None
         return round((self.end_at - self.start_at).total_seconds() / 60, 1)
+
+
+class PromptKind(enum.StrEnum):
+    """The questions the main screen asks a parent about the log (#30)."""
+
+    REVIEW_AUTO_STOP = "review_auto_stop"  # "Was this right?" after an automatic stop
+    MISSING_NIGHT = "missing_night"  # "No night sleep logged for last night. Add it now?"
+    FORGOT_SLEEP = "forgot_sleep"  # "Awake 6 h, longer than usual. Did you forget a sleep?"
+
+
+class PromptDismissal(Base):
+    """A question about the log that has been answered, so nobody is asked it again (#30).
+
+    Approved by Yotam on 7 Dec (baby, kind, which gap, who, when). One row per baby, kind
+    and gap, whoever answered first (either parent), whatever the answer ("add it" or
+    "no"): the unique constraint makes a second answer to the same question a no-op.
+
+    ``gap_key`` says which gap the question was about:
+
+    * ``missing_night``: the sleep day whose night was missing, as ``YYYY-MM-DD``;
+    * ``forgot_sleep``: the id of the sleep the long time awake started after.
+
+    "Was this right?" after an automatic stop is stored on the sleep itself
+    (``sleep_sessions.reviewed_at``), not here.
+    """
+
+    __tablename__ = "prompt_dismissals"
+    __table_args__ = (
+        UniqueConstraint("baby_id", "kind", "gap_key", name="uq_prompt_dismissals_baby_kind_gap"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    baby_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("babies.id", ondelete="CASCADE"))
+    kind: Mapped[PromptKind] = mapped_column(_tag_column_type(PromptKind, "prompt_kind", 24))
+    gap_key: Mapped[str] = mapped_column(String(64))
+    dismissed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    dismissed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Invitation(TimestampMixin, Base):

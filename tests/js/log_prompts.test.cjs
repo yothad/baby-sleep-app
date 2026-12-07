@@ -1,0 +1,251 @@
+// Questions about the log when a parent opens the app (#30), run in node with a fake page,
+// a fake clock and a fake server. The real functions from app.js run in a sandbox:
+//   - checkPrompt(): asks nothing for a consultant; opens "Was this right?" in the "Earlier…"
+//     sheet (review mode) or the question sheet; each question at most once per run;
+//   - "Was this right?": the picker holds the automatic end, so Save without a change is
+//     "That's right"; another time is "woke_at"; "Still asleep" only when the server allows it;
+//     "already answered" (the other parent) closes the sheet;
+//   - "No night sleep logged" / "Did you forget…?": "No" sends answer "no"; "Add it" opens the
+//     Add sheet with the server's suggested times and saves through the question's endpoint.
+// Run by tests/test_log_prompts.py (skipped where node is missing): node --test <this file>
+
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
+
+/** Source of a top-level `function name` / `async function name` in app.js (as in the other node tests). */
+function topLevel(name) {
+  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
+  assert.ok(start, `${name} not found in app.js`);
+  const end = /^\}/m.exec(APP_JS.slice(start.index));
+  return APP_JS.slice(start.index, start.index + end.index + 1);
+}
+/** A one-line top-level `const name = ...;` from app.js. */
+function constLine(name) {
+  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
+  assert.ok(m, `const ${name} not found in app.js`);
+  return m[0];
+}
+
+const CODE = [
+  "let editing = null;",
+  "let addingFor = null;",
+  constLine("tz"),
+  constLine("fmtTime"),
+  constLine("fmtSleepDay"),
+  ...["zonedInput", "zoneOffsetMs", "fromBabyInput", "fmtDur"].map(topLevel),
+  constLine("toBabyInput"),
+  "const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null };",
+  constLine("ALREADY_ANSWERED"),
+  constLine("promptKey"),
+  constLine("promptPath"),
+  ...["checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
+    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual"].map(topLevel),
+  "globalThis.app = { checkPrompt, onWhenSubmit, onPromptNo, onPromptAdd, onSaveManual };",
+].join("\n");
+
+const NOW = Date.UTC(2026, 11, 7, 12, 43); // a fixed, synthetic moment (14:43 in Israel), whole minutes like the server's suggestions
+const MIN = 6e4;
+const iso = (ms) => new Date(ms).toISOString();
+/** A value from the sandbox, as plain data (objects made in another realm fail deepEqual). */
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+function input(name) { return { name, value: "", max: "", min: "", required: name !== "notes" }; }
+
+/** A fake page and server. `answer` is what GET /sleep/prompt returns; `post` answers POSTs. */
+function sandbox({ role = "parent", prompt = null, post = async () => null } = {}) {
+  let now = NOW;
+  class FakeDate extends Date {
+    constructor(...a) { if (a.length) super(...a); else super(now); }
+    static now() { return now; }
+  }
+  const els = {};
+  const forms = {
+    "when-form": { at: input("at") },
+    "manual-form": { start_at: input("start_at"), end_at: input("end_at"), notes: input("notes") },
+  };
+  const $ = (id) => {
+    if (forms[id]) return forms[id];
+    return (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", open: false, buttons: [],
+      showModal() { this.open = true; }, close() { this.open = false; },
+      // The quick buttons openReview() writes as HTML: parsed back into clickable fakes.
+      querySelectorAll() {
+        return [...this.innerHTML.matchAll(/data-answer="(\w+)">([^<]*)</g)].map(([, answer, label]) => {
+          const b = { dataset: { answer }, label, click: null, addEventListener(_, fn) { this.click = fn; } };
+          this.buttons.push(b);
+          return b;
+        });
+      } });
+  };
+  $("view-main").hidden = false;
+  $("view-log").hidden = true;
+  const calls = [];
+  const toasts = [];
+  const ctx = {
+    $, t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k), toast: (m) => toasts.push(m),
+    locale: () => "en-GB",
+    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null },
+    isParent: () => role === "parent",
+    document: { querySelector: () => Object.values(els).find((e) => e.open) || null },
+    babyPath: (p) => `/api/babies/baby-a${p}`,
+    startRequest: () => () => false,
+    busy() {}, refreshStatus() { calls.push({ url: "refreshStatus" }); }, openLog() {},
+    fillTagChips() {}, readTagChips: () => ({}), tagsBody: () => ({}), rememberSleepTags() {},
+    Date: FakeDate, Math, Number, Promise, Intl,
+    api: async (url, opts = {}) => {
+      calls.push({ url, method: opts.method || "GET", body: opts.body });
+      if (!opts.method) return { prompt };
+      return post(url, opts.body);
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(CODE, ctx);
+  const local = (ms) => vm.runInContext(`toBabyInput(${ms})`, ctx);
+  return { ctx, app: ctx.app, $, forms, calls, toasts, local, posts: () => calls.filter((c) => c.method === "POST") };
+}
+
+const STOPPED = {
+  kind: "review_auto_stop", gap_key: "s1", night: false, can_still_asleep: true,
+  sleep: { id: "s1", start_at: iso(NOW - 5 * 60 * MIN), end_at: iso(NOW - 2 * 60 * MIN), duration_minutes: 180, end_reason: "auto_limit" },
+};
+
+test("a consultant is never asked, and the server isn't even called", async () => {
+  const s = sandbox({ role: "consultant", prompt: STOPPED });
+  await s.app.checkPrompt();
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.$("when-dialog").open, false);
+});
+
+test("'Was this right?' opens the Earlier sheet with the automatic end and both answers", async () => {
+  const s = sandbox({ prompt: STOPPED });
+  await s.app.checkPrompt();
+  assert.equal(s.$("when-dialog").open, true);
+  assert.match(s.$("when-title").textContent, /^prompt\.review\.nap .*"baby":"Mia".*"dur":"dur\.hm/);
+  assert.equal(s.$("when-cancel").textContent, "prompt.notNow");
+  assert.equal(s.forms["when-form"].at.value, s.local(NOW - 2 * 60 * MIN));
+  assert.deepEqual(plain(s.$("when-options").buttons.map((b) => b.dataset.answer)), ["right", "still_asleep"]);
+  // Shown once per run: opening the app again doesn't ask the same question again.
+  s.$("when-dialog").close();
+  await s.app.checkPrompt();
+  assert.equal(s.$("when-dialog").open, false);
+});
+
+test("no 'Still asleep' when the server says the sleep can't be reopened", async () => {
+  const s = sandbox({ prompt: { ...STOPPED, can_still_asleep: false, night: true } });
+  await s.app.checkPrompt();
+  assert.deepEqual(plain(s.$("when-options").buttons.map((b) => b.dataset.answer)), ["right"]);
+  assert.match(s.$("when-title").textContent, /^prompt\.review\.night/);
+});
+
+test("Save with the time left as stopped is 'That's right'; another time is 'woke_at'", async () => {
+  let s = sandbox({ prompt: STOPPED });
+  await s.app.checkPrompt();
+  s.app.onWhenSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(plain(s.posts().map((c) => [c.url, c.body])), [["/api/babies/baby-a/sleep/prompt/review", { sleep_id: "s1", answer: "right" }]]);
+  assert.equal(s.$("when-dialog").open, false);
+  assert.deepEqual(plain(s.toasts), ["prompt.review.kept"]);
+
+  s = sandbox({ prompt: STOPPED });
+  await s.app.checkPrompt();
+  s.forms["when-form"].at.value = s.local(NOW - 4 * 60 * MIN);
+  s.app.onWhenSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(plain(s.posts()[0].body), { sleep_id: "s1", answer: "woke_at", woke_at: iso(NOW - 4 * 60 * MIN) });
+  assert.deepEqual(plain(s.toasts), ["when.endUpdated"]);
+});
+
+test("a wake-up before the start is refused before sending", async () => {
+  const s = sandbox({ prompt: STOPPED });
+  await s.app.checkPrompt();
+  s.forms["when-form"].at.value = s.local(NOW - 6 * 60 * MIN);
+  s.app.onWhenSubmit({ preventDefault() {} });
+  assert.match(s.$("when-error").textContent, /^when\.err\.beforeStart/);
+  assert.equal(s.posts().length, 0);
+});
+
+test("'Still asleep' sends its answer; 'already answered' on the other phone just closes", async () => {
+  let s = sandbox({ prompt: STOPPED });
+  await s.app.checkPrompt();
+  await s.$("when-options").buttons.find((b) => b.dataset.answer === "still_asleep").click();
+  assert.deepEqual(plain(s.posts()[0].body), { sleep_id: "s1", answer: "still_asleep" });
+  assert.deepEqual(plain(s.toasts), ["sleep.reopened"]);
+
+  s = sandbox({ prompt: STOPPED, post: async () => { throw new Error("This question has already been answered"); } });
+  await s.app.checkPrompt();
+  await s.$("when-options").buttons[0].click();
+  assert.equal(s.$("when-dialog").open, false);
+  assert.deepEqual(plain(s.toasts), ["prompt.answered"]);
+
+  s = sandbox({ prompt: STOPPED, post: async () => { throw new Error("Overlaps an existing sleep entry"); } });
+  await s.app.checkPrompt();
+  await s.$("when-options").buttons[0].click();
+  assert.equal(s.$("when-dialog").open, true);
+  assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
+});
+
+const NIGHT = { kind: "missing_night", gap_key: "2026-12-06", night_date: "2026-12-06",
+  suggested_start: iso(Date.UTC(2026, 11, 6, 17)), suggested_end: iso(Date.UTC(2026, 11, 7, 5)) };
+const FORGOT = { kind: "forgot_sleep", gap_key: "s9", awake_since: iso(NOW - 370 * MIN),
+  suggested_start: iso(NOW - 205 * MIN), suggested_end: iso(NOW - MIN) };
+
+test("'No night sleep logged': No sends answer 'no' to its endpoint", async () => {
+  const s = sandbox({ prompt: NIGHT });
+  await s.app.checkPrompt();
+  assert.equal(s.$("prompt-dialog").open, true);
+  assert.match(s.$("prompt-question").textContent, /^prompt\.night\.question .*"day":"Sun 6 Dec"/);
+  await s.app.onPromptNo();
+  assert.deepEqual(plain(s.posts().map((c) => [c.url, c.body])), [["/api/babies/baby-a/sleep/prompt/missing-night", { gap_key: "2026-12-06", answer: "no" }]]);
+  assert.equal(s.$("prompt-dialog").open, false);
+});
+
+test("'Did you forget…?': the time awake, then Add it saves through the question", async () => {
+  const s = sandbox({ prompt: FORGOT });
+  await s.app.checkPrompt();
+  assert.match(s.$("prompt-question").textContent, /"dur":"dur\.hm/);
+  s.app.onPromptAdd();
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(s.$("manual-dialog").open, true);
+  assert.equal(s.$("manual-title").textContent, "prompt.forgot.addTitle");
+  assert.equal(s.$("manual-several").hidden, true);
+  const f = s.forms["manual-form"];
+  assert.equal(f.start_at.value, s.local(NOW - 205 * MIN));
+  assert.equal(f.end_at.value, s.local(NOW - MIN));
+  await s.app.onSaveManual({ preventDefault() {}, target: f });
+  const [call] = s.posts();
+  assert.equal(call.url, "/api/babies/baby-a/sleep/prompt/forgot-sleep");
+  assert.equal(call.body.gap_key, "s9");
+  assert.equal(call.body.answer, "add");
+  assert.deepEqual([call.body.sleep.start_at, call.body.sleep.end_at], [iso(NOW - 205 * MIN), iso(NOW - MIN)]);
+  assert.deepEqual(plain(s.toasts), ["manual.added"]);
+});
+
+test("the plain Add sheet after a question still adds a plain sleep", async () => {
+  const s = sandbox({ prompt: FORGOT });
+  await s.app.checkPrompt();
+  s.app.onPromptAdd();
+  s.$("manual-dialog").close();
+  vm.runInContext("openManual()", s.ctx);
+  assert.equal(s.$("manual-title").textContent, "manual.addTitle");
+  const f = s.forms["manual-form"];
+  f.start_at.value = s.local(NOW - 60 * MIN); f.end_at.value = s.local(NOW - 30 * MIN);
+  await s.app.onSaveManual({ preventDefault() {}, target: f });
+  assert.equal(s.posts()[0].url, "/api/babies/baby-a/sleep");
+});
+
+test("no question over another open sheet or while a tap is being saved", async () => {
+  let s = sandbox({ prompt: FORGOT });
+  s.$("manual-dialog").showModal();
+  await s.app.checkPrompt();
+  assert.equal(s.calls.length, 0);
+  s = sandbox({ prompt: FORGOT });
+  s.ctx.state.tap = { babyId: "baby-a" };
+  await s.app.checkPrompt();
+  assert.equal(s.calls.length, 0);
+});
