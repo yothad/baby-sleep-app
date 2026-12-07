@@ -69,6 +69,12 @@ AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 # second time running longer.
 STILL_ASLEEP_EXTRA_MIN = 2 * 60
 
+# "Still asleep" is offered (and accepted) only this long after the automatic stop (review of
+# PR #179). Answered later, the baby has surely woken up in between, and reopening would make
+# one sleep of hours or days from its original start; the parent sets the wake-up time
+# instead. Minutes. Safe range: about 30 to 240. Longer allows longer mistaken sleeps.
+STILL_ASLEEP_WINDOW_MIN = 2 * 60
+
 # "Was this right?" is asked about automatic stops of the last this many days only (counted
 # from the stop). An older one is no longer worth a question; it stays "stopped
 # automatically" in the log, where it can still be edited. Days. Safe range: 1 to 30.
@@ -103,3 +109,10 @@ FORGOT_SLEEP_MAX_GAP_MIN = 24 * 60
 # local clock time. Later in the day the question would come too late to remember the
 # night. "HH:MM". Safe range: about 09:00 to 14:00.
 MISSING_NIGHT_ASK_UNTIL = "12:00"
+
+# "No night sleep logged for last night" is asked only if a night sleep is logged for at least
+# one of this many sleep days before last night (review of PR #179). So a family that logs
+# naps only, or stopped logging, isn't asked every morning, and neither is a new log. Days.
+# Safe range: 1 to 7. Lower stops asking sooner after nights go unlogged; higher keeps asking
+# longer.
+MISSING_NIGHT_RECENT_NIGHTS_DAYS = 3

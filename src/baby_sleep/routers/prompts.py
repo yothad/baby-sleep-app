@@ -34,7 +34,7 @@ def get_prompt(db: DB, access: ReadAccess, now: Now) -> SleepPromptAnswer:
     read (#29), so its "Was this right?" comes at once. A consultant gets none."""
     if access.role != Role.PARENT:
         return SleepPromptAnswer(prompt=None)
-    auto_stop.close_overdue(db, access.baby)
+    auto_stop.close_overdue(db, access.baby, now)  # one clock for the whole request
     return SleepPromptAnswer(prompt=PromptService(db, access.baby).current(now))
 
 

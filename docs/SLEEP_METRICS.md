@@ -128,9 +128,12 @@ definition here changes.
 **After an automatic stop (#30).** The next time a parent opens the app it asks "Was this
 right?" (`services/prompts.py`). "Still asleep" reopens the sleep; its automatic stop then
 counts from that answer: `STILL_ASLEEP_EXTRA_MIN` (2 h) after it, or the usual time if later.
-The same app-open questions also ask "No night sleep logged for last night" (07:00–12:00,
-when sleep day D has no night sleep, or its first one starts at 04:00 or later, rule 4a) and
-"Did you forget to log a sleep?" (awake longer than `FORGOT_SLEEP_AWAKE_LIMITS` for the age).
+It is offered only within `STILL_ASLEEP_WINDOW_MIN` (2 h) of the stop; later, the parent sets
+the wake-up time instead. The same app-open questions also ask "No night sleep logged for last
+night" (07:00–12:00, when sleep day D has no night sleep, or its first one starts at 04:00 or
+later, rule 4a; only for a family that logged a night in the `MISSING_NIGHT_RECENT_NIGHTS_DAYS`
+sleep days before) and "Did you forget to log a sleep?" (awake longer than
+`FORGOT_SLEEP_AWAKE_LIMITS` for the age).
 They use the definitions here and change none.
 
 ## 3. Night metrics (per sleep day)

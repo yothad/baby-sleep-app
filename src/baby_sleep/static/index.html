@@ -354,9 +354,9 @@
     </div>
   </dialog>
 
-  <!-- ===== One sleep: details + comments ===== -->
-  <!-- "No night sleep logged for last night" / "Did you forget to log a sleep?", asked when the
-       app opens (#30). Filled by openGapPrompt(); "Was this right?" uses the "Earlier…" sheet. -->
+  <!-- ===== Questions about the log, asked when the app opens (#30) ===== -->
+  <!-- "No night sleep logged for last night" / "Did you forget to log a sleep?". Filled by
+       openGapPrompt(); "Was this right?" uses the "Earlier…" sheet. -->
   <dialog id="prompt-dialog" class="sheet">
     <div class="sheet-body">
       <h3 id="prompt-question"></h3>
@@ -372,6 +372,7 @@
     </div>
   </dialog>
 
+  <!-- ===== One sleep: details + comments ===== -->
   <dialog id="sleep-dialog" class="sheet">
     <div class="sheet-body">
       <div class="sheet-head">

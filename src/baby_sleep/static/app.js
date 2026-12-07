@@ -17,7 +17,7 @@ const state = { sb: null, me: null, baby: null, status: null, timer: null, recov
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
-  prompt: null, promptsShown: new Set() };
+  prompt: null, promptsShown: new Set(), addingFor: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -1124,8 +1124,10 @@ function cancelTap() {
   // The later status reload after "Couldn't confirm" is for the screen the tap was made on.
   clearTimeout(state.tapRecheck); state.tapRecheck = null;
   answerOverdue(null); // and so is the "end it now or at the limit?" question (#29)
-  // and the "stopped automatically: when did the baby wake up?" sheet (#29)
-  if (when.mode === "fixEnd" && $("when-dialog").open) $("when-dialog").close();
+  // and the "stopped automatically: when did the baby wake up?" sheet (#29), and the
+  // questions about the log (#30): they are about the baby they were asked for.
+  if ((when.mode === "fixEnd" || when.mode === "review") && $("when-dialog").open) $("when-dialog").close();
+  if ($("prompt-dialog").open) $("prompt-dialog").close();
   const tap = state.tap;
   if (!tap) return;
   tap.cancelled = true;
@@ -2151,14 +2153,12 @@ async function onReopenSleep() {
 
 // ---------------- manual add / edit ----------------
 let editing = null;
-// The question being answered with "Add it" (#30), or null for a plain add / edit.
-let addingFor = null;
 /** The Add / Edit sheet. ``entry``: the sleep to edit, or null to add one. ``prompt``: a
  *  "missing_night" / "forgot_sleep" question (#30) whose "Add it" opened the sheet: its title,
  *  the server's suggested times, and saving through the question's endpoint. */
 function openManual(entry = null, prompt = null) {
   editing = entry;
-  addingFor = prompt;
+  state.addingFor = prompt; // the question answered with "Add it" (#30), or null
   const f = $("manual-form");
   $("manual-title").textContent = t(entry ? "manual.editTitle"
     : prompt ? (prompt.kind === "missing_night" ? "prompt.night.addTitle" : "prompt.forgot.addTitle") : "manual.addTitle");
@@ -2203,11 +2203,11 @@ async function onSaveManual(ev) {
   };
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
-    else if (addingFor) await api(promptPath(addingFor), { method: "POST", body: { gap_key: addingFor.gap_key, answer: "add", sleep: body } });
+    else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
     else await api(babyPath("/sleep"), { method: "POST", body });
   } catch (e) {
     // The other parent answered first: nothing was added (the server checked), just close.
-    if (addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
+    if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
     err.textContent = e.message; return;
   }
   // "Same as last time" follows the newest finished sleep (the log is newest first, and a

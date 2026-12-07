@@ -177,6 +177,7 @@ def stop_sleep(
     session.end_at = end
     session.end_reason = EndReason.BUTTON
     session.ended_by_id = user.id
+    session.reviewed_at = None  # a "Still asleep" time (#30) means nothing once it has ended
     _apply_tags(session, tags)
     db.flush()
     refresh_for_change(db, baby, (session.start_at, end))
@@ -247,6 +248,8 @@ def update_session(
         session.end_reason = None
     elif new_end != session.end_at:
         session.end_reason = EndReason.MANUAL
+        if session.end_at is None:
+            session.reviewed_at = None  # ending an open sleep: as for WAKE UP (#30)
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
@@ -325,7 +328,8 @@ def reopen_session(
     from baby_sleep.services.auto_stop import auto_stop_at
 
     session.reviewed_at = still_asleep_at
-    if baby is not None and _now() >= auto_stop_at(db, baby, session):
+    # The answer's own time for "Still asleep", so the request uses one clock.
+    if baby is not None and (still_asleep_at or _now()) >= auto_stop_at(db, baby, session):
         raise SleepError(PAST_AUTO_STOP)
     old = (session.start_at, session.end_at)
     session.end_at = None

@@ -34,7 +34,6 @@ function constLine(name) {
 
 const CODE = [
   "let editing = null;",
-  "let addingFor = null;",
   constLine("tz"),
   constLine("fmtTime"),
   constLine("fmtSleepDay"),
@@ -89,7 +88,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   const ctx = {
     $, t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k), toast: (m) => toasts.push(m),
     locale: () => "en-GB",
-    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null },
+    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null, addingFor: null },
     isParent: () => role === "parent",
     document: { querySelector: () => Object.values(els).find((e) => e.open) || null },
     babyPath: (p) => `/api/babies/baby-a${p}`,

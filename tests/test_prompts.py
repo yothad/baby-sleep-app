@@ -15,8 +15,10 @@
 Synthetic babies only. Runs on SQLite, and on Postgres with TEST_DATABASE_URL.
 """
 
+import os
+import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -35,14 +37,18 @@ from baby_sleep.models import (
     User,
 )
 from baby_sleep.routers.stats import get_now
+from baby_sleep.schemas import GapAnswer
 from baby_sleep.services import auto_stop
 from baby_sleep.services.auto_stop import auto_stop_at, close_overdue
 from baby_sleep.services.prompts import PromptService, forgot_sleep_limit
+from baby_sleep.services.sleep import SleepError
 from baby_sleep.tuning import (
     FORGOT_SLEEP_AWAKE_LIMITS,
     FORGOT_SLEEP_NO_AGE,
+    MISSING_NIGHT_RECENT_NIGHTS_DAYS,
     REVIEW_AUTO_STOP_LOOKBACK_DAYS,
     STILL_ASLEEP_EXTRA_MIN,
+    STILL_ASLEEP_WINDOW_MIN,
 )
 from tests.conftest import World, assert_stats_match_recompute
 
@@ -155,7 +161,8 @@ MORNING = D + timedelta(days=1)
 
 
 def _day_before(db: Session, baby: Baby) -> None:
-    """Day D's naps: the log existed before last night."""
+    """The night before D (a family that logs nights), then day D's naps."""
+    _sleep(db, baby, at(D - timedelta(days=1), 19, 30), at(D, 6, 30))
     _sleep(db, baby, at(D, 9), at(D, 10))
     _sleep(db, baby, at(D, 13), at(D, 14, 30))
 
@@ -214,6 +221,38 @@ def test_a_night_that_starts_after_four_is_missing(db: Session) -> None:
     late.start_at = at(MORNING, 3, 59)
     db.flush()
     assert PromptService(db, baby).missing_night(at(MORNING, 8)) is None
+
+
+def test_a_catnap_is_not_a_logged_night(db: Session) -> None:
+    """Rule 3: a 17:30-18:00 catnap with no bedtime after it is day D's last nap, so the
+    night is still missing (review of PR #179)."""
+    baby = _baby(db)
+    _day_before(db, baby)
+    _sleep(db, baby, at(D, 17, 30), at(D, 18))
+    p = PromptService(db, baby).missing_night(at(MORNING, 8))
+    assert p is not None and p.suggested_start == at(D, 19)
+
+
+@pytest.mark.parametrize(
+    ("nights_ago", "asked"),
+    [
+        (None, False),
+        (1, True),
+        (MISSING_NIGHT_RECENT_NIGHTS_DAYS, True),
+        (MISSING_NIGHT_RECENT_NIGHTS_DAYS + 1, False),
+    ],
+)
+def test_missing_night_only_for_a_family_that_logs_nights(
+    db: Session, nights_ago: int | None, asked: bool
+) -> None:
+    """Naps only, or no night logged in the last few sleep days: not asked every morning."""
+    baby = _baby(db)
+    for k in range(MISSING_NIGHT_RECENT_NIGHTS_DAYS + 2):  # naps every day
+        _sleep(db, baby, at(D - timedelta(days=k), 13), at(D - timedelta(days=k), 14))
+    if nights_ago is not None:
+        night = D - timedelta(days=nights_ago)
+        _sleep(db, baby, at(night, 19, 30), at(night + timedelta(days=1), 6, 30))
+    assert (PromptService(db, baby).missing_night(at(MORNING, 8)) is not None) == asked
 
 
 def test_a_new_log_is_not_asked_about_last_night(db: Session) -> None:
@@ -287,6 +326,18 @@ def test_still_asleep_counts_the_automatic_stop_from_the_answer(db: Session) -> 
     assert stopped.end_reason == EndReason.AUTO_LIMIT and stopped.reviewed_at is None
 
 
+@pytest.mark.parametrize(
+    ("late_min", "offered"), [(STILL_ASLEEP_WINDOW_MIN, True), (STILL_ASLEEP_WINDOW_MIN + 1, False)]
+)
+def test_still_asleep_is_offered_only_soon_after_the_stop(
+    db: Session, late_min: int, offered: bool
+) -> None:
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D, 13) + late_min * M)
+    assert p is not None and p.can_still_asleep is offered
+
+
 # ---------- the API ----------
 
 
@@ -320,9 +371,8 @@ def _prompt(client: TestClient, world: World, who: dict[str, str]) -> dict[str, 
 
 
 def _review(client: TestClient, world: World, who: dict[str, str]) -> dict[str, object] | None:
-    """The "Was this right?" question, if that is what the app asks now. The fixtures' log
-    ends days ago, so in a real morning (07:00-12:00) the endpoint, on the real clock, may
-    rightly ask about last night instead: these tests are about the review only."""
+    """The "Was this right?" question, if that is what the app asks now (these tests are
+    about the review only)."""
     p = _prompt(client, world, who)
     return p if p is not None and p["kind"] == "review_auto_stop" else None
 
@@ -334,10 +384,33 @@ def _row(factory: sessionmaker[Session], sid: str) -> SleepSession:
         return row
 
 
+Clock = Callable[[datetime], None]
+
+
 @pytest.fixture
-def stopped_nap(client: TestClient, world: World, db_session_factory: sessionmaker[Session]) -> str:
-    """A 9-month-old's nap started at 10:00 four days ago and forgotten (limit 3 h), not yet
-    stopped. A fixed morning, so it is a nap whatever the real time of day (see #170)."""
+def clock(client: TestClient) -> Iterator[Clock]:
+    """Pins the clock of the prompt endpoints (``get_now``: the question, the automatic stop
+    it does first, and the answer's time) to a given moment."""
+
+    def pin(now: datetime) -> None:
+        client.app.dependency_overrides[get_now] = lambda: now  # type: ignore[attr-defined]
+
+    yield pin
+    client.app.dependency_overrides.pop(get_now, None)  # type: ignore[attr-defined]
+
+
+# The nap below is stopped at 13:00 on day D; the app is opened half an hour later.
+STOPPED_AT = at(D, 13)
+
+
+@pytest.fixture
+def stopped_nap(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], clock: Clock
+) -> str:
+    """A 9-month-old's nap started at 10:00 on day D and forgotten (limit 3 h), not yet
+    stopped; the prompt clock is pinned to 13:30 that day. A fixed day, so it is a nap
+    whatever the real time of day (see #170)."""
+    clock(STOPPED_AT + 30 * M)
     _set_birth(db_session_factory, world, 9)
     _add(client, world, at(D - timedelta(days=1), 19), at(D, 6, 30))  # the night before
     r = client.post(f"{_base(world)}/start", json={"at": at(D, 10).isoformat()}, headers=world.mom)
@@ -376,6 +449,9 @@ def test_a_consultant_gets_no_question_and_changes_nothing(
     assert client.get(f"{_base(world)}/prompt", headers=world.stranger).status_code == 404
     r = client.post(f"{_base(world)}/prompt/review", json=body, headers=world.stranger)
     assert r.status_code == 404
+    for path in ("missing-night", "forgot-sleep"):
+        r = client.post(f"{_base(world)}/prompt/{path}", json=gap, headers=world.stranger)
+        assert r.status_code == 404
     assert _row(db_session_factory, stopped_nap).end_at is None
 
 
@@ -465,45 +541,88 @@ def test_review_of_another_babys_sleep_is_not_found(
     assert r.status_code == 404
 
 
+def _answer(client: TestClient, world: World, sid: str, answer: str, who: dict[str, str]) -> int:
+    r = client.post(
+        f"{_base(world)}/prompt/review", json={"sleep_id": sid, "answer": answer}, headers=who
+    )
+    return r.status_code
+
+
 def test_still_asleep_reopens_and_stops_again_later(
-    client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    stopped_nap: str,
+    clock: Clock,
 ) -> None:
-    _review(client, world, world.mom)
+    _review(client, world, world.mom)  # stopped at 13:00, asked at 13:30
     base = _base(world)
     # The plain reopen still refuses it (#157)...
     assert client.post(f"{base}/{stopped_nap}/reopen", headers=world.mom).status_code == 409
-    # ...but "Still asleep" reopens it.
-    before = datetime.now(UTC)
-    r = client.post(
-        f"{base}/prompt/review",
-        json={"sleep_id": stopped_nap, "answer": "still_asleep"},
-        headers=world.dad,
-    )
-    assert r.status_code == 204, r.text
-    status = client.get(f"{base}/status", headers=world.mom).json()  # a read doesn't stop it
-    assert status["is_sleeping"] is True and status["current"]["id"] == stopped_nap
-    stop_at = datetime.fromisoformat(status["auto_stop_at"])
-    extra = STILL_ASLEEP_EXTRA_MIN * M
-    assert before + extra <= stop_at <= datetime.now(UTC) + extra
-    assert _review(client, world, world.mom) is None
-    assert_stats_match_recompute(db_session_factory, world.baby_id)
-    # Forgotten again: stopped at the new time and asked about again.
+    # ...but "Still asleep" reopens it, with the stop counted from the answer.
+    answered = STOPPED_AT + 30 * M
+    assert _answer(client, world, stopped_nap, "still_asleep", world.dad) == 204
+    row = _row(db_session_factory, stopped_nap)
+    assert (row.end_at, row.end_reason, row.reviewed_at) == (None, None, answered)
+    stop_at = answered + STILL_ASLEEP_EXTRA_MIN * M
     with db_session_factory() as db:
         baby = db.get(Baby, uuid.UUID(world.baby_id))
         assert baby is not None
-        stopped = close_overdue(db, baby, now=stop_at)
-        assert stopped is not None and stopped.end_at == stop_at
+        assert auto_stop_at(db, baby, row) == stop_at
+        assert close_overdue(db, baby, now=stop_at - M) is None  # not yet
+    assert _review(client, world, world.mom) is None
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+    # Forgotten again: stopped at the new time (by the next open) and asked about again.
+    clock(stop_at + 10 * M)
     p = _review(client, world, world.mom)
-    assert p is not None and p["kind"] == "review_auto_stop" and p["gap_key"] == stopped_nap
-    # WAKE UP on a reopened sleep is an ordinary WAKE UP.
+    assert p is not None and p["gap_key"] == stopped_nap and p["can_still_asleep"] is True
+    assert _row(db_session_factory, stopped_nap).end_at == stop_at
+    # Still asleep again, then WAKE UP: an ordinary WAKE UP, and the answer time is cleared.
+    assert _answer(client, world, stopped_nap, "still_asleep", world.mom) == 204
+    r = client.post(f"{base}/stop", headers=world.mom)
+    assert r.status_code == 200 and r.json()["end_reason"] == "button"
+    assert _row(db_session_factory, stopped_nap).reviewed_at is None
+
+
+@pytest.mark.parametrize(("late", "allowed"), [(0, True), (1, False)])
+def test_still_asleep_only_soon_after_the_stop(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    stopped_nap: str,
+    clock: Clock,
+    late: int,
+    allowed: bool,
+) -> None:
+    """Answered later than STILL_ASLEEP_WINDOW_MIN after the stop, "Still asleep" would make
+    one sleep of hours or days: the app hides it and the server refuses it (review of #179).
+    That's right and a wake-up time still work."""
+    _review(client, world, world.mom)  # stops it at 13:00
+    clock(STOPPED_AT + (STILL_ASLEEP_WINDOW_MIN + late) * M)
+    p = _review(client, world, world.mom)
+    assert p is not None and p["can_still_asleep"] is allowed
     r = client.post(
-        f"{base}/prompt/review",
+        f"{_base(world)}/prompt/review",
         json={"sleep_id": stopped_nap, "answer": "still_asleep"},
         headers=world.mom,
     )
-    assert r.status_code == 204
-    r = client.post(f"{base}/stop", headers=world.mom)
-    assert r.status_code == 200 and r.json()["end_reason"] == "button"
+    assert r.status_code == (204 if allowed else 409)
+    row = _row(db_session_factory, stopped_nap)
+    if not allowed:
+        assert r.json()["detail"].startswith("Too long since the automatic stop")
+        assert (row.end_at, row.reviewed_at) == (STOPPED_AT, None)
+        assert _answer(client, world, stopped_nap, "right", world.mom) == 204
+
+
+def test_an_answer_about_a_stop_older_than_the_lookback_is_refused(
+    client: TestClient, world: World, stopped_nap: str, clock: Clock
+) -> None:
+    _review(client, world, world.mom)  # stops it at 13:00
+    lookback = timedelta(days=REVIEW_AUTO_STOP_LOOKBACK_DAYS)
+    clock(STOPPED_AT + lookback + M)
+    assert _answer(client, world, stopped_nap, "right", world.mom) == 409
+    clock(STOPPED_AT + lookback)
+    assert _answer(client, world, stopped_nap, "right", world.mom) == 204
 
 
 def test_still_asleep_needs_the_newest_sleep(
@@ -614,17 +733,17 @@ def test_gap_answers_are_validated(
 
 @pytest.fixture
 def morning(
-    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
-) -> Iterator[datetime]:
-    """08:00 the morning after night D, with day D's naps logged and no night. The clock of
-    the prompt endpoints is pinned to it."""
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], clock: Clock
+) -> datetime:
+    """08:00 the morning after night D: the night before D and day D's naps are logged, night
+    D isn't. The clock of the prompt endpoints is pinned to it."""
     _set_birth(db_session_factory, world, 9)
+    _add(client, world, at(D - timedelta(days=1), 19, 30), at(D, 6, 30))
     _add(client, world, at(D, 9), at(D, 10))
     _add(client, world, at(D, 13), at(D, 14, 30))
     now = at(MORNING, 8)
-    client.app.dependency_overrides[get_now] = lambda: now  # type: ignore[attr-defined]
-    yield now
-    client.app.dependency_overrides.pop(get_now)  # type: ignore[attr-defined]
+    clock(now)
+    return now
 
 
 def test_missing_night_add_it(
@@ -640,30 +759,134 @@ def test_missing_night_add_it(
     )
     assert r.status_code == 204, r.text
     rows = client.get(_base(world), headers=world.mom).json()
-    night = [r for r in rows if r["night"]]
-    assert len(night) == 1 and night[0]["sleep_day"] == D.isoformat()
+    night = [r for r in rows if r["night"] and r["sleep_day"] == D.isoformat()]
+    assert len(night) == 1
     assert _prompt(client, world, world.mom) is None
     assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
+def _skip_night(client: TestClient, world: World, who: dict[str, str]) -> int:
+    r = client.post(
+        f"{_base(world)}/prompt/missing-night",
+        json={"gap_key": D.isoformat(), "answer": "no"},
+        headers=who,
+    )
+    return r.status_code
+
+
 def test_missing_night_skip_also_answers_the_time_awake(
-    client: TestClient, world: World, morning: datetime
+    client: TestClient, world: World, morning: datetime, clock: Clock
 ) -> None:
     """Skipped, the night isn't asked about again, and neither is the same time awake
-    (since 14:30 yesterday) as a forgotten sleep."""
-    r = client.post(
-        f"{_base(world)}/prompt/missing-night",
-        json={"gap_key": D.isoformat(), "answer": "no"},
-        headers=world.mom,
-    )
-    assert r.status_code == 204, r.text
+    (since 14:30 yesterday, before the night) as a forgotten sleep, later that day too."""
+    assert _skip_night(client, world, world.mom) == 204
     assert _prompt(client, world, world.dad) is None
-    r = client.post(
-        f"{_base(world)}/prompt/missing-night",
-        json={"gap_key": D.isoformat(), "answer": "no"},
-        headers=world.dad,
+    assert _skip_night(client, world, world.dad) == 409
+    clock(at(MORNING, 13))
+    assert _prompt(client, world, world.mom) is None
+
+
+def test_missing_night_skip_keeps_the_question_about_a_later_gap(
+    client: TestClient, world: World, morning: datetime, clock: Clock
+) -> None:
+    """A nap logged this morning, after the night window: skipping the night says nothing
+    about the time awake since that nap, which is asked about once it runs long (review of
+    PR #179)."""
+    nap = _add(client, world, at(MORNING, 7, 15), at(MORNING, 7, 45))
+    assert _skip_night(client, world, world.mom) == 204
+    clock(at(MORNING, 7, 45) + 5.5 * H + M)  # a 9-month-old's limit, plus a minute
+    p = _prompt(client, world, world.mom)
+    assert p is not None and p["kind"] == "forgot_sleep" and p["gap_key"] == nap
+
+
+def test_the_unique_answer_gives_409_when_two_parents_pass_the_check_at_once(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    morning: datetime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both parents' answers pass ``_still_open`` at the same moment: the unique constraint
+    decides, the second gets 409, and an "Add it" doesn't add the sleep twice (QA and review
+    of PR #179, #155)."""
+    monkeypatch.setattr(PromptService, "_still_open", lambda self, kind, key, now: True)
+    assert _skip_night(client, world, world.mom) == 204
+    assert _skip_night(client, world, world.dad) == 409
+    gap = {"gap_key": "forgot-gap", "answer": "add"}
+    sleep = {"start_at": at(MORNING, 6, 0).isoformat(), "end_at": at(MORNING, 6, 30).isoformat()}
+    path = f"{_base(world)}/prompt/forgot-sleep"
+    r = client.post(path, json={**gap, "sleep": sleep}, headers=world.mom)
+    assert r.status_code == 204, r.text
+    later = {"start_at": at(MORNING, 7, 0).isoformat(), "end_at": at(MORNING, 7, 30).isoformat()}
+    r = client.post(path, json={**gap, "sleep": later}, headers=world.dad)
+    assert r.status_code == 409 and r.json()["detail"] == "This question has already been answered"
+    with db_session_factory() as db:
+        keys = sorted((d.kind, d.gap_key) for d in db.scalars(select(PromptDismissal)))
+        added = db.scalars(
+            select(SleepSession).where(SleepSession.start_at >= at(MORNING, 0))
+        ).all()
+    # One row per question: the night (skipped once) and "forgot-gap" (added once); the
+    # third row is the time awake before the night, which the skip also answered.
+    assert [k for k in keys if k[1] in ("forgot-gap", D.isoformat())] == [
+        (PromptKind.FORGOT_SLEEP, "forgot-gap"),
+        (PromptKind.MISSING_NIGHT, D.isoformat()),
+    ]
+    assert len(keys) == 3
+    assert [s.start_at for s in added] == [at(MORNING, 6)]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"), reason="a real concurrent race needs Postgres"
+)
+def test_two_parents_add_it_at_the_same_moment_on_postgres(
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    morning: datetime,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two "Add it" at once, both past the check, in two transactions: the first commits the
+    sleep, the second waits on the unique row, then gets 409 (no duplicate, no 500)."""
+    both_checked = threading.Barrier(2, timeout=10)
+    real = PromptService._still_open
+
+    def still_open_then_wait(
+        self: PromptService, kind: PromptKind, key: str, now: datetime
+    ) -> bool:
+        ok = real(self, kind, key, now)
+        both_checked.wait()
+        return ok
+
+    monkeypatch.setattr(PromptService, "_still_open", still_open_then_wait)
+    results: list[str] = []
+    body = GapAnswer.model_validate(
+        {
+            "gap_key": D.isoformat(),
+            "answer": "add",
+            "sleep": {"start_at": at(D, 19, 20).isoformat(), "end_at": at(MORNING, 6).isoformat()},
+        }
     )
-    assert r.status_code == 409
+
+    def answer(email: str) -> None:
+        with db_session_factory() as db:
+            baby = db.get(Baby, uuid.UUID(world.baby_id))
+            user = db.scalar(select(User).where(User.email == email))
+            assert baby is not None and user is not None
+            try:
+                PromptService(db, baby).answer_gap(PromptKind.MISSING_NIGHT, user, body, morning)
+                results.append("ok")
+            except SleepError as e:
+                results.append(str(e))
+
+    threads = [threading.Thread(target=answer, args=(e,)) for e in ("mom@x.com", "dad@x.com")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert sorted(results) == ["This question has already been answered", "ok"]
+    with db_session_factory() as db:
+        nights = db.scalars(select(SleepSession).where(SleepSession.start_at == at(D, 19, 20)))
+        assert len(nights.all()) == 1
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
 def test_missing_night_answer_for_another_day_is_refused(

@@ -306,7 +306,8 @@ class SleepSession(TimestampMixin, Base):
     # Yotam on 7 Dec). NULL = not answered: an auto_limit sleep with NULL here is asked
     # about the next time a parent opens the app. On a sleep reopened with "Still asleep",
     # it is the moment of that answer, and the automatic stop counts again from it
-    # (services/auto_stop.py, ``STILL_ASLEEP_EXTRA_MIN``); a new automatic stop clears it.
+    # (services/auto_stop.py, ``STILL_ASLEEP_EXTRA_MIN``); a new automatic stop, a WAKE UP or
+    # an end typed in clears it again. It means something only on those two kinds of row.
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     baby: Mapped[Baby] = relationship(back_populates="sleep_sessions")

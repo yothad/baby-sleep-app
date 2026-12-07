@@ -11,15 +11,20 @@ this order:
 2. **"No night sleep logged for last night"** (Yotam, 6 Dec): in the morning (07:00 until
    ``MISSING_NIGHT_ASK_UNTIL``), when last night's sleep day has no night sleep, or its first
    night sleep starts at 04:00 or later (rule 4a would then read a forgotten night as a very
-   late bedtime). Only for a baby whose log has sleeps from before that night.
+   late bedtime). Only for a family that logs nights: one of the
+   ``MISSING_NIGHT_RECENT_NIGHTS_DAYS`` sleep days before has a night logged (so not for a
+   new log, a log of naps only, or a family that stopped logging).
 3. **"Did you forget to log a sleep?"**: no sleep running, and the baby has been awake since
    the last logged sleep for longer than the age band's limit
    (``FORGOT_SLEEP_AWAKE_LIMITS``), but not longer than ``FORGOT_SLEEP_MAX_GAP_MIN``.
 
 Whoever answers first (either parent) resolves it for both: question 1 is stored on the
 sleep (``reviewed_at``), questions 2 and 3 as a ``prompt_dismissals`` row per gap, whatever
-the answer. "No, skip" on question 2 also answers question 3 for the same time awake, so a
-parent who says the night is right isn't asked about the same gap again at once.
+the answer. "No, skip" on question 2 also answers question 3 when the time awake started
+before that night ended, so a parent who says the night is right isn't asked about the same
+gap again at once. "Still asleep" is offered and accepted only within
+``STILL_ASLEEP_WINDOW_MIN`` of the automatic stop: later, it would make a sleep of hours or
+days (#157's reason for refusing a reopen past the limit).
 
 Sleep days, night and nap come from ``sleepstats`` (docs/SLEEP_METRICS.md §1-2), never a
 second definition. Prompts are for parents only: the router never asks a consultant, and a
@@ -34,7 +39,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import Baby, EndReason, PromptDismissal, PromptKind, SleepSession, User
+from baby_sleep.models import (
+    Baby,
+    EndReason,
+    PromptDismissal,
+    PromptKind,
+    SleepSession,
+    User,
+)
 from baby_sleep.schemas import GapAnswer, ReviewAnswer, SleepOut, SleepPromptOut
 from baby_sleep.services.auto_stop import age_band_row, age_in_months
 from baby_sleep.services.sleep import (
@@ -54,16 +66,34 @@ from baby_sleep.tuning import (
     FORGOT_SLEEP_MAX_GAP_MIN,
     FORGOT_SLEEP_NO_AGE,
     MISSING_NIGHT_ASK_UNTIL,
+    MISSING_NIGHT_RECENT_NIGHTS_DAYS,
     REVIEW_AUTO_STOP_LOOKBACK_DAYS,
+    STILL_ASLEEP_WINDOW_MIN,
 )
 
 # The answer to a question that the other parent has answered meanwhile, or that no longer
 # applies (the log changed): 409, and the app just closes the question.
 ALREADY_ANSWERED = "This question has already been answered"
+# "Still asleep" answered too long after the automatic stop (``STILL_ASLEEP_WINDOW_MIN``).
+TOO_LATE_TO_REOPEN = "Too long since the automatic stop to reopen it; set the wake-up time instead"
 
 
 class PromptNotFound(Exception):
     """The sleep named in an answer isn't this baby's (the router answers 404)."""
+
+
+def _review_since(now: datetime) -> datetime:
+    """The oldest automatic stop "Was this right?" asks about (lookback in tuning.py)."""
+    return now - timedelta(days=REVIEW_AUTO_STOP_LOOKBACK_DAYS)
+
+
+def _still_asleep_in_time(sleep: SleepSession, now: datetime) -> bool:
+    """Whether "Still asleep" may still reopen ``sleep``: at most ``STILL_ASLEEP_WINDOW_MIN``
+    after its automatic stop. Later, the baby has surely woken up in between (a reopen
+    would make one sleep of hours or days); the parent sets the wake-up time instead."""
+    return sleep.end_at is not None and now - sleep.end_at <= timedelta(
+        minutes=STILL_ASLEEP_WINDOW_MIN
+    )
 
 
 def _minute(at: datetime) -> datetime:
@@ -96,7 +126,7 @@ class PromptService:
 
     def review(self, now: datetime) -> SleepPromptOut | None:
         """Question 1: the oldest unanswered automatic stop of the last few days."""
-        since = now - timedelta(days=REVIEW_AUTO_STOP_LOOKBACK_DAYS)
+        since = _review_since(now)
         sleep = self.db.scalar(
             select(SleepSession)
             .where(
@@ -112,9 +142,11 @@ class PromptService:
             return None
         label = sleep_labels(self.db, self.baby, [sleep], now=now)[sleep.id]
         # "Still asleep" reopens the sleep: only the newest one, with nothing running
-        # (the same rule as the log's reopen, #18).
-        can_reopen = get_open_session(self.db, self.baby.id) is None and not has_later_sleep(
-            self.db, sleep
+        # (the same rule as the log's reopen, #18), and only soon after the stop.
+        can_reopen = (
+            _still_asleep_in_time(sleep, now)
+            and get_open_session(self.db, self.baby.id) is None
+            and not has_later_sleep(self.db, sleep)
         )
         return SleepPromptOut(
             kind=PromptKind.REVIEW_AUTO_STOP,
@@ -138,13 +170,8 @@ class PromptService:
         if self._dismissed(PromptKind.MISSING_NIGHT, day.isoformat()):
             return None
         w_start, w_end = night_window(day, self.tz)
-        logged_before = self.db.scalar(
-            select(SleepSession.id)
-            .where(SleepSession.baby_id == self.baby.id, SleepSession.start_at < w_start)
-            .limit(1)
-        )
-        if logged_before is None:
-            return None  # a new log: nothing says a night was forgotten
+        if not self._logs_nights_before(day, now):
+            return None  # a new log, naps only, or not logging lately: nothing was forgotten
         # Every sleep that could be part of that night: from 17:00 (a catnap can start the
         # night, rule 3; earlier starts are naps, rule 5) to the end of the window.
         evening = datetime.combine(day, RULES.nap_if_starts_before, tzinfo=self.tz)
@@ -170,6 +197,25 @@ class PromptService:
             suggested_start=start,
             suggested_end=end,
         )
+
+    def _logs_nights_before(self, day: date, now: datetime) -> bool:
+        """Whether a night sleep is logged for one of the ``MISSING_NIGHT_RECENT_NIGHTS_DAYS``
+        sleep days before ``day`` (labels from sleepstats)."""
+        first = day - timedelta(days=MISSING_NIGHT_RECENT_NIGHTS_DAYS)
+        lo, _ = night_window(first, self.tz)
+        hi, _ = night_window(day, self.tz)
+        evening = datetime.combine(first, RULES.nap_if_starts_before, tzinfo=self.tz)
+        rows = list(
+            self.db.scalars(
+                select(SleepSession).where(
+                    SleepSession.baby_id == self.baby.id,
+                    SleepSession.start_at >= min(lo, evening.astimezone(UTC)),
+                    SleepSession.start_at < hi,
+                )
+            )
+        )
+        labels = sleep_labels(self.db, self.baby, rows, now=now)
+        return any(lab.night and first <= lab.sleep_day < day for lab in labels.values())
 
     def _free_span(
         self, start: datetime, end: datetime, now: datetime
@@ -253,9 +299,17 @@ class PromptService:
         )
         if sleep is None or sleep.baby_id != self.baby.id:
             raise PromptNotFound
-        if sleep.end_reason != EndReason.AUTO_LIMIT or sleep.reviewed_at is not None:
+        # Also refused: a stop older than the lookback, which is never asked about.
+        if (
+            sleep.end_reason != EndReason.AUTO_LIMIT
+            or sleep.reviewed_at is not None
+            or sleep.end_at is None
+            or sleep.end_at < _review_since(now)
+        ):
             raise SleepError(ALREADY_ANSWERED)
         if body.answer == "still_asleep":
+            if not _still_asleep_in_time(sleep, now):
+                raise SleepError(TOO_LATE_TO_REOPEN)
             reopen_session(self.db, sleep, still_asleep_at=now)
             return
         sleep.reviewed_at = now
@@ -276,18 +330,24 @@ class PromptService:
         if not self._still_open(kind, body.gap_key, now):
             raise SleepError(ALREADY_ANSWERED)
         if body.sleep is not None:  # answer "add" (GapAnswer allows a sleep only then)
+            # The "answered" row first, then the sleep, in one transaction (add_manual
+            # commits both): when both parents tap "Add it" at once, the second one's row
+            # hits the unique constraint (on Postgres it waits for the first to commit) and
+            # gets 409, so the sleep isn't saved twice (QA on #179, #155).
+            self._dismiss(kind, body.gap_key, user, now, commit=False)
             s = body.sleep
             add_manual(
                 self.db, self.baby, user, s.start_at, s.end_at, s.notes, tags=s.tag_changes()
             )
-            # The sleep is saved; if the other parent answered in between, that's fine too.
-            self._dismiss(kind, body.gap_key, user, now, quiet=True)
             return
         gap = self._current_gap() if kind == PromptKind.MISSING_NIGHT else None
         self._dismiss(kind, body.gap_key, user, now)
-        if gap is not None:
-            # "The night is right as it is" also covers the time awake around it.
-            self._dismiss(PromptKind.FORGOT_SLEEP, str(gap.id), user, now, quiet=True)
+        if gap is not None and gap.end_at is not None:
+            # "The night is right as it is" also covers the time awake around it, but only
+            # if that time awake started before the night ended (not after a morning nap).
+            _, night_end = night_window(date.fromisoformat(body.gap_key), self.tz)
+            if gap.end_at < night_end:
+                self._dismiss(PromptKind.FORGOT_SLEEP, str(gap.id), user, now, quiet=True)
 
     def _still_open(self, kind: PromptKind, gap_key: str, now: datetime) -> bool:
         """Whether question ``kind`` about ``gap_key`` is still unanswered and still true
@@ -306,11 +366,18 @@ class PromptService:
         )
 
     def _dismiss(
-        self, kind: PromptKind, gap_key: str, user: User, now: datetime, quiet: bool = False
+        self,
+        kind: PromptKind,
+        gap_key: str,
+        user: User,
+        now: datetime,
+        quiet: bool = False,
+        commit: bool = True,
     ) -> None:
         """Save "answered" for this baby, kind and gap. A second answer to the same question
         (the other parent, at the same moment) hits the unique constraint: ``ALREADY_ANSWERED``,
-        or nothing when ``quiet``."""
+        or nothing when ``quiet``. ``commit=False``: only written (flushed), so it is
+        committed with what the caller saves next, or rolled back with it."""
         self.db.add(
             PromptDismissal(
                 id=uuid.uuid4(),
@@ -322,7 +389,10 @@ class PromptService:
             )
         )
         try:
-            self.db.commit()
+            if commit:
+                self.db.commit()
+            else:
+                self.db.flush()
         except IntegrityError as e:
             self.db.rollback()
             if not quiet:
