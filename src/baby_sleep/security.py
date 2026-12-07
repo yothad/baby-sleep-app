@@ -76,6 +76,7 @@ def _decode(token: str, s: Settings) -> dict[str, Any]:
     )
     # PyJWT applies one leeway to iat, nbf and exp alike. We only want it for iat/nbf, so
     # check exp again strictly (same rule as PyJWT without leeway: refused once exp <= now).
+    # int() can't fail here: exp is required, and PyJWT has already checked it's an integer.
     if int(claims["exp"]) <= time.time():
         raise jwt.ExpiredSignatureError("Signature has expired")
     return claims

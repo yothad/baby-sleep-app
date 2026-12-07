@@ -57,6 +57,66 @@ def test_token_issued_past_the_leeway_is_refused(client, clock_ahead, with_nbf):
     assert client.get("/api/me", headers=h).status_code == 401
 
 
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    """Stop the clock at a whole second, so the exact leeway edge is tested without races.
+
+    PyJWT reads the time with ``datetime.now`` (in ``jwt.api_jwt``) and our strict exp check
+    with ``time.time``; both are pinned to the same moment. Returns that moment (Unix s).
+    """
+    now = int(time.time())
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(now, tz)
+
+    monkeypatch.setattr(jwt.api_jwt, "datetime", FrozenDatetime)
+    monkeypatch.setattr(security.time, "time", lambda: float(now))
+    return now
+
+
+@pytest.mark.parametrize("claim", ["iat", "nbf"])
+@pytest.mark.parametrize(("ahead", "accepted"), [(30, True), (31, False)])
+def test_leeway_edge_30s_accepted_31s_refused(frozen_clock, claim, ahead, accepted):
+    """Exactly 30 s ahead is still inside the leeway; 31 s ahead is refused."""
+    now = frozen_clock
+    payload = {
+        "sub": str(uuid.uuid4()),
+        "email": "a@x.com",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+        "iat": now,
+        "exp": now + 3600,
+    }
+    payload[claim] = now + ahead
+    token = jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256")
+    if accepted:
+        assert security.verify_access_token(token).email == "a@x.com"
+    else:
+        with pytest.raises(jwt.ImmatureSignatureError):
+            security.verify_access_token(token)
+
+
+def test_frozen_clock_exp_edge(frozen_clock):
+    """With the clock pinned: exp one second from now is fine, exp == now is expired."""
+    now = frozen_clock
+    base = {
+        "sub": str(uuid.uuid4()),
+        "email": "a@x.com",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+        "iat": now,
+    }
+    ok = jwt.encode({**base, "exp": now + 1}, TEST_JWT_SECRET, algorithm="HS256")
+    assert security.verify_access_token(ok).email == "a@x.com"
+    gone = jwt.encode({**base, "exp": now}, TEST_JWT_SECRET, algorithm="HS256")
+    with pytest.raises(jwt.ExpiredSignatureError):
+        security.verify_access_token(gone)
+
+
 def test_nbf_alone_past_the_leeway_is_refused():
     """`nbf` is checked on its own, even when `iat` looks fine."""
     now = int(time.time())
