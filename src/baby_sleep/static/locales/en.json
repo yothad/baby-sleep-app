@@ -21,6 +21,7 @@
   "offline.text": "Your data is safe. Check your connection; we'll keep trying.",
   "offline.retry": "Try again",
   "offline.trying": "Connecting…",
+  "offline.still": "Still can't connect",
   "dur.hm": "{h}h {m}m",
   "dur.m": "{m}m",
   "install.button": "Install",

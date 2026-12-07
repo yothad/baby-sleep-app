@@ -9,13 +9,19 @@ check is a Playwright run at 360 px (see the PR).
 """
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from tests.test_translations import _function_span
 
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 JS = (STATIC / "app.js").read_text("utf-8")
 HTML = (STATIC / "index.html").read_text("utf-8")
+NODE = shutil.which("node")
+NODE_TEST = Path(__file__).resolve().parent / "js" / "offline_retry.test.cjs"
 
 
 def _body(name: str) -> str:
@@ -74,3 +80,36 @@ def test_offline_screen_retries_by_itself() -> None:
     assert "setTimeout(retryOffline" in _body("showOffline")
     assert re.search(r'addEventListener\("online"', JS)
     assert re.search(r'\$\("offline-retry"\)\.addEventListener\("click", retryOffline\)', JS)
+
+
+def test_failed_retry_says_still_cant_connect() -> None:
+    """#99: after a retry fails, the status reads "Still can't connect" instead of going blank."""
+    show = _body("showOffline")
+    assert 'offline.retrying ? t("offline.still") : ""' in show
+    retry = _body("retryOffline")
+    assert "offline.retrying = true" in retry and "offline.retrying = false" in retry
+    assert retry.index("offline.retrying = true") < retry.index("await offline.retry()")
+    # Reset in `finally`, so a retry that throws can't leave the flag stuck on.
+    assert re.search(r"finally \{[^}]*offline\.retrying = false", retry)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_offline_retry_in_node() -> None:
+    """The real offline functions in a sandbox: tests/js/offline_retry.test.cjs."""
+    assert NODE is not None
+    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
+        [NODE, "--test", "--test-reporter=tap", str(NODE_TEST)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+
+
+def test_service_worker_cache_was_bumped() -> None:
+    """#99 changed app.js, i18n.js and the locales: phones must fetch them again."""
+    sw = (STATIC / "sw.js").read_text("utf-8")
+    version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
+    assert version >= 27

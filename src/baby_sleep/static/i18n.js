@@ -40,14 +40,23 @@ export function t(key, vars = {}) {
   return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
 }
 
+/** The plural form ("one", "two", "other", ...) of a count as the app shows it: rounded to
+ *  one decimal, like fmtNum() in app.js, so the words agree with the number on screen.
+ *  A count that isn't whole is always "other" (plural): in Hebrew, as in English, only exactly
+ *  1 takes the singular, so "0.5 יקיצות" (#99, Yotam 6 Dec). Intl.PluralRules alone can't be
+ *  trusted here: CLDR's Hebrew rule files 0.1-0.9 under "one", which gave "0.5 יקיצה". */
+function pluralForm(count) {
+  const shown = Math.round(count * 10) / 10;
+  if (!Number.isInteger(shown)) return "other";
+  return new Intl.PluralRules(current).select(shown);
+}
+
 /** Like t(), for a sentence about a count: "1 more waking" but "2 more wakings".
  *  Uses "<key>.<form>" when the language has that string, where <form> is the count's
- *  plural form from Intl.PluralRules ("one", "two", "other", ...; rounded to one decimal,
- *  as the app shows counts), and the key itself otherwise. So only the forms that differ
- *  need a string: English and Hebrew add "<key>.one". */
+ *  plural form (see pluralForm: "one", "two", "other", ...), and the key itself otherwise.
+ *  So only the forms that differ need a string: English and Hebrew add "<key>.one". */
 export function tn(key, count, vars = {}) {
-  const form = new Intl.PluralRules(current, { maximumFractionDigits: 1 }).select(count);
-  const formKey = `${key}.${form}`;
+  const formKey = `${key}.${pluralForm(count)}`;
   // Never mix languages: the English form only when this language lacks the whole key.
   const has = formKey in strings || (!(key in strings) && formKey in fallback);
   return t(has ? formKey : key, vars);

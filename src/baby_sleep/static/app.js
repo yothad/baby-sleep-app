@@ -222,13 +222,16 @@ function roleWords(role) { return t(role === "consultant" ? "role.consultantWord
 // When the server can't be reached at boot, a signed-in person used to land on the log-in
 // screen, as if signed out. Now they see this screen, which retries by itself (sooner and then
 // less often, up to every 30 s), when the phone comes back online, and on "Try again".
-const offline = { retry: null, timer: null, delayMs: 0 };
-/** Shows the "can't connect" screen; `retry` is the step to run again (connect or route). */
+// `retrying`: a retry is running, so a call to showOffline() means it failed (#99).
+const offline = { retry: null, timer: null, delayMs: 0, retrying: false };
+/** Shows the "can't connect" screen; `retry` is the step to run again (connect or route).
+ *  After a failed retry the status says "Still can't connect" rather than going blank, so a
+ *  tap on "Try again" visibly did something (#99). */
 function showOffline(retry) {
   show("offline");
   offline.retry = retry;
   offline.delayMs = Math.min(Math.max(offline.delayMs * 2, 3000), 30000);
-  $("offline-status").textContent = "";
+  $("offline-status").textContent = offline.retrying ? t("offline.still") : "";
   offline.timer = setTimeout(retryOffline, offline.delayMs);
 }
 async function retryOffline() {
@@ -240,7 +243,8 @@ async function retryOffline() {
   busy(btn, true); $("offline-status").textContent = t("offline.trying");
   // The retried step shows the next screen itself: this one again (with a new timer) if the
   // server still can't be reached.
-  try { await offline.retry(); } finally { busy(btn, false); }
+  offline.retrying = true;
+  try { await offline.retry(); } finally { offline.retrying = false; busy(btn, false); }
 }
 /** Called by show() when any other screen opens: stop retrying and start the backoff afresh. */
 function stopOfflineRetry() {
