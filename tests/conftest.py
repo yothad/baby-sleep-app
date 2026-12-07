@@ -61,8 +61,16 @@ def make_token(
     aud: str = "authenticated",
     role: str = "authenticated",
     iss: str = f"{TEST_SUPABASE_URL}/auth/v1",
+    clock_ahead: int = 0,
+    with_nbf: bool = False,
 ) -> str:
-    now = int(time.time())
+    """Sign a Supabase-style test token (HS256).
+
+    ``clock_ahead`` pretends the issuer's clock runs that many seconds ahead of ours, so
+    ``iat`` (and ``nbf`` when ``with_nbf``) lies in our future (#104). ``exp`` is still
+    ``iat + expires_in``.
+    """
+    now = int(time.time()) + clock_ahead
     meta = {}
     if name:
         meta["display_name"] = name
@@ -78,6 +86,8 @@ def make_token(
         "exp": now + expires_in,
         "user_metadata": meta,
     }
+    if with_nbf:
+        payload["nbf"] = now
     return jwt.encode(payload, secret, algorithm="HS256")
 
 

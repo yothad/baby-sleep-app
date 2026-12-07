@@ -1,5 +1,6 @@
 """Supabase token verification, user linking, and per-baby access rules."""
 
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -10,7 +11,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from baby_sleep import security
 from baby_sleep.config import Settings
 from baby_sleep.models import AccountType, User
-from tests.conftest import TEST_SUPABASE_URL, auth_headers, make_token
+from baby_sleep.tuning import TOKEN_CLOCK_LEEWAY_SECONDS as LEEWAY
+from tests.conftest import TEST_JWT_SECRET, TEST_SUPABASE_URL, auth_headers, make_token
 
 # ---------- token verification ----------
 
@@ -33,6 +35,134 @@ def test_no_token_is_401(client, world):
 def test_bad_tokens_rejected(client, token_kwargs):
     h = {"Authorization": f"Bearer {make_token(uuid.uuid4(), 'a@x.com', **token_kwargs)}"}
     assert client.get("/api/me", headers=h).status_code == 401
+
+
+# ---------- clock leeway (#104) ----------
+# Our server clock may run a little behind Supabase's, so a brand-new token can carry an
+# `iat`/`nbf` a few seconds in our future. We allow LEEWAY seconds for that (tuning.py, 30 s
+# today); `exp` gets no leeway. The tests follow tuning.py, so changing it needs no test edit.
+
+
+@pytest.mark.parametrize("with_nbf", [False, True])
+@pytest.mark.parametrize("clock_ahead", [1, LEEWAY // 2, LEEWAY - 1])
+def test_token_issued_a_few_seconds_in_the_future_is_accepted(client, clock_ahead, with_nbf):
+    token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=clock_ahead, with_nbf=with_nbf)
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=h).status_code == 200
+
+
+@pytest.mark.parametrize("with_nbf", [False, True])
+@pytest.mark.parametrize("clock_ahead", [LEEWAY + 15, 300])
+def test_token_issued_past_the_leeway_is_refused(client, clock_ahead, with_nbf):
+    token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=clock_ahead, with_nbf=with_nbf)
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=h).status_code == 401
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    """Stop the clock at a whole second, so the exact leeway edge is tested without races.
+
+    PyJWT reads the time with ``datetime.now`` (in ``jwt.api_jwt``) and our strict exp check
+    with ``time.time``; both are pinned to the same moment. Returns that moment (Unix s).
+    """
+    now = int(time.time())
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromtimestamp(now, tz)
+
+    monkeypatch.setattr(jwt.api_jwt, "datetime", FrozenDatetime)
+    monkeypatch.setattr(security.time, "time", lambda: float(now))
+    return now
+
+
+@pytest.mark.parametrize("claim", ["iat", "nbf"])
+@pytest.mark.parametrize(("ahead", "accepted"), [(LEEWAY, True), (LEEWAY + 1, False)])
+def test_leeway_edge_exactly_leeway_accepted_one_more_refused(frozen_clock, claim, ahead, accepted):
+    """Exactly LEEWAY s ahead (30 today) is still accepted; one second more is refused."""
+    now = frozen_clock
+    payload = {
+        "sub": str(uuid.uuid4()),
+        "email": "a@x.com",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+        "iat": now,
+        "exp": now + 3600,
+    }
+    payload[claim] = now + ahead
+    token = jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256")
+    if accepted:
+        assert security.verify_access_token(token).email == "a@x.com"
+    else:
+        with pytest.raises(jwt.ImmatureSignatureError):
+            security.verify_access_token(token)
+
+
+def test_frozen_clock_exp_edge(frozen_clock):
+    """With the clock pinned: exp one second from now is fine, exp == now is expired."""
+    now = frozen_clock
+    base = {
+        "sub": str(uuid.uuid4()),
+        "email": "a@x.com",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+        "iat": now,
+    }
+    ok = jwt.encode({**base, "exp": now + 1}, TEST_JWT_SECRET, algorithm="HS256")
+    assert security.verify_access_token(ok).email == "a@x.com"
+    gone = jwt.encode({**base, "exp": now}, TEST_JWT_SECRET, algorithm="HS256")
+    with pytest.raises(jwt.ExpiredSignatureError):
+        security.verify_access_token(gone)
+
+
+def test_nbf_alone_past_the_leeway_is_refused():
+    """`nbf` is checked on its own, even when `iat` looks fine."""
+    now = int(time.time())
+    payload = {
+        "sub": str(uuid.uuid4()),
+        "email": "a@x.com",
+        "aud": "authenticated",
+        "role": "authenticated",
+        "iss": f"{TEST_SUPABASE_URL}/auth/v1",
+        "iat": now,
+        "nbf": now + 120,
+        "exp": now + 3600,
+    }
+    with pytest.raises(jwt.ImmatureSignatureError):
+        security.verify_access_token(jwt.encode(payload, TEST_JWT_SECRET, algorithm="HS256"))
+
+
+@pytest.mark.parametrize("expired_for", [2, 10, 3600])
+def test_expired_token_still_refused_without_leeway(expired_for):
+    """The leeway is only for "issued in the future"; an expired token is refused at once,
+    exactly as before #104."""
+    token = make_token(uuid.uuid4(), "a@x.com", expires_in=-expired_for)
+    with pytest.raises(jwt.ExpiredSignatureError):
+        security.verify_access_token(token)
+
+
+def test_token_from_clock_ahead_still_refused_once_expired():
+    """A token issued 10 s in our future that has already expired is still refused."""
+    token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=10, expires_in=-20)
+    with pytest.raises(jwt.ExpiredSignatureError):
+        security.verify_access_token(token)
+
+
+def test_bad_signature_still_refused_within_leeway(client):
+    token = make_token(
+        uuid.uuid4(),
+        "a@x.com",
+        clock_ahead=10,
+        secret="wrong-secret-wrong-secret-wrong-secret-123456",
+    )
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/me", headers=h).status_code == 401
+    with pytest.raises(jwt.InvalidSignatureError):
+        security.verify_access_token(token)
 
 
 def test_garbage_token_is_401(client):

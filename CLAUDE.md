@@ -46,6 +46,7 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Business logic | `src/baby_sleep/services/` |
 | Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
 | Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
+| Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py` (secrets and per-server settings stay in `config.py`) |
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |

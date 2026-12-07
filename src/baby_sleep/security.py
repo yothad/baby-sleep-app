@@ -10,6 +10,7 @@ The phone app signs people in with Supabase Auth and sends the Supabase access t
 
 import hashlib
 import secrets
+import time
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
@@ -18,6 +19,7 @@ from typing import Any
 import jwt
 
 from baby_sleep.config import Settings, get_settings
+from baby_sleep.tuning import TOKEN_CLOCK_LEEWAY_SECONDS
 
 ASYMMETRIC_ALGS = ["ES256", "RS256", "EdDSA"]
 
@@ -58,9 +60,22 @@ def _decode(token: str, s: Settings) -> dict[str, Any]:
     else:
         raise jwt.InvalidTokenError(f"Unsupported token algorithm {alg!r}")
 
-    return jwt.decode(
-        token, key, algorithms=algs, audience="authenticated", issuer=issuer, options=options
+    claims: dict[str, Any] = jwt.decode(
+        token,
+        key,
+        algorithms=algs,
+        audience="authenticated",
+        issuer=issuer,
+        options=options,
+        # Allow for our clock running a little behind Supabase's (#104; value in tuning.py).
+        leeway=TOKEN_CLOCK_LEEWAY_SECONDS,
     )
+    # PyJWT applies one leeway to iat, nbf and exp alike. We only want it for iat/nbf, so
+    # check exp again strictly (same rule as PyJWT without leeway: refused once exp <= now).
+    # int() can't fail here: exp is required, and PyJWT has already checked it's an integer.
+    if int(claims["exp"]) <= time.time():
+        raise jwt.ExpiredSignatureError("Signature has expired")
+    return claims
 
 
 def verify_access_token(token: str, settings: Settings | None = None) -> AuthClaims:
