@@ -81,10 +81,19 @@ def test_legacy_name_is_stored_as_current_name(
     assert r.status_code == 201, r.text
 
 
-def test_installed_name_is_kept_as_given() -> None:
-    """A name this server loads is stored exactly as sent, even if it is also an alias."""
-    assert timezones.canonical_timezone("UTC") == "UTC"  # also "UTC -> Etc/UTC" in backward
+def test_current_name_is_kept_as_given() -> None:
     assert timezones.canonical_timezone("Asia/Kolkata") == "Asia/Kolkata"
+    assert timezones.canonical_timezone("Etc/UTC") == "Etc/UTC"
+
+
+def test_legacy_name_is_canonical_even_when_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On a server that has the old files (tzdata-legacy), an old name is still stored as
+    its current name, so the stored value doesn't depend on the server."""
+    names = timezones._installed_names() | set(timezones.LEGACY_ALIASES)
+    monkeypatch.setattr(timezones, "_installed_names", lambda: names)
+    assert timezones.canonical_timezone("Asia/Calcutta") == "Asia/Kolkata"
+    assert timezones.canonical_timezone("UTC") == "Etc/UTC"  # "UTC -> Etc/UTC" in backward
+    assert timezones.canonical_timezone("GMT") == "Etc/GMT"
 
 
 def test_legacy_alias_map_points_at_current_names() -> None:
@@ -188,7 +197,9 @@ def test_aware_since_until_still_filter(client, world) -> None:  # type: ignore[
 # ---- #106: whitespace-only chat question ------------------------------------------------
 
 
-@pytest.mark.parametrize("text", ["   \n\t ", " "])
+# "\x1f" / "\x1c": control separators that str.strip() removes but Pydantic's
+# strip_whitespace keeps (round 3); "", the empty question, as before.
+@pytest.mark.parametrize("text", ["   \n\t ", " ", "\x1f", " \x1c\x1d\x1e\x1f\n", ""])
 def test_whitespace_only_question_is_refused(
     client, world, chat, db_session_factory, text: str
 ) -> None:  # type: ignore[no-untyped-def]

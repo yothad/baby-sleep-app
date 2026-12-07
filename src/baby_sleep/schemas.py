@@ -373,10 +373,20 @@ class StatsCompareOut(BaseModel):
 # ---------- chat ----------
 
 
+def _stripped_text(text: str) -> str:
+    """``text`` without surrounding whitespace (``str.strip()``); refuse it if nothing is left."""
+    text = text.strip()
+    if not text:
+        raise ValueError("must not be empty or only whitespace")
+    return text
+
+
 class ChatAsk(BaseModel):
-    # Stripped before the length check, so a whitespace-only question is refused (422)
-    # like an empty one, before anything is saved or the LLM is asked (#106).
-    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    # Stripped with Python's str.strip() before the length check, so a whitespace-only
+    # question is refused (422) like an empty one, before anything is saved or the LLM is
+    # asked (#106). str.strip(), not Pydantic's strip_whitespace: they disagree on some
+    # characters (e.g. "\x1f"), and the chatbot and the request-id hash use str.strip().
+    message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
     # (version 4) UUID; optional so older app versions keep working.

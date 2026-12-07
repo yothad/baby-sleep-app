@@ -7,8 +7,8 @@ created (API and CLI), and stored in a form this server can load.
 Phones send ``Intl.DateTimeFormat().resolvedOptions().timeZone``, which is sometimes an
 old (backward-compatible) name such as "Asia/Calcutta" or "US/Eastern". Some systems,
 e.g. Ubuntu 24.04 and Debian 13 without the ``tzdata-legacy`` package, don't ship those
-old names, so ``ZoneInfo("Asia/Calcutta")`` fails there. They are translated with
-``LEGACY_ALIASES`` below instead.
+old names, so ``ZoneInfo("Asia/Calcutta")`` fails there. They are always translated
+with ``LEGACY_ALIASES`` below and stored under their current name.
 """
 
 from functools import lru_cache
@@ -202,14 +202,17 @@ def _loads(name: str) -> bool:
 def canonical_timezone(name: str) -> str:
     """Return the timezone name to store for ``name``, or raise ValueError.
 
-    1. A zone this server loads (spelled exactly) is kept as given.
-    2. Otherwise an old name from ``LEGACY_ALIASES`` becomes its current name
-       ("Asia/Calcutta" -> "Asia/Kolkata"), if this server loads that.
+    1. An old name from ``LEGACY_ALIASES`` always becomes its current name
+       ("Asia/Calcutta" -> "Asia/Kolkata", "UTC" -> "Etc/UTC"), even on a server that
+       has the old file. So the stored name doesn't depend on the server: a later move
+       to a system without the old files can't break the baby.
+    2. Otherwise a zone this server loads (spelled exactly) is kept as given.
     3. Anything else ("Mars/Olympus", "localtime", "Factory", wrong case) is refused.
     """
-    if _loads(name):
-        return name
     current = LEGACY_ALIASES.get(name)
-    if current is not None and _loads(current):
-        return current
+    if current is not None:
+        if _loads(current):
+            return current
+    elif _loads(name):
+        return name
     raise ValueError(f"Unknown timezone {name!r}: use an IANA name such as 'Asia/Jerusalem'")
