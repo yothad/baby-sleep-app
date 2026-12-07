@@ -1,0 +1,170 @@
+"""The big button sends the phone's tap time and retries once (#16).
+
+The app's flows (tap time sent, one retry on 503 / no answer, none on 409 / 422, the 409
+after a retry recognised as the same tap, cancel on a baby switch, the #117 Undo) run in node
+with the real functions from ``app.js`` (``tests/js/tap_time_retry.test.cjs``; skipped where
+node isn't installed, CI has it). The browser runs (EN + HE at 360 and 320 px) are listed in
+the PR.
+
+The API itself is unchanged. The tests below pin what the app relies on:
+
+* a start / stop with ``at`` stores exactly that time, to the millisecond, and the newest
+  sleep in ``GET /sleep?limit=1`` gives it back as an instant (with its zone), so the app can
+  tell its own tap from the other parent's;
+* repeating a start or stop that was already saved is refused with 409 and the exact
+  messages the app matches (``ALREADY_SLEEPING`` / ``NOT_SLEEPING`` in ``app.js``), and saves
+  nothing twice;
+* a fast phone clock's "in the future" refusals have the exact messages in the app's
+  ``FUTURE_REFUSALS`` (the only ones it resends without a time), and the other parent's tap
+  meanwhile gives the messages the retry checks against its first request having landed.
+"""
+
+import json
+import re
+import shutil
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.conftest import World
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_JS = (ROOT / "src" / "baby_sleep" / "static" / "app.js").read_text("utf-8")
+NODE = shutil.which("node")
+TEST = Path(__file__).resolve().parent / "js" / "tap_time_retry.test.cjs"
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_tap_time_and_retry_in_node() -> None:
+    assert NODE is not None
+    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
+        [NODE, "--test", "--test-reporter=tap", str(TEST)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+
+
+def _js_strings(name: str) -> list[str]:
+    """The string(s) of a top-level ``const name = ...`` in app.js (a list or one string)."""
+    m = re.search(rf"^const {name} = (.*?);$", APP_JS, flags=re.M)
+    assert m, name
+    value = m.group(1)
+    if value.startswith("["):
+        return list(json.loads(value))
+    return [json.loads(value.split(",")[0])]
+
+
+def _js_const(name: str) -> str:
+    """One string constant, also from a line declaring two (``const A = "..", B = "..";``)."""
+    m = re.search(rf'\b{name} = ("[^"]*")', APP_JS)
+    assert m, name
+    return str(json.loads(m.group(1)))
+
+
+def _base(world: World) -> str:
+    return f"/api/babies/{world.baby_id}/sleep"
+
+
+def _tap(seconds_ago: float) -> str:
+    """A tap time like the phone sends: UTC, milliseconds, ``Z``."""
+    t = datetime.now(UTC) - timedelta(seconds=seconds_ago)
+    return t.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _same_instant(a: str, b: str) -> bool:
+    """Whether two ISO times are the same instant; both must carry their zone, since the app
+    reads them with Date.parse (a time without a zone would be read on the phone's clock)."""
+    pa, pb = datetime.fromisoformat(a), datetime.fromisoformat(b)
+    assert pa.tzinfo is not None and pb.tzinfo is not None, (a, b)
+    return pa == pb
+
+
+def test_start_and_stop_keep_the_tap_time_to_the_millisecond(
+    client: TestClient, world: World
+) -> None:
+    at = _tap(40)
+    r = client.post(f"{_base(world)}/start", json={"at": at}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    assert _same_instant(r.json()["start_at"], at)
+    newest = client.get(f"{_base(world)}?limit=1", headers=world.mom).json()[0]
+    assert _same_instant(newest["start_at"], at) and newest["end_at"] is None
+
+    stop_at = _tap(1.5)
+    r = client.post(f"{_base(world)}/stop", json={"at": stop_at}, headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert _same_instant(r.json()["end_at"], stop_at)
+    newest = client.get(f"{_base(world)}?limit=1", headers=world.mom).json()[0]
+    assert _same_instant(newest["end_at"], stop_at)
+
+
+def test_a_repeated_start_or_stop_is_refused_with_the_messages_the_app_matches(
+    client: TestClient, world: World
+) -> None:
+    """A retry of a request that reached the server: 409, nothing saved twice."""
+    at = _tap(10)
+    first = client.post(f"{_base(world)}/start", json={"at": at}, headers=world.mom)
+    assert first.status_code == 201
+    again = client.post(f"{_base(world)}/start", json={"at": at}, headers=world.mom)
+    assert again.status_code == 409
+    assert again.json()["detail"] == _js_const("ALREADY_SLEEPING")
+
+    stop_at = _tap(5)
+    first = client.post(f"{_base(world)}/stop", json={"at": stop_at}, headers=world.mom)
+    assert first.status_code == 200
+    again = client.post(f"{_base(world)}/stop", json={"at": stop_at}, headers=world.mom)
+    assert again.status_code == 409
+    assert again.json()["detail"] == _js_const("NOT_SLEEPING")
+    assert len(client.get(_base(world), headers=world.mom).json()) == 1
+
+
+def test_future_refusals_are_the_only_ones_the_app_resends_without_a_time(
+    client: TestClient, world: World
+) -> None:
+    """A fast phone clock: the start / stop in the future is refused with the messages in the
+    app's FUTURE_REFUSALS, and the same tap without a time (the server's now) works."""
+    seen: set[str] = set()
+    future = _tap(-120)  # two minutes ahead of the server
+    r = client.post(f"{_base(world)}/start", json={"at": future}, headers=world.mom)
+    assert r.status_code == 409
+    seen.add(r.json()["detail"])
+    assert client.post(f"{_base(world)}/start", headers=world.mom).status_code == 201
+    r = client.post(f"{_base(world)}/stop", json={"at": future}, headers=world.mom)
+    assert r.status_code == 409
+    seen.add(r.json()["detail"])
+    assert client.post(f"{_base(world)}/stop", headers=world.mom).status_code == 200
+    assert seen == set(_js_strings("FUTURE_REFUSALS"))
+
+
+def test_the_other_parents_tap_meanwhile_gives_the_messages_the_retry_checks(
+    client: TestClient, world: World
+) -> None:
+    """A retry after the other parent tapped on top: a stop before their new start, a start
+    overlapping the sleep they ended. The app then checks whether its first request landed
+    (review on #122), so these messages must be the ones it matches."""
+    first = client.post(f"{_base(world)}/start", json={"at": _tap(600)}, headers=world.mom)
+    assert first.status_code == 201
+    stopped = client.post(f"{_base(world)}/stop", json={"at": _tap(300)}, headers=world.dad)
+    assert stopped.status_code == 200
+    r = client.post(f"{_base(world)}/start", json={"at": _tap(600)}, headers=world.mom)
+    assert r.status_code == 409
+    assert r.json()["detail"] == _js_const("OVERLAPS")
+    assert client.post(f"{_base(world)}/start", headers=world.dad).status_code == 201
+    r = client.post(f"{_base(world)}/stop", json={"at": _tap(300)}, headers=world.mom)
+    assert r.status_code == 409
+    assert r.json()["detail"] == _js_const("WAKE_BEFORE_START")
+
+
+def test_app_messages_match_the_service_constants() -> None:
+    """The start/stop messages the app matches are the service's named constants."""
+    from baby_sleep.services import sleep as svc
+
+    for name in ("ALREADY_SLEEPING", "NOT_SLEEPING", "WAKE_BEFORE_START", "OVERLAPS"):
+        assert _js_const(name) == getattr(svc, name), name
+    assert set(_js_strings("FUTURE_REFUSALS")) == {svc.START_IN_FUTURE, svc.END_IN_FUTURE}

@@ -48,7 +48,10 @@ const CODE = [
   constLine("LOG_PAGE_DAYS"),
   constLine("daysBefore"),
   ...["startRequest", "selectBaby", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "stopTimer", "logStartOrStop", "isMistap", "onBigButton", "renderDashboard", "loadOlder"].map(topLevel),
+    "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
+    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "renderDashboard", "loadOlder"].map(topLevel),
+  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
+  /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   constLine("MISTAP_MINUTES"),
   "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard, loadOlder,",
   "  setLogLoading: (p) => { logLoading = p; } };",
@@ -307,11 +310,11 @@ test("a press for baby A that ends after a switch leaves baby B's status alone (
   await switched; await s.tick();
   assert.equal(s.ctx.state.status, awake);
   stop.resolve({});
-  await s.tick();
-  assert.equal(s.ctx.state.status, awake, "baby B's status is not cleared by baby A's press");
-  // The press then reloads the selected baby's (B's) status as usual.
-  s.take("baby-b/sleep/status").reject(new Error("Offline"));
   await press; await s.tick();
+  assert.equal(s.ctx.state.status, awake, "baby B's status is not cleared by baby A's press");
+  // The switch cancelled baby A's tap (#16): baby B's screen already loaded its own status,
+  // so the press doesn't reload it again.
+  assert.equal(s.calls.filter((c) => c.url.includes("/status")).length, 0);
   assert.equal(s.$("big-text").textContent, "main.sleep");
   assert.equal(s.$("big-btn").disabled, false);
 });

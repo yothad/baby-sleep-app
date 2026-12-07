@@ -85,12 +85,13 @@ def test_failed_status_draws_the_new_babys_card_and_offers_retry() -> None:
     # One automatic retry, and only while the main screen is shown (review on #107).
     assert 'if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(' in catch
     failed = _function("showStatusFailed")
-    assert "btn.disabled = false;" in failed
+    # Usable, unless a big-button tap is still being saved (#16).
+    assert "btn.disabled = Boolean(state.tap);" in failed
     assert 't("main.retry")' in failed
     assert "state.status = null;" in failed
     press = _function("onBigButton")
     # Without a status the button only reloads it: it doesn't know whether to start or stop.
-    assert press.index("if (!state.status)") < press.index("logStartOrStop(")
+    assert press.index("if (!state.status)") < press.index("saveTap(")
     # Leaving the main screen drops a pending retry.
     show = _function("show")
     assert "stopStatusRetry();" in show
