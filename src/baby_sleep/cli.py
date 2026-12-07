@@ -19,6 +19,9 @@ Demo account (#54, docs/SETUP.md "Demo account"):
     uv run baby-sleep demo-refresh                   # daily (GitHub Actions): up to last night
     uv run baby-sleep demo-refresh --from-scratch    # wipe the demo baby only, rebuild
 
+Free-tier usage (#43; read-only, no network):
+    uv run baby-sleep usage                          # database size, LLM calls/tokens vs limits
+
 A user created here has no password: they sign up in the app with the same email and
 are linked to this account automatically.
 """
@@ -55,6 +58,7 @@ from baby_sleep.services.demo import (
     DemoService,
 )
 from baby_sleep.services.family import active_members
+from baby_sleep.services.usage import UsageService
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
 from baby_sleep.timezones import canonical_timezone
@@ -172,6 +176,14 @@ def recompute_stats(
             n = recompute_all(db, baby)
             typer.echo(f"{baby.name}: {n} days")
         db.commit()
+
+
+@app.command()
+def usage() -> None:
+    """Free-tier usage vs limits: database size, LLM calls and tokens (read-only, #43)."""
+    with get_sessionmaker()() as db:
+        report = UsageService(db, get_settings()).report(datetime.now(UTC))
+    typer.echo(report.as_table())
 
 
 @app.command()
