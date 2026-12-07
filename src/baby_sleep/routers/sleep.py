@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from baby_sleep.deps import DB, ReadAccess, WriteAccess
 from baby_sleep.models import SleepSession
 from baby_sleep.schemas import (
+    AwareDatetime,
     SleepLogOut,
     SleepManualCreate,
     SleepOut,
@@ -82,8 +83,10 @@ def add_manual(db: DB, access: WriteAccess, body: SleepManualCreate) -> SleepOut
 def list_log(
     db: DB,
     access: ReadAccess,
-    since: datetime | None = Query(default=None),
-    until: datetime | None = Query(default=None),
+    # AwareDatetime, like the body models: a naive time is refused with 422 instead of
+    # reaching the database column and failing there with a 500 (#13).
+    since: AwareDatetime | None = Query(default=None),
+    until: AwareDatetime | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
 ) -> list[SleepLogOut]:
     """The log, newest first. Each sleep says which sleep day it belongs to and whether it

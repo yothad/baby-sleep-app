@@ -15,6 +15,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StringConstraints,
     model_validator,
 )
 
@@ -22,6 +23,7 @@ from baby_sleep.models import AccountType, Role, SleepSource
 from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
+from baby_sleep.timezones import canonical_timezone
 
 
 def _require_tz(dt: datetime) -> datetime:
@@ -32,6 +34,11 @@ def _require_tz(dt: datetime) -> datetime:
 
 
 AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
+
+
+# A timezone this server can load; old names ("Asia/Calcutta") become their current name
+# ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
+TimezoneName = Annotated[str, AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -87,7 +94,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 class BabyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     birth_date: date | None = None
-    timezone: str = Field(default="Asia/Jerusalem", max_length=64)
+    timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
     access_until: FutureDatetime | None = None
 
@@ -366,8 +373,20 @@ class StatsCompareOut(BaseModel):
 # ---------- chat ----------
 
 
+def _stripped_text(text: str) -> str:
+    """``text`` without surrounding whitespace (``str.strip()``); refuse it if nothing is left."""
+    text = text.strip()
+    if not text:
+        raise ValueError("must not be empty or only whitespace")
+    return text
+
+
 class ChatAsk(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    # Stripped with Python's str.strip() before the length check, so a whitespace-only
+    # question is refused (422) like an empty one, before anything is saved or the LLM is
+    # asked (#106). str.strip(), not Pydantic's strip_whitespace: they disagree on some
+    # characters (e.g. "\x1f"), and the chatbot and the request-id hash use str.strip().
+    message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
     # (version 4) UUID; optional so older app versions keep working.

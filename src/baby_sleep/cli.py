@@ -57,6 +57,7 @@ from baby_sleep.services.demo import (
 from baby_sleep.services.family import active_members
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
+from baby_sleep.timezones import canonical_timezone
 
 app = typer.Typer(help="Baby sleep log admin", no_args_is_help=True)
 
@@ -84,6 +85,10 @@ def create_baby(
     birth_date: Annotated[str | None, typer.Option(help="YYYY-MM-DD")] = None,
     tz: Annotated[str, typer.Option("--timezone")] = "Asia/Jerusalem",
 ) -> None:
+    try:  # same check as the API: a baby with an unknown timezone can't be used (#13)
+        tz = canonical_timezone(tz)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--timezone") from e
     with get_sessionmaker()() as db:
         bd = datetime.fromisoformat(birth_date).replace(tzinfo=UTC) if birth_date else None
         baby = Baby(name=name, birth_date=bd, timezone=tz)
