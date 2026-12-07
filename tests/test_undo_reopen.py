@@ -20,12 +20,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from baby_sleep.models import Baby, BabyMember, SleepDailyStats
-from baby_sleep.sleepstats.store import recompute_all
-from tests.conftest import World
+from baby_sleep.models import BabyMember
+from tests.conftest import World, assert_stats_match_recompute, stats_rows
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 
@@ -45,31 +43,6 @@ def _manual(client: TestClient, world: World, start: datetime, minutes: float) -
     return str(r.json()["id"])
 
 
-def _stats_rows(db: Session, baby_id: str) -> list[tuple[object, ...]]:
-    """Every stored stats row of the baby as plain tuples, without the row id and the time
-    it was written."""
-    rows = db.scalars(
-        select(SleepDailyStats)
-        .where(SleepDailyStats.baby_id == uuid.UUID(baby_id))
-        .order_by(SleepDailyStats.date)
-    )
-    skip = ("id", "computed_at")
-    cols = [c.name for c in SleepDailyStats.__table__.columns if c.name not in skip]
-    return [tuple(getattr(r, c) for c in cols) for r in rows]
-
-
-def _assert_stats_match_recompute(factory: sessionmaker[Session], baby_id: str) -> None:
-    """The rows the endpoint left are exactly what ``recompute-stats`` writes from scratch."""
-    with factory() as db:
-        after_change = _stats_rows(db, baby_id)
-        baby = db.get(Baby, uuid.UUID(baby_id))
-        assert baby is not None
-        recompute_all(db, baby)
-        db.flush()
-        assert _stats_rows(db, baby_id) == after_change
-        db.rollback()
-
-
 # ---------- reopen ----------
 
 
@@ -86,11 +59,11 @@ def test_reopen_clears_the_end_and_matches_recompute(
 
     status = client.get(f"{base}/status", headers=world.mom).json()
     assert status["is_sleeping"] is True and status["current"]["id"] == sid
-    _assert_stats_match_recompute(db_session_factory, world.baby_id)
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
     # Stopping it again works as usual, and the stats still match.
     assert client.post(f"{base}/stop", headers=world.mom).status_code == 200
-    _assert_stats_match_recompute(db_session_factory, world.baby_id)
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
 def test_reopen_keeps_the_note_and_comments(client: TestClient, world: World) -> None:
@@ -207,7 +180,7 @@ def test_double_tap_is_fully_undone_and_naps_unchanged(
     today_before = client.get(stats, params={"days": 7}, headers=world.mom).json()["today"]
     log_before = client.get(base, headers=world.mom).json()
     with db_session_factory() as db:
-        rows_before = _stats_rows(db, world.baby_id)
+        rows_before = stats_rows(db, world.baby_id)
 
     assert client.post(f"{base}/start", headers=world.mom).status_code == 201
     stopped = client.post(f"{base}/stop", headers=world.mom)
@@ -224,8 +197,8 @@ def test_double_tap_is_fully_undone_and_naps_unchanged(
     assert today_after["day"] == today_before["day"]
     assert client.get(f"{base}/status", headers=world.mom).json()["is_sleeping"] is False
     with db_session_factory() as db:
-        assert _stats_rows(db, world.baby_id) == rows_before
-    _assert_stats_match_recompute(db_session_factory, world.baby_id)
+        assert stats_rows(db, world.baby_id) == rows_before
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
 @pytest.mark.parametrize("started_ago", [timedelta(0), timedelta(minutes=30), timedelta(hours=5)])

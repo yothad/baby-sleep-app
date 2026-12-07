@@ -55,11 +55,16 @@ def test_asymmetric_token_refused_when_supabase_url_is_missing() -> None:
         security.verify_access_token(f"{header}.{body}.c2ln", Settings(supabase_url=""))
 
 
-@pytest.mark.parametrize("alg", ["HS512", "none"])
-def test_unsupported_algorithm_refused(alg: str) -> None:
+@pytest.mark.parametrize(
+    ("alg", "key"),
+    [
+        ("HS512", TEST_JWT_SECRET * 2),  # doubled: long enough for HS512
+        ("none", ""),  # an unsigned token; PyJWT takes "" as "no key"
+    ],
+)
+def test_unsupported_algorithm_refused(alg: str, key: str) -> None:
     """Only HS256 (legacy secret) and the asymmetric algorithms are accepted."""
     payload = {"sub": str(uuid.uuid4()), "role": "authenticated"}
-    key = TEST_JWT_SECRET * 2 if alg != "none" else None  # long enough for HS512
     token = jwt.encode(payload, key, algorithm=alg)
     with pytest.raises(jwt.InvalidTokenError, match="Unsupported token algorithm"):
         security.verify_access_token(token)
@@ -85,7 +90,9 @@ def test_non_bearer_scheme_is_401(client: TestClient) -> None:
     assert client.get("/api/me", headers={"Authorization": f"Basic {token}"}).status_code == 401
 
 
-def test_key_server_down_is_503_not_401(client: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_key_server_down_is_503_not_401(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """If Supabase's public keys can't be fetched, say "try again later" (503) rather than
     "you're signed out" (401), so the app doesn't throw people back to the login screen."""
 

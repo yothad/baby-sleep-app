@@ -19,11 +19,11 @@ from baby_sleep.models import (
     Baby,
     BabyMember,
     Role,
-    SleepDailyStats,
     SleepSession,
     SleepSource,
     User,
 )
+from tests.conftest import count_stats_rows
 
 RunCli = Callable[..., Result]
 
@@ -39,16 +39,6 @@ def _baby(factory: sessionmaker[Session], name: str, **kw: object) -> str:
         db.add(b)
         db.commit()
         return str(b.id)
-
-
-def _stats_rows(factory: sessionmaker[Session], baby_id: str) -> int:
-    with factory() as db:
-        n = db.scalar(
-            select(func.count())
-            .select_from(SleepDailyStats)
-            .where(SleepDailyStats.baby_id == uuid.UUID(baby_id))
-        )
-        return n or 0
 
 
 # ---------- people and memberships ----------
@@ -170,8 +160,8 @@ def test_recompute_stats_rebuilds_every_baby(
     _sleep_without_stats(db_session_factory, a)
     out = _ok(run_cli("recompute-stats"))
     assert "Ada: " in out and "Ben: 0 days" in out
-    assert _stats_rows(db_session_factory, a) > 0
-    assert _stats_rows(db_session_factory, b) == 0
+    assert count_stats_rows(db_session_factory, a) > 0
+    assert count_stats_rows(db_session_factory, b) == 0
 
 
 def test_recompute_stats_for_one_baby_leaves_the_others_alone(
@@ -182,8 +172,8 @@ def test_recompute_stats_for_one_baby_leaves_the_others_alone(
     _sleep_without_stats(db_session_factory, b)
     out = _ok(run_cli("recompute-stats", "--baby-id", a))
     assert "Ada: " in out and "Ben" not in out
-    assert _stats_rows(db_session_factory, a) > 0
-    assert _stats_rows(db_session_factory, b) == 0
+    assert count_stats_rows(db_session_factory, a) > 0
+    assert count_stats_rows(db_session_factory, b) == 0
 
 
 # ---------- test user and fake data (local, --no-login) ----------
@@ -197,13 +187,13 @@ def test_seed_add_and_remove_fake_days_without_supabase(
     with db_session_factory() as db:
         baby_id = str(db.scalars(select(Baby.id)).one())
         seeded = db.scalar(select(func.count()).select_from(SleepSession))
-    assert seeded and _stats_rows(db_session_factory, baby_id) > 0
+    assert seeded and count_stats_rows(db_session_factory, baby_id) > 0
 
     out = _ok(run_cli("remove-fake-days"))
     assert f"removed {seeded} fake sleeps" in out
     with db_session_factory() as db:
         assert db.scalar(select(func.count()).select_from(SleepSession)) == 0
-    assert _stats_rows(db_session_factory, baby_id) == 0
+    assert count_stats_rows(db_session_factory, baby_id) == 0
 
     # With the log empty, add-fake-days starts again from a few nights ago.
     assert "added" in _ok(run_cli("add-fake-days", "--days", "2", "--seed", "1"))
