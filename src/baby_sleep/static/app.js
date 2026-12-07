@@ -27,16 +27,30 @@ function escapeHtml(s) {
 function emailHtml(email) {
   return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
 }
+/** Where the toast goes: inside the open sheet if there is one, else the page body (#151).
+ *  A sheet is a <dialog> opened with showModal(), which the browser puts in its top layer,
+ *  above every z-index: a toast outside it is hidden behind it (or dimmed by its backdrop), so
+ *  "Link copied" on the Family sheet was never seen. With two sheets open (the delete
+ *  confirmation over the detail sheet) the one on top has the focus, since showModal() moves it
+ *  there and nothing behind can take it; Safari doesn't focus a tapped button, so without focus
+ *  in a sheet the last open one in the page is used. */
+function toastHome() {
+  const open = [...document.querySelectorAll("dialog[open]")];
+  if (!open.length) return document.body;
+  return document.activeElement?.closest?.("dialog[open]") ?? open[open.length - 1];
+}
 // How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
 const UNDO_MS = 8000;
-/** Show a short message at the bottom. ``action`` ({ label, run }) adds a button (the Undo
- *  after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
+/** Show a short message under the top bar, inside the open sheet if there is one (toastHome,
+ *  #151). ``action`` ({ label, run }) adds a button (the Undo after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
  *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
  *  with it. The button also checks the clock: a phone that froze the page (locked screen)
  *  also freezes the timer, so a toast shown again later must not act on an old tap.
  *  ``ms`` overrides how long it stays (the big button's "trying again", #16). */
 function toast(msg, action = null, ms = null) {
   const box = $("toast");
+  const home = toastHome();
+  if (box.parentNode !== home) home.append(box);
   box.textContent = "";
   const text = document.createElement("span");
   text.textContent = msg;
