@@ -398,3 +398,16 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #view-bulk { padding-bottom: 16px; }
 .bulk-footer .error:empty { display: none; }
 .bulk-summary { margin: 0; }
+/* Upload a file (#38, slice 2): the button and the template links under the hint. */
+.bulk-file { display: grid; gap: 4px; justify-items: start; padding: 4px 0 8px; }
+.bulk-template { margin: 0; }
+.bulk-template .link { padding: 4px 2px; }
+#view-import { padding-bottom: 16px; }
+/* "Choose another file" and "Import 12 sleeps" share the width at 360 px (and wrap their own
+   text at 320 px) instead of pushing the second button off the screen. */
+#view-import .sheet-actions .spacer { display: none; }
+#view-import .sheet-actions button { flex: 1 1 0; min-width: 0; white-space: normal; }
+.import-row { gap: 6px; }
+.import-row p { margin: 0; overflow-wrap: anywhere; }
+.bulk-status.new { color: #9be3b0; }
+.bulk-status.problem { color: #ff8b8f; }

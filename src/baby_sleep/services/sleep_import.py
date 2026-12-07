@@ -1,0 +1,430 @@
+"""Upload sleeps from a CSV or Excel file (#38, slice 2): read, preview, save.
+
+The file has the columns of the export's "Sleep log" sheet (``export.SLEEP_LOG_COLUMNS``), so
+the template, an exported file and a hand-made sheet all work. Columns are found by their
+header, in any order, without minding case or spaces:
+
+* **Fell asleep** and **Woke up** (needed): a date and time each, ``2026-11-01 20:15`` (with
+  or without seconds, a ``T`` instead of the space also fine), or a real date cell in Excel.
+  They are times **on the baby's clock**, the way the export writes them; a time that carries
+  its own offset (``2026-11-01T18:15:00+00:00``) keeps it.
+* **Notes**, **Fell asleep where**, **Fell asleep how** (optional): the where/how words as the
+  export writes them ("on their own").
+* Anything else (sleep day, minutes, how logged, ...) is the app's own and ignored.
+
+Then the rows go through the same checks as the "Add several" form (``services.sleep_bulk``):
+all or nothing, at most ``BULK_MAX_ROWS`` rows, duplicates (to the minute) skipped, and the
+long-sleep flag. ``import_file(..., save=False)`` is the preview: each line's status and
+problems, nothing written.
+
+A problem with the whole file (not a CSV or .xlsx file, too big, no "Fell asleep" column,
+too many rows) raises ``ImportFileError``. Problems of single lines are listed per line, with
+``loc = ["file", "rows", <index>, <field>]`` where ``<index>`` counts the file's non-blank
+lines from 0 (the app shows the line number the file itself has, ``SleepImportRow.line``).
+"""
+
+import csv
+import io
+import uuid
+import zipfile
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from openpyxl import load_workbook
+from sqlalchemy.orm import Session
+
+from baby_sleep import tuning
+from baby_sleep.models import Baby, FellAsleepHow, FellAsleepWhere, User
+from baby_sleep.schemas import (
+    BULK_MAX_ROWS,
+    SleepBulkProblem,
+    SleepBulkRow,
+    SleepImportFileProblem,
+    SleepImportOut,
+    SleepImportRow,
+)
+from baby_sleep.services import sleep_bulk
+from baby_sleep.services.export import FORMULA_START, STILL_ASLEEP
+from baby_sleep.services.sleep import get_open_session
+
+# The columns read, by their header in lower case → the field they fill.
+COLUMNS = {
+    "fell asleep": "start_at",
+    "woke up": "end_at",
+    "notes": "notes",
+    "fell asleep where": "fell_asleep_where",
+    "fell asleep how": "fell_asleep_how",
+}
+REQUIRED = ("fell asleep", "woke up")
+NOTES_MAX = 2000  # the same as every other way of writing a note (schemas.SleepManualCreate)
+TEXT_SHOWN_MAX = 40  # a cell that couldn't be read is shown back, cut to this many characters
+
+# Fixed English texts; the app shows its own translation of each ``type``.
+MISSING_VALUE = "This cell is empty"
+BAD_TIME = "Not a date and time; write it like 2026-11-01 20:15"
+CLOCK_GAP = "This time doesn't exist on the baby's clock (the clocks moved forward)"
+BAD_TAG = "Not one of the words this column takes"
+NOTE_TOO_LONG = f"The note is longer than {NOTES_MAX} characters"
+STILL_ASLEEP_MSG = "Only finished sleeps can be added: fill in the wake-up time"
+OVERLAPS_LINE = "Overlaps line {line} of this file"
+
+ZIP_MAGIC = b"PK\x03\x04"  # every .xlsx file is a zip
+OLE_MAGIC = b"\xd0\xcf\x11\xe0"  # the old .xls format, which openpyxl can't read
+
+
+class ImportFileError(Exception):
+    """The whole file can't be used; ``problem`` says why (the answer is 422)."""
+
+    def __init__(
+        self, kind: str, msg: str, ctx: dict[str, int] | None = None
+    ) -> None:  # kind: SleepImportFileProblem.type
+        super().__init__(msg)
+        self.problem = SleepImportFileProblem.model_validate(
+            {"loc": ["file"], "type": kind, "msg": msg, "ctx": ctx}
+        )
+
+
+# ---------- reading the file into a table ----------
+
+
+def _check_unpacked_size(data: bytes) -> None:
+    """Refuse an .xlsx file whose contents unpack to more than the limit (a "zip bomb"). The
+    sizes come from the zip's own directory; a file that lies about them fails to unpack
+    later, which openpyxl reports as an error."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            unpacked = sum(info.file_size for info in z.infolist())
+    except (zipfile.BadZipFile, ValueError) as e:
+        raise ImportFileError("unreadable", "This Excel file can't be opened") from e
+    if unpacked > tuning.IMPORT_MAX_UNPACKED_BYTES:
+        raise ImportFileError("too_big", "This Excel file is too big")
+
+
+def _xlsx_table(data: bytes) -> list[list[object]]:
+    """The "Sleep log" sheet of an Excel file (or its first sheet), as rows of cell values."""
+    _check_unpacked_size(data)
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as e:  # openpyxl raises many kinds for a broken file
+        raise ImportFileError("unreadable", "This Excel file can't be opened") from e
+    try:
+        ws = wb["Sleep log"] if "Sleep log" in wb.sheetnames else wb.worksheets[0]
+        # One row more than the limit after the header is enough to say "too many": a sheet
+        # with thousands of rows isn't read to the end.
+        rows = []
+        for row in ws.iter_rows(values_only=True):
+            rows.append(list(row))
+            if sum(1 for r in rows if not _blank(r)) > BULK_MAX_ROWS + 1:
+                break
+        return rows
+    except Exception as e:
+        raise ImportFileError("unreadable", "This Excel file can't be opened") from e
+    finally:
+        wb.close()
+
+
+def _csv_table(data: bytes) -> list[list[object]]:
+    """A CSV file as rows of text. UTF-8 (with or without the byte order mark Excel adds);
+    the separator is a comma, or a semicolon or tab when the header uses one (Excel in some
+    languages saves CSV with semicolons)."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as e:
+        raise ImportFileError("unreadable", "Save the file as CSV UTF-8 and try again") from e
+    if "\x00" in text:  # e.g. UTF-16, which decodes as UTF-8 only by accident
+        raise ImportFileError("unreadable", "Save the file as CSV UTF-8 and try again")
+    first = text.split("\n", 1)[0]
+    delimiter = max((",", ";", "\t"), key=first.count) if first else ","
+    return [list(row) for row in csv.reader(io.StringIO(text), delimiter=delimiter)]
+
+
+def _table(data: bytes) -> list[list[object]]:
+    """The file as rows of cells: an Excel file by its content (phones don't always keep the
+    file name), anything else as CSV."""
+    if len(data) > tuning.IMPORT_MAX_BYTES:
+        raise ImportFileError("too_big", "The file is too big")
+    if data.startswith(OLE_MAGIC):
+        raise ImportFileError("unreadable", "Old Excel files (.xls) can't be read: save as .xlsx")
+    return _xlsx_table(data) if data.startswith(ZIP_MAGIC) else _csv_table(data)
+
+
+def _blank(row: list[object]) -> bool:
+    return all(v is None or str(v).strip() == "" for v in row)
+
+
+# ---------- reading the rows ----------
+
+
+@dataclass
+class _Line:
+    """One non-blank line of the file, as read (before the checks against the log)."""
+
+    line: int  # the line (spreadsheet row) number in the file, from 1
+    start_text: str
+    end_text: str
+    start: datetime | None = None
+    end: datetime | None = None
+    still_asleep: bool = False  # "Woke up" says "still asleep"
+    notes: str | None = None
+    where: FellAsleepWhere | None = None
+    how: FellAsleepHow | None = None
+    problems: list[tuple[str, str, str]] = field(default_factory=list)  # (field, type, msg)
+
+
+def _text(value: object) -> str:
+    """A cell as text: stripped, and without the apostrophe the CSV export puts in front of
+    text that looks like a formula (``export._csv_text``)."""
+    text = "" if value is None else str(value).strip()
+    if text.startswith("'") and text[1:].startswith(FORMULA_START):
+        text = text[1:]
+    return text
+
+
+def _on_baby_clock(wall: datetime, tz: ZoneInfo) -> datetime | None:
+    """A wall-clock time on the baby's clock as an instant, or None for a time the clocks
+    skipped (02:30 on the night they move forward). A time the clocks go through twice
+    (the night they move back) is the first of the two, as everywhere in Python."""
+    aware = wall.replace(tzinfo=tz)
+    if aware.astimezone(UTC).astimezone(tz).replace(tzinfo=None) != wall:
+        return None
+    return aware
+
+
+def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime | None:
+    """A "Fell asleep" / "Woke up" cell as an instant, or None with the problem noted."""
+    if isinstance(value, datetime):  # a real date cell in Excel: a wall-clock time
+        # Excel keeps times as fractions of a day, so 20:00 can come back a hair early.
+        wall = (value + timedelta(microseconds=500_000)).replace(tzinfo=None, microsecond=0)
+    else:
+        text = _text(value)
+        if not text:
+            line.problems.append((name, "missing_value", MISSING_VALUE))
+            return None
+        try:
+            # "2026-11-01 20:15", with seconds, with a "T", or with an offset. A date alone
+            # isn't a time: it would silently mean midnight.
+            if ":" not in text:
+                raise ValueError(text)
+            parsed = datetime.fromisoformat(text)
+        except ValueError:
+            line.problems.append((name, "bad_time", BAD_TIME))
+            return None
+        if parsed.tzinfo is not None:
+            return parsed
+        wall = parsed.replace(microsecond=0)
+    aware = _on_baby_clock(wall, tz)
+    if aware is None:
+        line.problems.append((name, "clock_gap", CLOCK_GAP))
+    return aware
+
+
+def _read_tag[T: (FellAsleepWhere, FellAsleepHow)](
+    value: object, kind: type[T], line: _Line, name: str
+) -> T | None:
+    """A where/how cell ("on their own", "Crib") as its value, None when empty."""
+    text = _text(value).casefold().replace(" ", "_")
+    if not text:
+        return None
+    try:
+        return kind(text)
+    except ValueError:
+        line.problems.append((name, "bad_tag", BAD_TAG))
+        return None
+
+
+def _cell_text(value: object) -> str:
+    """A time cell as written, to show back next to its problem."""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M")
+    return _text(value)[:TEXT_SHOWN_MAX]
+
+
+def _read_lines(table: list[list[object]], tz: ZoneInfo) -> list[_Line]:
+    """The file's non-blank lines after the header, read into ``_Line``s."""
+    numbered = [(n, row) for n, row in enumerate(table, start=1) if not _blank(row)]
+    if not numbered:
+        raise ImportFileError("no_rows", "The file is empty")
+    header = numbered[0][1]
+    columns: dict[str, int] = {}
+    for i, name in enumerate(header):
+        key = " ".join(_text(name).casefold().split())
+        if key in COLUMNS and key not in columns:
+            columns[key] = i
+    if any(name not in columns for name in REQUIRED):
+        raise ImportFileError(
+            "missing_columns", 'The file needs the columns "Fell asleep" and "Woke up"'
+        )
+    data = numbered[1:]
+    if not data:
+        raise ImportFileError("no_rows", "The file has no sleeps under its header")
+    if len(data) > BULK_MAX_ROWS:
+        raise ImportFileError(
+            "too_many_rows",
+            f"At most {BULK_MAX_ROWS} sleeps per file",
+            {"max": BULK_MAX_ROWS, "rows": len(data)},
+        )
+
+    def cell(row: list[object], name: str) -> object:
+        i = columns.get(name)
+        return row[i] if i is not None and i < len(row) else None
+
+    lines = []
+    for n, row in data:
+        start_v, end_v = cell(row, "fell asleep"), cell(row, "woke up")
+        line = _Line(n, _cell_text(start_v), _cell_text(end_v))
+        line.start = _read_time(start_v, tz, line, "start_at")
+        if _text(end_v).casefold() == STILL_ASLEEP:
+            line.still_asleep = True
+        else:
+            line.end = _read_time(end_v, tz, line, "end_at")
+        notes = _text(cell(row, "notes"))
+        if len(notes) > NOTES_MAX:
+            line.problems.append(("notes", "note_too_long", NOTE_TOO_LONG))
+        line.notes = notes[:NOTES_MAX] or None
+        line.where = _read_tag(
+            cell(row, "fell asleep where"), FellAsleepWhere, line, "fell_asleep_where"
+        )
+        line.how = _read_tag(cell(row, "fell asleep how"), FellAsleepHow, line, "fell_asleep_how")
+        lines.append(line)
+    return lines
+
+
+# ---------- checking and saving ----------
+
+
+def _file_problem(
+    index: int, name: str, kind: str, msg: str, other: int | None = None
+) -> SleepBulkProblem:
+    """A problem of the file's line ``index`` (from 0), in the shape of the bulk problems."""
+    return SleepBulkProblem.model_validate(
+        {
+            "loc": ["file", "rows", index, name],
+            "type": kind,
+            "msg": msg,
+            "ctx": None if other is None else {"other_row": other},
+        }
+    )
+
+
+def _match_running(db: Session, baby_id: uuid.UUID, line: _Line) -> uuid.UUID | None:
+    """For a "still asleep" line: the running sleep's id when the line is that sleep (an
+    exported file uploaded back while the baby sleeps), else None with the problem noted."""
+    running = get_open_session(db, baby_id)
+    if (
+        running is not None
+        and line.start is not None
+        and running.start_at.replace(second=0, microsecond=0)
+        == line.start.astimezone(UTC).replace(second=0, microsecond=0)
+    ):
+        return running.id
+    line.problems.append(("end_at", "still_asleep", STILL_ASLEEP_MSG))
+    return None
+
+
+def import_file(
+    db: Session,
+    baby: Baby,
+    user: User,
+    data: bytes,
+    *,
+    save: bool,
+    now: datetime | None = None,
+) -> SleepImportOut:
+    """Read ``data`` (a CSV or .xlsx file) and check every line against the log.
+
+    ``save`` False: the preview, nothing written. ``save`` True: the new lines are saved in
+    one transaction if no line has a problem; otherwise ``sleep_bulk.BulkRowsInvalid`` lists
+    every problem and nothing is saved. Raises ``ImportFileError`` for a file that can't be
+    used at all.
+    """
+    now = now or datetime.now(UTC)
+    lines = _read_lines(_table(data), ZoneInfo(baby.timezone))
+
+    problems: dict[int, list[SleepBulkProblem]] = {i: [] for i in range(len(lines))}
+    running_match: dict[int, uuid.UUID] = {}
+    for i, line in enumerate(lines):
+        if line.still_asleep and not line.problems:
+            sid = _match_running(db, baby.id, line)
+            if sid is not None:
+                running_match[i] = sid
+        problems[i] += [_file_problem(i, f, k, m) for f, k, m in line.problems]
+
+    # Every line whose two times could be read goes through the bulk checks, also one with a
+    # bad tag or a long note, so its overlaps are told now too, not after the tag is fixed.
+    # ``kept[j]`` is the file line of bulk row j.
+    kept: list[int] = []
+    rows: list[SleepBulkRow] = []
+    for i, line in enumerate(lines):
+        if line.start is None or line.end is None or line.still_asleep:
+            continue
+        kept.append(i)
+        rows.append(
+            SleepBulkRow(
+                start_at=line.start,
+                end_at=line.end,
+                notes=line.notes,
+                fell_asleep_where=line.where,
+                fell_asleep_how=line.how,
+            )
+        )
+    check = sleep_bulk.check_rows(db, baby.id, rows, now)
+    for p in check.problems:
+        i = kept[int(p.loc[2])]
+        other = p.ctx["other_row"] if p.ctx else None
+        if other is None:
+            problems[i].append(_file_problem(i, str(p.loc[3]), p.type, p.msg))
+        else:  # an overlap with another line: name that line, as the file numbers it
+            o = kept[other]
+            msg = OVERLAPS_LINE.format(line=lines[o].line)
+            problems[i].append(_file_problem(i, str(p.loc[3]), p.type, msg, o))
+    # A line with a problem of its own isn't a duplicate: it is a problem until it is fixed.
+    duplicates = {
+        kept[j]: sid for j, sid in check.duplicates.items() if not problems[kept[j]]
+    } | running_match
+
+    all_problems = [p for i in range(len(lines)) for p in problems[i]]
+    added: dict[int, uuid.UUID] = {}
+    if save:
+        if all_problems:
+            raise sleep_bulk.BulkRowsInvalid(all_problems)
+        saved = sleep_bulk.save_rows(db, baby, user, rows, check)
+        added = {kept[j]: s.id for j, s in saved.items()}
+
+    out_rows = []
+    for i, line in enumerate(lines):
+        if problems[i]:
+            status = "problem"
+        elif i in duplicates:
+            status = "duplicate"
+        else:
+            status = "added" if save else "new"
+        long = (
+            line.start is not None
+            and line.end is not None
+            and line.end - line.start > timedelta(minutes=tuning.BULK_LONG_SLEEP_MIN)
+        )
+        out_rows.append(
+            SleepImportRow(
+                line=line.line,
+                start_at=line.start.astimezone(UTC) if line.start else None,
+                end_at=line.end.astimezone(UTC) if line.end else None,
+                start_text=line.start_text,
+                end_text=line.end_text,
+                notes=line.notes,
+                fell_asleep_where=line.where,
+                fell_asleep_how=line.how,
+                status=status,
+                problems=problems[i],
+                long=long,
+                sleep_id=added.get(i) or duplicates.get(i),
+            )
+        )
+    statuses = [r.status for r in out_rows]
+    return SleepImportOut(
+        saved=save,
+        added=statuses.count("added") + statuses.count("new"),
+        skipped=statuses.count("duplicate"),
+        problems=statuses.count("problem"),
+        rows=out_rows,
+    )

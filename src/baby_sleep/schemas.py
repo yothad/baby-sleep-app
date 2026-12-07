@@ -306,13 +306,16 @@ class SleepLogOut(SleepOut):
 BULK_MAX_ROWS = 200
 
 
-class SleepBulkRow(BaseModel):
+class SleepBulkRow(SleepTags):
     """One row of ``POST /sleep/bulk``: a finished sleep, typed in after the fact.
 
     The times are plain ``datetime`` here, not ``AwareDatetime``: a time without an offset
     is reported as a problem of its row by ``services.sleep_bulk``, next to the other rows'
     problems, instead of refusing the whole request with a bare 422 that hides them. The
     service also checks the order, the future and overlaps, for the same reason.
+
+    Where and how the baby fell asleep (#21) are optional, as everywhere: the form doesn't
+    ask, an uploaded file may say (slice 2).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -364,9 +367,73 @@ class SleepBulkProblem(BaseModel):
         "end_in_future",
         "overlaps_existing",
         "overlaps_row",
+        # Only from an uploaded file (``services.sleep_import``), where ``loc`` is
+        # ``["file", "rows", <index>, <field>]``: a cell left empty, a cell that isn't a date
+        # and time, a time the clocks skipped on the baby's clock, a where/how word not on the
+        # list, a note longer than 2000 characters, "still asleep" for a sleep not running.
+        "missing_value",
+        "bad_time",
+        "clock_gap",
+        "bad_tag",
+        "note_too_long",
+        "still_asleep",
     ]
     msg: str
     ctx: dict[str, int] | None = None
+
+
+# ---------- upload a file of sleeps (#38, slice 2) ----------
+
+
+class SleepImportFileProblem(BaseModel):
+    """Why a whole uploaded file can't be read (422, ``detail`` is a list of one of these).
+
+    The same shape as ``SleepBulkProblem``, with ``loc`` = ``["file"]``. ``ctx`` gives the
+    numbers for "too many rows": ``{"max": 200, "rows": 250}``.
+    """
+
+    loc: list[str]
+    type: Literal["too_big", "unreadable", "missing_columns", "no_rows", "too_many_rows"]
+    msg: str
+    ctx: dict[str, int] | None = None
+
+
+class SleepImportRow(BaseModel):
+    """One line of an uploaded file, as read and checked.
+
+    ``status``: "new" (would be added; the preview), "added" (saved), "duplicate" (the same
+    start and end, to the minute, as a sleep already in the log: skipped) or "problem" (see
+    ``problems``; nothing in the file is saved until every line is fine). ``start_text`` and
+    ``end_text`` are the cells as written, to show a time that couldn't be read. ``long``:
+    longer than ``tuning.BULK_LONG_SLEEP_MIN``, worth a second look (a warning, not a block).
+    """
+
+    line: int  # the line (spreadsheet row) in the file; the header is line 1
+    start_at: datetime | None
+    end_at: datetime | None
+    start_text: str
+    end_text: str
+    notes: str | None
+    fell_asleep_where: FellAsleepWhere | None = None
+    fell_asleep_how: FellAsleepHow | None = None
+    status: Literal["new", "added", "duplicate", "problem"]
+    problems: list[SleepBulkProblem] = Field(default_factory=list)
+    long: bool = False
+    sleep_id: uuid.UUID | None = None  # the new sleep, or the logged one a duplicate matched
+
+
+class SleepImportOut(BaseModel):
+    """Answer to an upload: the preview (``saved`` false) or what was saved (201).
+
+    ``added`` is the number of lines that would be added (preview) or were added, ``skipped``
+    the duplicates, ``problems`` the lines with a problem (always 0 once saved).
+    """
+
+    saved: bool
+    added: int
+    skipped: int
+    problems: int
+    rows: list[SleepImportRow]
 
 
 class SleepStatus(BaseModel):

@@ -58,3 +58,25 @@ AUTO_STOP_NO_AGE = (3 * 60 + 30, 13 * 60)
 # "HH:MM". Safe range: about 08:00 to 11:00. Earlier cuts real late mornings (the parent can
 # fix the end); later lets a forgotten resettle run on into the day.
 AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
+
+# ---------- adding several sleeps at once, and uploading a file of them (#38) ----------
+
+# A sleep longer than this is flagged "Is this right?" before it is saved, on the "Add
+# several" form and in the preview of an uploaded file. It catches a typo such as 14:30 →
+# 14:15 (meant 15:15), which the form's next-morning rule would read as a 23 h 45 min sleep.
+# A warning, not a block: the parent can save it as it is. The app's form uses the same
+# number (BULK_LONG_MIN in static/app.js; tests/test_bulk_screen.py keeps them equal).
+# Unit: minutes. Safe range: about 14 to 20 hours. Lower flags real long nights; higher
+# misses more typos.
+BULK_LONG_SLEEP_MIN = 16 * 60
+
+# The largest file the upload accepts. A full 200-row file (the row limit, BULK_MAX_ROWS in
+# schemas.py) is about 30 KB as CSV and 15 KB as Excel; an exported Excel file with many
+# comments is bigger, but still well under this. Unit: bytes. Safe range: 200 KB to 5 MB.
+# Higher only lets bigger junk through before it is refused.
+IMPORT_MAX_BYTES = 1_000_000
+
+# The most an uploaded Excel file may unpack to. An .xlsx file is a zip, and a tiny zip can
+# unpack to gigabytes (a "zip bomb"), so the sizes inside are checked before the file is
+# read. A 200-row sheet unpacks to well under 1 MB. Unit: bytes. Safe range: 5 MB to 50 MB.
+IMPORT_MAX_UNPACKED_BYTES = 20_000_000

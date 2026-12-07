@@ -1,0 +1,503 @@
+"""Upload sleeps from a CSV or Excel file: ``POST /api/babies/{id}/sleep/import`` (#38, slice 2).
+
+The rules under test:
+
+* The file has the columns of the export's "Sleep log" sheet. Only **Fell asleep** and
+  **Woke up** are needed; **Notes**, **Fell asleep where** and **Fell asleep how** are read
+  when present; every other column (sleep day, minutes, ...) is filled by the app and ignored.
+  So an exported file can be edited and uploaded back.
+* Times in the file are wall-clock times **on the baby's clock** (as the export writes them).
+* ``?dry_run=true`` returns the **preview**: each line "new", "duplicate" or "problem" with
+  its problems, and a long-sleep flag. Nothing is saved.
+* Without ``dry_run`` the file is saved through the same service as "Add several"
+  (``services.sleep_bulk``): **all or nothing**, the 200-row limit, duplicates skipped.
+* Duplicates match **to the minute**, so a file that lost the seconds of button sleeps (the
+  export shows hh:mm) is still a duplicate when uploaded back.
+* **Parents only** (``write_access``).
+
+Synthetic babies only.
+"""
+
+import csv
+import io
+import uuid
+import zipfile
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook, load_workbook
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from baby_sleep import tuning
+from baby_sleep.models import BabyMember, SleepSession
+from baby_sleep.schemas import BULK_MAX_ROWS
+from baby_sleep.services.export import SLEEP_LOG_HEADERS
+from tests.conftest import World, assert_stats_match_recompute
+
+IL = ZoneInfo("Asia/Jerusalem")  # the synthetic baby's time zone (the default)
+# A whole minute a few days back, on the baby's clock.
+DAY = (datetime.now(IL) - timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+FMT = "%Y-%m-%d %H:%M"
+
+
+def _at(hours: float, day: datetime = DAY) -> str:
+    """A wall-clock time ``hours`` after midnight of ``day``, as the file writes it."""
+    return (day + timedelta(hours=hours)).strftime(FMT)
+
+
+def _csv(rows: list[list[str]], header: list[str] | None = None, delimiter: str = ",") -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf, delimiter=delimiter)
+    w.writerow(header or ["Fell asleep", "Woke up", "Notes"])
+    w.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+def _xlsx(
+    rows: list[list[Any]], header: list[str] | None = None, sheet: str = "Sleep log"
+) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = sheet
+    ws.append(header or ["Fell asleep", "Woke up", "Notes"])
+    for row in rows:
+        ws.append(row)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _upload(
+    client: TestClient,
+    world: World,
+    data: bytes,
+    *,
+    dry_run: bool = False,
+    headers: dict[str, str] | None = None,
+    name: str = "sleeps.csv",
+) -> Any:
+    url = f"/api/babies/{world.baby_id}/sleep/import" + ("?dry_run=true" if dry_run else "")
+    return client.post(
+        url,
+        files={"file": (name, data, "application/octet-stream")},
+        headers=world.mom if headers is None else headers,
+    )
+
+
+def _count(factory: sessionmaker[Session], baby_id: str) -> int:
+    with factory() as db:
+        n = db.scalar(
+            select(func.count())
+            .select_from(SleepSession)
+            .where(SleepSession.baby_id == uuid.UUID(baby_id))
+        )
+        return n or 0
+
+
+def _sleeps(factory: sessionmaker[Session], baby_id: str) -> list[SleepSession]:
+    with factory() as db:
+        return list(
+            db.scalars(
+                select(SleepSession)
+                .where(SleepSession.baby_id == uuid.UUID(baby_id))
+                .order_by(SleepSession.start_at)
+            )
+        )
+
+
+def _types(row: dict[str, Any]) -> list[str]:
+    return [p["type"] for p in row["problems"]]
+
+
+# ---------- preview ----------
+
+
+def test_preview_lists_every_line_and_saves_nothing(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    data = _csv([[_at(20), _at(30.5), "grandma's"], [_at(37), _at(38.5), ""]])
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["saved"] is False
+    assert (body["added"], body["skipped"], body["problems"]) == (2, 0, 0)
+    first, second = body["rows"]
+    assert first["line"] == 2 and second["line"] == 3  # the header is line 1
+    assert first["status"] == "new" and first["notes"] == "grandma's"
+    # Read on the baby's clock: 20:00 in Jerusalem.
+    assert datetime.fromisoformat(first["start_at"]) == DAY.replace(hour=20).astimezone(UTC)
+    assert second["notes"] is None
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_preview_marks_problems_by_line_and_duplicates(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    logged = {
+        "start_at": (DAY + timedelta(hours=13)).isoformat(),
+        "end_at": (DAY + timedelta(hours=14)).isoformat(),
+    }
+    r = client.post(f"/api/babies/{world.baby_id}/sleep", json=logged, headers=world.mom)
+    assert r.status_code == 201, r.text
+    future = datetime.now(IL) + timedelta(days=2)
+    data = _csv(
+        [
+            [_at(9), _at(10), "fine"],
+            [_at(13), _at(14), "already logged"],
+            ["06/12/2026 20:00", _at(21), ""],  # not a date the file format allows
+            ["", _at(22), ""],
+            [_at(16), _at(15), ""],  # wake-up before the start
+            [_at(0, future), _at(1, future), ""],
+            [_at(13.5), _at(15.5), "overlaps the logged nap"],
+        ]
+    )
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    rows = body["rows"]
+    assert [x["status"] for x in rows] == [
+        "new",
+        "duplicate",
+        "problem",
+        "problem",
+        "problem",
+        "problem",
+        "problem",
+    ]
+    assert (body["added"], body["skipped"], body["problems"]) == (1, 1, 5)
+    assert _types(rows[2]) == ["bad_time"] and rows[2]["start_text"] == "06/12/2026 20:00"
+    assert _types(rows[3]) == ["missing_value"]
+    assert _types(rows[4]) == ["end_before_start"]
+    assert _types(rows[5]) == ["start_in_future", "end_in_future"]
+    assert _types(rows[6]) == ["overlaps_existing"]
+    # Each problem says which line and field it is about.
+    assert rows[3]["problems"][0]["loc"] == ["file", "rows", 3, "start_at"]
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
+def test_preview_flags_a_very_long_sleep(client: TestClient, world: World) -> None:
+    """The same long-sleep warning as the "Add several" form: a hint, not a block."""
+    limit = tuning.BULK_LONG_SLEEP_MIN
+    data = _csv(
+        [
+            [_at(1), _at(1 + limit / 60), "exactly the limit"],
+            [_at(24 + 1), (DAY + timedelta(hours=25, minutes=limit + 1)).strftime(FMT), "longer"],
+        ]
+    )
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert [x["long"] for x in rows] == [False, True]
+    assert {x["status"] for x in rows} == {"new"}
+
+
+def test_rows_that_overlap_each_other_point_at_the_other_line(
+    client: TestClient, world: World
+) -> None:
+    data = _csv([[_at(9), _at(11), ""], ["", "", ""], [_at(10), _at(12), ""]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    # The blank line 3 is skipped, but the line numbers stay those of the file.
+    assert [x["line"] for x in rows] == [2, 4]
+    assert _types(rows[0]) == ["overlaps_row"] and _types(rows[1]) == ["overlaps_row"]
+    assert rows[0]["problems"][0]["ctx"] == {"other_row": 1}
+    assert rows[1]["problems"][0]["ctx"] == {"other_row": 0}
+
+
+# ---------- saving ----------
+
+
+def test_import_saves_all_rows_with_their_tags(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    header = ["Fell asleep", "Woke up", "Notes", "Fell asleep where", "Fell asleep how"]
+    data = _csv(
+        [
+            [_at(20), _at(30.5), "from the paper log", "crib", "on their own"],
+            [_at(37), _at(38.5), "", "Stroller", ""],
+        ],
+        header,
+    )
+    r = _upload(client, world, data)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["saved"] is True and body["added"] == 2
+    assert {x["status"] for x in body["rows"]} == {"added"}
+    sleeps = _sleeps(db_session_factory, world.baby_id)
+    assert len(sleeps) == 2
+    night = sleeps[0]
+    assert night.start_at == DAY.replace(hour=20).astimezone(UTC)
+    assert night.duration_minutes == 630
+    assert night.source.value == "manual" and night.end_reason is not None
+    assert night.end_reason.value == "manual"
+    assert night.notes == "from the paper log"
+    assert night.fell_asleep_where is not None and night.fell_asleep_where.value == "crib"
+    assert night.fell_asleep_how is not None and night.fell_asleep_how.value == "on_their_own"
+    assert sleeps[1].fell_asleep_where is not None
+    assert sleeps[1].fell_asleep_where.value == "stroller"
+    assert sleeps[1].fell_asleep_how is None
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_one_bad_line_saves_nothing(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    data = _csv([[_at(9), _at(10), ""], [_at(11), "soon", ""]])
+    r = _upload(client, world, data)
+    assert r.status_code == 422, r.text
+    detail = r.json()["detail"]
+    assert [(p["loc"], p["type"]) for p in detail] == [(["file", "rows", 1, "end_at"], "bad_time")]
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_uploading_the_same_file_twice_adds_nothing_new(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    data = _csv([[_at(20), _at(30.5), ""], [_at(37), _at(38.5), ""]])
+    assert _upload(client, world, data).status_code == 201
+    r = _upload(client, world, data)
+    assert r.status_code == 201, r.text
+    assert (r.json()["added"], r.json()["skipped"]) == (0, 2)
+    assert _count(db_session_factory, world.baby_id) == 2
+
+
+def test_tag_words_that_are_not_on_the_list_are_problems(client: TestClient, world: World) -> None:
+    header = ["Fell asleep", "Woke up", "Fell asleep where", "Fell asleep how"]
+    data = _csv([[_at(9), _at(10), "sofa", "patting"]], header)
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert _types(rows[0]) == ["bad_tag", "bad_tag"]
+    assert [p["loc"][3] for p in rows[0]["problems"]] == ["fell_asleep_where", "fell_asleep_how"]
+
+
+def test_a_note_too_long_is_a_problem(client: TestClient, world: World) -> None:
+    data = _csv([[_at(9), _at(10), "x" * 2001]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert _types(rows[0]) == ["note_too_long"]
+
+
+# ---------- the file itself ----------
+
+
+def test_excel_file_with_real_dates_is_read(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    start = (DAY + timedelta(hours=20)).replace(tzinfo=None)
+    data = _xlsx([[start, start + timedelta(hours=10), "from Excel"], [None, None, None]])
+    r = _upload(client, world, data, name="sleeps.xlsx")
+    assert r.status_code == 201, r.text
+    assert r.json()["added"] == 1
+    assert _sleeps(db_session_factory, world.baby_id)[0].duration_minutes == 600
+
+
+def test_excel_reads_the_sleep_log_sheet_when_there_are_several(
+    client: TestClient, world: World
+) -> None:
+    wb = Workbook()
+    first = wb.active
+    assert first is not None
+    first.title = "How to fill in"
+    first.append(["Nothing here"])
+    log = wb.create_sheet("Sleep log")
+    log.append(["Fell asleep", "Woke up"])
+    log.append([_at(9), _at(10)])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = _upload(client, world, buf.getvalue(), dry_run=True, name="x.xlsx")
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1
+
+
+def test_semicolons_and_a_byte_order_mark_are_fine(client: TestClient, world: World) -> None:
+    data = "﻿".encode() + _csv([[_at(9), _at(10), "שינה בעגלה"]], delimiter=";")
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["rows"][0]["notes"] == "שינה בעגלה"
+
+
+def test_headers_are_matched_without_case_or_spaces(client: TestClient, world: World) -> None:
+    data = _csv([["x", _at(9), _at(10)]], [" sleep day", "FELL ASLEEP ", "woke up"])
+    assert _upload(client, world, data, dry_run=True).json()["added"] == 1
+
+
+@pytest.mark.parametrize(
+    ("data", "kind"),
+    [
+        (b"", "no_rows"),
+        (b"Fell asleep,Woke up\n", "no_rows"),
+        (b"Start,End\n2026-01-01 10:00,2026-01-01 11:00\n", "missing_columns"),
+        ("Fell asleep,Woke up\n".encode("utf-16"), "unreadable"),
+        (b"PK\x03\x04 not really a zip", "unreadable"),
+        (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 old Excel", "unreadable"),
+    ],
+)
+def test_files_that_cannot_be_read_get_one_clear_problem(
+    client: TestClient, world: World, data: bytes, kind: str
+) -> None:
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 422, r.text
+    (problem,) = r.json()["detail"]
+    assert problem["loc"] == ["file"] and problem["type"] == kind and problem["msg"]
+
+
+def test_more_rows_than_the_limit_are_refused(client: TestClient, world: World) -> None:
+    start = DAY - timedelta(days=200)
+    rows = [[_at(i * 6, start), _at(i * 6 + 1, start), ""] for i in range(BULK_MAX_ROWS + 1)]
+    r = _upload(client, world, _csv(rows), dry_run=True)
+    assert r.status_code == 422
+    (problem,) = r.json()["detail"]
+    assert problem["type"] == "too_many_rows"
+    assert problem["ctx"] == {"max": BULK_MAX_ROWS, "rows": BULK_MAX_ROWS + 1}
+
+
+def test_a_file_too_big_is_refused(client: TestClient, world: World) -> None:
+    data = b"Fell asleep,Woke up\n" + b"x" * tuning.IMPORT_MAX_BYTES
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "too_big"
+
+
+def test_an_excel_file_that_unpacks_too_big_is_refused(client: TestClient, world: World) -> None:
+    """A small zip can unpack to gigabytes: the sizes inside are checked before reading."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/sharedStrings.xml", b"a" * (tuning.IMPORT_MAX_UNPACKED_BYTES + 1))
+    assert len(buf.getvalue()) < tuning.IMPORT_MAX_BYTES
+    r = _upload(client, world, buf.getvalue(), dry_run=True, name="bomb.xlsx")
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "too_big"
+
+
+# ---------- times on the baby's clock ----------
+
+
+def test_a_time_skipped_by_the_spring_clock_change_is_a_problem(
+    client: TestClient, world: World
+) -> None:
+    """Jerusalem moved from 02:00 to 03:00 on 27 Mar 2026: 02:30 never happened there."""
+    data = _csv([["2026-03-27 02:30", "2026-03-27 06:00", ""]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert _types(rows[0]) == ["clock_gap"]
+
+
+def test_a_night_across_the_spring_clock_change_keeps_its_real_length(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    data = _csv([["2026-03-26 20:00", "2026-03-27 06:00", ""]])
+    assert _upload(client, world, data).status_code == 201
+    assert _sleeps(db_session_factory, world.baby_id)[0].duration_minutes == 540
+
+
+def test_a_time_with_its_own_offset_keeps_it(client: TestClient, world: World) -> None:
+    data = _csv([[(DAY + timedelta(hours=9)).astimezone(UTC).isoformat(), _at(10), ""]])
+    row = _upload(client, world, data, dry_run=True).json()["rows"][0]
+    assert row["status"] == "new"
+    assert datetime.fromisoformat(row["start_at"]) == DAY.replace(hour=9).astimezone(UTC)
+
+
+# ---------- round trip with the export ----------
+
+
+def test_an_exported_file_uploads_back_as_duplicates(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Export → upload back: every sleep is a duplicate, the running one included, also for
+    button sleeps that carry seconds (the CSV has whole minutes)."""
+    with_seconds = DAY + timedelta(hours=9, seconds=37)
+    client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={
+            "start_at": with_seconds.isoformat(),
+            "end_at": (with_seconds + timedelta(minutes=50, seconds=11)).isoformat(),
+            "notes": "=1+1",
+        },
+        headers=world.mom,
+    )
+    client.post(f"/api/babies/{world.baby_id}/sleep/start", headers=world.mom)
+
+    for path, name in (("export.csv", "log.csv"), ("export.xlsx", "log.xlsx")):
+        exported = client.get(f"/api/babies/{world.baby_id}/sleep/{path}", headers=world.mom)
+        assert exported.status_code == 200
+        r = _upload(client, world, exported.content, dry_run=True, name=name)
+        assert r.status_code == 200, (name, r.text)
+        assert [x["status"] for x in r.json()["rows"]] == ["duplicate", "duplicate"], name
+    assert _count(db_session_factory, world.baby_id) == 2
+
+
+def test_still_asleep_is_only_allowed_for_the_running_sleep(
+    client: TestClient, world: World
+) -> None:
+    data = _csv([[_at(9), "still asleep", ""]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert _types(rows[0]) == ["still_asleep"]
+
+
+def test_the_template_has_the_export_columns(client: TestClient, world: World) -> None:
+    r = client.get(f"/api/babies/{world.baby_id}/sleep/import-template.csv", headers=world.mom)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert 'filename="sleep-log-template.csv"' in r.headers["content-disposition"]
+    text = r.content.decode("utf-8-sig")
+    assert next(csv.reader(io.StringIO(text))) == list(SLEEP_LOG_HEADERS)
+
+    r = client.get(f"/api/babies/{world.baby_id}/sleep/import-template.xlsx", headers=world.mom)
+    assert r.status_code == 200
+    wb = load_workbook(io.BytesIO(r.content))
+    assert wb.sheetnames[0] == "Sleep log"
+    assert next(wb["Sleep log"].iter_rows(values_only=True)) == SLEEP_LOG_HEADERS
+    assert wb["Sleep log"].max_row == 1
+    # The empty template, filled in, uploads.
+    ws = wb["Sleep log"]
+    ws.append([None, None, _at(9), _at(10)])
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert _upload(client, world, buf.getvalue(), dry_run=True).json()["added"] == 1
+
+
+# ---------- access ----------
+
+
+def test_consultant_may_not_import(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    data = _csv([[_at(9), _at(10), ""]])
+    assert _upload(client, world, data, headers=world.consultant).status_code == 403
+    assert _upload(client, world, data, dry_run=True, headers=world.consultant).status_code == 403
+    for name in ("import-template.csv", "import-template.xlsx"):
+        url = f"/api/babies/{world.baby_id}/sleep/{name}"
+        assert client.get(url, headers=world.consultant).status_code == 403
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_ended_consultant_and_outsiders_get_404(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    data = _csv([[_at(9), _at(10), ""]])
+    assert _upload(client, world, data, headers=world.stranger).status_code == 404
+    url = f"/api/babies/{world.baby_id}/sleep/import"
+    assert client.post(url, files={"file": ("a.csv", data)}).status_code == 401
+    with db_session_factory() as db:
+        m = db.get(BabyMember, uuid.UUID(world.consultant_member_id))
+        assert m is not None
+        m.access_until = datetime.now(UTC) - timedelta(minutes=1)
+        db.commit()
+    assert _upload(client, world, data, headers=world.consultant).status_code == 404
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_a_bad_tag_does_not_hide_an_overlap(client: TestClient, world: World) -> None:
+    """Every problem of a line is told at once: its times are checked against the log even
+    when a tag is wrong, so fixing the tag doesn't reveal a second problem."""
+    logged = {
+        "start_at": (DAY + timedelta(hours=13, minutes=15)).isoformat(),
+        "end_at": (DAY + timedelta(hours=14, minutes=30)).isoformat(),
+    }
+    r = client.post(f"/api/babies/{world.baby_id}/sleep", json=logged, headers=world.mom)
+    assert r.status_code == 201, r.text
+    header = ["Fell asleep", "Woke up", "Fell asleep where"]
+    data = _csv([[_at(13), _at(14), "sofa"], [_at(13.25), _at(14.5), "sofa"]], header)
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert sorted(_types(rows[0])) == ["bad_tag", "overlaps_existing"]
+    # The same times as the logged sleep, but a bad tag: a problem, not a duplicate.
+    assert rows[1]["status"] == "problem" and _types(rows[1]) == ["bad_tag"]

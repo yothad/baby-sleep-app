@@ -10,10 +10,15 @@ fix them all in one go:
 * an overlap with a sleep already in the log, the one still running included;
 * an overlap with another row of the same batch (both rows are marked).
 
-A row with exactly the same start and end as a sleep already in the log is a **duplicate**:
-it is skipped, not refused, and the sleep in the log is left as it is (its note is not
-overwritten). So sending the same rows twice, or a file that overlaps what was already
-typed in (slice 2, the upload), is harmless.
+A row with the same start and end as a sleep already in the log, **to the minute**, is a
+**duplicate**: it is skipped, not refused, and the sleep in the log is left as it is (its note
+is not overwritten). So sending the same rows twice, or a file that overlaps what was already
+typed in (slice 2, the upload), is harmless. To the minute, because a sleep logged with the
+big button carries seconds (20:00:37) that neither the form nor a file shows: the export
+writes hh:mm, so an exported file uploaded back must still match (review of #153).
+
+``check_rows`` does the checks and ``save_rows`` the saving, so the upload
+(``services.sleep_import``) can show a preview from the same checks before saving.
 
 The rows are saved as ``source = manual``, like the single "Add sleep" sheet, and the stats
 of every day they touch are rebuilt **once**, in the same transaction (CLAUDE.md rule 9).
@@ -148,15 +153,35 @@ def _row_msg(other: _Span) -> str:
     return OVERLAPS_ROW.format(n=other.index + 1)  # people count rows from 1
 
 
-def add_bulk(
-    db: Session, baby: Baby, user: User, rows: list[SleepBulkRow], now: datetime | None = None
-) -> SleepBulkOut:
-    """Check every row, then save the new ones in one transaction, or nothing.
+def _to_the_minute(dt: datetime) -> datetime:
+    return dt.replace(second=0, microsecond=0)
 
-    Returns what happened to each row ("added" or "duplicate"). Raises ``BulkRowsInvalid``
-    with every problem when any row has one; the database is then unchanged.
-    """
-    now = now or datetime.now(UTC)
+
+def _same_sleep(logged: SleepSession, span: _Span) -> bool:
+    """Whether ``span`` is ``logged`` again: the same start and end, to the minute (see the
+    module docstring). A running sleep (no end) is never a duplicate of a finished row."""
+    if logged.end_at is None:
+        return False
+    return (_to_the_minute(logged.start_at), _to_the_minute(logged.end_at)) == (
+        _to_the_minute(span.start),
+        _to_the_minute(span.end),
+    )
+
+
+@dataclass(frozen=True)
+class BulkCheck:
+    """The outcome of ``check_rows``: every problem (sorted by row), the rows that are
+    duplicates (row index → the logged sleep they match), and the rows to add."""
+
+    problems: list[SleepBulkProblem]
+    duplicates: dict[int, uuid.UUID]
+    new: list[_Span]
+
+
+def check_rows(
+    db: Session, baby_id: uuid.UUID, rows: list[SleepBulkRow], now: datetime
+) -> BulkCheck:
+    """Check every row on its own, against the log and against each other. Writes nothing."""
     problems: list[SleepBulkProblem] = []
     spans: list[_Span] = []
     for i, row in enumerate(rows):
@@ -165,11 +190,11 @@ def add_bulk(
         if not own:
             spans.append(_Span(i, row.start_at.astimezone(UTC), row.end_at.astimezone(UTC)))
 
-    logged = _logged_sleeps(db, baby.id, spans) if spans else []
+    logged = _logged_sleeps(db, baby_id, spans) if spans else []
     duplicates: dict[int, uuid.UUID] = {}
     new: list[_Span] = []
     for span in spans:
-        same = next((s for s in logged if (s.start_at, s.end_at) == (span.start, span.end)), None)
+        same = next((s for s in logged if _same_sleep(s, span)), None)
         if same is not None:
             duplicates[span.index] = same.id
             continue
@@ -179,11 +204,19 @@ def add_bulk(
     # Every row that would be added, also one that overlaps the log: a row that clashes with
     # it is told now, not after the first one is fixed.
     problems += _batch_overlaps(new)
-    if problems:
-        # By row, and within a row the start before the wake-up (the order the screen shows).
-        problems.sort(key=lambda p: (int(p.loc[2]), p.loc[3] != "start_at"))
-        raise BulkRowsInvalid(problems)
+    # By row, and within a row the start before the wake-up (the order the screen shows).
+    problems.sort(key=lambda p: (int(p.loc[2]), p.loc[3] != "start_at"))
+    return BulkCheck(problems, duplicates, new)
 
+
+def save_rows(
+    db: Session, baby: Baby, user: User, rows: list[SleepBulkRow], check: BulkCheck
+) -> dict[int, SleepSession]:
+    """Save the new rows of a batch ``check_rows`` found no problem in, and rebuild the stats,
+    in one transaction. Returns the new sleeps by row index."""
+    if check.problems:  # a caller's mistake: never save part of a refused batch
+        raise BulkRowsInvalid(check.problems)
+    new = check.new
     sleeps = {
         span.index: SleepSession(
             baby_id=baby.id,
@@ -192,6 +225,8 @@ def add_bulk(
             source=SleepSource.MANUAL,
             end_reason=EndReason.MANUAL,  # typed in (#29)
             notes=rows[span.index].notes,
+            fell_asleep_where=rows[span.index].fell_asleep_where,
+            fell_asleep_how=rows[span.index].fell_asleep_how,
             created_by_id=user.id,
         )
         for span in new
@@ -202,7 +237,22 @@ def add_bulk(
         # Once for the whole batch: the days from the earliest new sleep to the latest.
         refresh_for_change(db, baby, *((s.start, s.end) for s in new))
     db.commit()
+    return sleeps
 
+
+def add_bulk(
+    db: Session, baby: Baby, user: User, rows: list[SleepBulkRow], now: datetime | None = None
+) -> SleepBulkOut:
+    """Check every row, then save the new ones in one transaction, or nothing.
+
+    Returns what happened to each row ("added" or "duplicate"). Raises ``BulkRowsInvalid``
+    with every problem when any row has one; the database is then unchanged.
+    """
+    check = check_rows(db, baby.id, rows, now or datetime.now(UTC))
+    if check.problems:
+        raise BulkRowsInvalid(check.problems)
+    sleeps = save_rows(db, baby, user, rows, check)
+    duplicates = check.duplicates
     results = [
         SleepBulkRowResult(index=i, status="added", sleep_id=s.id) for i, s in sleeps.items()
     ] + [

@@ -342,6 +342,43 @@ def test_a_duplicate_written_with_another_offset_is_still_a_duplicate(
     assert r.json()["rows"][0]["status"] == "duplicate"
 
 
+def test_duplicates_match_to_the_minute(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A sleep logged with the big button carries seconds (20:00:37) that the form and a file
+    don't show: typing it again in whole minutes is a duplicate, not an overlap (review of
+    #153, for the upload of an exported file)."""
+    start = NOW - timedelta(days=2)
+    logged = {
+        "start_at": (start + timedelta(seconds=37)).isoformat(),
+        "end_at": (start + timedelta(minutes=50, seconds=11)).isoformat(),
+    }
+    r = client.post(f"/api/babies/{world.baby_id}/sleep", json=logged, headers=world.mom)
+    assert r.status_code == 201
+    logged_id = r.json()["id"]
+    r = client.post(_bulk(world), json={"rows": [_row(start, 50)]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    assert r.json()["rows"][0] == {"index": 0, "status": "duplicate", "sleep_id": logged_id}
+    assert _count(db_session_factory, world.baby_id) == 1
+    # A minute off is a different sleep, and so an overlap.
+    r = client.post(_bulk(world), json={"rows": [_row(start, 51)]}, headers=world.mom)
+    assert _problems(r) == {0: ["overlaps_existing"]}
+
+
+def test_rows_may_say_where_and_how(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    row = {**_row(NOW - timedelta(days=1), 60), "fell_asleep_where": "car"}
+    r = client.post(_bulk(world), json={"rows": [row]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    with db_session_factory() as db:
+        s = db.scalar(select(SleepSession))
+        assert s is not None and s.fell_asleep_where is not None
+        assert s.fell_asleep_where.value == "car" and s.fell_asleep_how is None
+    bad = {**_row(NOW - timedelta(hours=5), 60), "fell_asleep_how": "patting"}
+    assert client.post(_bulk(world), json={"rows": [bad]}, headers=world.mom).status_code == 422
+
+
 # ---------- timezone ----------
 
 
