@@ -643,6 +643,31 @@ def test_a_late_fail_after_the_newer_attempt_finished_changes_nothing(
     assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
 
 
+def test_the_same_attempt_cannot_change_its_row_twice(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """The "still in progress" half of the guard (#94): once an attempt has finished, a
+    second finish() or a fail() from that same attempt returns False and changes nothing."""
+    ids, t, rid = Ids(db_session_factory, world), utcnow(), uuid.uuid4()
+    with db_session_factory() as db:
+        service = ChatRequestService(db)
+        attempt = service.claim(ids.mom, ids.baby, rid, "q")
+        q = _msg(ids.mom, ids.baby, t, text="q")
+        a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+        other = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=2), role="assistant")
+        db.add_all([q, a, other])
+        db.commit()
+        q_id, a_id = q.id, a.id
+        assert service.finish(attempt, q, a) is True
+        assert service.finish(attempt, None, other) is False
+        assert service.fail(attempt) is False
+    with db_session_factory() as db:
+        row = db.scalars(select(ChatRequest)).one()
+        assert (row.status, row.message_id, row.question_message_id) == (
+            ChatRequestStatus.DONE,
+            a_id,
+            q_id,
+        )
+
+
 # ---------------- the same id for a different question ----------------
 
 

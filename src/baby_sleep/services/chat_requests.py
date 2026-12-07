@@ -306,10 +306,6 @@ class ChatRequestService:
             self.db.rollback()
             done = self._update_own(attempt, ChatRequestStatus.DONE, answer, None)
             self.db.commit()
-        if not done:
-            log.warning(
-                "Chat request %s: a late attempt finished; kept the newer one", attempt.row_id
-            )
         return done
 
     def fail(self, attempt: Attempt) -> bool:
@@ -335,7 +331,7 @@ class ChatRequestService:
 
         One conditional UPDATE, like the restart in ``claim()``: the check and the change
         happen together in the database, so a retry taking the row over at the same moment
-        can't slip in between. True if the row was changed."""
+        can't slip in between. True if the row was changed; otherwise logs one warning."""
         result = self.db.execute(
             update(ChatRequest)
             .where(
@@ -350,7 +346,15 @@ class ChatRequestService:
             )
             .execution_options(synchronize_session=False)
         )
-        return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+        changed = bool(result.rowcount == 1)  # type: ignore[attr-defined]
+        if not changed:
+            # A newer attempt took the row over, this attempt already ended, or the row is
+            # gone (its baby was deleted). Only the row id is logged, never chat content.
+            log.warning(
+                "Chat request %s: no longer this attempt's or not in progress; left unchanged",
+                attempt.row_id,
+            )
+        return changed
 
     def _row(self, user_id: uuid.UUID, request_id: uuid.UUID) -> ChatRequest | None:
         return self.db.scalar(
