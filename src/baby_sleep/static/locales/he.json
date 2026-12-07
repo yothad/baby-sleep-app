@@ -21,6 +21,7 @@
   "offline.text": "הנתונים שלכם שמורים. בדקו את החיבור לאינטרנט; ננסה שוב בעצמנו.",
   "offline.retry": "נסו שוב",
   "offline.trying": "מתחברים…",
+  "offline.still": "עדיין אין חיבור",
   "dur.hm": "{h} ש׳ {m} ד׳",
   "dur.m": "{m} ד׳",
   "install.button": "התקנה",

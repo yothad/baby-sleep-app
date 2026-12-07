@@ -179,3 +179,18 @@ def test_function_span_ends_at_the_function_closing_brace() -> None:
     first, second = _fetch_calls(js)
     span = _function_span(js, "apiFetch")
     assert first in span and second not in span
+
+
+def test_offline_still_cant_connect_is_translated() -> None:
+    """#99: the "Still can't connect" line has its own English and Hebrew text."""
+    en, he = _load("en"), _load("he")
+    assert en["offline.still"] == "Still can't connect"
+    assert he["offline.still"] == "עדיין אין חיבור"
+
+
+def test_hebrew_waking_counts_have_singular_and_plural() -> None:
+    """#99: tn() needs "<key>.one" (singular, exactly 1) and the key itself (plural, incl. 0.5)."""
+    he = _load("he")
+    for d in ("up", "down"):
+        assert "יקיצות" in he[f"week.night_wakings.{d}"]
+        assert "יקיצה " in he[f"week.night_wakings.{d}.one"]
