@@ -93,7 +93,8 @@ function sandbox({ crypto, respond, clock }) {
   let nextId = 1;
   const ctx = {
     crypto,
-    state: { chatIds: new Set() },
+    // One chat visit that never ends (the visit rules are tested in chat_late_answer.test.cjs).
+    state: { chatIds: new Set(), baby: { id: "b1" }, chatVisitOver: () => false },
     t: (k) => k,
     wait: async (ms) => { if (clock) clock.now += ms; },
     babyPath: (p) => `/api/babies/b1${p}`,
