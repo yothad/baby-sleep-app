@@ -6,7 +6,9 @@ Kept separate from the DB models so the API contract can evolve independently of
 import enum
 import uuid
 from datetime import UTC, date, datetime, time
+from functools import lru_cache
 from typing import Annotated, Literal, Self
+from zoneinfo import available_timezones
 
 from pydantic import (
     UUID4,
@@ -15,6 +17,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StringConstraints,
     model_validator,
 )
 
@@ -32,6 +35,28 @@ def _require_tz(dt: datetime) -> datetime:
 
 
 AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
+
+
+@lru_cache(maxsize=1)
+def _timezone_names() -> frozenset[str]:
+    """Every IANA timezone name this server knows (read from disk once, then cached)."""
+    return frozenset(available_timezones())
+
+
+def known_timezone(name: str) -> str:
+    """Return ``name`` if it is an IANA timezone this server knows, else raise ValueError.
+
+    Checked against the exact list rather than by trying ``ZoneInfo(name)``: on some file
+    systems that also accepts the wrong letter case ("asia/jerusalem"), which could then
+    fail on another server. A baby with an unknown timezone can't be used at all (every
+    sleep write needs its timezone), so it is refused up front (#13).
+    """
+    if name not in _timezone_names():
+        raise ValueError(f"Unknown timezone {name!r}: use an IANA name such as 'Asia/Jerusalem'")
+    return name
+
+
+TimezoneName = Annotated[str, AfterValidator(known_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -87,7 +112,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 class BabyCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     birth_date: date | None = None
-    timezone: str = Field(default="Asia/Jerusalem", max_length=64)
+    timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
     access_until: FutureDatetime | None = None
 
@@ -367,7 +392,9 @@ class StatsCompareOut(BaseModel):
 
 
 class ChatAsk(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    # Stripped before the length check, so a whitespace-only question is refused (422)
+    # like an empty one, before anything is saved or the LLM is asked (#106).
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
     # (version 4) UUID; optional so older app versions keep working.

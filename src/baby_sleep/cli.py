@@ -44,6 +44,7 @@ from baby_sleep.devtools import (
     unknown_password,
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
+from baby_sleep.schemas import known_timezone
 from baby_sleep.services.demo import (
     DEMO_AGE_MONTHS,
     DEMO_CONSULTANT_EMAIL,
@@ -84,6 +85,10 @@ def create_baby(
     birth_date: Annotated[str | None, typer.Option(help="YYYY-MM-DD")] = None,
     tz: Annotated[str, typer.Option("--timezone")] = "Asia/Jerusalem",
 ) -> None:
+    try:  # same check as the API: a baby with an unknown timezone can't be used (#13)
+        known_timezone(tz)
+    except ValueError as e:
+        raise typer.BadParameter(str(e), param_hint="--timezone") from e
     with get_sessionmaker()() as db:
         bd = datetime.fromisoformat(birth_date).replace(tzinfo=UTC) if birth_date else None
         baby = Baby(name=name, birth_date=bd, timezone=tz)

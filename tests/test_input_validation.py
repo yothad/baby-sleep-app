@@ -1,0 +1,126 @@
+"""Input that isn't valid is refused at the API boundary with a clear 4xx, never a 500 (#13, #106).
+
+* an unknown baby timezone is refused (422) when the baby is created, by the API and the CLI;
+* naive ``since`` / ``until`` on the sleep log are refused (422) with the body models' message;
+* a whitespace-only chat question is refused (422) before anything is saved or asked.
+"""
+
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+from typer.testing import CliRunner
+
+from baby_sleep import cli
+from baby_sleep.models import Baby, BabyMember, ChatMessage, Role, User
+from baby_sleep.schemas import BabyCreate
+from tests.test_chat_requests import REPLY, _ask, _count
+
+NAIVE_MSG = "datetime must include a timezone offset"
+
+
+# ---- 1. baby timezone ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tz", ["Mars/Olympus", "", "asia/jerusalem", "../etc/passwd"])
+def test_unknown_timezone_rejected(client, world, tz: str) -> None:  # type: ignore[no-untyped-def]
+    r = client.post("/api/babies", json={"name": "Zed", "timezone": tz}, headers=world.mom)
+    assert r.status_code == 422, r.text
+    assert "Unknown timezone" in r.text
+
+
+@pytest.mark.parametrize("tz", ["Asia/Jerusalem", "Europe/London", "UTC", "America/New_York"])
+def test_known_timezone_accepted(client, world, tz: str) -> None:  # type: ignore[no-untyped-def]
+    r = client.post("/api/babies", json={"name": "Zed", "timezone": tz}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    baby_id = r.json()["id"]
+    sleep = {"start_at": "2026-11-01T20:00:00Z", "end_at": "2026-11-02T05:00:00Z"}
+    r = client.post(f"/api/babies/{baby_id}/sleep", json=sleep, headers=world.mom)
+    assert r.status_code == 201, r.text
+
+
+def test_default_timezone_is_valid() -> None:
+    assert BabyCreate(name="Zed").timezone == "Asia/Jerusalem"
+    with pytest.raises(ValidationError, match="Unknown timezone"):
+        BabyCreate(name="Zed", timezone="Mars/Olympus")
+
+
+def test_cli_create_baby_rejects_unknown_timezone(
+    db_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
+    runner = CliRunner()
+    r = runner.invoke(cli.app, ["create-baby", "Zed", "--timezone", "Mars/Olympus"])
+    assert r.exit_code != 0
+    assert "Unknown timezone" in r.output
+    r = runner.invoke(cli.app, ["create-baby", "Ada", "--timezone", "Europe/Paris"])
+    assert r.exit_code == 0, r.output
+    with db_session_factory() as db:
+        assert db.scalars(select(Baby.name)).all() == ["Ada"]
+
+
+def test_baby_already_stored_with_bad_timezone_still_listed(
+    client: Any, world: Any, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Existing data isn't backfilled: a baby saved before this fix with a bad timezone
+    must not break the list of babies (its sleep screens still fail as before)."""
+    with db_session_factory() as db:
+        mom = db.scalars(select(User).where(User.email == "mom@x.com")).one()
+        baby = Baby(name="Old", timezone="Mars/Olympus")
+        db.add(baby)
+        db.flush()
+        db.add(BabyMember(baby_id=baby.id, user_id=mom.id, role=Role.PARENT))
+        db.commit()
+    r = client.get("/api/me", headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert "Mars/Olympus" in [b["timezone"] for b in r.json()["babies"]]
+
+
+# ---- 2. naive datetimes in query parameters --------------------------------------------
+
+
+@pytest.mark.parametrize("param", ["since", "until"])
+def test_naive_since_until_is_422(client, world, param: str) -> None:  # type: ignore[no-untyped-def]
+    url = f"/api/babies/{world.baby_id}/sleep?{param}=2026-11-01T00:00:00"
+    r = client.get(url, headers=world.mom)
+    assert r.status_code == 422, r.text
+    assert NAIVE_MSG in r.text
+
+
+def test_aware_since_until_still_filter(client, world) -> None:  # type: ignore[no-untyped-def]
+    base = f"/api/babies/{world.baby_id}/sleep"
+    for start, end in [
+        ("2026-11-01T20:00:00Z", "2026-11-02T05:00:00Z"),
+        ("2026-11-05T20:00:00Z", "2026-11-06T05:00:00Z"),
+    ]:
+        r = client.post(base, json={"start_at": start, "end_at": end}, headers=world.mom)
+        assert r.status_code == 201, r.text
+    r = client.get(
+        base,
+        params={"since": "2026-11-04T00:00:00+02:00", "until": "2026-11-07T00:00:00Z"},
+        headers=world.mom,
+    )
+    assert r.status_code == 200, r.text
+    assert [s["start_at"][:10] for s in r.json()] == ["2026-11-05"]
+
+
+# ---- #106: whitespace-only chat question ------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["   \n\t ", " "])
+def test_whitespace_only_question_is_refused(
+    client, world, chat, db_session_factory, text: str
+) -> None:  # type: ignore[no-untyped-def]
+    fake = chat(REPLY)
+    r = _ask(client, world, text)
+    assert r.status_code == 422, (r.status_code, r.json())
+    assert len(fake.calls) == 0 and _count(db_session_factory, ChatMessage) == 0
+
+
+def test_question_is_stripped_before_saving(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    chat(REPLY)
+    r = _ask(client, world, "  How did she sleep?\n")
+    assert r.status_code == 200, r.text
+    assert r.json()["question"]["content"] == "How did she sleep?"
