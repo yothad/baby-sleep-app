@@ -188,8 +188,9 @@
         <span class="big-icon" id="big-icon" aria-hidden="true"></span>
         <span class="big-text" id="big-text">…</span>
       </button>
-      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus(). -->
-      <button class="link earlier-link" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
+      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus();
+           "pending" keeps it invisible until the selected baby's status has loaded (#95). -->
+      <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
     </div>
 
     <div id="invite-card" class="nudge" hidden>

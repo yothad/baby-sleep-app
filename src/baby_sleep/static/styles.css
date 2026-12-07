@@ -123,6 +123,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
 .earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
+/* Until the selected baby's status loads (#95): keeps its space, so nothing below jumps. */
+.earlier-link.pending { visibility: hidden; }
 .big-btn {
   width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
   display: grid; place-content: center; gap: 10px; justify-items: center;
