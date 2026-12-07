@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlparse
 
 from baby_sleep.models import BabyMember, Invitation
 from baby_sleep.services import email as email_svc
+from baby_sleep.services.invite_delivery import InviteSender, get_invite_sender
 
 
 def future(days: int = 30) -> str:
@@ -401,8 +402,7 @@ def test_email_sent_when_smtp_configured(client, signup, monkeypatch):
     s = get_settings().model_copy(
         update={"smtp_host": "smtp.gmail.com", "smtp_username": "app@gmail.com"}
     )
-    monkeypatch.setattr(email_svc, "get_settings", lambda: s)
-    monkeypatch.setattr("baby_sleep.routers.babies.get_settings", lambda: s)
+    client.app.dependency_overrides[get_invite_sender] = lambda: InviteSender(s)
     mom = signup("mom@x.com", "Mom")
     baby = add_baby(client, mom)
     r = invite(client, mom, baby["id"], "dad@x.com")
@@ -420,7 +420,10 @@ def test_email_failure_does_not_break_invite(client, signup, monkeypatch):
 
     monkeypatch.setattr(email_svc.smtplib, "SMTP", boom)
     s = get_settings().model_copy(update={"smtp_host": "smtp.gmail.com", "smtp_username": "a@b"})
-    monkeypatch.setattr(email_svc, "get_settings", lambda: s)
+    client.app.dependency_overrides[get_invite_sender] = lambda: InviteSender(s)
     mom = signup("mom@x.com")
     baby = add_baby(client, mom)
-    assert invite(client, mom, baby["id"], "dad@x.com").status_code == 201
+    r = invite(client, mom, baby["id"], "dad@x.com")
+    assert r.status_code == 201
+    # The app must not say "sent" when it wasn't (#172): it shows the copy link instead.
+    assert r.json()["email_sent"] is False and r.json()["link"]

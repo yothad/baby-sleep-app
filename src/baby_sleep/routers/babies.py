@@ -5,7 +5,7 @@ from functools import lru_cache
 from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
 from baby_sleep.config import get_settings
@@ -22,7 +22,7 @@ from baby_sleep.schemas import (
     MemberUpdate,
 )
 from baby_sleep.services import family
-from baby_sleep.services.email import invitation_email, send_email
+from baby_sleep.services.invite_delivery import InviteMessage, InviteSender, get_invite_sender
 from baby_sleep.services.rate_limit import RateLimiter
 
 router = APIRouter(prefix="/api/babies", tags=["babies"])
@@ -157,8 +157,8 @@ def invite(
     db: DB,
     access: ReadAccess,
     body: InvitationCreate,
-    background: BackgroundTasks,
     limiter: InviteLimiter,
+    sender: Annotated[InviteSender, Depends(get_invite_sender)],
 ) -> InvitationOut:
     key = f"invites:{access.user.id}"
     if wait := limiter.retry_after(key):
@@ -176,18 +176,21 @@ def invite(
 
     s = get_settings()
     link = invite_link(created.raw_token)
-    subject, text, html_body = invitation_email(
-        inviter_name=access.user.display_name,
-        baby_name=access.baby.name,
-        role=body.role,
-        link=link,
-        access_until=body.access_until,
-        tz=access.baby.timezone,
-        expires_days=s.invitation_days,
+    # Sent before answering (not in the background), so the answer says whether the email
+    # really went; if not, the app shows the copy-link fallback (#172).
+    outcome = sender.send(
+        InviteMessage(
+            to=created.invitation.email,
+            link=link,
+            inviter_name=access.user.display_name,
+            baby_name=access.baby.name,
+            role=body.role,
+            access_until=body.access_until,
+            tz=access.baby.timezone,
+            expires_days=s.invitation_days,
+        )
     )
-    # Send after responding: SMTP can take a few seconds.
-    background.add_task(send_email, created.invitation.email, subject, text, html_body)
-    return invitation_out(created.invitation, email_sent=s.email_enabled, link=link)
+    return invitation_out(created.invitation, email_sent=outcome.sent, link=link)
 
 
 @router.delete("/{baby_id}/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)

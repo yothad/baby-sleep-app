@@ -60,6 +60,6 @@ Family screen → **Invite consultant** (email + end date) → consultant opens 
 
 ## Email
 
-Invite emails are sent by the backend through SMTP (the app Gmail for now). Settings come from env vars, so switching to Resend + your own domain later is a config change. Without SMTP settings (local dev), the invite link is logged and shown to the inviter instead.
+Invite emails are sent through **Supabase Auth's "Invite user"** when the server has `SUPABASE_SECRET_KEY` (#172: Render's free plan blocks SMTP ports, so the backend can't reach Gmail itself). Supabase emails our invite link (the email's button signs the person in, they choose a password, then accept). Our invitation row and token stay the source of truth. Without the secret key, the backend falls back to SMTP (`SMTP_*` env vars), and without either (local dev) the link is logged. The inviter is told "sent" only when the email really went; otherwise, including for an address that already has a login (Supabase won't invite it), they get the copy-link button.
 
 Supabase Auth sends its own emails (confirm sign-up, reset password) through the SMTP settings in the Supabase dashboard.

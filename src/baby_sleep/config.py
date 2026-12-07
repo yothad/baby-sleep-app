@@ -31,11 +31,15 @@ class Settings(BaseSettings):
     # Only for projects that still sign tokens with the legacy shared secret (HS256).
     # New projects use asymmetric keys, verified via the project's public JWKS; leave empty.
     supabase_jwt_secret: SecretStr = SecretStr("")
-    # Secret ("service role") key. ONLY for the admin CLI (creating the test user); the
-    # server never needs it. Keep it in your local .env, never in Render or the repo.
+    # Secret ("service role") key. Used by the server only to send invitation emails through
+    # Supabase Auth's "Invite user" (#172), and by the admin CLI (test user, demo logins).
+    # An environment variable only (Render, your local .env): never in the repo, logs or
+    # responses. Empty = invitations go by SMTP, or by copy link.
     supabase_secret_key: SecretStr = SecretStr("")
 
-    # ---- Email (invitations) via SMTP. Empty host = don't send, just log the link. ----
+    # ---- Email (invitations) via SMTP, used only when Supabase invites aren't set up.
+    # Render's free plan blocks SMTP ports, so there it never connects (#172).
+    # Empty host = don't send, just log the link. ----
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
@@ -116,7 +120,15 @@ class Settings(BaseSettings):
 
     @property
     def email_enabled(self) -> bool:
+        """SMTP is set up (the fallback way to send invitations)."""
         return bool(self.smtp_host)
+
+    @property
+    def supabase_invite_enabled(self) -> bool:
+        """Invitations can be emailed through Supabase Auth's "Invite user" (#172)."""
+        return self.supabase_url.startswith("https://") and bool(
+            self.supabase_secret_key.get_secret_value()
+        )
 
 
 @lru_cache

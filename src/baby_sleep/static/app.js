@@ -413,11 +413,28 @@ async function connect() {
   state.sb.auth.onAuthStateChange(onAuthChange);
   // Errors from email links (e.g. expired confirmation link) arrive in the URL hash.
   const hash = new URLSearchParams(location.hash.slice(1));
+  if (openedFromInviteEmail(hash)) askForFirstPassword();
   if (hash.get("error_description")) {
     toast(hash.get("error_description").replace(/\+/g, " "));
     history.replaceState(null, "", location.pathname + location.search);
   }
   await route();
+}
+
+/** True when the page was opened from a Supabase "Invite user" email (#172). Its button signs
+ * the person in (the session arrives in the URL hash, with type=invite) and lands on our invite
+ * link, but their new login has no password yet. Read before supabase-js clears the hash. */
+function openedFromInviteEmail(hash) {
+  return hash.get("type") === "invite" && Boolean(hash.get("access_token"));
+}
+/** Shows "Choose a password" before the invitation, so the invited person can sign in again
+ * later (on another phone, or after logging out). Uses the password-reset screen: saving it
+ * goes on to route(), which opens the invitation. */
+function askForFirstPassword() {
+  state.recovering = true;
+  const title = $("reset-title");
+  title.dataset.i18n = "reset.inviteTitle";
+  title.textContent = t("reset.inviteTitle");
 }
 
 /** Supabase Auth events: a password-reset link was opened, a token refresh worked, or the
@@ -2421,7 +2438,9 @@ async function onInvite(ev) {
     f.email.value = "";
     const res = $("invite-result");
     res.hidden = false;
-    res.innerHTML = t(inv.email_sent ? "family.sentTo" : "family.noEmail", { email: escapeHtml(inv.email) })
+    // email_sent is what really happened (#172): when the email didn't go, for any reason,
+    // the inviter is asked to send the link themselves.
+    res.innerHTML = t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })
       + `<div class="copy"><button class="act" type="button" id="copy-link">${t("family.copyLink")}</button></div>`;
     $("copy-link").addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(inv.link); toast(t("family.linkCopied")); }

@@ -1,0 +1,283 @@
+"""Invitation emails: sent through Supabase "Invite user", SMTP, or not at all (#172).
+
+On Render the SMTP connection never opened (the free plan blocks SMTP ports), yet the app
+said "sent", because the answer was ``email_sent = SMTP is configured`` and the email went
+out in the background. Now the email is sent before answering and ``email_sent`` is what
+really happened; Supabase's "Invite user" is used when the secret key is set.
+
+No test touches the network: Supabase is answered by an ``httpx.MockTransport``.
+"""
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+from pydantic import SecretStr
+
+from baby_sleep.config import Settings, get_settings
+from baby_sleep.models import Invitation, Role
+from baby_sleep.services import email as email_svc
+from baby_sleep.services.invite_delivery import (
+    DeliveryOutcome,
+    InviteMessage,
+    InviteSender,
+    get_invite_sender,
+)
+
+SECRET = "sb_secret_synthetic_test_key_0000"
+LINK = "https://app.test/?invite=synthetic-token-0123456789"
+
+Handler = Callable[[httpx.Request], httpx.Response]
+
+
+def settings(supabase: bool = True, smtp: bool = False) -> Settings:
+    """The test settings with Supabase invites and/or SMTP switched on."""
+    update: dict[str, object] = {"supabase_secret_key": SecretStr(SECRET if supabase else "")}
+    if smtp:
+        update |= {"smtp_host": "smtp.gmail.com", "smtp_username": "app@example.com"}
+    return get_settings().model_copy(update=update)
+
+
+def message(role: Role = Role.PARENT) -> InviteMessage:
+    return InviteMessage(
+        to="dad@example.com",
+        link=LINK,
+        inviter_name="Mom",
+        baby_name="Synthetic Baby",
+        role=role,
+        access_until=None,
+        tz="Asia/Jerusalem",
+        expires_days=14,
+    )
+
+
+class FakeSupabase:
+    """Answers ``POST /auth/v1/invite`` like Supabase would, and remembers the requests."""
+
+    def __init__(self, status: int = 200, body: object | None = None, error: bool = False):
+        self.status, self.error = status, error
+        self.body = body if body is not None else {"id": "00000000-0000-0000-0000-000000000001"}
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.error:
+            raise httpx.ConnectTimeout("timed out", request=request)
+        return httpx.Response(self.status, json=self.body)
+
+    def sender(self, **kw) -> InviteSender:
+        return InviteSender(settings(**kw), transport=httpx.MockTransport(self))
+
+
+EXISTING_NEW = {
+    "code": 422,
+    "error_code": "email_exists",
+    "msg": "A user with this email address has already been registered",
+}
+EXISTING_OLD = {"code": 422, "msg": "A user with this email address has already been registered"}
+
+
+# ---------- the service ----------
+
+
+def test_supabase_invite_sent_with_our_link_and_names():
+    fake = FakeSupabase()
+    assert fake.sender().send(message(Role.CONSULTANT)) is DeliveryOutcome.SENT
+    (req,) = fake.requests
+    assert req.method == "POST"
+    assert str(req.url).startswith("https://testproject.supabase.co/auth/v1/invite?")
+    # The email's button signs the person in, then opens our invite link (our token).
+    assert req.url.params["redirect_to"] == LINK
+    assert req.headers["apikey"] == SECRET and req.headers["authorization"] == f"Bearer {SECRET}"
+    body = json.loads(req.content)
+    assert body == {
+        "email": "dad@example.com",
+        "data": {
+            "inviter_name": "Mom",
+            "baby_name": "Synthetic Baby",
+            "account_type": "consultant",
+        },
+    }
+
+
+def test_parent_invite_marks_a_parent_account():
+    fake = FakeSupabase()
+    fake.sender().send(message(Role.PARENT))
+    assert json.loads(fake.requests[0].content)["data"]["account_type"] == "parent"
+
+
+@pytest.mark.parametrize("status", [500, 429, 401, 400])
+def test_supabase_error_is_failed(status):
+    fake = FakeSupabase(status=status, body={"code": status, "msg": "something went wrong"})
+    outcome = fake.sender().send(message())
+    assert outcome is DeliveryOutcome.FAILED and not outcome.sent
+
+
+def test_supabase_unreachable_is_failed():
+    assert FakeSupabase(error=True).sender().send(message()) is DeliveryOutcome.FAILED
+
+
+def test_supabase_answer_that_is_not_json_is_failed():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="<html>Bad gateway</html>")
+
+    sender = InviteSender(settings(), transport=httpx.MockTransport(handler))
+    assert sender.send(message()) is DeliveryOutcome.FAILED
+
+
+@pytest.mark.parametrize("body", [EXISTING_NEW, EXISTING_OLD])
+def test_existing_login_is_already_registered(body):
+    outcome = FakeSupabase(status=422, body=body).sender().send(message())
+    assert outcome is DeliveryOutcome.ALREADY_REGISTERED and not outcome.sent
+
+
+def test_not_configured_logs_the_link_and_says_not_sent(caplog):
+    caplog.set_level(logging.WARNING, "baby_sleep.email")
+    outcome = InviteSender(settings(supabase=False)).send(message())
+    assert outcome is DeliveryOutcome.NOT_CONFIGURED and not outcome.sent
+    assert LINK in caplog.text  # local runs: the link is in the server log
+
+
+def test_supabase_is_preferred_over_smtp(monkeypatch):
+    """With both set up, only Supabase is tried: SMTP can't connect on Render."""
+
+    def no_smtp(*a, **k):
+        raise AssertionError("SMTP must not be tried")
+
+    monkeypatch.setattr(email_svc.smtplib, "SMTP", no_smtp)
+    fake = FakeSupabase(status=500, body={"msg": "down"})
+    assert fake.sender(smtp=True).send(message()) is DeliveryOutcome.FAILED
+    assert len(fake.requests) == 1
+
+
+def test_smtp_used_when_supabase_is_not_set_up(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "baby_sleep.services.invite_delivery.send_email",
+        lambda to, subject, text, html_body, s: calls.append((to, subject)) or True,
+    )
+    sender = InviteSender(settings(supabase=False, smtp=True))
+    assert sender.send(message()) is DeliveryOutcome.SENT
+    assert calls == [("dad@example.com", "Mom invited you to Synthetic Baby's sleep log")]
+
+
+def test_smtp_failure_is_failed(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("Network is unreachable")
+
+    monkeypatch.setattr(email_svc.smtplib, "SMTP", boom)
+    sender = InviteSender(settings(supabase=False, smtp=True))
+    assert sender.send(message()) is DeliveryOutcome.FAILED
+
+
+def test_secret_key_and_token_never_logged(caplog):
+    caplog.set_level(logging.DEBUG)
+    for fake in (
+        FakeSupabase(),
+        FakeSupabase(status=500, body={"msg": "down"}),
+        FakeSupabase(status=422, body=EXISTING_NEW),
+        FakeSupabase(error=True),
+    ):
+        fake.sender().send(message())
+    assert SECRET not in caplog.text
+    assert "synthetic-token" not in caplog.text
+
+
+def test_supabase_needs_both_url_and_key():
+    assert settings(supabase=True).supabase_invite_enabled
+    assert not settings(supabase=False).supabase_invite_enabled
+    no_url = settings().model_copy(update={"supabase_url": ""})
+    assert not no_url.supabase_invite_enabled
+
+
+# ---------- the API: POST /api/babies/{id}/invitations ----------
+
+
+def _family(client, signup):
+    mom = signup("mom@x.com", "Mom")
+    r = client.post("/api/babies", json={"name": "Gili", "birth_date": "2026-02-18"}, headers=mom)
+    assert r.status_code == 201, r.text
+    return mom, r.json()["id"]
+
+
+def _invite(client, h, baby_id, email="dad@x.com", role="parent", **extra):
+    r = client.post(
+        f"/api/babies/{baby_id}/invitations",
+        json={"email": email, "role": role, **extra},
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _use(client, sender: InviteSender) -> None:
+    client.app.dependency_overrides[get_invite_sender] = lambda: sender
+
+
+def test_api_sent_through_supabase(client, signup):
+    fake = FakeSupabase()
+    _use(client, fake.sender())
+    mom, baby_id = _family(client, signup)
+    inv = _invite(client, mom, baby_id)
+    assert inv["email_sent"] is True
+    # The email carries exactly the link the inviter can copy (our token).
+    assert fake.requests[0].url.params["redirect_to"] == inv["link"]
+    assert json.loads(fake.requests[0].content)["data"]["baby_name"] == "Gili"
+
+
+@pytest.mark.parametrize(
+    "fake",
+    [
+        FakeSupabase(status=500, body={"msg": "down"}),
+        FakeSupabase(error=True),
+        FakeSupabase(status=422, body=EXISTING_NEW),
+    ],
+    ids=["supabase-error", "unreachable", "existing-login"],
+)
+def test_api_not_sent_still_gives_a_working_link(client, signup, db_session_factory, fake):
+    """The invitation (our row and token) exists whatever happened to the email."""
+    _use(client, fake.sender())
+    mom, baby_id = _family(client, signup)
+    inv = _invite(client, mom, baby_id)
+    assert inv["email_sent"] is False and inv["link"].startswith("https://app.test/?invite=")
+    with db_session_factory() as db:
+        assert db.query(Invitation).count() == 1
+    token = inv["link"].split("invite=")[1]
+    dad = signup("dad@x.com", "Dad")
+    assert client.post(f"/api/invitations/{token}/accept", headers=dad).status_code == 200
+
+
+def test_api_not_configured_says_not_sent(client, signup):
+    # The test settings have no secret key and no SMTP (conftest).
+    assert not get_settings().supabase_invite_enabled and not get_settings().email_enabled
+    mom, baby_id = _family(client, signup)
+    assert _invite(client, mom, baby_id)["email_sent"] is False
+
+
+def test_api_never_returns_the_secret_key(client, signup):
+    mom, baby_id = _family(client, signup)
+    # Even when Supabase's error message happened to contain it.
+    for i, fake in enumerate((FakeSupabase(), FakeSupabase(status=500, body={"msg": SECRET}))):
+        _use(client, fake.sender())
+        r = client.post(
+            f"/api/babies/{baby_id}/invitations",
+            json={"email": f"p{i}@x.com", "role": "parent"},
+            headers=mom,
+        )
+        assert r.status_code == 201 and SECRET not in r.text
+        for inv in client.get(f"/api/babies/{baby_id}/members", headers=mom).json()["invitations"]:
+            client.delete(f"/api/babies/{baby_id}/invitations/{inv['id']}", headers=mom)
+    assert SECRET not in client.get("/api/config").text
+
+
+def test_api_consultant_invite_through_supabase(client, signup):
+    fake = FakeSupabase()
+    _use(client, fake.sender())
+    mom, baby_id = _family(client, signup)
+    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    inv = _invite(client, mom, baby_id, "coach@x.com", role="consultant", access_until=until)
+    assert inv["email_sent"] is True
+    assert json.loads(fake.requests[0].content)["data"]["account_type"] == "consultant"

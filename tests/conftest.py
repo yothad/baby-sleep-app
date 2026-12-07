@@ -15,6 +15,8 @@ os.environ.update(
     SUPABASE_JWT_SECRET=TEST_JWT_SECRET,
     SUPABASE_URL=TEST_SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY="sb_publishable_test",
+    # No secret key: invitations never call the real Supabase from tests (#172).
+    SUPABASE_SECRET_KEY="",
     SMTP_HOST="",
     APP_BASE_URL="https://app.test",
 )

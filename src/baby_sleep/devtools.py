@@ -1,7 +1,8 @@
 """Test user + fake sleep data (used by the CLI and the chatbot eval).
 
 The test login is a real Supabase Auth user, created through the Auth admin API with
-``SUPABASE_SECRET_KEY`` (local .env only; the server never needs it).
+``SUPABASE_SECRET_KEY`` (from your local .env; the server also uses it, only to send invitation
+emails through Supabase, #172).
 """
 
 import secrets
