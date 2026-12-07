@@ -190,9 +190,8 @@ def test_the_question_saved_by_this_request_is_used_not_the_latest_by_time(
     (her other phone, or two workers' clocks a little apart) must not be taken for this
     request's question. Finding the question by time would pick that one; the request
     takes the question it saved itself (QuestionWatch, #93)."""
-    t = utcnow() + timedelta(
-        seconds=5
-    )  # the chatbot saves the question at t, the answer at t + 1 ms
+    # The chatbot saves the question at t, the answer at t + 1 ms.
+    t = utcnow() + timedelta(seconds=5)
     chat(REPLY, now=t)
     mom_id = _user_id(db_session_factory, "mom@x.com")
     with db_session_factory() as db:
@@ -283,6 +282,19 @@ def test_watch_returns_the_one_question_saved_inside_it(world, db_session_factor
             db.add(a)
             db.commit()
         assert watch.question_for(a) is q  # by time it would be ``later``
+
+
+def test_a_watch_cannot_be_nested_on_the_same_session(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """An inner watch would replace the outer one and remove it on exit, so the outer one
+    would silently miss the question (review of PR #101). It is refused instead."""
+    ids = Ids(db_session_factory, world)
+    with db_session_factory() as db, QuestionWatch(db, ids.mom, ids.baby) as outer:
+        with pytest.raises(RuntimeError, match="already"), QuestionWatch(db, ids.mom, ids.baby):
+            pass
+        q = _msg(ids.mom, ids.baby, utcnow())
+        db.add(q)
+        db.flush()
+        assert outer.saved == [q]  # the outer watch still works
 
 
 def test_watch_ignores_other_parents_and_other_babies(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
@@ -633,6 +645,20 @@ def test_a_late_fail_does_not_mark_the_newer_attempt_failed(late, db_session_fac
     assert err.value.status == 409
     assert late.finish_new() is True
     assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
+
+
+def test_a_late_attempt_logs_one_warning_with_only_the_row_id(late, caplog) -> None:  # type: ignore[no-untyped-def]
+    """The late attempt leaves a trace for whoever reads the logs, but never chat content
+    (rule 4; review of PR #111): one warning, naming only the chat request row."""
+    with caplog.at_level("WARNING", logger="baby_sleep.services.chat_requests"):
+        assert late.finish_old() is False
+    warnings = [r for r in caplog.records if r.name == "baby_sleep.services.chat_requests"]
+    assert len(warnings) == 1
+    # The whole text is pinned, so no question, answer, user, baby or request id is in it.
+    assert warnings[0].getMessage() == (
+        f"Chat request {late.old_attempt.row_id}: no longer this attempt's or not in"
+        " progress; left unchanged"
+    )
 
 
 def test_a_late_fail_after_the_newer_attempt_finished_changes_nothing(

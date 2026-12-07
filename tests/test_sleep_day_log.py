@@ -192,7 +192,12 @@ def test_label_is_a_value_object() -> None:
 
 def assert_labels_match_daily_stats(log: list[Interval], tz: ZoneInfo) -> int:
     """For every sleep day, the night and nap minutes of the labelled sleeps equal the
-    daily stats' ``night_sleep_min`` and ``nap_min_total``. Returns the days checked."""
+    daily stats' ``night_sleep_min`` and ``nap_min_total``. Returns the days checked.
+
+    Not an independent check of the labels: ``compute_daily`` is built from
+    ``label_sleeps``, so a wrong label would show up on both sides. It catches code that
+    bypasses the labels (e.g. a separate day rule put back into ``compute_daily``); the
+    hand-worked label tests and ``test_sleepstats.py`` check the labels themselves."""
     got = label_sleeps(log, tz)
     night: dict[date, int] = defaultdict(int)
     nap: dict[date, int] = defaultdict(int)
