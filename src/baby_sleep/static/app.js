@@ -31,13 +31,22 @@ function emailHtml(email) {
  *  A sheet is a <dialog> opened with showModal(), which the browser puts in its top layer,
  *  above every z-index: a toast outside it is hidden behind it (or dimmed by its backdrop), so
  *  "Link copied" on the Family sheet was never seen. With two sheets open (the delete
- *  confirmation over the detail sheet) the one on top has the focus, since showModal() moves it
- *  there and nothing behind can take it; Safari doesn't focus a tapped button, so without focus
- *  in a sheet the last open one in the page is used. */
+ *  confirmation over the Add/Edit sheet, the access date over the Family sheet) the one on top
+ *  has the focus, since showModal() moves it there and nothing behind can take it; Safari
+ *  doesn't focus a tapped button, so without focus in a sheet the last open one in the page is
+ *  used (both pairs open in page order). */
 function toastHome() {
   const open = [...document.querySelectorAll("dialog[open]")];
   if (!open.length) return document.body;
   return document.activeElement?.closest?.("dialog[open]") ?? open[open.length - 1];
+}
+/** A sheet closed with the toast still showing inside it: move the toast to the sheet below or
+ *  the page body, so it stays on screen for the rest of its time (#151). The "Earlier…" sheet
+ *  shows "Sleep started" / "Start time updated" and then closes itself, and a parent may close
+ *  a sheet while an Undo is showing. Moving the element keeps its timer and its Undo listener. */
+function onSheetClose(ev) {
+  const box = $("toast");
+  if (!box.hidden && ev.target.contains(box)) toastHome().append(box);
 }
 // How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
 const UNDO_MS = 8000;
@@ -2701,6 +2710,8 @@ $("until-form").addEventListener("submit", onSaveUntil);
 $("until-cancel").addEventListener("click", () => $("until-dialog").close());
 $("until-end-now").addEventListener("click", onEndNow);
 document.querySelectorAll(".account-open").forEach((b) => b.addEventListener("click", openAccount));
+// A toast showing in a sheet that closes moves out with it, rather than closing with it (#151).
+document.querySelectorAll("dialog").forEach((d) => d.addEventListener("close", onSheetClose));
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
