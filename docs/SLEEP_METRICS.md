@@ -212,18 +212,25 @@ it) and with **the last 30 days** (the 30-day window of §7, which includes this
   change is the difference of two of them, so it always matches the summaries. Clock
   times are compared on the same circles (00:10 is 20 minutes after 23:50).
 * **"About the same"** unless the change reaches the thresholds in
-  `rules.py` (`StableThresholds`, `STABLE`; defaults from Yotam, 5 Dec 2026, until the
-  analysis gives real ones):
+  `rules.py` (`StableThresholds`, `STABLE`; defaults from Yotam, 5 and 6 Dec 2026, until
+  the analysis in #37 gives real ones):
 
   | Numbers | Reported when the change is at least |
   |---|---|
-  | night sleep, daytime sleep, total sleep | 15 min **and** 10% of the earlier value |
+  | night sleep, total sleep | 30 min (#97) |
+  | daytime sleep | 15 min **and** 10% of the earlier value |
   | bedtime, wake time | 15 min |
   | wakings | 0.5 per night |
 
-  "At least" includes the edge: exactly 15 min is reported, 14 min is "about the same".
-* **Zero baseline:** when the earlier value is 0 (e.g. no naps last week), the 10% part
-  can't apply, so the minutes alone decide (15 min or more is a change).
+  "At least" includes the edge: exactly 30 min of night sleep is reported, 29 min is
+  "about the same"; exactly 15 min of bedtime is reported, 14 min is not.
+* **Why a fixed 30 min for night and total sleep (#97, Yotam, 6 Dec 2026):** the first
+  rule, 15 min and 10%, needed 60-66 min on a 10-11 h night (and more on 12 h of total
+  sleep), so QA saw "about the same" for changes of 34-48 min. A fixed number of minutes
+  means the same change reads the same for every baby. Daytime sleep keeps the 10% part,
+  as its values are short (a 15-minute change on 1 h of naps matters more than on 4 h).
+* **Zero baseline:** when the earlier daytime sleep is 0 (e.g. no naps last week), the
+  10% part can't apply, so the minutes alone decide (15 min or more is a change).
 * **Missing value:** when a number has no value on one side (e.g. no wake time on any
   complete day), it has no change and no direction; the screen says "not enough data"
   for that line.
@@ -237,7 +244,8 @@ it) and with **the last 30 days** (the 30-day window of §7, which includes this
   (`min_complete_share`: 4 of 7, 15 of 30). Otherwise the screen says "3 of 7 days
   complete" instead of a change.
 * Alternatives: compare medians of durations too (more robust to one bad night); compare
-  with the 30 days *before* this week instead of the 30 days including it.
+  with the 30 days *before* this week instead of the 30 days including it; keep a
+  percentage for night and total sleep, or set thresholds by age (for #37).
 
 ## Open questions to revisit
 

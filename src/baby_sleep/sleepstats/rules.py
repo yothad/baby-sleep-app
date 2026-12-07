@@ -64,14 +64,19 @@ LAST_NIGHT_SEARCH_DAYS = max(WINDOWS) + 3
 class StableThresholds(Contract):
     """When a week-to-week change is big enough to report (#34); smaller is "about the same".
 
-    Defaults until the analysis gives real ones (Yotam, 5 Dec 2026). A change counts when
-    it reaches the threshold ("at least"), so exactly 15 min is reported. Durations need
-    *both* the minutes and the percentage, the percentage of the earlier period's value.
+    Defaults until the analysis gives real ones (#37). A change counts when it reaches the
+    threshold ("at least"), so exactly 30 min of night sleep is reported, 29 min is not.
     Explained in docs/SLEEP_METRICS.md §10.
     """
 
-    duration_min: int = Field(default=15, ge=0)  # night sleep, naps, total sleep...
-    duration_pct: int = Field(default=10, ge=0)  # ...and at least this % of the baseline
+    # Night sleep and total sleep: a fixed number of minutes (Yotam, 6 Dec 2026, #97). The
+    # earlier "15 min and 10%" rule needed 60-66 min on a 10-11 h night, so changes of
+    # 34-48 min read as "about the same".
+    night_total_min: int = Field(default=30, ge=0)
+    # Daytime (nap) sleep: *both* the minutes and this percentage of the earlier period's
+    # value (Yotam, 5 Dec 2026, #34).
+    daytime_min: int = Field(default=15, ge=0)
+    daytime_pct: int = Field(default=10, ge=0)
     clock_min: int = Field(default=15, ge=0)  # bedtime, wake time
     wakings_per_night: float = Field(default=0.5, ge=0)
     # A period is compared only when at least this share of its days is complete, so a
