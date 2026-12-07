@@ -22,8 +22,11 @@ os.environ.update(
 import jwt  # noqa: E402
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from typer.testing import CliRunner, Result  # noqa: E402
 
+from baby_sleep import cli  # noqa: E402
 from baby_sleep.chat.llm import NamedProvider  # noqa: E402
 from baby_sleep.chat.pipeline import ChatDeps  # noqa: E402
 from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
@@ -31,9 +34,18 @@ from baby_sleep.config import Settings, get_settings  # noqa: E402
 from baby_sleep.db import get_db, make_engine  # noqa: E402
 from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult  # noqa: E402
 from baby_sleep.main import create_app  # noqa: E402
-from baby_sleep.models import AccountType, Baby, BabyMember, Base, Role, User  # noqa: E402
+from baby_sleep.models import (  # noqa: E402
+    AccountType,
+    Baby,
+    BabyMember,
+    Base,
+    Role,
+    SleepDailyStats,
+    User,
+)
 from baby_sleep.routers.babies import get_invite_limiter  # noqa: E402
 from baby_sleep.routers.chat import get_chat_deps  # noqa: E402
+from baby_sleep.sleepstats.store import recompute_all  # noqa: E402
 
 get_settings.cache_clear()
 
@@ -99,6 +111,17 @@ def client(db_session_factory) -> Iterator[TestClient]:
     app.dependency_overrides[get_db] = _db
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def run_cli(
+    db_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Result]:
+    """Run a ``baby-sleep`` command against the test database:
+    ``run_cli("recompute-stats", "--baby-id", id)``. Shared by test_demo.py and test_cli.py."""
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
+    runner = CliRunner()
+    return lambda *args: runner.invoke(cli.app, list(args))
 
 
 @pytest.fixture
@@ -213,3 +236,42 @@ def scenarios() -> Iterator[ScenarioWorld]:
         w = ScenarioWorld(str(Path(tmp) / "scenarios.db"))
         yield w
         w.close()
+
+
+# ---------- sleep_daily_stats helpers (shared by the tests that write sleeps) ----------
+
+
+def count_stats_rows(factory: sessionmaker[Session], baby_id: str) -> int:
+    """How many ``sleep_daily_stats`` rows the baby has right now."""
+    with factory() as db:
+        n = db.scalar(
+            select(func.count())
+            .select_from(SleepDailyStats)
+            .where(SleepDailyStats.baby_id == uuid.UUID(baby_id))
+        )
+        return n or 0
+
+
+def stats_rows(db: Session, baby_id: str) -> list[tuple[object, ...]]:
+    """Every stored stats row of the baby as plain tuples, without the row id and the time
+    it was written."""
+    rows = db.scalars(
+        select(SleepDailyStats)
+        .where(SleepDailyStats.baby_id == uuid.UUID(baby_id))
+        .order_by(SleepDailyStats.date)
+    )
+    skip = ("id", "computed_at")
+    cols = [c.name for c in SleepDailyStats.__table__.columns if c.name not in skip]
+    return [tuple(getattr(r, c) for c in cols) for r in rows]
+
+
+def assert_stats_match_recompute(factory: sessionmaker[Session], baby_id: str) -> None:
+    """The rows an endpoint left are exactly what ``recompute-stats`` writes from scratch."""
+    with factory() as db:
+        after_change = stats_rows(db, baby_id)
+        baby = db.get(Baby, uuid.UUID(baby_id))
+        assert baby is not None
+        recompute_all(db, baby)
+        db.flush()
+        assert stats_rows(db, baby_id) == after_change
+        db.rollback()

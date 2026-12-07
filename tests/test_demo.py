@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
-from typer.testing import CliRunner
 
 from baby_sleep import cli
 from baby_sleep.devtools import ensure_app_user
@@ -228,14 +227,7 @@ def test_days_vary_but_are_the_same_on_every_run(db: Session, demo: Baby) -> Non
     assert plans == [svc.day_plan(date(2026, 1, 1) + timedelta(days=k)) for k in range(60)]
 
 
-# ---- command line --------------------------------------------------------------------
-
-
-@pytest.fixture
-def run_cli(db_session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
-    monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
-    runner = CliRunner()
-    return lambda *args: runner.invoke(cli.app, list(args))
+# ---- command line (the ``run_cli`` fixture is in conftest.py) -------------------------
 
 
 def test_cli_demo_setup_then_refresh(run_cli, db_session_factory) -> None:  # type: ignore[no-untyped-def]
