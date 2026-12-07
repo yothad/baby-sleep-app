@@ -105,8 +105,9 @@ def load_daily(db: Session, baby_id: uuid.UUID, first: date, last: date) -> list
 def find_last_night(db: Session, baby: Baby, now: datetime | None = None) -> date | None:
     """The last completed night as of ``now`` (UTC), or None: where every window ends.
 
-    Looked for among the last ``LAST_NIGHT_SEARCH_DAYS`` sleep days, whatever window is
-    asked for (#59); a night is over by ``night_settled`` (SLEEP_METRICS §6).
+    Looked for among the daily rows dated from ``LAST_NIGHT_SEARCH_DAYS`` days before
+    today's local date up to today, whatever window is asked for (#59); a night is over by
+    ``night_settled`` (SLEEP_METRICS §6).
     """
     now = now or datetime.now(UTC)
     tz = ZoneInfo(baby.timezone)

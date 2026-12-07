@@ -78,4 +78,5 @@ def test_top_bar_links_never_wrap_and_middle_item_shrinks() -> None:
 def test_baby_options_cut_at_the_names_own_end() -> None:
     """In Hebrew a Latin name must lose its end, not its start, when cut with "…" (#73)."""
     app = (STATIC / "app.js").read_text("utf-8")
-    assert '<option value="${b.id}" dir="auto">' in app
+    # Any attribute order or spacing will do; what matters is that the option has dir="auto".
+    assert re.search(r'<option\b[^>]*\bdir="auto"', app)

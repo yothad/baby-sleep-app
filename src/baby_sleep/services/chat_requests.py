@@ -166,6 +166,10 @@ class QuestionWatch:
         self.saved: list[ChatMessage] = []
 
     def __enter__(self) -> "QuestionWatch":
+        # One watch per session: an inner one would replace the outer one and remove it
+        # on exit, so the outer one would silently miss the question.
+        if _WATCH_KEY in self.db.info:
+            raise RuntimeError("This session is already watched by a QuestionWatch")
         self.db.info[_WATCH_KEY] = self
         return self
 
