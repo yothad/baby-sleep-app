@@ -36,7 +36,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
    - **Questions for you:** every question from the PRs' "Needs your OK" sections and any question issues, one line each with the option the agent chose. "Answer on the PR, or tell me, and the PR will be changed."
    - **S1 found:** at the very top, if any.
    - **Chatbot:** "OK", or what broke in the chatbot check; plus reviews posted on your chatbot PRs (link + the main lesson in one line).
-   - **Free-tier watch:** any service near its limit (Supabase, Render, Groq, Gemini, GitHub Actions; DEVELOPMENT.md rule 8), or "all fine".
+   - **Free-tier watch:** run `uv run baby-sleep usage` against the database the app uses (read-only, no network: database size, and Groq/Gemini calls and tokens today and this month from `llm_calls`, "today" in UTC) and list every line marked "near limit" or "OVER limit", or "all fine". Render hours, GitHub Actions minutes and Supabase egress can't be read there: pass on the command's reminder to check those dashboards (DEVELOPMENT.md rule 8).
    - **Stopped because:** nothing buildable left / 2 PRs waiting for your OK and only flagged tasks left / usage limit.
 
 If Claude's usage limit runs out mid-cycle, stop, leave a progress note on the PR or issue, and resume from it after the reset. Nothing may live only in this session: everything goes to GitHub.

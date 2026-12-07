@@ -42,7 +42,7 @@ uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0 --port 8000
 
 Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without `SMTP_HOST`, invitation links are printed in the server log and shown to the inviter instead of emailed.
 
-Support tasks from the command line (`uv run baby-sleep --help` lists them all): `list`, `create-user` (pre-register someone; they sign up with the same email to claim it), `create-baby`, `add-member`, `remove-member`, and `recompute-stats` (rebuild the daily sleep numbers after a migration or a rule change). For testing: `seed-test-user`, `add-fake-days`, `remove-fake-days`; for the demo account on staging: `demo-setup`, `demo-refresh` ([docs/SETUP.md §8.4](docs/SETUP.md#84-demo-account-on-staging)).
+Support tasks from the command line (`uv run baby-sleep --help` lists them all): `list`, `create-user` (pre-register someone; they sign up with the same email to claim it), `create-baby`, `add-member`, `remove-member`, and `recompute-stats` (rebuild the daily sleep numbers after a migration or a rule change), and `usage` (a read-only table of free-tier use against each limit: database size, LLM calls and tokens per provider today and this month in UTC, with "OK / near limit"; Render hours and GitHub Actions minutes are a reminder to check their dashboards). For testing: `seed-test-user`, `add-fake-days`, `remove-fake-days`; for the demo account on staging: `demo-setup`, `demo-refresh` ([docs/SETUP.md §8.4](docs/SETUP.md#84-demo-account-on-staging)).
 
 ## Deploying
 
