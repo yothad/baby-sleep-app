@@ -23,7 +23,9 @@
 //     coming back to the app still send a refresh, and open the app once the network is back; a
 //     refresh token Supabase refuses by then still leads to log-in;
 //   - the first open with a failing refresh shows "can't reach the server" after 10 s, not after
-//     supabase-js's ~25 s of retries (#114).
+//     supabase-js's ~25 s of retries, and opens by itself as soon as one of those retries works;
+//   - clearing that cached failure never sends one refresh token twice: callers join the refresh
+//     that is running (#114).
 // Run by tests/test_session_refresh_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -148,7 +150,8 @@ function world({ refresh = "ok", session = "expired" } = {}) {
   const storage = new Map();
   const tokens = new Map(); // access token -> expiry (ms); what our API accepts
   const requests = []; // "POST refresh", "GET /api/me access-1", ...
-  const w = { clock, timers, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set() };
+  const w = { clock, timers, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set(),
+    refreshedOk: [] }; // the refresh token of each refresh that succeeded, in order
   /** Waits until every timer has fired (e.g. supabase-js has given up its retries) and nothing
    * else has run for a few turns (e.g. a request started without being awaited has finished). */
   w.idle = async () => {
@@ -179,6 +182,7 @@ function world({ refresh = "ok", session = "expired" } = {}) {
       if (kind === "429") return json(429, { code: "over_request_rate_limit", message: "Request rate limit reached" });
       if (kind === "not_found") return json(400, { code: "refresh_token_not_found", message: "Invalid Refresh Token: Refresh Token Not Found" });
       if (kind === "invalid_grant") return json(400, { error: "invalid_grant", error_description: "Invalid Refresh Token: Already Used" });
+      w.refreshedOk.push(JSON.parse(init.body).refresh_token);
       return json(200, issue());
     }
     if (url.startsWith(`${SB_URL}/auth/v1/logout`)) { requests.push("POST logout"); return json(204, null); }
@@ -225,6 +229,7 @@ function world({ refresh = "ok", session = "expired" } = {}) {
   w.saved = () => JSON.parse(storage.get(STORAGE_KEY) || "null");
   /** What connect() does once /api/config answered. */
   w.connect = async () => {
+    w.lastConnect = clock.now;
     app.state.sb = app.newSupabaseClient({ supabase_url: SB_URL, supabase_publishable_key: "sb_publishable_test" });
     app.state.sb.auth.onAuthStateChange(app.onAuthChange);
     await app.route();
@@ -411,8 +416,42 @@ test("Try again while supabase-js is still retrying: joins that refresh, opens o
   w.refresh = "ok";
   const mark = w.requests.length;
   await w.app.retryOffline();
+  await w.idle(); // anything still running has finished: a second refresh would show now
   assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
   assert.deepEqual(w.since(mark).filter((r) => r === "POST refresh"), ["POST refresh"], "one refresh, not a second one alongside");
+  assert.deepEqual(w.refreshedOk, ["refresh-0"]);
+  assert.equal(w.saved().refresh_token, "refresh-1");
+});
+
+test("a refresh that works after the offline screen showed opens the app at once, without a tap", async () => {
+  const w = world({ refresh: "network", session: "expired" });
+  await w.connect(); // the offline screen after 10 s; supabase-js keeps retrying until ~25 s
+  w.app.views["view-offline"].hidden = false;
+  w.refresh = "ok"; // supabase-js's next try (at ~12.6 s) works
+  await w.idle();
+  assert.equal(w.app.screens.at(-1), "main", w.app.screens.join(" | "));
+  assert.ok(w.clock.now - w.lastConnect < 15 * 1000, `opened after ${(w.clock.now - w.lastConnect) / 1000} s`);
+  assert.deepEqual(w.refreshedOk, ["refresh-0"]);
+});
+
+// Clearing supabase-js's cached failure must never start a second refresh while one is running:
+// Supabase may treat a refresh token sent twice as reuse and end the session. After start-up,
+// supabase-js lets every caller join the running refresh (its `refreshingDeferred`); this checks
+// that forgetFailedRefresh() (on `online`, on resume, before a retry) keeps it that way.
+test("a refresh running after start-up: `online` and a request join it, each refresh token is used once", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.clock.now += 9 * HOUR; // back to the app hours later, offline: supabase-js retries for ~25 s
+  w.refresh = "network";
+  const resumed = w.app.onResume(); // not awaited: its refresh is still running below
+  while (!w.requests.includes("POST refresh")) await new Promise((r) => setImmediate(r));
+  w.refresh = "ok"; // the network is back while that refresh is between two tries
+  const online = w.app.onOnline();
+  const body = await w.app.api("/api/babies/b1/sleep/status"); // e.g. the big button
+  await Promise.all([resumed, online]);
+  await w.idle();
+  assert.deepEqual(body, { is_sleeping: false });
+  assert.deepEqual(w.refreshedOk, ["refresh-0"], "refresh-0 was sent with success once, never twice");
   assert.equal(w.saved().refresh_token, "refresh-1");
 });
 

@@ -417,9 +417,13 @@ async function connect() {
   await route();
 }
 
-/** Supabase Auth events: a password-reset link was opened, or the session ended. */
+/** Supabase Auth events: a password-reset link was opened, a token refresh worked, or the
+ * session ended. */
 function onAuthChange(event) {
   if (event === "PASSWORD_RECOVERY") { state.recovering = true; show("reset"); }
+  // A refresh still running when route() stopped waiting (SIGN_IN_WAIT_MS) has now worked:
+  // open the app at once rather than at the offline screen's next retry (#114).
+  if (event === "TOKEN_REFRESHED" && !$("view-offline").hidden) retryOffline();
   // Only the Log out button signs out on purpose. Any other sign-out means Supabase refused the
   // session (its refresh token is no longer valid), so the log-in screen says why (#28). Logging
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
@@ -431,7 +435,11 @@ function onAuthChange(event) {
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
 // When an expired access token can't be refreshed, supabase-js retries for about 25 s (8 tries)
 // before giving up; a refresh normally takes well under a second, also on a slow phone network.
-// Its retries carry on behind the offline screen, whose own retries join them.
+// Its retries carry on behind the offline screen, and the screen's own retries join them rather
+// than sending a second refresh: on first open by waiting for supabase-js's start-up
+// (`initializePromise`, which runs that refresh), afterwards through its running-refresh marker
+// (`refreshingDeferred`; tests/js/session_refresh.test.cjs checks both). So "Try again" can show
+// "Connecting…" for up to 10 s while a refresh is still being tried.
 const SIGN_IN_WAIT_MS = 10000;
 
 async function route() {
