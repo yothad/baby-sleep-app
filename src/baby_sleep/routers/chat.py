@@ -98,5 +98,7 @@ def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
         raise
     question = watch.question_for(reply)
     if tracked is not None:
+        # False (a newer attempt owns the row) still returns this attempt's own saved turn: it
+        # is already in the chat history; the newer attempt's turn is the one replayed (#94).
         requests.finish(tracked, question, reply)
     return _turn(question, reply)

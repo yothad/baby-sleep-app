@@ -10,7 +10,7 @@ remembers each id in ``chat_requests``:
 * no row yet: the request goes ahead ("in progress" until the chatbot answers);
 * done: the saved question and answer are returned, without asking again;
 * in progress: 409 "still answering"; the phone waits and sends again (from
-  ``STALE_AFTER`` = 3 minutes on, a stuck one may be asked again);
+  ``STALE_AFTER`` = 3 minutes on, a stuck one may be asked again: a new attempt);
 * failed (the chatbot crashed): it goes ahead again. When the LLM providers fail, the
   chatbot still saves its fallback answer ("please try again later"), so that request
   is done, not failed: the same id gets that fallback back; a new question gets a new id;
@@ -28,9 +28,24 @@ before ``chat.pipeline.answer()`` and ``finish()`` / ``fail()`` after it.
 ``chat.pipeline.answer()`` returns only the answer, so the router finds out which question
 it saved with ``QuestionWatch`` (it sees the question being written to the database).
 If the watch ever sees no question, or several, the time-based lookup is used instead.
+
+Each ``claim()`` starts an attempt, identified by the time it started (the row's
+``created_at``, no extra column), and ``finish()`` / ``fail()`` change the row only while it
+is still that attempt's and "in progress" (#94). So if an answer ever ran past
+``STALE_AFTER`` and a retry started a second attempt, the first one finishing late leaves
+the retry's row alone. What keeps a question from being answered twice is that an answer
+never takes 3 minutes (about 2 at most); this rule only stops a late attempt from
+overwriting a newer one. (The phone's 2-minute 409 wait is not the safety rule: it is
+counted from the phone's first 409, not from when the attempt started.)
+
+One very rare gap remains: if the server dies after the chatbot saved the turn but before
+``finish()`` marked the row done, the row stays "in progress" and the same id can be asked
+again after 3 minutes (a second answer). Closing it needs the turn and the "done" mark in
+one transaction, a change in ``chat/`` (Track B), which agents don't make.
 """
 
 import hashlib
+import logging
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -43,15 +58,19 @@ from sqlalchemy.orm import Session, UOWTransaction
 
 from baby_sleep.models import ChatMessage, ChatRequest, ChatRequestStatus, utcnow
 
+log = logging.getLogger(__name__)
+
 # Rows older than this are ignored: the same id is treated as a new request.
 FORGET_AFTER = timedelta(days=1)
 # An "in progress" row this old belongs to a request whose server died mid-answer (a
 # restart or deploy), so it can never finish. Answering takes at most about 2 minutes
 # (a 30 s timeout per LLM call, a fallback provider and one retry); from 3 minutes on
 # (Yotam, 6 Dec) the same id may be sent again, instead of getting 409 until the row is
-# forgotten a day later. The phone's 409 wait (CHAT_ANSWERING_MAX_WAIT_MS in app.js) gives
-# up after 2 minutes, before this, so a "Try again" between 2 and 3 minutes still gets
-# 409 (and waits), and one from 3 minutes on asks again.
+# forgotten a day later. That an answer never takes this long is what prevents a double
+# answer; should one ever run longer anyway, its late finish()/fail() can't overwrite the
+# retry's row (#94). The phone's 409 wait (CHAT_ANSWERING_MAX_WAIT_MS in app.js, 2 minutes)
+# is only about what the parent sees: it is counted from the phone's first 409, not from
+# the start of the attempt, so it is not what keeps this safe.
 STALE_AFTER = timedelta(minutes=3)
 
 
@@ -68,6 +87,20 @@ class ChatRequestError(Exception):
     def __init__(self, message: str, status: int) -> None:
         super().__init__(message)
         self.status = status
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One attempt at answering a request: returned by ``claim()``, given to ``finish()``
+    or ``fail()``.
+
+    ``started_at`` is the ``created_at`` this attempt wrote. A retry that takes over a stuck
+    row writes a new one, so a row whose ``created_at`` is no longer ``started_at`` belongs
+    to a newer attempt (#94). It is kept here rather than read from the row object, because
+    a rollback (in ``fail()``) reloads the row and would pick up the newer attempt's time."""
+
+    row_id: uuid.UUID
+    started_at: datetime
 
 
 @dataclass(frozen=True)
@@ -205,7 +238,7 @@ class ChatRequestService:
 
     def claim(
         self, user_id: uuid.UUID, baby_id: uuid.UUID, request_id: uuid.UUID, question: str
-    ) -> ChatRequest:
+    ) -> Attempt:
         """Mark this request as being answered now, and commit, so a second request with the
         same id (another server worker) sees it. Call after ``saved_turn()`` returned None.
 
@@ -229,7 +262,7 @@ class ChatRequestService:
             except IntegrityError:  # the same id arrived twice at the same moment
                 self.db.rollback()
                 raise ChatRequestError("Still answering this question", 409) from None
-            return row
+            return Attempt(row_id=row.id, started_at=now)
         if not self._may_start(row, baby_id, question, now):  # pragma: no cover - done now
             raise ChatRequestError("Still answering this question", 409)
         # Start again (a failed, stuck or forgotten request). Only if the row is unchanged
@@ -254,37 +287,74 @@ class ChatRequestService:
         self.db.commit()
         if result.rowcount != 1:  # type: ignore[attr-defined]
             raise ChatRequestError("Still answering this question", 409)
-        self.db.refresh(row)
-        return row
+        return Attempt(row_id=row.id, started_at=now)
 
-    def finish(self, row: ChatRequest, question: ChatMessage | None, answer: ChatMessage) -> None:
+    def finish(self, attempt: Attempt, question: ChatMessage | None, answer: ChatMessage) -> bool:
         """The chatbot answered (and saved the turn): later requests with this id get
         exactly this question and answer back. Without a question (never expected) the
-        replay finds it by time, like a row from before #93."""
-        self._mark_done(row, answer, question)
+        replay finds it by time, like a row from before #93.
+
+        Returns False, changing nothing, if a newer attempt has taken the row over (this
+        one ran past ``STALE_AFTER``) or it is no longer "in progress" (#94)."""
         try:
+            done = self._update_own(attempt, ChatRequestStatus.DONE, answer, question)
             self.db.commit()
         except IntegrityError:
             # The question is not in the database after all (never expected: QuestionWatch
             # keeps only saved rows). Don't leave the row "in progress": store the answer
             # alone, and the replay finds the question by time.
             self.db.rollback()
-            self._mark_done(row, answer, None)
+            done = self._update_own(attempt, ChatRequestStatus.DONE, answer, None)
             self.db.commit()
+        return done
 
-    def fail(self, row: ChatRequest) -> None:
-        """The chatbot crashed: undo anything half-saved and allow the id to be sent again."""
+    def fail(self, attempt: Attempt) -> bool:
+        """The chatbot crashed: undo anything half-saved and allow the id to be sent again.
+
+        Returns False, changing nothing, if a newer attempt has taken the row over (#94):
+        that one is still answering, so the id must not be marked failed under it."""
         self.db.rollback()
-        row.status = ChatRequestStatus.FAILED
+        failed = self._update_own(attempt, ChatRequestStatus.FAILED, None, None)
         self.db.commit()
+        return failed
 
     # ---------- helpers ----------
 
-    @staticmethod
-    def _mark_done(row: ChatRequest, answer: ChatMessage, question: ChatMessage | None) -> None:
-        row.status = ChatRequestStatus.DONE
-        row.message_id = answer.id
-        row.question_message_id = question.id if question is not None else None
+    def _update_own(
+        self,
+        attempt: Attempt,
+        status: ChatRequestStatus,
+        answer: ChatMessage | None,
+        question: ChatMessage | None,
+    ) -> bool:
+        """Set the row's outcome, only if it is still this attempt's and "in progress".
+
+        One conditional UPDATE, like the restart in ``claim()``: the check and the change
+        happen together in the database, so a retry taking the row over at the same moment
+        can't slip in between. True if the row was changed; otherwise logs one warning."""
+        result = self.db.execute(
+            update(ChatRequest)
+            .where(
+                ChatRequest.id == attempt.row_id,
+                ChatRequest.created_at == attempt.started_at,
+                ChatRequest.status == ChatRequestStatus.IN_PROGRESS,
+            )
+            .values(
+                status=status,
+                message_id=answer.id if answer is not None else None,
+                question_message_id=question.id if question is not None else None,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        changed = bool(result.rowcount == 1)  # type: ignore[attr-defined]
+        if not changed:
+            # A newer attempt took the row over, this attempt already ended, or the row is
+            # gone (its baby was deleted). Only the row id is logged, never chat content.
+            log.warning(
+                "Chat request %s: no longer this attempt's or not in progress; left unchanged",
+                attempt.row_id,
+            )
+        return changed
 
     def _row(self, user_id: uuid.UUID, request_id: uuid.UUID) -> ChatRequest | None:
         return self.db.scalar(

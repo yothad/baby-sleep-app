@@ -373,7 +373,7 @@ def test_finish_with_a_question_that_is_not_saved_still_marks_the_request_done(
     ids, t, rid = Ids(db_session_factory, world), utcnow(), uuid.uuid4()
     with db_session_factory() as db:
         service = ChatRequestService(db)
-        row = service.claim(ids.mom, ids.baby, rid, "Any tips?")
+        attempt = service.claim(ids.mom, ids.baby, rid, "Any tips?")
         q = _msg(ids.mom, ids.baby, t, text="Any tips?")
         a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
         db.add_all([q, a])
@@ -381,7 +381,7 @@ def test_finish_with_a_question_that_is_not_saved_still_marks_the_request_done(
         never_saved = _msg(ids.mom, ids.baby, t)
         never_saved.id = uuid.uuid4()
         q_id, a_id = q.id, a.id
-        service.finish(row, never_saved, a)
+        assert service.finish(attempt, never_saved, a) is True
     with db_session_factory() as db:
         row = db.scalars(select(ChatRequest)).one()
         assert (row.status, row.message_id, row.question_message_id) == (
@@ -524,8 +524,13 @@ def test_the_3_minute_edge_exactly(age: timedelta, may_start: bool) -> None:
 
 
 def test_the_phone_stops_waiting_before_the_server_allows_a_retry() -> None:
-    """app.js polls a 409 for 2 minutes; the server lets a stuck id ask again at 3. The wait
-    must end first, so a "Try again" after it is answered (at 3 min) rather than refused."""
+    """app.js polls a 409 for 2 minutes; the server lets a stuck id ask again at 3.
+
+    This is only about what the parent sees: the wait ends and "Try again" appears. It is
+    not what prevents a double answer, as the phone counts its 2 minutes from its first
+    409, not from when the server started answering. A double answer is prevented by an
+    answer never taking 3 minutes and, should one ever run longer, by its late finish()
+    or fail() not overwriting the retry's row (#94, tests below)."""
     js = (Path(__file__).resolve().parents[1] / "src/baby_sleep/static/app.js").read_text("utf-8")
     poll = re.search(r"const CHAT_ANSWERING_POLL_MS = (\d+);", js)
     wait = re.search(r"const CHAT_ANSWERING_MAX_WAIT_MS = (\d+);", js)
@@ -533,6 +538,134 @@ def test_the_phone_stops_waiting_before_the_server_allows_a_retry() -> None:
     assert int(poll.group(1)) == 3000
     assert int(wait.group(1)) == 120000
     assert timedelta(milliseconds=int(wait.group(1))) < STALE_AFTER
+
+
+# ---------------- a late attempt after a retry took over (#94) ----------------
+
+
+class LateAttempt:
+    """Two overlapping attempts of mom's request "q" (#94), each with its own database
+    session, like two server workers.
+
+    The first attempt claimed the id ``STALE_AFTER`` + 1 minute ago and is still answering
+    (an answer that took too long). A retry with the same id has reclaimed the row (the
+    second attempt). Each attempt saved its own question and answer, as ``answer()`` does."""
+
+    def __init__(self, factory: sessionmaker[Session], world: Any, monkeypatch: Any) -> None:
+        self.ids, self.rid, now = Ids(factory, world), uuid.uuid4(), utcnow()
+        self.old_db, self.new_db = factory(), factory()
+        self.old, self.new = ChatRequestService(self.old_db), ChatRequestService(self.new_db)
+        started = now - STALE_AFTER - timedelta(minutes=1)
+        monkeypatch.setattr("baby_sleep.services.chat_requests.utcnow", lambda: started)
+        self.old_attempt = self.old.claim(self.ids.mom, self.ids.baby, self.rid, "q")
+        monkeypatch.setattr("baby_sleep.services.chat_requests.utcnow", lambda: now)
+        self.new_attempt = self.new.claim(self.ids.mom, self.ids.baby, self.rid, "q")
+        self.old_q, self.old_a = self._turn(self.old_db, started, "old")
+        self.new_q, self.new_a = self._turn(self.new_db, now, "new")
+
+    def _turn(self, db: Session, at: datetime, label: str) -> tuple[uuid.UUID, uuid.UUID]:
+        q = _msg(self.ids.mom, self.ids.baby, at, text="q")
+        a = _msg(self.ids.mom, self.ids.baby, at + timedelta(milliseconds=1), "assistant", label)
+        db.add_all([q, a])
+        db.commit()
+        return q.id, a.id
+
+    def finish_old(self) -> bool:
+        return self.old.finish(
+            self.old_attempt,
+            self.old_db.get(ChatMessage, self.old_q),
+            self.old_db.get_one(ChatMessage, self.old_a),
+        )
+
+    def finish_new(self) -> bool:
+        return self.new.finish(
+            self.new_attempt,
+            self.new_db.get(ChatMessage, self.new_q),
+            self.new_db.get_one(ChatMessage, self.new_a),
+        )
+
+    def row(self, factory: sessionmaker[Session]) -> tuple[str, uuid.UUID | None, uuid.UUID | None]:
+        with factory() as db:
+            row = db.scalars(select(ChatRequest)).one()
+            return row.status, row.message_id, row.question_message_id
+
+    def close(self) -> None:
+        self.old_db.close()
+        self.new_db.close()
+
+
+@pytest.fixture
+def late(world, db_session_factory, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
+    attempts = LateAttempt(db_session_factory, world, monkeypatch)
+    yield attempts
+    attempts.close()
+
+
+def test_a_late_finish_does_not_overwrite_the_newer_attempt(late, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """The first attempt finishes after the retry took over: the row stays the retry's
+    ("in progress"), and the retry then records its own question and answer."""
+    assert late.finish_old() is False
+    assert late.row(db_session_factory) == (ChatRequestStatus.IN_PROGRESS, None, None)
+    assert late.finish_new() is True
+    assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
+
+
+def test_a_late_finish_after_the_newer_attempt_finished_changes_nothing(
+    late, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    """The replay keeps returning the retry's turn, not the late one's."""
+    assert late.finish_new() is True
+    assert late.finish_old() is False
+    assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
+    with db_session_factory() as db:
+        saved = ChatRequestService(db).saved_turn(late.ids.mom, late.ids.baby, late.rid, "q")
+        assert saved is not None
+        assert (saved.question.id, saved.answer.id) == (late.new_q, late.new_a)
+
+
+def test_a_late_fail_does_not_mark_the_newer_attempt_failed(late, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """The first attempt crashes after the retry took over: the retry is still answering,
+    so the id must not become "failed" (that would let a third attempt start at once)."""
+    assert late.old.fail(late.old_attempt) is False
+    assert late.row(db_session_factory) == (ChatRequestStatus.IN_PROGRESS, None, None)
+    with db_session_factory() as db, pytest.raises(ChatRequestError) as err:
+        ChatRequestService(db).claim(late.ids.mom, late.ids.baby, late.rid, "q")
+    assert err.value.status == 409
+    assert late.finish_new() is True
+    assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
+
+
+def test_a_late_fail_after_the_newer_attempt_finished_changes_nothing(
+    late, db_session_factory
+) -> None:  # type: ignore[no-untyped-def]
+    assert late.finish_new() is True
+    assert late.old.fail(late.old_attempt) is False
+    assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
+
+
+def test_the_same_attempt_cannot_change_its_row_twice(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+    """The "still in progress" half of the guard (#94): once an attempt has finished, a
+    second finish() or a fail() from that same attempt returns False and changes nothing."""
+    ids, t, rid = Ids(db_session_factory, world), utcnow(), uuid.uuid4()
+    with db_session_factory() as db:
+        service = ChatRequestService(db)
+        attempt = service.claim(ids.mom, ids.baby, rid, "q")
+        q = _msg(ids.mom, ids.baby, t, text="q")
+        a = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=1), role="assistant")
+        other = _msg(ids.mom, ids.baby, t + timedelta(milliseconds=2), role="assistant")
+        db.add_all([q, a, other])
+        db.commit()
+        q_id, a_id = q.id, a.id
+        assert service.finish(attempt, q, a) is True
+        assert service.finish(attempt, None, other) is False
+        assert service.fail(attempt) is False
+    with db_session_factory() as db:
+        row = db.scalars(select(ChatRequest)).one()
+        assert (row.status, row.message_id, row.question_message_id) == (
+            ChatRequestStatus.DONE,
+            a_id,
+            q_id,
+        )
 
 
 # ---------------- the same id for a different question ----------------
