@@ -347,3 +347,27 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #view-chat { padding-bottom: 16px; }
 .chat-footer .error { margin-bottom: 6px; }
 .chat-footer .error:empty { display: none; }
+
+/* ---- add several sleeps (#38) ---- */
+/* One card per sleep: date on its own line, the two times side by side, then the note. At
+   320-360 px a date and two times in one line didn't fit with their labels. */
+.bulk-rows { display: grid; gap: 12px; padding: 8px 0; }
+.bulk-row { display: grid; gap: 10px; margin: 0; padding: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.bulk-row input { background: var(--bg); width: 100%; min-width: 0; }
+.bulk-row.has-problem { border-color: #ff8b8f; }
+.bulk-row.has-warning { border-color: #ffcf8b; }
+.bulk-warning { margin: 0; color: #ffcf8b; font-size: .9rem; }
+.bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.bulk-num { font-weight: 600; flex: 1; }
+.bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }
+.bulk-status.added { color: #9be3b0; }
+.bulk-status.duplicate { color: #ffcf8b; }
+.bulk-remove { padding: 4px 8px; font-size: 1rem; }
+.bulk-times { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.bulk-problem { min-height: 0; }
+.manual-several { justify-self: start; padding: 4px 0; color: var(--accent); }
+/* Buttons and the error stay at the bottom of the screen while the rows scroll (as in the chat). */
+.bulk-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); display: grid; gap: 6px; }
+#view-bulk { padding-bottom: 16px; }
+.bulk-footer .error:empty { display: none; }
+.bulk-summary { margin: 0; }

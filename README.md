@@ -109,7 +109,8 @@ src/baby_sleep/
   timezones.py       which baby timezone names are accepted
   routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments,
                      stats, chat)
-  services/          business logic: family rules, sleep log, stats, Excel export, email,
+  services/          business logic: family rules, sleep log (one or several at once),
+                     stats, Excel export, email,
                      rate limiting, demo account, chat request ids
   sleepstats/        sleep numbers: night/nap, sleep days, windows, week comparison
                      (definitions in docs/SLEEP_METRICS.md)
@@ -137,6 +138,7 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.
+- Several finished sleeps can be added at once (`POST /api/babies/{id}/sleep/bulk`, the "Add several" screen, #38): all or nothing, up to 200 rows, every problem listed by row; a row identical to a logged sleep is skipped as a duplicate.
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 
 ## Roadmap: where future features plug in

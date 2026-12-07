@@ -14,7 +14,7 @@ Nothing right now (#54, the demo account, is done).
 
 ### P2: soon
 **Bugs:** ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open)
-**Features:** #16 tap time + retry · ~~#18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep~~ (done) · #38 add many sleeps at once + CSV export · #33 trends screen (after #31) · #36 data-quality hints (after #31) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
+**Features:** #16 tap time + retry · ~~#18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep~~ (done) · #38 add many sleeps at once + CSV export (slice 1, the "Add several" form, in a PR; slice 2: Excel/CSV upload, template, CSV export) · #33 trends screen (after #31) · #36 data-quality hints (after #31) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
 
 ### P3: someday
 #8 consultant undoes "End access now" (S1, but P3 by Yotam's decision: no real families yet) · #15 consultants invite only the first parent (and a consultant's invite stops working when their access ends) · #26 offline queue · #35 consultant overview · #27 automatic weekly email · #22 reminder before consultant access ends · #39 account deletion · #40 privacy policy · #41 custom domain (decided: yes, before Google Play) · #47 Excel export: text starting with "=" becomes a formula

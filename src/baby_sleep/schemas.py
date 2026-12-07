@@ -26,15 +26,21 @@ from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
 from baby_sleep.timezones import canonical_timezone
 
+NAIVE_TIME = "datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00"
 
-def _require_tz(dt: datetime) -> datetime:
-    """Reject naive datetimes (ambiguous across phones/timezones); store as UTC."""
+
+def require_tz(dt: datetime) -> datetime:
+    """Reject naive datetimes (ambiguous across phones/timezones); store as UTC.
+
+    Also used by ``services.sleep_bulk``, which reports a naive time as a problem of its row
+    instead of refusing the whole request.
+    """
     if dt.tzinfo is None or dt.utcoffset() is None:
-        raise ValueError("datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+02:00")
+        raise ValueError(NAIVE_TIME)
     return dt.astimezone(UTC)
 
 
-AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
+AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
 
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
@@ -251,6 +257,79 @@ class SleepLogOut(SleepOut):
 
     sleep_day: date  # local date of the sleep day; a 02:30 sleep belongs to the day before
     night: bool  # True = part of that day's night, False = a nap
+
+
+# ---------- add several sleeps at once (#38) ----------
+
+# The most rows one "Add several" request may carry. Enough for a month of a paper log at
+# 6 sleeps a day (about 180 rows), the largest gap the feature is meant to fill; the whole
+# batch is still checked and saved in one transaction in well under a second, and the
+# answer stays short enough to read row by row. The app's "+ Add row" stops at the same
+# number (BULK_MAX_ROWS in static/app.js; tests/test_bulk_screen.py keeps them equal).
+BULK_MAX_ROWS = 200
+
+
+class SleepBulkRow(BaseModel):
+    """One row of ``POST /sleep/bulk``: a finished sleep, typed in after the fact.
+
+    The times are plain ``datetime`` here, not ``AwareDatetime``: a time without an offset
+    is reported as a problem of its row by ``services.sleep_bulk``, next to the other rows'
+    problems, instead of refusing the whole request with a bare 422 that hides them. The
+    service also checks the order, the future and overlaps, for the same reason.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    start_at: datetime
+    end_at: datetime
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class SleepBulkCreate(BaseModel):
+    """Body of ``POST /sleep/bulk``: 1 to ``BULK_MAX_ROWS`` rows, saved all or nothing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[SleepBulkRow] = Field(min_length=1, max_length=BULK_MAX_ROWS)
+
+
+class SleepBulkRowResult(BaseModel):
+    """What happened to one row of a saved batch. ``sleep_id`` is the new sleep, or for a
+    duplicate the sleep already in the log that it matched."""
+
+    index: int  # the row's position in the request, from 0
+    status: Literal["added", "duplicate"]
+    sleep_id: uuid.UUID
+
+
+class SleepBulkOut(BaseModel):
+    """Answer to a saved batch (201): how many were added, how many skipped as duplicates."""
+
+    added: int
+    skipped: int
+    rows: list[SleepBulkRowResult]
+
+
+class SleepBulkProblem(BaseModel):
+    """One problem of one row in a refused batch (422, ``detail`` is a list of these).
+
+    The same shape as FastAPI's own validation errors (``loc``, ``msg``, ``type``), so a
+    client reads both the same way: ``loc`` is ``["body", "rows", <index>, <field>]``.
+    ``type`` is a fixed code the app translates; ``msg`` is the English text. ``ctx`` names
+    the other row for an overlap inside the batch: ``{"other_row": <index>}``.
+    """
+
+    loc: list[str | int]
+    type: Literal[
+        "naive_time",
+        "end_before_start",
+        "start_in_future",
+        "end_in_future",
+        "overlaps_existing",
+        "overlaps_row",
+    ]
+    msg: str
+    ctx: dict[str, int] | None = None
 
 
 class SleepStatus(BaseModel):

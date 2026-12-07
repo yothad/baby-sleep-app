@@ -254,6 +254,28 @@
     <div id="log-list" class="log-list"></div>
   </section>
 
+  <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->
+  <section id="view-bulk" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="bulk-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="bulk.title">Add several sleeps</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <p class="hint" id="bulk-hint"></p>
+    <div id="bulk-rows" class="bulk-rows"></div>
+    <div class="bulk-footer">
+      <p class="error" id="bulk-error" role="alert"></p>
+      <p class="bulk-summary" id="bulk-summary" role="status" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="bulk-add" data-i18n="bulk.addRow">＋ Add row</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-primary" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
+        <button type="button" class="btn-ghost" id="bulk-more" data-i18n="bulk.addMore" hidden>Add more</button>
+        <button type="button" class="btn-primary" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== Manual entry / edit sheet ===== -->
   <dialog id="manual-dialog" class="sheet">
     <form id="manual-form" method="dialog" novalidate>
@@ -262,6 +284,8 @@
       <label><span data-i18n="field.wokeUp">Woke up</span><input type="datetime-local" name="end_at" required></label>
       <label><span data-i18n="field.notes">Notes</span><textarea name="notes" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <p class="error" id="manual-error" role="alert"></p>
+      <!-- Only when adding: several sleeps at once, e.g. a weekend away (#38). -->
+      <button type="button" class="link small manual-several" id="manual-several" data-i18n="bulk.open">Add several sleeps at once…</button>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost danger" id="manual-delete" data-i18n="common.delete" hidden>Delete</button>
         <span class="spacer"></span>
