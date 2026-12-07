@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from baby_sleep import security
 from baby_sleep.config import Settings
 from baby_sleep.models import AccountType, User
+from baby_sleep.tuning import TOKEN_CLOCK_LEEWAY_SECONDS as LEEWAY
 from tests.conftest import TEST_JWT_SECRET, TEST_SUPABASE_URL, auth_headers, make_token
 
 # ---------- token verification ----------
@@ -38,11 +39,12 @@ def test_bad_tokens_rejected(client, token_kwargs):
 
 # ---------- clock leeway (#104) ----------
 # Our server clock may run a little behind Supabase's, so a brand-new token can carry an
-# `iat`/`nbf` a few seconds in our future. We allow 30 s for that; `exp` gets no leeway.
+# `iat`/`nbf` a few seconds in our future. We allow LEEWAY seconds for that (tuning.py, 30 s
+# today); `exp` gets no leeway. The tests follow tuning.py, so changing it needs no test edit.
 
 
 @pytest.mark.parametrize("with_nbf", [False, True])
-@pytest.mark.parametrize("clock_ahead", [1, 10, 29])
+@pytest.mark.parametrize("clock_ahead", [1, LEEWAY // 2, LEEWAY - 1])
 def test_token_issued_a_few_seconds_in_the_future_is_accepted(client, clock_ahead, with_nbf):
     token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=clock_ahead, with_nbf=with_nbf)
     h = {"Authorization": f"Bearer {token}"}
@@ -50,7 +52,7 @@ def test_token_issued_a_few_seconds_in_the_future_is_accepted(client, clock_ahea
 
 
 @pytest.mark.parametrize("with_nbf", [False, True])
-@pytest.mark.parametrize("clock_ahead", [45, 300])
+@pytest.mark.parametrize("clock_ahead", [LEEWAY + 15, 300])
 def test_token_issued_past_the_leeway_is_refused(client, clock_ahead, with_nbf):
     token = make_token(uuid.uuid4(), "a@x.com", clock_ahead=clock_ahead, with_nbf=with_nbf)
     h = {"Authorization": f"Bearer {token}"}
@@ -77,9 +79,9 @@ def frozen_clock(monkeypatch):
 
 
 @pytest.mark.parametrize("claim", ["iat", "nbf"])
-@pytest.mark.parametrize(("ahead", "accepted"), [(30, True), (31, False)])
-def test_leeway_edge_30s_accepted_31s_refused(frozen_clock, claim, ahead, accepted):
-    """Exactly 30 s ahead is still inside the leeway; 31 s ahead is refused."""
+@pytest.mark.parametrize(("ahead", "accepted"), [(LEEWAY, True), (LEEWAY + 1, False)])
+def test_leeway_edge_exactly_leeway_accepted_one_more_refused(frozen_clock, claim, ahead, accepted):
+    """Exactly LEEWAY s ahead (30 today) is still accepted; one second more is refused."""
     now = frozen_clock
     payload = {
         "sub": str(uuid.uuid4()),

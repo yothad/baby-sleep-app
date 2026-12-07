@@ -258,6 +258,8 @@ A separate **question issue** (label `needs-decision`, template `.github/ISSUE_T
 - Comments explain *why* (a rule, an edge case, a decision), not *what* the line does. Link the issue or `SLEEP_METRICS.md` section when a rule comes from there.
 - Full type hints everywhere (`mypy --strict` passes).
 
+**Tunable fixed values go in `src/baby_sleep/tuning.py`**: one named constant each, with what it does, its unit and a safe range (secrets and per-server settings stay in `config.py`).
+
 **No duplicated code.**
 - Before writing a helper, search for an existing one.
 - Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or `src/baby_sleep/utils/` for generic helpers (dates and timezones, formatting). Front-end helpers go in one shared JS module, not copied between screens.

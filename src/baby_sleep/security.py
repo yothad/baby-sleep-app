@@ -19,14 +19,9 @@ from typing import Any
 import jwt
 
 from baby_sleep.config import Settings, get_settings
+from baby_sleep.tuning import TOKEN_CLOCK_LEEWAY_SECONDS
 
 ASYMMETRIC_ALGS = ["ES256", "RS256", "EdDSA"]
-
-# Clock leeway for "issued in the future" (#104). Our server's clock may run a little
-# behind Supabase's, so a brand-new token's `iat`/`nbf` can look a few seconds ahead of
-# us. 30 s covers normal clock drift on synced servers while still refusing a token
-# minted minutes ahead. `exp` gets no leeway: an expired token is refused at once.
-TOKEN_CLOCK_LEEWAY_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -72,6 +67,7 @@ def _decode(token: str, s: Settings) -> dict[str, Any]:
         audience="authenticated",
         issuer=issuer,
         options=options,
+        # Allow for our clock running a little behind Supabase's (#104; value in tuning.py).
         leeway=TOKEN_CLOCK_LEEWAY_SECONDS,
     )
     # PyJWT applies one leeway to iat, nbf and exp alike. We only want it for iat/nbf, so
