@@ -142,6 +142,13 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 @keyframes breathe { 50% { box-shadow: 0 0 0 22px rgba(91,108,255,.08), 0 18px 60px rgba(91,108,255,.45); } }
 @media (prefers-reduced-motion: reduce) { .big-btn.sleeping { animation: none; } }
+/* Loading screen while the server wakes up (#137): a small spinner before the line, so it's
+   clear something is happening. Logical margin, so it sits before the text in Hebrew too. */
+.loading-text::before { content: ""; display: inline-block; width: .9em; height: .9em; margin-inline-end: .5em;
+  vertical-align: -.1em; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%;
+  animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .loading-text::before { animation: none; } }
 .big-text { font-size: 1.6rem; font-weight: 700; letter-spacing: .03em; }
 .big-icon { font-size: 2.6rem; line-height: 1; }
 /* After .big-btn so it wins. */
