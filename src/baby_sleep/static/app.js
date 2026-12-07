@@ -967,6 +967,8 @@ async function onBigButton() {
   // what the server has now (the reload above), and look once more a little later.
   if (result === "unconfirmed") {
     toast(t("main.tapUnconfirmed"), null, 6000);
+    // A second tap ending "Couldn't confirm" replaces the first one's later reload.
+    clearTimeout(state.tapRecheck);
     state.tapRecheck = setTimeout(() => {
       state.tapRecheck = null;
       if (state.baby?.id === tap.babyId && !$("view-main").hidden) refreshStatus({ auto: true });

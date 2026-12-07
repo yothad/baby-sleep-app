@@ -918,6 +918,31 @@ test("after \"Couldn't confirm\", the status is reloaded once more 8 s later and
   assert.equal(recheck(s), undefined, "only once");
 });
 
+test("the later reload after \"Couldn't confirm\" is an automatic one: if it fails, no extra 5 s retry is chained (#107)", async () => {
+  const s = await unconfirmed();
+  const h = recheck(s);
+  assert.ok(h);
+  s.ctx.state.status = null; // nothing on screen to keep, so a failed reload shows "Try again"
+  s.faults.push({ match: "/sleep/status", kind: "network" });
+  h.fired = true; h.fn(); await s.tick();
+  const statusRetry = s.timers.find((t) => !t.cleared && !t.fired && t.ms === 5000);
+  assert.equal(statusRetry, undefined, "a failed recheck schedules no further status retry");
+});
+
+test("two taps in a row that each end \"Couldn't confirm\": one later reload waiting, not two", async () => {
+  const s = await unconfirmed();
+  assert.ok(recheck(s));
+  s.faults.push({ match: "/sleep/start", kind: "late" }, { match: "/sleep/start", kind: "late" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+  const waiting = s.timers.filter((t) => !t.cleared && !t.fired && t.ms === 8000);
+  assert.equal(waiting.length, 1, "the first tap's later reload was replaced, not left running");
+});
+
 for (const how of ["switch", "leave", "sign-out"]) {
   test(`the later reload after "Couldn't confirm" is cancelled by ${how}`, async () => {
     const s = await unconfirmed();
