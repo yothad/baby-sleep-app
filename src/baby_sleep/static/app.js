@@ -15,7 +15,7 @@ const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "
   "add-family", "main", "log", "chat"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
-  tap: null };
+  tap: null, tapRecheck: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -845,6 +845,9 @@ const TAP_TIMEOUT_MS = 15000;
 // server finishing the first request late, QA on #122): this long after, with its own limit.
 const TAP_CHECK_WAIT_MS = 2000;
 const TAP_CHECK_TIMEOUT_MS = 8000;
+// After "Couldn't confirm", reload the status once more this long after: a request still on its
+// way (a slow server) then shows up without a tap (QA on #122).
+const TAP_RECHECK_MS = 8000;
 // No retry for a tap older than this (the phone was locked during the wait, which pauses timers).
 const TAP_MAX_AGE_MS = 60_000;
 // The server's messages (services/sleep.py) for a time later than the server's clock.
@@ -883,11 +886,21 @@ async function onBigButton() {
   // for: after a switch meanwhile, the status is the new baby's (review on #107).
   if (result === "saved" && state.baby?.id === tap.babyId) state.status = null;
   await refreshStatus();
+  // Another baby chosen, or another screen opened, during that reload: "Not saved. Tap again."
+  // there would invite a tap for the wrong baby (review on #122). state.tap is already null
+  // then, so cancelTap couldn't stop this one.
+  if (state.baby?.id !== tap.babyId || $("view-main").hidden) return;
   // After the status reload, whose own error toast would otherwise replace this one.
   if (result === "failed") toast(t("main.tapNotSaved"), null, 6000);
-  // A request that timed out may still be saved later: say so instead of "Not saved", and the
-  // status just reloaded shows what the server has now.
-  if (result === "unconfirmed") toast(t("main.tapUnconfirmed"), null, 6000);
+  // A request that timed out may still be saved later: say so instead of "Not saved", show
+  // what the server has now (the reload above), and look once more a little later.
+  if (result === "unconfirmed") {
+    toast(t("main.tapUnconfirmed"), null, 6000);
+    state.tapRecheck = setTimeout(() => {
+      state.tapRecheck = null;
+      if (state.baby?.id === tap.babyId && !$("view-main").hidden) refreshStatus({ auto: true });
+    }, TAP_RECHECK_MS);
+  }
 }
 /** Send a big-button tap, retrying once after a temporary failure. Returns "saved", "refused"
  *  (the server said no: its message is shown), "failed" (no luck twice, and the tap isn't on
@@ -906,7 +919,9 @@ async function saveTap(tap) {
   toast(t("main.tapRetrying"), null, TAP_RETRY_MS + TAP_TIMEOUT_MS + TAP_CHECK_WAIT_MS + TAP_CHECK_TIMEOUT_MS);
   await tapPause(tap, TAP_RETRY_MS);
   if (tap.cancelled) return "cancelled";
-  if (Date.now() - tap.tappedAt > TAP_MAX_AGE_MS) return "failed";
+  // Too old to send again, but the first try may still have landed (it may have timed out in
+  // flight): the last look decides what to say, never a blind "Not saved" (review on #122).
+  if (Date.now() - tap.tappedAt > TAP_MAX_AGE_MS) return lastLook(tap);
   try { return tapSaved(tap, await sendTap(tap)); }
   catch (e) {
     if (tap.cancelled) return "cancelled";
@@ -916,7 +931,10 @@ async function saveTap(tap) {
     // error for a tap that was saved. Otherwise the server's message is shown.
     const landedHints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
     if (e instanceof ApiError && e.status === 409 && landedHints.includes(e.message)) {
-      const sleep = await tapThatLanded(tap).catch(() => null);
+      let sleep;
+      try { sleep = await tapThatLanded(tap); }
+      // Can't tell whether it was ours: the server's "already sleeping" would sound sure.
+      catch { return tap.cancelled ? "cancelled" : "unconfirmed"; }
       if (tap.cancelled) return "cancelled";
       if (sleep) return tapSaved(tap, sleep);
     }
@@ -987,8 +1005,11 @@ async function tapThatLanded(tap, timeoutMs = TAP_TIMEOUT_MS) {
 }
 /** Stop a big-button tap from retrying (another baby chosen, another screen, signed out): a
  *  retry must never log for a baby or a person no longer on screen. A request already sent
- *  can't be called back; its answer is ignored except for the toast. */
+ *  can't be called back; its answer is ignored (no toast). Also drops a pending status
+ *  reload after "Couldn't confirm". */
 function cancelTap() {
+  // The later status reload after "Couldn't confirm" is for the screen the tap was made on.
+  clearTimeout(state.tapRecheck); state.tapRecheck = null;
   const tap = state.tap;
   if (!tap) return;
   tap.cancelled = true;

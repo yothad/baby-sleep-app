@@ -28,6 +28,10 @@
 //     late counts as saved; a failed look, or a try given up on while in flight, says
 //     "Couldn't confirm it was saved" (not "Not saved"); a cancel hides "trying again…" and
 //     drops any later toast of the cancelled tap;
+//   - round 4: a tap too old to retry (locked phone) still gets the last look; a baby switch
+//     or another screen during the final status reload drops the result toast; a failed
+//     "did it land?" read after a retry's 409 says "Couldn't confirm"; after "Couldn't
+//     confirm" the status is reloaded once more 8 s later, unless cancelled;
 //   - apiFetch's time limit covers the token, the request and the 401 refresh + resend, and its
 //     timer is cleared after a normal answer.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
@@ -59,7 +63,7 @@ function constLine(name) {
 const CODE = [
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
-    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
+    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "beforeDeadline"].map((n) => topLevel(n)),
@@ -426,6 +430,7 @@ test("no retry for a tap over a minute old (the phone was locked during the wait
   await s.tick();
   s.clock.phone += 20 * 6e4; s.clock.server += 20 * 6e4;
   await s.fireRetry();
+  await s.fireCheck(); // the last look: no such sleep, and the try failed outright
   await press;
   assert.equal(s.posts("/start").length, 1);
   assert.equal(s.lastToast(), "main.tapNotSaved");
@@ -790,3 +795,98 @@ test("the token refresh after a 401 never answers: the time limit ends the call 
   await assert.rejects(call, (e) => e.status === 0 && e.timedOut === true);
   assert.equal(n, 1, "no resend without a new token");
 });
+
+// ---------------- round 4 (review round 3 on #122) ----------------
+test("locked phone: the first try timed out and was saved later, the retry is too old: the last look says saved", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "late" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  s.landLate(); // the slow server saves it
+  s.clock.phone += 5 * 6e4; s.clock.server += 5 * 6e4; // locked 5 min during the wait
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.equal(s.posts("/start").length, 1, "too old to send again");
+  assert.equal(s.lastToast(), "main.sleepStarted");
+  assert.ok(!s.toasts.some((x) => x.msg === "main.tapNotSaved"));
+});
+
+test("locked phone, the timed-out try isn't on the server (yet): \"Couldn't confirm\", not \"Not saved\"", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "late" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  s.clock.phone += 5 * 6e4; s.clock.server += 5 * 6e4;
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+});
+
+for (const how of ["switch", "log"]) {
+  test(`a ${how === "switch" ? "baby switch" : "another screen"} during the final status reload: no result toast there`, async () => {
+    const s = await awakeOnMain();
+    s.faults.push({ match: "/sleep/start", kind: "network" }, { match: "/sleep/start", kind: "network" },
+      { match: "/sleep/status", kind: "hold" });
+    const press = s.app.onBigButton();
+    await s.tick();
+    await s.fireRetry();
+    await s.fireCheck(); // nothing found: would be "Not saved. Tap again."
+    const reload = s.held.shift();
+    assert.ok(reload.url.includes("baby-a/sleep/status"), "the final reload is out");
+    if (how === "switch") s.app.selectBaby("baby-b");
+    else s.$("view-main").hidden = true; // e.g. the log opened (show() hides the main view)
+    reload.release();
+    await press; await s.tick();
+    assert.ok(!s.toasts.some((x) => x.msg === "main.tapNotSaved"), "never on another baby or screen");
+  });
+}
+
+test("the retry's 409 and the \"did it land?\" read fails: \"Couldn't confirm\", not the server's 409", async () => {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "lost" }, { match: "/sleep?limit", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+  assert.ok(!s.toasts.some((x) => x.msg === "Baby is already sleeping"));
+  assert.equal(s.server.sleeps["baby-a"].length, 1);
+});
+
+/** Baby A after a tap that ended "Couldn't confirm" (both tries timed out, nothing found). */
+async function unconfirmed() {
+  const s = await awakeOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "late" }, { match: "/sleep/start", kind: "late" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press;
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+  return s;
+}
+const recheck = (s) => s.timers.find((h) => !h.cleared && !h.fired && h.ms === 8000);
+
+test("after \"Couldn't confirm\", the status is reloaded once more 8 s later and shows a late save", async () => {
+  const s = await unconfirmed();
+  const h = recheck(s);
+  assert.ok(h, "a later reload is waiting");
+  s.landLate(); // the slow server finishes the first try
+  const before = s.requests.filter((r) => r.url.endsWith("/status")).length;
+  h.fired = true; h.fn(); await s.tick();
+  assert.equal(s.requests.filter((r) => r.url.endsWith("/status")).length, before + 1);
+  assert.equal(s.$("big-text").textContent, "main.wakeUp", "the late sleep shows without a tap");
+  assert.equal(recheck(s), undefined, "only once");
+});
+
+for (const how of ["switch", "leave", "sign-out"]) {
+  test(`the later reload after "Couldn't confirm" is cancelled by ${how}`, async () => {
+    const s = await unconfirmed();
+    assert.ok(recheck(s));
+    if (how === "switch") s.app.selectBaby("baby-b");
+    else s.app.cancelTap(); // what show() for another screen and SIGNED_OUT call
+    assert.equal(recheck(s), undefined);
+  });
+}
