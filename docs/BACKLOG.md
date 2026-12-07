@@ -5,16 +5,16 @@
 ## Work queue
 
 ### Do first
-**#54** demo account with daily data (Yotam, 5 Dec: the first task of the next cycle). Remove it from here once it's merged.
+Nothing right now (#54, the demo account, is done).
 
 ### P1: next
-**Bugs**, in order: #10 night = fixed 19:00–07:00 window · #28 installed app logs people out · #48 chat: failed send shows a raw error (retry, else "Please try again later") · #49 360 px: buttons wrap, Family sheet cut off
+**Bugs**, in order: ~~#10 night = fixed 19:00–07:00 window~~ · ~~#28 installed app logs people out~~ · ~~#48 chat: failed send shows a raw error (retry, else "Please try again later")~~ · ~~#49 360 px: buttons wrap, Family sheet cut off~~ (all done)
 
-**Features**, in order: #54 demo account (do first) · #14 sleep day across the app (after #10) · #29 automatic stop for a forgotten sleep · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · #31 dashboards: stats API · #32 "last night" card (after #31) · #34 this week vs last week (after #31) · #21 where/how the baby fell asleep · #42 browser tests, test families, smoke tests · #43 free-tier usage report · #50 "Show older" in the log (past 30 days)
+**Features**, in order: ~~#54 demo account (do first)~~ · ~~#14 sleep day across the app (after #10)~~ · #29 automatic stop for a forgotten sleep · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · ~~#31 dashboards: stats API~~ · ~~#32 "last night" card (after #31)~~ · ~~#34 this week vs last week (after #31)~~ · #21 where/how the baby fell asleep · #42 browser tests, test families, smoke tests · #43 free-tier usage report · ~~#50 "Show older" in the log (past 30 days)~~ (struck through = done)
 
 ### P2: soon
-**Bugs:** #12 manual add uses the phone's timezone · #13 three inputs crash the server
-**Features:** #16 tap time + retry · #18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep · #38 add many sleeps at once + CSV export · #33 trends screen (after #31) · #36 data-quality hints (after #31) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
+**Bugs:** ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open)
+**Features:** #16 tap time + retry · ~~#18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep~~ (done) · #38 add many sleeps at once + CSV export · #33 trends screen (after #31) · #36 data-quality hints (after #31) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
 
 ### P3: someday
 #8 consultant undoes "End access now" (S1, but P3 by Yotam's decision: no real families yet) · #15 consultants invite only the first parent (and a consultant's invite stops working when their access ends) · #26 offline queue · #35 consultant overview · #27 automatic weekly email · #22 reminder before consultant access ends · #39 account deletion · #40 privacy policy · #41 custom domain (decided: yes, before Google Play) · #47 Excel export: text starting with "=" becomes a formula

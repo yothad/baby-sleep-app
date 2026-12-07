@@ -6,7 +6,7 @@ Takes about 45 minutes, once. You'll end up with:
 |---|---|---|
 | Code, CI, nightly backups | GitHub (private repo) | free |
 | Database (Postgres) | Supabase | free |
-| App server + HTTPS | Render, Starter plan | ~$7/month |
+| App server + HTTPS | Render, free plan (`render.yaml`) | free |
 | Uptime alerts | UptimeRobot | free |
 | Error alerts (optional) | Sentry | free |
 
@@ -127,13 +127,13 @@ You don't need to create any tables. The app does that on its first deploy.
 ## 3. Render (app server)
 
 1. Go to https://render.com and sign up **with GitHub**. Give it access to the `baby-sleep-app` repo.
-2. Click **New → Blueprint** and pick `yothad/baby-sleep-app`. Render reads `render.yaml` and shows one web service, `baby-sleep`.
+2. Click **New → Blueprint** and pick `yothad/baby-sleep-app`. Render reads `render.yaml` and shows two web services: `baby-sleep` (production, this section) and `baby-sleep-staging` (staging, set up in [§8](#8-staging-the-dev-app)).
 3. Fill in the variables it asks for:
    - `DATABASE_URL`: paste the value from step 2.
    - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`, `SMTP_USERNAME`, `SMTP_PASSWORD`: see [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 1–3.
    - `SENTRY_DSN`: leave **empty** for now (step 7).
    - `ENVIRONMENT=prod`, `SMTP_HOST` and `SMTP_PORT` are preset.
-4. Add a card (Starter plan) and click **Apply**. The first deploy takes about 3–5 minutes. In the logs you should see:
+4. Click **Apply**. The first deploy takes about 3–5 minutes. In the logs you should see:
    ```
    Running upgrade  -> 2e4d9efcb5e4, initial schema
    Running upgrade 2e4d9efcb5e4 -> 43810c18c290, enable row level security on postgres
@@ -145,7 +145,7 @@ You don't need to create any tables. The app does that on its first deploy.
    ```
 6. Check that **Settings → Build & Deploy → Auto-Deploy** says **After CI Checks Pass**. If it doesn't, set it.
 
-> To try the free Render plan instead: in `render.yaml` change `plan: starter` to `plan: free`. The app then sleeps after 15 minutes idle, and the first tap afterwards takes about a minute.
+> `render.yaml` uses Render's **free plan**: the app sleeps after 15 minutes idle, and the first tap afterwards takes about a minute. For an always-on app, change `plan: free` to `plan: starter` (about $7/month; a paid change, so Yotam's decision).
 
 ## 4. Nightly backups
 
@@ -262,8 +262,6 @@ Both addresses arrive in the app's own Gmail inbox (Gmail ignores what follows `
 
 Until these are set, both demo workflows fail at their first step and change nothing (you may get a failed-run email).
 
-Right after this change is merged into `dev`, a scheduled **Daily demo refresh** can run before Render has redeployed staging with the new database column (`is_demo`). That run fails harmlessly (it changes nothing); it's fine once staging has redeployed (a few minutes after CI passes on `dev`). If you see a red run then, just run it again later.
-
 **2. Create the demo (one click).** GitHub → **Actions → Demo setup (staging) → Run workflow** (branch `dev`). It creates both logins and Demo Baby, and fills the 90 days. No password is shown anywhere: each login gets a long random password that nobody ever sees.
 
 **3. Set your own passwords.** For each login, either:
@@ -367,6 +365,7 @@ The backup includes the migration version, so the next deploy carries on from th
 | Gmail app password (`SMTP_PASSWORD`) | ✅ | ✅ | – | – |
 | App Gmail account + backup codes | ✅ | – | – | – |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
+| Groq API key (`LLM_API_KEY`), and `LLM_FALLBACK_API_KEY` if used | ✅ | ✅ both services | – | – |
 | `BACKUP_PASSPHRASE` | ✅ **critical** | – | ✅ | – |
 | Staging `DATABASE_URL` | ✅ | ✅ staging service | ✅ `STAGING_DB_URL` | only typed in when needed |
 | Staging `SUPABASE_URL` | public, no need | ✅ staging service | ✅ `STAGING_SUPABASE_URL` | – |
