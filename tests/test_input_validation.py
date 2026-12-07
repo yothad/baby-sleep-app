@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import CliRunner
 
-from baby_sleep import cli
+from baby_sleep import cli, timezones
 from baby_sleep.models import Baby, BabyMember, ChatMessage, Role, User
 from baby_sleep.schemas import BabyCreate
 from tests.test_chat_requests import REPLY, _ask, _count
@@ -24,11 +24,76 @@ NAIVE_MSG = "datetime must include a timezone offset"
 # ---- 1. baby timezone ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("tz", ["Mars/Olympus", "", "asia/jerusalem", "../etc/passwd"])
+@pytest.fixture
+def no_legacy_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Act like a server without the old zone files (Ubuntu 24.04 / Debian 13 without
+    tzdata-legacy), whatever this machine has, so the alias path is always tested."""
+    names = timezones._installed_names() - set(timezones.LEGACY_ALIASES)
+    monkeypatch.setattr(timezones, "_installed_names", lambda: names)
+
+
+@pytest.mark.parametrize(
+    "tz",
+    [
+        "Mars/Olympus",
+        "",
+        "asia/jerusalem",
+        "ASIA/CALCUTTA",
+        "../etc/passwd",
+        "/usr/share/zoneinfo/Asia/Jerusalem",
+        "localtime",
+        "Factory",
+        "posixrules",
+    ],
+)
 def test_unknown_timezone_rejected(client, world, tz: str) -> None:  # type: ignore[no-untyped-def]
     r = client.post("/api/babies", json={"name": "Zed", "timezone": tz}, headers=world.mom)
     assert r.status_code == 422, r.text
     assert "Unknown timezone" in r.text
+
+
+LEGACY_CASES = [
+    ("Asia/Calcutta", "Asia/Kolkata"),
+    ("America/Buenos_Aires", "America/Argentina/Buenos_Aires"),
+    ("Europe/Kiev", "Europe/Kyiv"),
+    ("Asia/Saigon", "Asia/Ho_Chi_Minh"),
+    ("Asia/Katmandu", "Asia/Kathmandu"),
+    ("Asia/Rangoon", "Asia/Yangon"),
+    ("Atlantic/Faeroe", "Atlantic/Faroe"),
+    ("US/Eastern", "America/New_York"),
+    ("Israel", "Asia/Jerusalem"),
+    ("Asia/Tel_Aviv", "Asia/Jerusalem"),
+]
+
+
+@pytest.mark.parametrize(("old", "current"), LEGACY_CASES)
+def test_legacy_name_is_stored_as_current_name(
+    client: Any, world: Any, no_legacy_files: None, old: str, current: str
+) -> None:
+    """Old names that phones still send through Intl are accepted and stored as the current
+    name, so the baby works on a server without the old zone files."""
+    r = client.post("/api/babies", json={"name": "Zed", "timezone": old}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    assert r.json()["timezone"] == current
+    baby_id = r.json()["id"]
+    sleep = {"start_at": "2026-11-01T20:00:00Z", "end_at": "2026-11-02T05:00:00Z"}
+    r = client.post(f"/api/babies/{baby_id}/sleep", json=sleep, headers=world.mom)
+    assert r.status_code == 201, r.text
+
+
+def test_installed_name_is_kept_as_given() -> None:
+    """A name this server loads is stored exactly as sent, even if it is also an alias."""
+    assert timezones.canonical_timezone("UTC") == "UTC"  # also "UTC -> Etc/UTC" in backward
+    assert timezones.canonical_timezone("Asia/Kolkata") == "Asia/Kolkata"
+
+
+def test_legacy_alias_map_points_at_current_names() -> None:
+    """Every alias target is a current name (not another alias) that this server loads."""
+    aliases = timezones.LEGACY_ALIASES
+    assert len(aliases) > 100
+    for old, current in aliases.items():
+        assert current not in aliases, old
+        assert timezones.canonical_timezone(current) == current, old
 
 
 @pytest.mark.parametrize("tz", ["Asia/Jerusalem", "Europe/London", "UTC", "America/New_York"])
@@ -55,10 +120,24 @@ def test_cli_create_baby_rejects_unknown_timezone(
     r = runner.invoke(cli.app, ["create-baby", "Zed", "--timezone", "Mars/Olympus"])
     assert r.exit_code != 0
     assert "Unknown timezone" in r.output
+    r = runner.invoke(cli.app, ["create-baby", "Zed", "--timezone", "localtime"])
+    assert r.exit_code != 0
     r = runner.invoke(cli.app, ["create-baby", "Ada", "--timezone", "Europe/Paris"])
     assert r.exit_code == 0, r.output
     with db_session_factory() as db:
         assert db.scalars(select(Baby.name)).all() == ["Ada"]
+
+
+def test_cli_create_baby_stores_current_name_for_legacy_one(
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    no_legacy_files: None,
+) -> None:
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
+    r = CliRunner().invoke(cli.app, ["create-baby", "Ravi", "--timezone", "Asia/Calcutta"])
+    assert r.exit_code == 0, r.output
+    with db_session_factory() as db:
+        assert db.scalars(select(Baby.timezone)).one() == "Asia/Kolkata"
 
 
 def test_baby_already_stored_with_bad_timezone_still_listed(

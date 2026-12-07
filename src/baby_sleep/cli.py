@@ -44,7 +44,6 @@ from baby_sleep.devtools import (
     unknown_password,
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
-from baby_sleep.schemas import known_timezone
 from baby_sleep.services.demo import (
     DEMO_AGE_MONTHS,
     DEMO_CONSULTANT_EMAIL,
@@ -58,6 +57,7 @@ from baby_sleep.services.demo import (
 from baby_sleep.services.family import active_members
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
+from baby_sleep.timezones import canonical_timezone
 
 app = typer.Typer(help="Baby sleep log admin", no_args_is_help=True)
 
@@ -86,7 +86,7 @@ def create_baby(
     tz: Annotated[str, typer.Option("--timezone")] = "Asia/Jerusalem",
 ) -> None:
     try:  # same check as the API: a baby with an unknown timezone can't be used (#13)
-        known_timezone(tz)
+        tz = canonical_timezone(tz)
     except ValueError as e:
         raise typer.BadParameter(str(e), param_hint="--timezone") from e
     with get_sessionmaker()() as db:

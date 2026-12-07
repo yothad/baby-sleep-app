@@ -6,9 +6,7 @@ Kept separate from the DB models so the API contract can evolve independently of
 import enum
 import uuid
 from datetime import UTC, date, datetime, time
-from functools import lru_cache
 from typing import Annotated, Literal, Self
-from zoneinfo import available_timezones
 
 from pydantic import (
     UUID4,
@@ -25,6 +23,7 @@ from baby_sleep.models import AccountType, Role, SleepSource
 from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
+from baby_sleep.timezones import canonical_timezone
 
 
 def _require_tz(dt: datetime) -> datetime:
@@ -37,26 +36,9 @@ def _require_tz(dt: datetime) -> datetime:
 AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
 
 
-@lru_cache(maxsize=1)
-def _timezone_names() -> frozenset[str]:
-    """Every IANA timezone name this server knows (read from disk once, then cached)."""
-    return frozenset(available_timezones())
-
-
-def known_timezone(name: str) -> str:
-    """Return ``name`` if it is an IANA timezone this server knows, else raise ValueError.
-
-    Checked against the exact list rather than by trying ``ZoneInfo(name)``: on some file
-    systems that also accepts the wrong letter case ("asia/jerusalem"), which could then
-    fail on another server. A baby with an unknown timezone can't be used at all (every
-    sleep write needs its timezone), so it is refused up front (#13).
-    """
-    if name not in _timezone_names():
-        raise ValueError(f"Unknown timezone {name!r}: use an IANA name such as 'Asia/Jerusalem'")
-    return name
-
-
-TimezoneName = Annotated[str, AfterValidator(known_timezone)]
+# A timezone this server can load; old names ("Asia/Calcutta") become their current name
+# ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
+TimezoneName = Annotated[str, AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
