@@ -35,8 +35,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep import tuning
-from baby_sleep.models import BabyMember, SleepSession
+from baby_sleep.models import Baby, BabyMember, SleepSession, SleepSource, User
 from baby_sleep.schemas import BULK_MAX_ROWS
+from baby_sleep.services import sleep_bulk, sleep_import
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
 from tests.conftest import World, assert_stats_match_recompute
 
@@ -364,7 +365,10 @@ def test_more_new_rows_than_the_limit_are_refused(
 
 
 def test_a_full_export_uploads_back_and_adds_at_most_the_limit(
-    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Yotam's decision on #182: duplicates don't count toward the 200 new sleeps a file may
     add, so a whole export (here 1,800 sleeps) with 200 new ones is accepted."""
@@ -389,11 +393,85 @@ def test_a_full_export_uploads_back_and_adds_at_most_the_limit(
     assert (r.json()["added"], r.json()["skipped"]) == (BULK_MAX_ROWS, len(logged))
     assert _count(db_session_factory, world.baby_id) == tuning.IMPORT_MAX_FILE_ROWS
 
-    # The whole log exported and uploaded back: 2,000 lines, all duplicates.
-    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
-    r = _upload(client, world, exported.content, dry_run=True)
+    # The whole log exported and uploaded back: 2,000 lines, all duplicates, from CSV and
+    # from Excel (which keeps every line, not only the first 201). Each line is looked up
+    # once, not compared with every logged sleep (2,000,000 comparisons, ~15 s: review of
+    # #182).
+    calls = 0
+    key = sleep_bulk.minute_key
+
+    def counted(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        nonlocal calls
+        calls += 1
+        return key(start, end)
+
+    monkeypatch.setattr(sleep_bulk, "minute_key", counted)
+    for path, name in (("export.csv", "log.csv"), ("export.xlsx", "log.xlsx")):
+        exported = client.get(f"/api/babies/{world.baby_id}/sleep/{path}", headers=world.mom)
+        calls = 0
+        began = time.monotonic()
+        r = _upload(client, world, exported.content, dry_run=True, name=name)
+        assert time.monotonic() - began < 5, name
+        assert r.status_code == 200, (name, r.text)
+        assert r.json()["skipped"] == tuning.IMPORT_MAX_FILE_ROWS and r.json()["added"] == 0
+        assert calls <= 2 * tuning.IMPORT_MAX_FILE_ROWS + 10, (name, calls)
+
+
+def _peak_upload(client: TestClient, world: World, data: bytes) -> tuple[Any, float, int]:
+    """The answer to a preview of ``data``, the seconds it took and the peak memory."""
+    tracemalloc.start()
+    try:
+        began = time.monotonic()
+        r = _upload(client, world, data, dry_run=True)
+        took = time.monotonic() - began
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    return r, took, peak
+
+
+def test_2000_identical_new_lines_are_refused_fast(client: TestClient, world: World) -> None:
+    """Every pair of them overlaps: 1,000 such lines took 37.6 s and 1.8 GB before the
+    new-sleep limit was checked first (review of #182)."""
+    rows = [[_at(9), _at(10), ""]] * tuning.IMPORT_MAX_FILE_ROWS
+    r, took, peak = _peak_upload(client, world, _csv(rows))
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "too_many_new"
+    assert took < 5
+    assert peak < 60_000_000, peak
+
+
+def test_identical_lines_each_name_one_line_they_overlap(client: TestClient, world: World) -> None:
+    rows = [[_at(9), _at(10), ""]] * BULK_MAX_ROWS
+    r, took, peak = _peak_upload(client, world, _csv(rows))
     assert r.status_code == 200, r.text
-    assert r.json()["skipped"] == tuning.IMPORT_MAX_FILE_ROWS and r.json()["added"] == 0
+    lines = r.json()["rows"]
+    assert all(_types(x) == ["overlaps_row"] for x in lines)
+    # The first line names the second; every other line names the first (file line 2).
+    assert lines[0]["problems"][0]["ctx"] == {"other_row": 1}
+    assert {x["problems"][0]["ctx"]["other_row"] for x in lines[1:]} == {0}
+    assert took < 5
+    assert peak < 60_000_000, peak
+
+
+def test_the_new_count_leaves_out_the_running_sleep_and_duplicates_with_a_problem(
+    client: TestClient, world: World
+) -> None:
+    """200 new lines, the running sleep as "still asleep", and a sleep already in the log
+    with a bad tag: 200 new, so no "too many new" (the bad tag is that line's problem)."""
+    start = DAY - timedelta(days=200)
+    rows = _lines(BULK_MAX_ROWS + 1, start)
+    assert _upload(client, world, _csv(rows[-1:])).status_code == 201
+    r = client.post(f"/api/babies/{world.baby_id}/sleep/start", headers=world.mom)
+    assert r.status_code in (200, 201), r.text
+    began = datetime.fromisoformat(r.json()["start_at"]).astimezone(IL).strftime(FMT)
+    header = ["Fell asleep", "Woke up", "Notes", "Fell asleep where"]
+    lines = [[*x, ""] for x in rows[:-1]]
+    lines += [[*rows[-1][:3], "on the moon"], [began, "still asleep", "", ""]]
+    r = _upload(client, world, _csv(lines, header=header), dry_run=True)
+    assert r.status_code == 200, r.text
+    statuses = [x["status"] for x in r.json()["rows"]]
+    assert statuses == ["new"] * BULK_MAX_ROWS + ["problem", "duplicate"]
 
 
 def test_201_new_rows_among_duplicates_are_refused(client: TestClient, world: World) -> None:
@@ -554,6 +632,39 @@ def test_an_export_with_sleeps_in_the_repeated_hour_uploads_back_as_duplicates(
         r = _upload(client, world, exported.content, name=name, baby_id=baby)
         assert r.status_code == 201 and r.json()["added"] == 0, (name, r.text)
     assert _count(db_session_factory, baby) == 3
+
+
+def test_a_sleep_waking_at_an_earlier_wall_time_in_the_repeated_hour_uploads_back(
+    client: TestClient, world: World
+) -> None:
+    """01:50 (the first reading) to 01:10 (the second): 20 minutes, though the wall clock
+    goes back. The chosen readings are compared as instants, so it is no "wake-up before
+    start" but a duplicate."""
+    _log(client, world, world.baby_id, "2026-10-25T01:50:00+03:00", "2026-10-25T01:10:00+02:00")
+    for path, name in (("export.csv", "log.csv"), ("export.xlsx", "log.xlsx")):
+        exported = client.get(f"/api/babies/{world.baby_id}/sleep/{path}", headers=world.mom)
+        rows = _upload(client, world, exported.content, dry_run=True, name=name).json()["rows"]
+        assert [x["status"] for x in rows] == ["duplicate"], (name, rows)
+
+
+def test_still_asleep_matches_a_running_sleep_from_the_repeated_hour(
+    world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A running sleep that began at the second 01:20 of 25 Oct 2026 (Jerusalem), exported
+    as "01:20, still asleep": the line is that sleep. Called on the service with a ``now``
+    that night, as the API would stop a sleep that old."""
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(world.baby_id))
+        user = db.scalars(select(User)).first()
+        assert baby is not None and user is not None
+        began = datetime.fromisoformat("2026-10-25T01:20:00+02:00")
+        db.add(SleepSession(baby_id=baby.id, start_at=began, source=SleepSource.BUTTON))
+        db.commit()
+        data = _csv([["2026-10-25 01:20", "still asleep", ""]])
+        now = datetime.fromisoformat("2026-10-25T03:00:00+02:00")
+        out = sleep_import.import_file(db, baby, user, data, save=False, now=now)
+        assert [r.status for r in out.rows] == ["duplicate"]
+        assert out.rows[0].start_at == began
 
 
 @pytest.mark.parametrize(

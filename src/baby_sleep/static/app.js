@@ -2381,7 +2381,9 @@ async function previewUpload(file) {
 function uploadErrorText(e) {
   const p = e.status === 422 && e.detail?.length === 1 && e.detail[0].loc?.length === 1 ? e.detail[0] : null;
   const key = p && IMPORT_FILE_KEYS[p.type];
-  return key ? t(key, { max: p.ctx?.max, rows: p.ctx?.rows }) : e.message;
+  // Numbers in the reader's own way: "2,000" (the limits now reach the thousands).
+  const num = (x) => (typeof x === "number" ? fmtNum(x) : x);
+  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows) }) : e.message;
 }
 /** One problem of a line as text: the column, then what's wrong. An overlap names the other
  *  line by the number the file gives it. */

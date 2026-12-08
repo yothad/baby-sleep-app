@@ -373,37 +373,54 @@ def _match_running(db: Session, baby_id: uuid.UUID, line: _Line) -> uuid.UUID | 
     exported file uploaded back while the baby sleeps), else None with the problem noted."""
     running = get_open_session(db, baby_id)
     if running is not None and line.start is not None:
-        logged = running.start_at.replace(second=0, microsecond=0)
+        logged = sleep_bulk.to_the_minute(running.start_at)
         for start in _readings(line.start):  # either reading of a repeated hour
-            if logged == start.astimezone(UTC).replace(second=0, microsecond=0):
+            if logged == sleep_bulk.to_the_minute(start):
                 line.start = start.astimezone(UTC)
                 return running.id
     line.problems.append(("end_at", "still_asleep", STILL_ASLEEP_MSG))
     return None
 
 
-def _prefer_logged_reading(
-    db: Session, baby_id: uuid.UUID, start: datetime, end: datetime
-) -> tuple[datetime, datetime]:
-    """A line's start and wake-up, for a line with a time in the hour the clocks go through
-    twice (the night they move back): if reading that time the second way makes the line a
-    sleep already in the log, to the minute, it is read that way. So an exported file uploaded
-    back, with a sleep in the second 01:xx, is a duplicate, not an overlap with itself
-    (Yotam's decision on #182). Otherwise the line keeps the first reading.
+def _prefer_logged_readings(db: Session, baby_id: uuid.UUID, lines: list[_Line]) -> None:
+    """For lines with a time in the hour the clocks go through twice (the night they move
+    back): if reading that time the second way makes the line a sleep already in the log, to
+    the minute, it is read that way. So an exported file uploaded back, with a sleep in the
+    second 01:xx, is a duplicate, not an overlap with itself (Yotam's decision on #182).
+    Otherwise the line keeps the first reading. One query for all such lines.
 
-    The times come back as UTC instants: two times on one ZoneInfo compare as wall clocks,
-    whichever reading they are, so the order check would be wrong across the change."""
-    starts, ends = _readings(start), _readings(end)
-    if len(starts) == 1 and len(ends) == 1:
-        return start, end
-    logged = sleep_bulk.logged_between(
-        db, baby_id, starts[0].astimezone(UTC), ends[-1].astimezone(UTC)
-    )
-    for s in starts:
-        for e in ends:
-            if any(sleep_bulk.same_to_the_minute(sleep, s, e) for sleep in logged):
-                return s.astimezone(UTC), e.astimezone(UTC)
-    return start.astimezone(UTC), end.astimezone(UTC)
+    A chosen time is stored as a UTC instant: two times on one ZoneInfo compare as wall
+    clocks, whichever reading they are, so 01:50 (first) to 01:10 (second) would look like a
+    wake-up before the start."""
+    both: list[tuple[_Line, list[datetime], list[datetime]]] = []
+    for line in lines:
+        if line.start is None or line.end is None or line.still_asleep:
+            continue
+        starts, ends = _readings(line.start), _readings(line.end)
+        if len(starts) > 1 or len(ends) > 1:
+            both.append((line, starts, ends))
+    if not both:
+        return
+    # One query per stretch of such lines (a file a year long has two autumn nights: the
+    # sleeps between them aren't needed).
+    windows = sorted((s[0].astimezone(UTC), e[-1].astimezone(UTC)) for _, s, e in both)
+    merged: list[list[datetime]] = []
+    for lo, hi in windows:
+        if merged and lo <= merged[-1][1] + timedelta(days=1):
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    by_minute: dict[tuple[datetime, datetime], uuid.UUID] = {}
+    for lo, hi in merged:
+        by_minute |= sleep_bulk.logged_by_minute(sleep_bulk.logged_between(db, baby_id, lo, hi))
+    for line, starts, ends in both:
+        line.start, line.end = starts[0].astimezone(UTC), ends[0].astimezone(UTC)
+        match = next(
+            ((s, e) for s in starts for e in ends if sleep_bulk.minute_key(s, e) in by_minute),
+            None,
+        )
+        if match is not None:
+            line.start, line.end = match[0].astimezone(UTC), match[1].astimezone(UTC)
 
 
 def import_file(
@@ -437,12 +454,12 @@ def import_file(
     # Every line whose two times could be read goes through the bulk checks, also one with a
     # bad tag or a long note, so its overlaps are told now too, not after the tag is fixed.
     # ``kept[j]`` is the file line of bulk row j.
+    _prefer_logged_readings(db, baby.id, lines)
     kept: list[int] = []
     rows: list[SleepBulkRow] = []
     for i, line in enumerate(lines):
         if line.start is None or line.end is None or line.still_asleep:
             continue
-        line.start, line.end = _prefer_logged_reading(db, baby.id, line.start, line.end)
         kept.append(i)
         rows.append(
             SleepBulkRow(
@@ -453,7 +470,19 @@ def import_file(
                 fell_asleep_how=line.how,
             )
         )
-    check = sleep_bulk.check_rows(db, baby.id, rows, now)
+    match = sleep_bulk.match_rows(db, baby.id, rows, now)
+    # Only new sleeps count toward the limit of one batch: every line that isn't a sleep
+    # already in the log (also one with a problem, which is new once it is fixed). Checked
+    # before the overlaps, so a file of 2,000 new lines is refused at once.
+    logged = {kept[j] for j in match.duplicates} | running_match.keys()
+    new_count = len(lines) - len(logged)
+    if new_count > BULK_MAX_ROWS:
+        raise ImportFileError(
+            "too_many_new",
+            f"At most {BULK_MAX_ROWS} new sleeps per file",
+            {"max": BULK_MAX_ROWS, "rows": new_count},
+        )
+    check = sleep_bulk.check_overlaps(match)
     for p in check.problems:
         i = kept[int(p.loc[2])]
         other = p.ctx["other_row"] if p.ctx else None
@@ -467,16 +496,6 @@ def import_file(
     duplicates = {
         kept[j]: sid for j, sid in check.duplicates.items() if not problems[kept[j]]
     } | running_match
-    # Only new sleeps count toward the limit of one batch: every line that isn't a sleep
-    # already in the log (also one with a problem, which is new once it is fixed).
-    logged = {kept[j] for j in check.duplicates} | running_match.keys()
-    new_count = len(lines) - len(logged)
-    if new_count > BULK_MAX_ROWS:
-        raise ImportFileError(
-            "too_many_new",
-            f"At most {BULK_MAX_ROWS} new sleeps per file",
-            {"max": BULK_MAX_ROWS, "rows": new_count},
-        )
 
     all_problems = [p for i in range(len(lines)) for p in problems[i]]
     added: dict[int, uuid.UUID] = {}

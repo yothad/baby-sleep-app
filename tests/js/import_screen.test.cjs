@@ -70,6 +70,7 @@ function sandbox({ answer } = {}) {
   const fmt = (k, v = {}) => [k, ...Object.entries(v).map(([a, b]) => `${a}=${b}`)].join(":");
   const ctx = {
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
+    fmtNum: (x) => x.toLocaleString("en-GB", { maximumFractionDigits: 1 }),
     state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem" } },
     VIEWS: ["bulk", "import"], window: { scrollTo() {} }, document: {},
     stopOfflineRetry() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
@@ -223,6 +224,10 @@ test("a whole-file problem is shown in the app's words; other errors as they com
   let s = sandbox({ answer: () => { throw tooMany; } });
   await s.app.previewUpload(file());
   assert.equal(s.$("import-error").textContent, "import.err.tooManyRows:max=200:rows=250");
+  // The thousands get the reader's separator.
+  s = sandbox({ answer: () => { throw apiError(422, [{ loc: ["file"], type: "too_many_rows", msg: "x", ctx: { max: 2000, rows: 2001 } }]); } });
+  await s.app.previewUpload(file());
+  assert.equal(s.$("import-error").textContent, "import.err.tooManyRows:max=2,000:rows=2,001");
   assert.equal(s.$("import-summary").textContent, "");
   assert.equal(s.$("import-save").hidden, true);
 

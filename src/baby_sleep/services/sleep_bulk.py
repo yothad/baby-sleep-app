@@ -25,8 +25,10 @@ of every day they touch are rebuilt **once**, in the same transaction (CLAUDE.md
 """
 
 import uuid
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -111,53 +113,57 @@ def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[
     end yet, so it clashes with anything after its start).
 
     The bounds are inclusive on purpose: sleeps that only touch the batch are fetched too,
-    and ``_overlaps`` alone decides that touching is allowed (one place for that rule)."""
+    and ``_LogOverlaps`` decides that touching is allowed (one wakes at 10:00, the next
+    starts at 10:00), as in ``services.sleep``."""
     return logged_between(db, baby_id, min(s.start for s in spans), max(s.end for s in spans))
 
 
-def _overlaps(
-    a_start: datetime, a_end: datetime | None, b_start: datetime, b_end: datetime
-) -> bool:
-    """Whether two sleeps share time. Touching (one wakes at 10:00, the next starts at 10:00)
-    is not overlapping, as in ``services.sleep``. ``a_end`` None = still running."""
-    return a_start < b_end and (a_end is None or a_end > b_start)
-
-
 def _batch_overlaps(spans: list[_Span]) -> list[SleepBulkProblem]:
-    """Rows of the batch that overlap each other; both rows of each pair are marked.
+    """Rows of the batch that overlap another row. Each such row is told once, naming one row
+    it overlaps; for a pair, both rows name each other.
 
-    Sorted by start, a row can only overlap the rows after it that start before it ends,
-    so the inner loop stops early (a batch is at most ``BULK_MAX_ROWS`` rows anyway).
+    Linear after sorting by start, whatever the rows (a file may have 2,000 lines, and 2,000
+    copies of one line made every pair a problem: seconds and gigabytes, review of #182):
+
+    * forward, a row that starts before the latest wake-up so far overlaps the row that
+      wakes up then;
+    * a row no earlier row overlaps, but that ends after the next row starts, overlaps that
+      next row (sorted by start, the next row is the one that starts soonest after it).
     """
-    out = []
     ordered = sorted(spans, key=lambda s: (s.start, s.index))
-    for i, a in enumerate(ordered):
-        for b in ordered[i + 1 :]:
-            if b.start >= a.end:
-                break
-            out.append(_problem(a.index, "start_at", "overlaps_row", _row_msg(b), b.index))
-            out.append(_problem(b.index, "start_at", "overlaps_row", _row_msg(a), a.index))
-    return out
+    other: dict[int, _Span] = {}  # row index -> the one row it is told it overlaps
+    latest: _Span | None = None  # of the rows so far, the one that wakes up last
+    for row in ordered:
+        if latest is not None and latest.end > row.start:
+            other[row.index] = latest
+        if latest is None or row.end > latest.end:
+            latest = row
+    for a, b in pairwise(ordered):
+        if a.index not in other and b.start < a.end:
+            other[a.index] = b
+    return [_problem(i, "start_at", "overlaps_row", _row_msg(o), o.index) for i, o in other.items()]
 
 
 def _row_msg(other: _Span) -> str:
     return OVERLAPS_ROW.format(n=other.index + 1)  # people count rows from 1
 
 
-def _to_the_minute(dt: datetime) -> datetime:
-    return dt.replace(second=0, microsecond=0)
+def to_the_minute(dt: datetime) -> datetime:
+    """``dt`` in UTC, without its seconds."""
+    return dt.astimezone(UTC).replace(second=0, microsecond=0)
 
 
-def same_to_the_minute(logged: SleepSession, start: datetime, end: datetime) -> bool:
-    """Whether ``start`` to ``end`` is ``logged`` again: the same start and end, to the minute
-    (see the module docstring). The one duplicate rule: the upload uses it too. A running
-    sleep (no end) is never a duplicate of a finished row."""
-    if logged.end_at is None:
-        return False
-    return (_to_the_minute(logged.start_at), _to_the_minute(logged.end_at)) == (
-        _to_the_minute(start.astimezone(UTC)),
-        _to_the_minute(end.astimezone(UTC)),
-    )
+def minute_key(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+    """The one duplicate rule (see the module docstring): two sleeps are the same when this
+    key is, the start and the wake-up in UTC, to the minute. The form and the upload both
+    look rows up by it."""
+    return to_the_minute(start), to_the_minute(end)
+
+
+def logged_by_minute(logged: list[SleepSession]) -> dict[tuple[datetime, datetime], uuid.UUID]:
+    """The finished sleeps of ``logged`` by ``minute_key``, to look a row up in one step (a
+    running sleep, with no end, is never a duplicate of a finished row)."""
+    return {minute_key(s.start_at, s.end_at): s.id for s in logged if s.end_at is not None}
 
 
 def logged_between(
@@ -176,6 +182,44 @@ def logged_between(
     )
 
 
+class _LogOverlaps:
+    """Whether a time span overlaps any logged sleep, in O(log n) a span: the sleeps sorted by
+    start, with the latest wake-up among each prefix (a running sleep wakes up never). A span
+    overlaps the log when some sleep that starts before the span ends wakes up after it
+    starts, which is that prefix's latest wake-up. Exact even if logged sleeps overlapped."""
+
+    def __init__(self, logged: list[SleepSession]) -> None:
+        ordered = sorted(logged, key=lambda s: s.start_at)
+        self.starts = [s.start_at for s in ordered]
+        self.latest_end: list[datetime | None] = []  # None: one of them is still running
+        latest: datetime | None = None
+        for i, s in enumerate(ordered):
+            if s.end_at is None or (i and self.latest_end[-1] is None):
+                self.latest_end.append(None)
+                continue
+            latest = s.end_at if latest is None else max(latest, s.end_at)
+            self.latest_end.append(latest)
+
+    def hit(self, start: datetime, end: datetime) -> bool:
+        k = bisect_left(self.starts, end)  # sleeps [0, k) start before the span ends
+        if k == 0:
+            return False
+        latest = self.latest_end[k - 1]
+        return latest is None or latest > start  # touching (== start) is no overlap
+
+
+@dataclass(frozen=True)
+class BulkMatch:
+    """The outcome of ``match_rows``: the rows' own problems, the rows that are duplicates
+    (row index → the logged sleep they match), the rows that would be added, and the log
+    they were matched against (for ``check_overlaps``)."""
+
+    problems: list[SleepBulkProblem]
+    duplicates: dict[int, uuid.UUID]
+    new: list[_Span]
+    logged: list[SleepSession]
+
+
 @dataclass(frozen=True)
 class BulkCheck:
     """The outcome of ``check_rows``: every problem (sorted by row), the rows that are
@@ -186,10 +230,12 @@ class BulkCheck:
     new: list[_Span]
 
 
-def check_rows(
+def match_rows(
     db: Session, baby_id: uuid.UUID, rows: list[SleepBulkRow], now: datetime
-) -> BulkCheck:
-    """Check every row on its own, against the log and against each other. Writes nothing."""
+) -> BulkMatch:
+    """The first half of ``check_rows``: each row on its own, and which rows are already in
+    the log. One query and one look-up a row, so the upload can count the new rows (and
+    refuse too many) before the overlap checks."""
     problems: list[SleepBulkProblem] = []
     spans: list[_Span] = []
     for i, row in enumerate(rows):
@@ -199,22 +245,40 @@ def check_rows(
             spans.append(_Span(i, row.start_at.astimezone(UTC), row.end_at.astimezone(UTC)))
 
     logged = _logged_sleeps(db, baby_id, spans) if spans else []
+    by_minute = logged_by_minute(logged)
     duplicates: dict[int, uuid.UUID] = {}
     new: list[_Span] = []
     for span in spans:
-        same = next((s for s in logged if same_to_the_minute(s, span.start, span.end)), None)
+        same = by_minute.get(minute_key(span.start, span.end))
         if same is not None:
-            duplicates[span.index] = same.id
-            continue
-        if any(_overlaps(s.start_at, s.end_at, span.start, span.end) for s in logged):
-            problems.append(_problem(span.index, "start_at", "overlaps_existing", OVERLAPS))
-        new.append(span)
+            duplicates[span.index] = same
+        else:
+            new.append(span)
+    return BulkMatch(problems, duplicates, new, logged)
+
+
+def check_overlaps(match: BulkMatch) -> BulkCheck:
+    """The second half of ``check_rows``: the new rows against the log and each other."""
+    problems = list(match.problems)
+    log = _LogOverlaps(match.logged)
+    problems += [
+        _problem(span.index, "start_at", "overlaps_existing", OVERLAPS)
+        for span in match.new
+        if log.hit(span.start, span.end)
+    ]
     # Every row that would be added, also one that overlaps the log: a row that clashes with
     # it is told now, not after the first one is fixed.
-    problems += _batch_overlaps(new)
+    problems += _batch_overlaps(match.new)
     # By row, and within a row the start before the wake-up (the order the screen shows).
     problems.sort(key=lambda p: (int(p.loc[2]), p.loc[3] != "start_at"))
-    return BulkCheck(problems, duplicates, new)
+    return BulkCheck(problems, match.duplicates, match.new)
+
+
+def check_rows(
+    db: Session, baby_id: uuid.UUID, rows: list[SleepBulkRow], now: datetime
+) -> BulkCheck:
+    """Check every row on its own, against the log and against each other. Writes nothing."""
+    return check_overlaps(match_rows(db, baby_id, rows, now))
 
 
 def save_rows(

@@ -499,6 +499,20 @@ def test_the_form_keeps_its_row_limit_even_for_duplicates(client: TestClient, wo
     assert client.post(_bulk(world), json={"rows": again}, headers=world.mom).status_code == 422
 
 
+def test_identical_rows_get_one_overlap_each_and_a_small_answer(
+    client: TestClient, world: World
+) -> None:
+    """200 copies of one row: each row names one row it overlaps, not all 199 others (a
+    4.9 MB answer before, QA of #182)."""
+    rows = [_row(NOW - timedelta(days=1), 60)] * BULK_MAX_ROWS
+    r = client.post(_bulk(world), json={"rows": rows}, headers=world.mom)
+    assert r.status_code == 422
+    problems = r.json()["detail"]
+    assert len(problems) == BULK_MAX_ROWS
+    assert sorted(p["loc"][2] for p in problems) == list(range(BULK_MAX_ROWS))
+    assert len(r.content) < 100_000, len(r.content)
+
+
 def test_the_full_row_limit_is_accepted(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
