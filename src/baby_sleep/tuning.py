@@ -58,3 +58,14 @@ AUTO_STOP_NO_AGE = (3 * 60 + 30, 13 * 60)
 # "HH:MM". Safe range: about 08:00 to 11:00. Earlier cuts real late mornings (the parent can
 # fix the end); later lets a forgotten resettle run on into the day.
 AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
+
+# ---------- invitation emails through Supabase (#172) ----------
+
+# How long the server waits for Supabase when it emails an invitation. The inviter waits
+# for this answer (the app must know whether the email went), so it must stay short.
+# Connect: how long to wait for the connection to open; when Supabase can't be reached,
+# this is the whole wait. Total: the limit for each later step (sending, reading the answer).
+# Unit: seconds. Safe range: connect 2 to 10, total 10 to 30. Too low reports "couldn't be
+# sent" for emails that would have gone; too high keeps the inviter on a busy button.
+SUPABASE_INVITE_CONNECT_TIMEOUT_SECONDS = 5
+SUPABASE_INVITE_TIMEOUT_SECONDS = 20

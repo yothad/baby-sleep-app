@@ -97,8 +97,9 @@
   <!-- ===== Set a new password (after reset link) ===== -->
   <section id="view-reset" class="view center" hidden>
     <div class="card-narrow">
-      <h2 data-i18n="reset.title">Set a new password</h2>
+      <h2 id="reset-title" data-i18n="reset.title">Set a new password</h2>
       <form id="reset-form" class="stack">
+        <label id="reset-name" hidden><span data-i18n="field.yourName">Your name</span><input name="display_name" maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.newPassword">New password</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
         <label><span data-i18n="field.repeatPassword">Repeat new password</span><input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
         <button type="submit" class="btn-primary" data-i18n="reset.save">Save password</button>
@@ -146,6 +147,7 @@
       <span class="topbar-title" data-i18n="clients.title">My families</span>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
+    <div id="add-family-result" class="banner" role="status" hidden></div>
     <div id="client-list" class="list-wrap"></div>
     <nav class="bottom-actions">
       <button class="btn-small" id="add-family-btn" data-i18n="clients.add">＋ Add family</button>
