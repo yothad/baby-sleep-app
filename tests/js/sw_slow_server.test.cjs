@@ -75,12 +75,14 @@ function sandbox({ saved = {} } = {}) {
   for (const [k, v] of Object.entries(saved)) cacheNamed(cacheName).put(k, v);
 
   /** Sends a fetch event; returns the promise given to respondWith, or null when not called. */
+  const kept = []; // promises given to e.waitUntil (the worker is kept alive until they settle)
   const send = (url, { mode = "no-cors", method = "GET", clientId = "", resultingClientId = "" } = {}) => {
     let given = null;
     listeners.fetch({
       request: { url: ORIGIN + url, method, mode },
       clientId, resultingClientId,
       respondWith: (p) => { given = Promise.resolve(p); },
+      waitUntil: (p) => { kept.push(p); },
     });
     return given;
   };
@@ -91,7 +93,7 @@ function sandbox({ saved = {} } = {}) {
   const timeOut = () => { for (const x of timers) if (!x.cleared) { x.cleared = true; x.fn(); } };
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
   const savedNow = (url) => cacheStore.get(cacheName)?.get(keyOf(url));
-  return { ctx, send, reply, fail, timeOut, settle, savedNow, fetched, timers, cacheStore, cacheName };
+  return { ctx, send, reply, fail, timeOut, settle, savedNow, fetched, timers, cacheStore, cacheName, kept };
 }
 
 const OLD = { "/": answer("old page"), "/app.js": answer("old app.js"), "/i18n.js": answer("old i18n.js") };
@@ -230,4 +232,53 @@ test("only the current version's cache is read", async () => {
   const page = s.send("/", PAGE);
   s.fail("/");
   assert.equal((await page).body, "old page");
+});
+
+test("a page without an id (Safari before iOS 16): wait for the server, as before", async () => {
+  // Its files can't be told to follow the saved page, so a saved page could get a new app.js.
+  const s = sandbox({ saved: OLD });
+  const page = s.send("/", { mode: "navigate", resultingClientId: "" });
+  await s.settle();
+  s.timeOut();
+  await s.settle();
+  const fresh = answer("new page");
+  s.reply("/", fresh);
+  assert.equal(await page, fresh);
+});
+
+test("a page without an id and no connection: the saved copy, as before", async () => {
+  const s = sandbox({ saved: OLD });
+  const page = s.send("/", { mode: "navigate", resultingClientId: "" });
+  s.fail("/");
+  assert.equal((await page).body, "old page");
+});
+
+test("another tab's files don't follow a page that opened from the saved copy", async () => {
+  const s = sandbox({ saved: OLD });
+  const page = s.send("/", PAGE);
+  await s.settle();
+  s.timeOut();
+  await page;
+  const js = s.send("/app.js", { clientId: "page-2" });
+  await s.settle();
+  const fresh = answer("new app.js");
+  s.reply("/app.js", fresh);
+  assert.equal(await js, fresh);
+});
+
+test("the worker is kept alive until a late answer is saved", async () => {
+  const s = sandbox({ saved: OLD });
+  const page = s.send("/", PAGE);
+  await s.settle();
+  s.timeOut();
+  await page;
+  assert.equal(s.kept.length, 1, "the fetch event keeps the worker alive (e.waitUntil)");
+  let done = false;
+  s.kept[0].then(() => { done = true; });
+  await s.settle();
+  assert.equal(done, false, "not before the late answer has arrived");
+  s.reply("/", answer("new page"));
+  await s.settle();
+  assert.equal(done, true);
+  assert.equal(s.savedNow("/").body, "new page");
 });
