@@ -59,6 +59,71 @@ AUTO_STOP_NO_AGE = (3 * 60 + 30, 13 * 60)
 # fix the end); later lets a forgotten resettle run on into the day.
 AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 
+# ---------- questions about the log: "Was this right?" and "Did you forget?" (#30) ----------
+
+# "She's still asleep" after an automatic stop reopens the sleep, and the automatic stop then
+# counts again from the moment of that answer: the sleep is stopped this long after it,
+# unless WAKE UP comes first, and the parent is asked again. (The usual limit has already
+# run out by then, so without this the next read would stop it again at once.) Minutes.
+# Safe range: about 30 to 240. Shorter asks again sooner; longer leaves a sleep forgotten a
+# second time running longer.
+STILL_ASLEEP_EXTRA_MIN = 2 * 60
+
+# "Still asleep" is offered (and accepted) only this long after the automatic stop (review of
+# PR #179). Answered later, the baby has surely woken up in between, and reopening would make
+# one sleep of hours or days from its original start; the parent sets the wake-up time
+# instead. Minutes. Safe range: about 30 to 240. Longer allows longer mistaken sleeps.
+STILL_ASLEEP_WINDOW_MIN = 2 * 60
+
+# A WAKE UP whose time is this close to the sleep's automatic stop time is the late WAKE UP
+# popup's "At the automatic stop time" (#157): saved as an automatic stop (auto_limit), so it
+# gets "Was this right?" too (Yotam on PR #179). The app sends that time to the millisecond
+# and the server may hold microseconds, hence not an exact match. Seconds. Keep it small
+# (1-5): a wider match would label a time the parent really gave as a guess.
+AT_AUTO_STOP_TOLERANCE_S = 1
+
+# "Was this right?" is asked about automatic stops of the last this many days only (counted
+# from the stop). An older one is no longer worth a question; it stays "stopped
+# automatically" in the log, where it can still be edited. Days. Safe range: 1 to 30.
+REVIEW_AUTO_STOP_LOOKBACK_DAYS = 7
+
+# "Gili has been awake 6 h, longer than usual. Did you forget to log a sleep?" is asked when
+# the baby has been awake (since the last logged sleep ended, with no sleep running) longer
+# than this, for the baby's age band. Rows as in AUTO_STOP_LIMITS: from this age in
+# completed months, the most minutes awake before asking. About twice the longest usual
+# wake window for the age, so a long but real wake window doesn't trigger it.
+# Safe to change: any value; rows may be added or removed (keep the first at 0). Lower asks
+# more often (also on real long wake windows); higher misses more forgotten sleeps.
+FORGOT_SLEEP_AWAKE_LIMITS: tuple[tuple[int, int], ...] = (
+    # (from months, awake max min)
+    (0, 3 * 60),  # 0-3 months: usual wake windows up to about 1.5 h
+    (4, 4 * 60 + 30),  # 4-6 months: up to about 2.5 h
+    (7, 5 * 60 + 30),  # 7-11 months: up to about 3.5 h
+    (12, 6 * 60 + 30),  # 12-17 months: up to about 4.5 h
+    (18, 7 * 60 + 30),  # 18 months and older: up to about 6 h
+)
+
+# The same for a baby with no birth date: the longest in the table, so a real long wake
+# window is never taken for a forgotten sleep. Minutes.
+FORGOT_SLEEP_NO_AGE = 7 * 60 + 30
+
+# Time awake longer than this is not asked about: it means nobody logged for a while, not
+# a forgotten SLEEP tap. Minutes. Safe range: about 12 to 48 hours.
+FORGOT_SLEEP_MAX_GAP_MIN = 24 * 60
+
+# "No night sleep logged for last night. Add it now?" is asked in the morning only: from the
+# end of the night window (07:00, the sleep-day cut of docs/SLEEP_METRICS.md §1) until this
+# local clock time. Later in the day the question would come too late to remember the
+# night. "HH:MM". Safe range: about 09:00 to 14:00.
+MISSING_NIGHT_ASK_UNTIL = "12:00"
+
+# "No night sleep logged for last night" is asked only if a night sleep is logged for at least
+# one of this many sleep days before last night (review of PR #179). So a family that logs
+# naps only, or stopped logging, isn't asked every morning, and neither is a new log. Days.
+# Safe range: 1 to 7. Lower stops asking sooner after nights go unlogged; higher keeps asking
+# longer.
+MISSING_NIGHT_RECENT_NIGHTS_DAYS = 3
+
 # ---------- invitation emails through Supabase (#172) ----------
 
 # How long the server waits for Supabase when it emails an invitation. The inviter waits

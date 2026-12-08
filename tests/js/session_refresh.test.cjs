@@ -87,6 +87,7 @@ async function refreshStatus() {
   try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
   catch (e) { screens.push("toast: " + e.message); }
 }
+function checkPrompt() {} // the questions about the log (#30) have their own test
 `;
 
 const CODE = [

@@ -25,6 +25,7 @@ from baby_sleep.models import (
     EndReason,
     FellAsleepHow,
     FellAsleepWhere,
+    PromptKind,
     Role,
     SleepSource,
 )
@@ -379,6 +380,86 @@ class SleepStatus(BaseModel):
     # so WAKE UP after that time can ask "end it now, or at the automatic stop time?". None when
     # the baby is awake.
     auto_stop_at: datetime | None = None
+
+
+# ---------- questions about the log (#30) ----------
+
+
+class SleepPromptOut(BaseModel):
+    """One question for a parent about the log, shown when the app opens (#30).
+
+    Which fields are filled depends on ``kind``:
+
+    * ``review_auto_stop`` ("Was this right?"): ``sleep`` (the automatically stopped sleep),
+      ``night`` (night or nap, from sleepstats) and ``can_still_asleep`` (whether "Still
+      asleep" can reopen it: only the newest sleep, with nothing running).
+    * ``missing_night``: ``night_date``, the sleep day whose night has no sleep logged (or
+      only from 04:00 on).
+    * ``forgot_sleep``: ``awake_since`` (UTC), when the last logged sleep ended.
+
+    ``gap_key`` names the question; the answer sends it back, so an answer to a question
+    that has meanwhile been answered by the other parent (or no longer applies) is refused
+    with 409. ``suggested_start`` / ``suggested_end`` (UTC) prefill "Add it" for the two
+    questions that add a sleep.
+    """
+
+    kind: PromptKind
+    gap_key: str
+    sleep: SleepOut | None = None
+    night: bool | None = None
+    can_still_asleep: bool = False
+    night_date: date | None = None
+    awake_since: datetime | None = None
+    suggested_start: datetime | None = None
+    suggested_end: datetime | None = None
+
+
+class SleepPromptAnswer(BaseModel):
+    """What ``GET /sleep/prompt`` returns: the one question to ask now, or null."""
+
+    prompt: SleepPromptOut | None
+
+
+class ReviewAnswer(BaseModel):
+    """The answer to "Was this right?" after an automatic stop (#30).
+
+    * ``right``: the automatic end stays;
+    * ``woke_at``: the baby woke up at ``woke_at`` (the end is edited, as in the log);
+    * ``still_asleep``: the sleep is reopened, and stopped again later if nobody taps
+      WAKE UP (``tuning.STILL_ASLEEP_EXTRA_MIN``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sleep_id: uuid.UUID
+    answer: Literal["right", "woke_at", "still_asleep"]
+    woke_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def _woke_at_only_with_its_answer(self) -> Self:
+        if (self.answer == "woke_at") != (self.woke_at is not None):
+            raise ValueError("woke_at is required with answer 'woke_at', and only then")
+        return self
+
+
+class GapAnswer(BaseModel):
+    """The answer to "No night sleep logged…" or "Did you forget to log a sleep?" (#30).
+
+    ``add``: log the sleep in ``sleep`` (checked like any sleep added by hand); ``no``: the
+    log is right as it is. Either way the question isn't asked again, for either parent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    gap_key: str = Field(min_length=1, max_length=64)
+    answer: Literal["add", "no"]
+    sleep: SleepManualCreate | None = None
+
+    @model_validator(mode="after")
+    def _sleep_only_when_adding(self) -> Self:
+        if (self.answer == "add") != (self.sleep is not None):
+            raise ValueError("sleep is required with answer 'add', and only then")
+        return self
 
 
 # ---------- stats (dashboards) ----------

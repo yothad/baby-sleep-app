@@ -365,6 +365,24 @@
     </div>
   </dialog>
 
+  <!-- ===== Questions about the log, asked when the app opens (#30) ===== -->
+  <!-- "No night sleep logged for last night" / "Did you forget to log a sleep?". Filled by
+       openGapPrompt(); "Was this right?" uses the "Earlier…" sheet. -->
+  <dialog id="prompt-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 id="prompt-question"></h3>
+      <div class="overdue-choices">
+        <button type="button" class="btn-primary" id="prompt-add"></button>
+        <button type="button" class="btn-ghost" id="prompt-no"></button>
+      </div>
+      <p class="error" id="prompt-error" role="alert"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="prompt-later" data-i18n="prompt.notNow">Not now</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ===== One sleep: details + comments ===== -->
   <dialog id="sleep-dialog" class="sheet">
     <div class="sheet-body">
