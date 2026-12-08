@@ -148,6 +148,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   vertical-align: -.1em; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%;
   animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.loading-more { position: absolute; top: 100%; inset-inline: 0; display: grid; gap: 12px; padding-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .loading-text::before { animation: none; } }
 .big-text { font-size: 1.6rem; font-weight: 700; letter-spacing: .03em; }
 .big-icon { font-size: 2.6rem; line-height: 1; }

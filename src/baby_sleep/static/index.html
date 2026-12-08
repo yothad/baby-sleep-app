@@ -28,8 +28,11 @@
   <section id="view-loading" class="view center">
     <div class="card-narrow text-center">
       <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
-      <p class="muted loading-text" id="loading-text" role="status" aria-live="polite" data-i18n="loading.slow" hidden>Waking up the server. This can take up to a minute…</p>
-      <button class="btn-primary" id="loading-retry" data-i18n="offline.retry" hidden>Try again</button>
+      <!-- Under the logo, out of the flow, so the logo stays put when the line appears. -->
+      <div class="loading-more">
+        <p class="muted loading-text" id="loading-text" role="status" aria-live="polite" data-i18n="loading.slow" hidden>Waking up the server. This can take up to a minute…</p>
+        <button class="btn-primary" id="loading-retry" data-i18n="offline.retry" hidden>Try again</button>
+      </div>
     </div>
   </section>
 

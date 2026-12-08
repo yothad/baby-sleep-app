@@ -73,7 +73,8 @@ def test_strings_exist_in_english_and_real_hebrew() -> None:
 
 
 def test_boot_starts_the_notice_and_every_other_screen_stops_it() -> None:
-    assert "startLoadingNotice()" in _body("boot")
+    # Counted from when the app was opened: see startLoadingNotice.
+    assert "startLoadingNotice(performance.now())" in _body("boot")
     assert "stopLoadingNotice()" in _body("show")
 
 

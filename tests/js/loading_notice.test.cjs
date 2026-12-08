@@ -111,3 +111,26 @@ test("stopping before starting does nothing", () => {
   s.app.stopLoadingNotice();
   assert.equal(s.live().length, 0);
 });
+
+test("the waits count from when the app was opened, not from when app.js ran", () => {
+  // With the server asleep the service worker waits ~3 s before it opens the saved page, so
+  // app.js starts late: the line must then show at once, not 2.5 s later.
+  const s = sandbox();
+  s.app.startLoadingNotice(3000);
+  s.advance(0);
+  assert.equal(s.els["loading-text"].hidden, false);
+  assert.equal(s.els["loading-retry"].hidden, true);
+  s.advance(s.app.LOADING_STUCK_MS - 3000 - 1);
+  assert.equal(s.els["loading-retry"].hidden, true);
+  s.advance(1);
+  assert.equal(s.els["loading-retry"].hidden, false);
+});
+
+test("app.js starting just after opening still waits the rest of the time", () => {
+  const s = sandbox();
+  s.app.startLoadingNotice(1000);
+  s.advance(s.app.LOADING_SLOW_MS - 1000 - 1);
+  assert.equal(s.els["loading-text"].hidden, true);
+  s.advance(1);
+  assert.equal(s.els["loading-text"].hidden, false);
+});

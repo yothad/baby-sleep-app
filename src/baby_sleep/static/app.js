@@ -403,14 +403,18 @@ function stopOfflineRetry() {
 const LOADING_SLOW_MS = 2500;
 const LOADING_STUCK_MS = 60000;
 const loadingNotice = { slow: null, stuck: null };
-/** Starts the two timers above; called once, at boot, while the loading screen shows. */
-function startLoadingNotice() {
-  loadingNotice.slow = setTimeout(() => { $("loading-text").hidden = false; }, LOADING_SLOW_MS);
+/** Starts the two timers above; called once, at boot, while the loading screen shows.
+ *  `sinceOpenMs`: how long ago the app was opened (performance.now()). The waits count from
+ *  then, because that's what the person sees: when the server is asleep, the service worker
+ *  first waits ~3 s for it before opening the saved copy (sw.js), so app.js starts late and the
+ *  line should show at once rather than 2.5 s later. */
+function startLoadingNotice(sinceOpenMs = 0) {
+  loadingNotice.slow = setTimeout(() => { $("loading-text").hidden = false; }, LOADING_SLOW_MS - sinceOpenMs);
   loadingNotice.stuck = setTimeout(() => {
     $("loading-text").textContent = t("loading.stuck");
     $("loading-text").hidden = false;
     $("loading-retry").hidden = false;
-  }, LOADING_STUCK_MS);
+  }, LOADING_STUCK_MS - sinceOpenMs);
 }
 /** Called by show() when any screen opens: the loading screen is gone, so stop its timers. */
 function stopLoadingNotice() {
@@ -421,7 +425,7 @@ function stopLoadingNotice() {
 
 // ---------------- boot / routing ----------------
 async function boot() {
-  startLoadingNotice();
+  startLoadingNotice(performance.now());
   captureInviteFromUrl();
   await connect();
 }
