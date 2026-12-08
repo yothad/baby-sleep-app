@@ -2,11 +2,15 @@
 
 Every test builds its own synthetic babies; nothing here talks to Supabase or to any
 real database (SQLite by default, Postgres with TEST_DATABASE_URL).
+
+The tests run on a fixed "today" (``TODAY``), not the real clock: the generated days
+differ from date to date, so a test on the real clock passes on some days and fails on
+others (#180).
 """
 
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -24,6 +28,7 @@ from baby_sleep.models import (
     SleepSource,
     User,
 )
+from baby_sleep.services import demo as demo_module
 from baby_sleep.services.demo import (
     DEMO_BABY,
     DEMO_CONSULTANT_EMAIL,
@@ -31,18 +36,21 @@ from baby_sleep.services.demo import (
     DemoError,
     DemoService,
 )
-from baby_sleep.sleepstats.daily import Interval, find_nights, sleep_day_of
+from baby_sleep.sleepstats.daily import Interval, label_sleeps, sleep_day_of
 from baby_sleep.sleepstats.fake import FAKE_NOTE
 from baby_sleep.sleepstats.store import load_daily, recompute_all
 
 TZ = ZoneInfo("Asia/Jerusalem")
 WINDOW = 10
+# The tests' "today". 8 Dec 2026 is a day the trimming bug of #180 showed on. Must be in
+# the past, so the stats (which run up to the real today) cover it.
+TODAY = date(2026, 12, 8)
 
 
-def _morning(days_ago: int) -> datetime:
-    """08:00 Israel time, ``days_ago`` days before today: a time when last night is over.
-    Always in the past, so the stats (which run up to the real today) cover it."""
-    d = datetime.now(TZ).date() - timedelta(days=days_ago)
+def _morning(days_ago: int, today: date = TODAY) -> datetime:
+    """08:00 Israel time, ``days_ago`` days before ``today``: a time when last night is
+    over."""
+    d = today - timedelta(days=days_ago)
     return datetime.combine(d, time(8, 0), tzinfo=TZ).astimezone(UTC)
 
 
@@ -51,12 +59,12 @@ def _today(now: datetime) -> date:
 
 
 def _sleep_days(db: Session, baby: Baby) -> list[date]:
-    """Sleep days in the log, by the app's rules: a night segment after a 04:30 waking
-    still belongs to the evening the night started on (docs/SLEEP_METRICS.md)."""
+    """Sleep days in the log, by the app's one day rule (``label_sleeps``,
+    docs/SLEEP_METRICS.md): a night segment after a 04:30 waking still belongs to the
+    evening the night started on; an early-morning nap to the day it starts on."""
     rows = db.scalars(select(SleepSession).where(SleepSession.baby_id == baby.id))
     ivs = [Interval(r.start_at, r.end_at) for r in rows if r.end_at is not None]
-    night_of = {iv: d for d, segs in find_nights(ivs, TZ).items() for iv in segs}
-    return sorted({night_of.get(iv, sleep_day_of(iv.start.astimezone(TZ))) for iv in ivs})
+    return sorted({label.sleep_day for label in label_sleeps(ivs, TZ).values()})
 
 
 def _count(db: Session, baby: Baby) -> int:
@@ -73,7 +81,22 @@ def db(db_session_factory: sessionmaker[Session]) -> Iterator[Session]:
 @pytest.fixture
 def demo(db: Session) -> Baby:
     """The demo baby, set up the way `baby-sleep demo-setup --no-login` does."""
-    return DemoService(db).setup(birth=date.today() - timedelta(days=240))
+    return DemoService(db).setup(birth=TODAY - timedelta(days=240))
+
+
+@pytest.fixture
+def pinned_clock(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """Noon on ``TODAY`` for the demo service, for the CLI tests (the command takes no
+    ``now``). Returns that moment."""
+    noon = datetime.combine(TODAY, time(12, 0), tzinfo=TZ).astimezone(UTC)
+
+    class _Pinned(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return noon.astimezone(tz) if tz else noon.replace(tzinfo=None)
+
+    monkeypatch.setattr(demo_module, "datetime", _Pinned)
+    return noon
 
 
 @pytest.fixture
@@ -101,7 +124,7 @@ def real_baby(db: Session) -> Baby:
 
 def test_setup_marks_the_baby_as_demo_and_is_repeatable(db: Session, demo: Baby) -> None:
     assert demo.is_demo and demo.name == DEMO_BABY
-    again = DemoService(db).setup(birth=date.today() - timedelta(days=240))
+    again = DemoService(db).setup(birth=TODAY - timedelta(days=240))
     assert again.id == demo.id
     assert db.scalar(select(func.count()).select_from(Baby)) == 1
     roles = {(m.user.email, m.role) for m in demo.members}
@@ -170,6 +193,36 @@ def test_refresh_trims_the_rolling_window(db: Session, demo: Baby) -> None:
     assert old_stats == 0
 
 
+# Days on which the window used to be off by one (#180), with ordinary days in between.
+_SWEEP_DAYS = [date(2026, 9, 5), date(2026, 9, 26), date(2026, 9, 27), date(2026, 10, 1)]
+_SWEEP_DAYS += [date(2026, 11, 1), date(2026, 11, 30), date(2026, 12, 7), TODAY]
+
+
+@pytest.mark.parametrize("at", [time(8, 0), time(13, 0), time(23, 30)], ids=str)
+@pytest.mark.parametrize("today", _SWEEP_DAYS, ids=str)
+@pytest.mark.parametrize("first_run", [True, False], ids=["fresh", "trim"])
+def test_the_window_is_exact_on_any_day(
+    db: Session, demo: Baby, today: date, at: time, first_run: bool
+) -> None:
+    """#180: when the first day of the window starts with an early-morning nap (rule 4a),
+    deleting the night before it turned that nap into a short "night" of the day before:
+    a stray day, with its stats, just outside the window. Checked on a fresh build and
+    on a refresh that trims, at several dates and times of day."""
+    svc = DemoService(db, window_days=WINDOW)
+    if not first_run:
+        svc.refresh(demo, now=_morning(4, today))
+    now = datetime.combine(today, at, tzinfo=TZ).astimezone(UTC)
+    svc.refresh(demo, now=now)
+    first_kept = today - timedelta(days=WINDOW)
+    assert _sleep_days(db, demo) == [first_kept + timedelta(days=k) for k in range(WINDOW)]
+    old_stats = db.scalar(
+        select(func.count()).where(
+            SleepDailyStats.baby_id == demo.id, SleepDailyStats.date < first_kept
+        )
+    )
+    assert old_stats == 0
+
+
 def test_refresh_recomputes_the_demo_babys_stats(db: Session, demo: Baby) -> None:
     now = _morning(1)
     DemoService(db, window_days=WINDOW).refresh(demo, now=now)
@@ -230,7 +283,7 @@ def test_days_vary_but_are_the_same_on_every_run(db: Session, demo: Baby) -> Non
 # ---- command line (the ``run_cli`` fixture is in conftest.py) -------------------------
 
 
-def test_cli_demo_setup_then_refresh(run_cli, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_setup_then_refresh(run_cli, db_session_factory, pinned_clock) -> None:  # type: ignore[no-untyped-def]
     r = run_cli("demo-setup", "--no-login")
     assert r.exit_code == 0, r.output
     r = run_cli("demo-refresh", "--window-days", "5")
@@ -240,12 +293,8 @@ def test_cli_demo_setup_then_refresh(run_cli, db_session_factory) -> None:  # ty
         baby = s.scalar(select(Baby).where(Baby.is_demo.is_(True)))
         assert baby is not None
         days = _sleep_days(s, baby)
-    # The command uses the real clock. Between 04:00 and the demo baby's wake-up, last
-    # night isn't over yet, so it is left for the next run: 4 days instead of 5.
-    today = _today(datetime.now(UTC))
-    assert days[0] == today - timedelta(days=5)
-    assert days[-1] in (today - timedelta(days=1), today - timedelta(days=2))
-    assert days == [days[0] + timedelta(days=k) for k in range(len(days))]
+    today = _today(pinned_clock)  # noon, so last night is over
+    assert days == [today - timedelta(days=k) for k in range(5, 0, -1)]
 
 
 def test_cli_demo_refresh_without_a_demo_baby_fails(run_cli) -> None:  # type: ignore[no-untyped-def]
@@ -335,7 +384,7 @@ def test_from_scratch_never_touches_other_babies(db: Session, demo: Baby, real_b
     assert _sleeps(db, real_baby) == sleeps
 
 
-def test_cli_demo_refresh_from_scratch(run_cli, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_refresh_from_scratch(run_cli, db_session_factory, pinned_clock) -> None:  # type: ignore[no-untyped-def]
     assert run_cli("demo-setup", "--no-login").exit_code == 0
     assert run_cli("demo-refresh", "--window-days", "5").exit_code == 0
     r = run_cli("demo-refresh", "--window-days", "5", "--from-scratch")
