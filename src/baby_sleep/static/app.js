@@ -13,7 +13,7 @@ const store = {
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk"];
-const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false,
+const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null };
 
@@ -27,16 +27,39 @@ function escapeHtml(s) {
 function emailHtml(email) {
   return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
 }
+/** Where the toast goes: inside the open sheet if there is one, else the page body (#151).
+ *  A sheet is a <dialog> opened with showModal(), which the browser puts in its top layer,
+ *  above every z-index: a toast outside it is hidden behind it (or dimmed by its backdrop), so
+ *  "Link copied" on the Family sheet was never seen. With two sheets open (the delete
+ *  confirmation over the Add/Edit sheet, the access date over the Family sheet) the one on top
+ *  has the focus, since showModal() moves it there and nothing behind can take it; Safari
+ *  doesn't focus a tapped button, so without focus in a sheet the last open one in the page is
+ *  used (both pairs open in page order). */
+function toastHome() {
+  const open = [...document.querySelectorAll("dialog[open]")];
+  if (!open.length) return document.body;
+  return document.activeElement?.closest?.("dialog[open]") ?? open[open.length - 1];
+}
+/** A sheet closed with the toast still showing inside it: move the toast to the sheet below or
+ *  the page body, so it stays on screen for the rest of its time (#151). The "Earlier…" sheet
+ *  shows "Sleep started" / "Start time updated" and then closes itself, and a parent may close
+ *  a sheet while an Undo is showing. Moving the element keeps its timer and its Undo listener. */
+function onSheetClose(ev) {
+  const box = $("toast");
+  if (!box.hidden && ev.target.contains(box)) toastHome().append(box);
+}
 // How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
 const UNDO_MS = 8000;
-/** Show a short message at the bottom. ``action`` ({ label, run }) adds a button (the Undo
- *  after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
+/** Show a short message under the top bar, inside the open sheet if there is one (toastHome,
+ *  #151). ``action`` ({ label, run }) adds a button (the Undo after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
  *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
  *  with it. The button also checks the clock: a phone that froze the page (locked screen)
  *  also freezes the timer, so a toast shown again later must not act on an old tap.
  *  ``ms`` overrides how long it stays (the big button's "trying again", #16). */
 function toast(msg, action = null, ms = null) {
   const box = $("toast");
+  const home = toastHome();
+  if (box.parentNode !== home) home.append(box);
   box.textContent = "";
   const text = document.createElement("span");
   text.textContent = msg;
@@ -63,6 +86,7 @@ function hideUndo() {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  stopLoadingNotice(); // the loading screen is only ever the first one (#137)
   if (view !== "offline") stopOfflineRetry();
   if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
@@ -390,8 +414,41 @@ function stopOfflineRetry() {
   offline.retry = null; offline.delayMs = 0;
 }
 
+// ---------------- the loading screen while the server wakes up (issue #137) ----------------
+// On the Render free plan a server that has been idle sleeps, and the first request waits for it
+// to wake: up to about a minute (staging and the demo account). The loading screen used to show
+// only the logo all that time, as if the app were stuck. A normal start takes well under a
+// second, so the logo alone comes first (a flash of text would look jumpy); after LOADING_SLOW_MS
+// a line says the server is waking up. After LOADING_STUCK_MS it says this is taking longer than
+// usual and shows "Try again", which reloads the app: the requests a waking server is holding
+// have no time limit, so starting over is the clean way to retry. A request that fails outright
+// still opens the "can't reach the server" screen (#62), which retries by itself.
+const LOADING_SLOW_MS = 2500;
+const LOADING_STUCK_MS = 60000;
+const loadingNotice = { slow: null, stuck: null };
+/** Starts the two timers above; called once, at boot, while the loading screen shows.
+ *  `sinceOpenMs`: how long ago the app was opened (performance.now()). The waits count from
+ *  then, because that's what the person sees: when the server is asleep, the service worker
+ *  first waits ~3 s for it before opening the saved copy (sw.js), so app.js starts late and the
+ *  line should show at once rather than 2.5 s later. */
+function startLoadingNotice(sinceOpenMs = 0) {
+  loadingNotice.slow = setTimeout(() => { $("loading-text").hidden = false; }, LOADING_SLOW_MS - sinceOpenMs);
+  loadingNotice.stuck = setTimeout(() => {
+    $("loading-text").textContent = t("loading.stuck");
+    $("loading-text").hidden = false;
+    $("loading-retry").hidden = false;
+  }, LOADING_STUCK_MS - sinceOpenMs);
+}
+/** Called by show() when any screen opens: the loading screen is gone, so stop its timers. */
+function stopLoadingNotice() {
+  clearTimeout(loadingNotice.slow);
+  clearTimeout(loadingNotice.stuck);
+  loadingNotice.slow = loadingNotice.stuck = null;
+}
+
 // ---------------- boot / routing ----------------
 async function boot() {
+  startLoadingNotice(performance.now());
   captureInviteFromUrl();
   await connect();
 }
@@ -413,11 +470,36 @@ async function connect() {
   state.sb.auth.onAuthStateChange(onAuthChange);
   // Errors from email links (e.g. expired confirmation link) arrive in the URL hash.
   const hash = new URLSearchParams(location.hash.slice(1));
+  if (openedFromInviteEmail(hash)) askForFirstPassword();
   if (hash.get("error_description")) {
     toast(hash.get("error_description").replace(/\+/g, " "));
     history.replaceState(null, "", location.pathname + location.search);
   }
   await route();
+}
+
+/** True when the page was opened from a Supabase "Invite user" email (#172). Its button signs
+ * the person in (the session arrives in the URL hash, with type=invite) and lands on our invite
+ * link, but their new login has no password yet. Read before supabase-js clears the hash. */
+function openedFromInviteEmail(hash) {
+  return hash.get("type") === "invite" && Boolean(hash.get("access_token"));
+}
+/** Shows "Choose a password" before the invitation, so the invited person can sign in again
+ * later (on another phone, or after logging out). Uses the password-reset screen: saving it
+ * goes on to route(), which opens the invitation. */
+function askForFirstPassword() {
+  state.recovering = state.firstPassword = true;
+  setResetMode(true);
+}
+/** The password screen as "Choose a password" with a name field (after an invite email), or
+ * back to the normal "Set a new password". The invited person never saw the sign-up form, so
+ * this is where they give the name the family sees. */
+function setResetMode(first) {
+  const title = $("reset-title"), name = $("reset-name");
+  title.dataset.i18n = first ? "reset.inviteTitle" : "reset.title";
+  title.textContent = t(title.dataset.i18n);
+  name.hidden = !first;
+  name.querySelector("input").required = first;
 }
 
 /** Supabase Auth events: a password-reset link was opened, a token refresh worked, or the
@@ -603,9 +685,17 @@ async function onReset(ev) {
   ev.preventDefault();
   const f = ev.target;
   if (f.password.value !== f.password2.value) { $("reset-error").textContent = t("auth.err.passwordsDontMatch"); return; }
-  const { error } = await state.sb.auth.updateUser({ password: f.password.value });
+  const changes = { password: f.password.value };
+  const first = state.firstPassword;
+  if (first) changes.data = { display_name: f.display_name.value.trim() };
+  const { error } = await state.sb.auth.updateUser(changes);
   if (error) { $("reset-error").textContent = authErrorText(error); return; }
-  f.reset(); state.recovering = false;
+  // Our server reads the name from the sign-in token when it first sees this person, so get
+  // a token that has it before the first API call. If that fails, the name can still be
+  // changed under Account; never block joining for it.
+  if (first) await state.sb.auth.refreshSession().catch(() => {});
+  f.reset(); state.recovering = state.firstPassword = false;
+  setResetMode(false);
   toast(t("reset.saved"));
   await route();
 }
@@ -667,6 +757,7 @@ async function onAddBaby(ev) {
 // ---------------- consultant: clients ----------------
 function openClients() {
   show("clients");
+  $("add-family-result").hidden = true;
   const list = $("client-list");
   const fams = state.me.babies;
   if (!fams.length) {
@@ -704,18 +795,46 @@ async function onAddFamily(ev) {
       name: f.name.value.trim(), birth_date: f.birth_date.value || null,
       access_until: endOfDayIso(f.access_until.value),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
-    const emails = [f.parent1.value, f.parent2.value].map((x) => x.trim()).filter(Boolean);
-    const failed = [];
-    for (const email of emails) {
-      try { await api(`/api/babies/${baby.id}/invitations`, { method: "POST", body: { email, role: "parent" } }); }
-      catch (e) { failed.push(`${email}: ${e.message}`); }
-    }
+    const typed = [f.parent1.value, f.parent2.value].map((x) => x.trim()).filter(Boolean);
+    // The same address twice (in any case) gets one invitation: two at once would both be
+    // created, and send two emails (review on #177). Addresses are case-insensitive.
+    const emails = typed.filter((e, i) => typed.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
+    // The address is isolated left-to-right so it reads in order in Hebrew: <bdi> in the result
+    // box (HTML), Unicode isolation marks in the toast (plain text).
+    const same = emails.length < typed.length;
+    const sameText = same ? t("addFamily.sameEmail", { email: `\u2066${emails[0]}\u2069` }) : "";
+    const sameHtml = same ? t("addFamily.sameEmail", { email: emailHtml(emails[0]) }) : "";
+    // Both at once: each waits for the email to really go (#172), so the consultant waits
+    // for the slower one, not for both one after the other.
+    const results = await Promise.allSettled(emails.map((email) =>
+      api(`/api/babies/${baby.id}/invitations`, { method: "POST", body: { email, role: "parent" } })));
+    const failed = [], notSent = [];
+    results.forEach((r, i) => {
+      if (r.status === "rejected") failed.push(`${emails[i]}: ${r.reason.message}`);
+      else if (!r.value.email_sent) notSent.push(r.value);
+    });
     state.me = await api("/api/me");
-    if (failed.length) toast(t("addFamily.addedBut", { errors: failed.join("; ") }));
-    else toast(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne"));
     openClients();
+    const withNote = (msg) => (sameText ? `${msg} ${sameText}` : msg);
+    if (failed.length) toast(withNote(t("addFamily.addedBut", { errors: failed.join("; ") })));
+    else if (!notSent.length) toast(withNote(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne")));
+    // An invitation whose email didn't go: say so, with its link to copy (#172).
+    if (notSent.length) showAddFamilyResult(notSent, sameHtml);
   } catch (e) { $("add-family-error").textContent = e.message; }
   finally { busy(btn, false); }
+}
+
+/** On "My families" after Add family: the invitations whose email couldn't be sent, each with
+ * its link to copy (#172). ``noteHtml``: an extra sentence, already safe HTML (e.g. "same
+ * email twice", with the address escaped by emailHtml). */
+function showAddFamilyResult(invs, noteHtml = "") {
+  const box = $("add-family-result");
+  const extra = noteHtml ? ` ${noteHtml}` : "";
+  box.innerHTML = `<p>${t("addFamily.added")}${extra}</p>` + invs.map(inviteResultHtml).join("")
+    + `<div class="copy"><button class="link" type="button" data-act="dismiss">${t("common.dismiss")}</button></div>`;
+  wireCopyButtons(box, invs);
+  box.querySelector("[data-act=dismiss]").addEventListener("click", () => { box.hidden = true; });
+  box.hidden = false;
 }
 
 // ---------------- main screen (parents) ----------------
@@ -2421,16 +2540,27 @@ async function onInvite(ev) {
     f.email.value = "";
     const res = $("invite-result");
     res.hidden = false;
-    res.innerHTML = t(inv.email_sent ? "family.sentTo" : "family.noEmail", { email: escapeHtml(inv.email) })
-      + `<div class="copy"><button class="act" type="button" id="copy-link">${t("family.copyLink")}</button></div>`;
-    $("copy-link").addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(inv.link); toast(t("family.linkCopied")); }
-      catch { prompt(t("family.copyPrompt"), inv.link); }
-    });
+    res.innerHTML = inviteResultHtml(inv, 0);
+    wireCopyButtons(res, [inv]);
     store.set(`inviteCardDismissed:${state.baby.id}`, "1");
     await renderFamily();
   } catch (e) { $("family-error").textContent = e.message; }
   finally { busy(btn, false); }
+}
+/** What happened to one invitation's email, with a button that copies its link. email_sent is
+ * what really happened (#172): when the email didn't go, for any reason, the inviter is asked
+ * to send the link themselves. `i`: the invitation's place in the list wireCopyButtons gets. */
+function inviteResultHtml(inv, i) {
+  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })}`
+    + `<div class="copy"><button class="act" type="button" data-copy="${i}">${t("family.copyLink")}</button></div></div>`;
+}
+/** Makes each copy button from inviteResultHtml copy its invitation's link. */
+function wireCopyButtons(box, invs) {
+  box.querySelectorAll("button[data-copy]").forEach((b) => b.addEventListener("click", () => copyInviteLink(invs[Number(b.dataset.copy)].link)));
+}
+async function copyInviteLink(link) {
+  try { await navigator.clipboard.writeText(link); toast(t("family.linkCopied")); }
+  catch { prompt(t("family.copyPrompt"), link); }
 }
 async function onRevoke(id) {
   try { await api(babyPath(`/invitations/${id}`), { method: "DELETE" }); await renderFamily(); }
@@ -2631,6 +2761,7 @@ $("reset-form").addEventListener("submit", onReset);
 $("check-email-back").addEventListener("click", () => { showAuth(); setAuthTab("login"); });
 $("invite-accept").addEventListener("click", onAcceptInvite);
 $("offline-retry").addEventListener("click", retryOffline);
+$("loading-retry").addEventListener("click", () => location.reload());
 window.addEventListener("online", onOnline);
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
@@ -2687,6 +2818,8 @@ $("until-form").addEventListener("submit", onSaveUntil);
 $("until-cancel").addEventListener("click", () => $("until-dialog").close());
 $("until-end-now").addEventListener("click", onEndNow);
 document.querySelectorAll(".account-open").forEach((b) => b.addEventListener("click", openAccount));
+// A toast showing in a sheet that closes moves out with it, rather than closing with it (#151).
+document.querySelectorAll("dialog").forEach((d) => d.addEventListener("close", onSheetClose));
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);

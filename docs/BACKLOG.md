@@ -13,7 +13,7 @@ Nothing right now (#54, the demo account, is done).
 **Features**, in order: ~~#54 demo account (do first)~~ · ~~#14 sleep day across the app (after #10)~~ · ~~#29 automatic stop for a forgotten sleep~~ · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · ~~#31 dashboards: stats API~~ · ~~#32 "last night" card (after #31)~~ · ~~#34 this week vs last week (after #31)~~ · ~~#21 where/how the baby fell asleep~~ · #42 browser tests, test families, smoke tests · ~~#43 free-tier usage report~~ · ~~#50 "Show older" in the log (past 30 days)~~ (struck through = done)
 
 ### P2: soon
-**Bugs:** ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open) · #155 two saves at the same instant make a duplicate sleep · #151 "Link copied" toast hidden behind the Family sheet · #137 cold start shows only the logo
+**Bugs:** ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open) · #155 two saves at the same instant make a duplicate sleep · ~~#151 "Link copied" toast hidden behind the Family sheet~~ (done) · ~~#137 cold start shows only the logo~~ (done)
 **Follow-ups:** #159 auto-stop polish (edit race, popup ✕, toast behind the popup) · #158 the `end_reason` database check
 **Docs and settings** (one PR): #131 · #138 (plus the staging URL and the Gmail app password note) · #134
 **Features:** ~~#16 tap time + retry~~ (done) · ~~#18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep~~ (done) · #38 add many sleeps at once + CSV export (slice 1, the "Add several" form, done in #153; slice 2: Excel/CSV upload, template, CSV export) · #33 trends screen (after #31) · #36 data-quality hints (after #31) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
@@ -23,7 +23,7 @@ Nothing right now (#54, the demo account, is done).
 **Tidy-up for the release agent:** #129 · #130 · #135 · #167 · #152
 
 ### Backlog (not planned; Yotam decides when)
-#37 analysis: "stable" thresholds from real data (Yotam, when there's enough data) · #24 per-baby night window (revisit after #37)
+#37 analysis: "stable" thresholds from real data (Yotam, when there's enough data) · #24 per-baby night window (revisit after #37) · Invitation email fallback when Supabase isn't available (SMTP/other provider that works on Render): since #177 invitations go through Supabase only, and without it the inviter gets the copy link
 
 New issues start as `needs-triage` and wait for the next priorities session.
 
@@ -52,6 +52,7 @@ Status on 5 Dec 2026:
 | S0.15 | `dev` branch + staging app (Render + Supabase on the app's account; default branch `dev`) | **done**: 3 Dec ([SETUP.md §8](SETUP.md#8-staging-the-dev-app)) |
 | S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password + app password, Groq key, production DB password) | todo: postponed by Yotam |
 | S0.17 | Weekly release agent (`.claude/agents/release.md`): tidy `dev`, version bump, release PR; scheduled every Monday morning, plus on demand | **done**: 6 Dec |
+| S0.18 | Invitation emails through Supabase (#172, PR #177), for **staging** (before #177 reaches staging) and **production** (before the release): `SUPABASE_SECRET_KEY` on each Render service, the "Invite user" and "Magic Link" email templates in both Supabase projects, the Redirect URLs list, and the email rate limit ([SETUP.md, Invitation emails through Supabase](SETUP.md#invitation-emails-through-supabase-172)). Until then no invitation emails go out: every invitation shows the copy link. **After the release** ([SETUP.md step 5](SETUP.md#5-after-the-release-to-production)): send one test invite on production and check Render's logs have no "aren't set up" line; empty `SMTP_USERNAME` and `SMTP_PASSWORD` on both Render services (don't revoke the Gmail app password: Supabase's SMTP settings use it) | todo: Yotam |
 
 ## Already planned elsewhere
 - Predictions, sleep plans, recommendations, notifications: the roadmap table in the README.
