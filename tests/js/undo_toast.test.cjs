@@ -51,7 +51,7 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("UNDO_MS"),
   constLine("MISTAP_MINUTES"),
-  ...["toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+  ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
     "openSleep", "onReopenSleep", "askOverdue", "answerOverdue"].map(topLevel),
@@ -166,7 +166,8 @@ function sandbox() {
   const timers = [];
   const ctx = {
     $, t: (k) => k, tn: (k, count) => (count === 1 ? `${k}.one` : k),
-    document: { createElement: (tag) => element(tag) },
+    // No sheet open: toastHome() puts the toast in the body (#151, toast_over_sheet.test.cjs).
+    document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [] },
     state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, log: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => { ctx.logReloads = (ctx.logReloads || 0) + 1; },

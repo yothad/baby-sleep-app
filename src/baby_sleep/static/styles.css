@@ -74,6 +74,9 @@ legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; 
   padding: 10px 12px; font-size: .9rem; margin: 0 0 14px; overflow-wrap: anywhere;
 }
 .banner .copy { margin-top: 8px; }
+.banner > p { margin: 0 0 8px; }
+.banner .invite-line + .invite-line { margin-top: 12px; }
+#add-family-result { margin: 12px 0 0; }
 
 /* ---------- tabs / segmented ---------- */
 .tabs { display: flex; background: var(--surface); border-radius: 12px; padding: 4px; margin-bottom: 16px; }

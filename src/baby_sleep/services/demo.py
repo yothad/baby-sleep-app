@@ -151,9 +151,10 @@ class DemoService:
         """Bring the demo baby's log up to last night and keep the last ``window_days``.
 
         Steps: refuse a non-demo baby; delete sleeps logged by hand during a demo (and a
-        sleep left running) so each morning starts clean; delete sleeps and stats older
-        than the window; add one generated day at a time up to last night; recompute the
-        baby's stats once. Running it again the same day changes nothing.
+        sleep left running) so each morning starts clean; delete sleeps older than the
+        window; add one generated day at a time up to last night; trim again (see
+        ``_trim_before``) and delete stats older than the window; recompute the baby's
+        stats once. Running it again the same day changes nothing.
 
         ``from_scratch`` first deletes ALL of the demo baby's sleeps and stats (generated
         ones too, so edits and deletions made during a demo are undone), then rebuilds
@@ -179,15 +180,16 @@ class DemoService:
                     SleepSession.notes != FAKE_NOTE,
                 ),
             )
-        too_old = [sid for sid, d in self._day_of_each_sleep(baby, tz).items() if d < first_kept]
-        if too_old:
-            removed += self._delete_sleeps(baby, SleepSession.id.in_(too_old))
+        # Trim before the fill too: after a gap longer than the window the whole old log
+        # goes, so the fill starts at the window's first day instead of the old last day.
+        removed += self._trim_before(baby, tz, first_kept)
+        added = self._fill_to_last_night(baby, today, first_kept, now, tz)
+        removed += self._trim_before(baby, tz, first_kept)
         self.db.execute(
             delete(SleepDailyStats).where(
                 SleepDailyStats.baby_id == baby.id, SleepDailyStats.date < first_kept
             )
         )
-        added = self._fill_to_last_night(baby, today, first_kept, now, tz)
         recompute_all(self.db, baby)
         span = self._logged_days(baby, tz)
         return RefreshResult(
@@ -197,6 +199,24 @@ class DemoService:
             first_day=span[0] if span else None,
             last_day=span[1] if span else None,
         )
+
+    def _trim_before(self, baby: Baby, tz: ZoneInfo, first_kept: date) -> int:
+        """Delete every sleep whose sleep day is before ``first_kept``. Returns how many.
+
+        Repeated until nothing is left to delete, because a sleep's day can change once
+        the sleeps before it are gone (#180): an early-morning nap at 06:30 on
+        ``first_kept`` is a nap only because last night came before it (rule 4a). Delete
+        that night and the same sleep becomes a short "night" of the day before, which
+        would leave a stray day (and its stats) just outside the window. Runs again after
+        the fill, so the first day of a fresh build is trimmed the same way.
+        """
+        removed = 0
+        while True:  # each round deletes at least one sleep, so this ends
+            days = self._day_of_each_sleep(baby, tz)
+            too_old = [sid for sid, d in days.items() if d < first_kept]
+            if not too_old:
+                return removed
+            removed += self._delete_sleeps(baby, SleepSession.id.in_(too_old))
 
     def _delete_sleeps(self, baby: Baby, condition: ColumnElement[bool]) -> int:
         """Delete this baby's sleeps matching ``condition``. Returns how many."""
