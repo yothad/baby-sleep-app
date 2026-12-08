@@ -180,7 +180,7 @@ def recompute_stats(
 
 @app.command()
 def usage() -> None:
-    """Free-tier usage vs limits: database size, LLM calls and tokens (read-only, #43)."""
+    """Free-tier usage vs limits: database size, LLM calls, tokens and 429s (read-only, #43)."""
     with get_sessionmaker()() as db:
         report = UsageService(db, get_settings()).report(datetime.now(UTC))
     typer.echo(report.as_table())

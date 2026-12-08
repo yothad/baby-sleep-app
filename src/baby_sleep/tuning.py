@@ -123,3 +123,14 @@ MISSING_NIGHT_ASK_UNTIL = "12:00"
 # Safe range: 1 to 7. Lower stops asking sooner after nights go unlogged; higher keeps asking
 # longer.
 MISSING_NIGHT_RECENT_NIGHTS_DAYS = 3
+
+# ---------- invitation emails through Supabase (#172) ----------
+
+# How long the server waits for Supabase when it emails an invitation. The inviter waits
+# for this answer (the app must know whether the email went), so it must stay short.
+# Connect: how long to wait for the connection to open; when Supabase can't be reached,
+# this is the whole wait. Total: the limit for each later step (sending, reading the answer).
+# Unit: seconds. Safe range: connect 2 to 10, total 10 to 30. Too low reports "couldn't be
+# sent" for emails that would have gone; too high keeps the inviter on a busy button.
+SUPABASE_INVITE_CONNECT_TIMEOUT_SECONDS = 5
+SUPABASE_INVITE_TIMEOUT_SECONDS = 20

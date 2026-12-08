@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
@@ -17,6 +18,7 @@ from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
 from baby_sleep.routers import babies, chat, comments, invitations, me, prompts, sleep, stats
+from baby_sleep.services.invite_delivery import holds_invite_token
 
 STATIC_DIR = Path(__file__).parent / "static"
 # App icons that have a marked twin in static/icons/staging/ (same file names).
@@ -32,18 +34,37 @@ SECURITY_HEADERS = {
 }
 
 
+def drop_invite_breadcrumbs(crumb: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any] | None:
+    """Sentry ``before_breadcrumb``: drop the breadcrumbs of the calls that email an
+    invitation through Supabase (#172). Sentry's httpx integration records every request
+    with its URL and query, and for these that holds our invite token (``redirect_to``):
+    anyone with the token can join the family, so it must never reach Sentry. Our own log
+    line about the result stays."""
+    data = crumb.get("data") or {}
+    where = " ".join(
+        str(x) for x in (data.get("url"), data.get("http.query"), crumb.get("message"))
+    )
+    return None if holds_invite_token(where) else crumb
+
+
+def sentry_options(settings: Settings) -> dict[str, Any]:
+    """The options ``sentry_sdk.init`` gets (a function, so a test can check them)."""
+    return {
+        "dsn": settings.sentry_dsn,
+        "environment": settings.environment,
+        "release": __version__,
+        "send_default_pii": False,  # don't ship emails / IPs / request bodies to Sentry
+        "traces_sample_rate": 0.0,  # errors only
+        "before_breadcrumb": drop_invite_breadcrumbs,
+    }
+
+
 def _init_sentry(settings: Settings) -> None:
     if not settings.sentry_dsn:
         return
     import sentry_sdk  # imported lazily: only needed when a DSN is configured
 
-    sentry_sdk.init(
-        dsn=settings.sentry_dsn,
-        environment=settings.environment,
-        release=__version__,
-        send_default_pii=False,  # don't ship emails / IPs / request bodies to Sentry
-        traces_sample_rate=0.0,  # errors only
-    )
+    sentry_sdk.init(**sentry_options(settings))
     log.info("Sentry error reporting enabled")
 
 
