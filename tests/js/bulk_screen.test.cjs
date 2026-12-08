@@ -76,7 +76,7 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     state: { baby: { id: "baby-a", name: "Mia", timezone } },
     VIEWS: ["main", "bulk"], window: { scrollTo() {} }, document: {},
-    stopOfflineRetry() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
+    stopOfflineRetry() {}, stopLoadingNotice() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
     babyPath: (p) => `/api/babies/baby-a${p}`,
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(opts.body); },
     Date: FakeDate, Math, Number, Promise, Intl, Map, String, JSON, Array, Object,

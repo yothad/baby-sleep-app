@@ -86,6 +86,7 @@ function hideUndo() {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  stopLoadingNotice(); // the loading screen is only ever the first one (#137)
   if (view !== "offline") stopOfflineRetry();
   if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
@@ -413,8 +414,41 @@ function stopOfflineRetry() {
   offline.retry = null; offline.delayMs = 0;
 }
 
+// ---------------- the loading screen while the server wakes up (issue #137) ----------------
+// On the Render free plan a server that has been idle sleeps, and the first request waits for it
+// to wake: up to about a minute (staging and the demo account). The loading screen used to show
+// only the logo all that time, as if the app were stuck. A normal start takes well under a
+// second, so the logo alone comes first (a flash of text would look jumpy); after LOADING_SLOW_MS
+// a line says the server is waking up. After LOADING_STUCK_MS it says this is taking longer than
+// usual and shows "Try again", which reloads the app: the requests a waking server is holding
+// have no time limit, so starting over is the clean way to retry. A request that fails outright
+// still opens the "can't reach the server" screen (#62), which retries by itself.
+const LOADING_SLOW_MS = 2500;
+const LOADING_STUCK_MS = 60000;
+const loadingNotice = { slow: null, stuck: null };
+/** Starts the two timers above; called once, at boot, while the loading screen shows.
+ *  `sinceOpenMs`: how long ago the app was opened (performance.now()). The waits count from
+ *  then, because that's what the person sees: when the server is asleep, the service worker
+ *  first waits ~3 s for it before opening the saved copy (sw.js), so app.js starts late and the
+ *  line should show at once rather than 2.5 s later. */
+function startLoadingNotice(sinceOpenMs = 0) {
+  loadingNotice.slow = setTimeout(() => { $("loading-text").hidden = false; }, LOADING_SLOW_MS - sinceOpenMs);
+  loadingNotice.stuck = setTimeout(() => {
+    $("loading-text").textContent = t("loading.stuck");
+    $("loading-text").hidden = false;
+    $("loading-retry").hidden = false;
+  }, LOADING_STUCK_MS - sinceOpenMs);
+}
+/** Called by show() when any screen opens: the loading screen is gone, so stop its timers. */
+function stopLoadingNotice() {
+  clearTimeout(loadingNotice.slow);
+  clearTimeout(loadingNotice.stuck);
+  loadingNotice.slow = loadingNotice.stuck = null;
+}
+
 // ---------------- boot / routing ----------------
 async function boot() {
+  startLoadingNotice(performance.now());
   captureInviteFromUrl();
   await connect();
 }
@@ -2727,6 +2761,7 @@ $("reset-form").addEventListener("submit", onReset);
 $("check-email-back").addEventListener("click", () => { showAuth(); setAuthTab("login"); });
 $("invite-accept").addEventListener("click", onAcceptInvite);
 $("offline-retry").addEventListener("click", retryOffline);
+$("loading-retry").addEventListener("click", () => location.reload());
 window.addEventListener("online", onOnline);
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);

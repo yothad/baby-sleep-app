@@ -17,6 +17,8 @@
   "common.tapToConfirm": "Tap to confirm",
   "common.err.network": "Couldn't connect. Please try again later.",
   "common.err.server": "Something went wrong. Please try again later.",
+  "loading.slow": "Waking up the server. This can take up to a minute…",
+  "loading.stuck": "This is taking longer than usual. Check your connection, or try again.",
   "offline.title": "Can't reach the server",
   "offline.text": "Your data is safe. Check your connection; we'll keep trying.",
   "offline.retry": "Try again",
