@@ -1,6 +1,7 @@
 """Free-tier usage report (#43, DEVELOPMENT.md rule 8): how close each free tier is to its limit.
 
-Read-only: it reads the app's own database (its size and the ``llm_calls`` table) and makes
+Read-only: it reads the app's own database (its size, the ``llm_calls`` table and the
+``error`` column of ``chat_traces``) and makes
 no network calls, so it needs no new setting and no outside account. What can't be read
 that way (Render hours, GitHub Actions minutes, egress) becomes a reminder to check the
 dashboards.
@@ -20,6 +21,14 @@ but leave no trace in ``llm_calls``: an answer that fell back to Gemini is logge
 Gemini model only, and an answer where every provider failed has no model at all. So the
 Groq numbers here are a lower bound.
 
+Rate-limit errors (#147, docs/CHATBOT_NOTES.md §4): the "rate-limited (429)" lines count the
+HTTP 429 refusals written to ``chat_traces.error`` (``rate_limits_in``), per provider, today
+and this month. They are shown next to the calls, not added to them: whether a refused
+request counts against a daily quota differs per provider, and many 429s come from the
+per-minute limits. They are a lower bound too: the error text is cut at 2,000 characters,
+and a numbers-check retry that hit a 429 but was then answered by the fallback leaves no
+error behind (the chatbot keeps only the retry's failure, not its fallback errors).
+
 Provider: ``llm_calls`` stores the model name only. The configured models decide which
 provider served it (``provider_for``); without LLM settings, known model names do
 (``MODEL_NAME_PROVIDERS``). Calls from an unknown model show as "Other", which has no
@@ -30,6 +39,8 @@ time: each constant says where it comes from and when it was read; update it the
 """
 
 import enum
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +49,7 @@ from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
-from baby_sleep.models import LLMCall
+from baby_sleep.models import ChatTrace, LLMCall
 
 # ---- Limits (read December 2026; check the linked pages when a number looks off) ----
 
@@ -105,6 +116,16 @@ MODEL_NAME_PROVIDERS: dict[str, str] = {
 }
 
 OTHER_PROVIDER = "other"
+
+# One refused request in chat_traces.error, as chat/llm.py and llm/provider.py write it:
+# "<provider name>: LLM request failed (429): <response body>". Several are joined by "; "
+# (and "retry: " for the numbers-check retry), so one error can hold several. The name is
+# free text (LLM_PROVIDER_NAME, e.g. "Groq Cloud"), so it is read whole from where the
+# chatbot puts it: the start of the text, or right after "; " or "retry: ".
+# tests/test_usage.py builds this text with the real chatbot code
+# (test_the_chatbot_error_text_*), so a change there makes a test fail instead of this
+# report quietly showing 0.
+RATE_LIMIT_ERROR = re.compile(r"(?:^|; |retry: )([^;:]+?): LLM request failed \(429\)")
 
 DASHBOARD_REMINDER = (
     f"Not readable here, check the dashboards: Render free hours "
@@ -236,6 +257,15 @@ def provider_for(model: str, settings: Settings) -> str:
     return next((p for part, p in MODEL_NAME_PROVIDERS.items() if part in name), OTHER_PROVIDER)
 
 
+def rate_limits_in(error: str) -> Counter[str]:
+    """Rate-limit (HTTP 429) refusals in one ``chat_traces.error`` text: provider → count.
+
+    The provider is the name the chatbot used (LLM_PROVIDER_NAME / LLM_FALLBACK_NAME),
+    lower-cased like the rest of the report.
+    """
+    return Counter(name.lower() for name in RATE_LIMIT_ERROR.findall(error))
+
+
 class UsageService:
     """Builds the usage report from one database session. Read-only."""
 
@@ -268,7 +298,7 @@ class UsageService:
         )
 
     def _llm_lines(self, now: datetime) -> list[UsageLine]:
-        """Calls and tokens per provider, today and this month (UTC)."""
+        """Calls, tokens and rate-limit errors per provider, today and this month (UTC)."""
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         month_start = day_start.replace(day=1)
         is_today = LLMCall.created_at >= day_start
@@ -289,15 +319,31 @@ class UsageService:
             .group_by(LLMCall.model)
         ).all()
 
-        # provider → [calls today, tokens today, calls month, tokens month]
-        totals: dict[str, list[int]] = {p: [0, 0, 0, 0] for p in self._configured_providers()}
+        # provider → [calls today, tokens today, calls month, tokens month,
+        #             429s today, 429s month]
+        totals: dict[str, list[int]] = {p: [0] * 6 for p in self._configured_providers()}
         for model, calls_m, tokens_m, calls_d, tokens_d in rows:
-            t = totals.setdefault(provider_for(model, self.settings), [0, 0, 0, 0])
+            t = totals.setdefault(provider_for(model, self.settings), [0] * 6)
             for i, n in enumerate((calls_d, tokens_d, calls_m, tokens_m)):
                 t[i] += int(n)
 
+        # Rate-limit errors: few rows, so the text is matched here rather than in SQL.
+        errors = self.db.execute(
+            select(ChatTrace.created_at, ChatTrace.error).where(
+                ChatTrace.error.contains("(429)"),
+                ChatTrace.created_at >= month_start,
+                ChatTrace.created_at <= now,
+            )
+        ).all()
+        for created_at, error in errors:
+            for provider, n in rate_limits_in(error or "").items():
+                t = totals.setdefault(provider, [0] * 6)
+                t[5] += n
+                if created_at >= day_start:
+                    t[4] += n
+
         lines: list[UsageLine] = []
-        for provider, (calls_d, tokens_d, calls_m, tokens_m) in totals.items():
+        for provider, (calls_d, tokens_d, calls_m, tokens_m, limit_d, limit_m) in totals.items():
             # A provider without limits here shows "-" and no warning. Today that is only
             # "Other", which the table's WARNING line covers; a new LLM_PROVIDER_NAME needs its
             # limits added to PROVIDER_LIMITS too, or its use goes unchecked (review on #139).
@@ -308,6 +354,8 @@ class UsageService:
                 UsageLine(name, "tokens today", tokens_d, limits.tokens, "tokens"),
                 UsageLine(name, "calls this month", calls_m, None, "calls"),
                 UsageLine(name, "tokens this month", tokens_m, None, "tokens"),
+                UsageLine(name, "rate-limited (429) today", limit_d, None, "calls"),
+                UsageLine(name, "rate-limited (429) this month", limit_m, None, "calls"),
             ]
         return lines
 

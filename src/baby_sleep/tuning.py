@@ -103,3 +103,14 @@ IMPORT_MAX_SHEET_ROWS = 5_000
 # 512 MB). The export, and so the template, has 12 columns. Columns beyond this are ignored.
 # Unit: columns. Safe range: 20 to 200.
 IMPORT_MAX_COLUMNS = 50
+
+# ---------- invitation emails through Supabase (#172) ----------
+
+# How long the server waits for Supabase when it emails an invitation. The inviter waits
+# for this answer (the app must know whether the email went), so it must stay short.
+# Connect: how long to wait for the connection to open; when Supabase can't be reached,
+# this is the whole wait. Total: the limit for each later step (sending, reading the answer).
+# Unit: seconds. Safe range: connect 2 to 10, total 10 to 30. Too low reports "couldn't be
+# sent" for emails that would have gone; too high keeps the inviter on a busy button.
+SUPABASE_INVITE_CONNECT_TIMEOUT_SECONDS = 5
+SUPABASE_INVITE_TIMEOUT_SECONDS = 20

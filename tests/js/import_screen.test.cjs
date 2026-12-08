@@ -73,7 +73,7 @@ function sandbox({ answer } = {}) {
     fmtNum: (x) => x.toLocaleString("en-GB", { maximumFractionDigits: 1 }),
     state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem" } },
     VIEWS: ["bulk", "import"], window: { scrollTo() {} }, document: {},
-    stopOfflineRetry() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
+    stopOfflineRetry() {}, stopLoadingNotice() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
     babyPath: (p) => `/api/babies/baby-a${p}`,
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(url, opts.body); },
     FormData, Blob, File, Date: FakeDate, Math, Number, Promise, Intl, Map, String, JSON, Array, Object,
