@@ -9,14 +9,16 @@ import uuid
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
 
+from baby_sleep import tuning
 from baby_sleep.deps import DB, BabyAccess, ReadAccess, WriteAccess
-from baby_sleep.models import Role, SleepSession
+from baby_sleep.models import Baby, Role, SleepSession
 from baby_sleep.schemas import (
     AwareDatetime,
     SleepBulkCreate,
     SleepBulkOut,
+    SleepImportOut,
     SleepLogOut,
     SleepManualCreate,
     SleepOut,
@@ -25,9 +27,8 @@ from baby_sleep.schemas import (
     SleepStop,
     SleepUpdate,
 )
-from baby_sleep.services import auto_stop, sleep_bulk
+from baby_sleep.services import auto_stop, export, sleep_bulk, sleep_import
 from baby_sleep.services import sleep as svc
-from baby_sleep.services.export import build_workbook
 
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
 
@@ -123,9 +124,9 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
     """Add several finished sleeps at once, all or nothing (#38, the "Add several" screen).
 
     201 with what happened to each row: "added", or "duplicate" (the same start and end as a
-    sleep already in the log: skipped, so sending the same rows twice is harmless). 422 when
-    any row has a problem: nothing is saved, and ``detail`` lists every problem by row
-    (``SleepBulkProblem``). Parents only.
+    sleep already in the log, to the minute: skipped, so sending the same rows twice is
+    harmless). 422 when any row has a problem: nothing is saved, and ``detail`` lists every
+    problem by row (``SleepBulkProblem``). Parents only.
     """
     _close_overdue_for_parent(db, access)  # as for start (#29)
     try:
@@ -167,21 +168,97 @@ def list_log(
     ]
 
 
-@router.get("/export.xlsx", response_class=Response)
-def export_excel(db: DB, access: ReadAccess) -> Response:
-    """The whole log as an Excel file (parents, and consultants while their access lasts)."""
-    data = build_workbook(db, access.baby)
-    safe = "".join(ch for ch in access.baby.name if ch.isalnum() or ch in " -_").strip() or "baby"
-    today = datetime.now(UTC).astimezone(ZoneInfo(access.baby.timezone)).date().isoformat()
-    filename = f"{safe.replace(' ', '-')}-sleep-log-{today}.xlsx"
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+CSV_TYPE = "text/csv; charset=utf-8"
+
+
+def _download(content: bytes, media_type: str, filename: str) -> Response:
+    """A file the browser saves, never kept in a cache (it holds the family's log)."""
     return Response(
-        content=data,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        content=content,
+        media_type=media_type,
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
     )
+
+
+def _export_name(baby: Baby, extension: str) -> str:
+    """ "Gili-sleep-log-2026-12-07.xlsx": the baby's name (letters, digits, - and _ only, for
+    every phone's file system) and today on the baby's clock."""
+    safe = "".join(ch for ch in baby.name if ch.isalnum() or ch in " -_").strip() or "baby"
+    today = datetime.now(UTC).astimezone(ZoneInfo(baby.timezone)).date().isoformat()
+    return f"{safe.replace(' ', '-')}-sleep-log-{today}.{extension}"
+
+
+@router.get("/export.xlsx", response_class=Response)
+def export_excel(db: DB, access: ReadAccess) -> Response:
+    """The whole log as an Excel file (parents, and consultants while their access lasts)."""
+    data = export.build_workbook(db, access.baby)
+    return _download(data, XLSX_TYPE, _export_name(access.baby, "xlsx"))
+
+
+@router.get("/export.csv", response_class=Response)
+def export_csv(db: DB, access: ReadAccess) -> Response:
+    """The "Sleep log" sheet as a CSV file (#38): the same columns and rows as the Excel file.
+    Parents, and consultants while their access lasts."""
+    data = export.build_csv(db, access.baby)
+    return _download(data, CSV_TYPE, _export_name(access.baby, "csv"))
+
+
+@router.get("/import-template.csv", response_class=Response)
+def import_template_csv(access: WriteAccess) -> Response:
+    """The empty file to fill in and upload (#38): the export's "Sleep log" columns. Parents
+    only, like the upload itself."""
+    return _download(export.build_template_csv(), CSV_TYPE, "sleep-log-template.csv")
+
+
+@router.get("/import-template.xlsx", response_class=Response)
+def import_template_xlsx(access: WriteAccess) -> Response:
+    """The empty Excel file to fill in and upload (#38), with a "How to fill in" sheet."""
+    return _download(export.build_template_xlsx(), XLSX_TYPE, "sleep-log-template.xlsx")
+
+
+@router.post(
+    "/import",
+    responses={
+        201: {"description": "Saved (without dry_run)"},
+        422: {"description": "Nothing saved; `detail` lists each problem (a line, or the file)"},
+    },
+)
+def import_file(
+    db: DB,
+    access: WriteAccess,
+    response: Response,
+    file: UploadFile = File(description="A CSV or .xlsx file with the export's columns"),
+    dry_run: bool = Query(default=False, description="Only check: return the preview"),
+) -> SleepImportOut:
+    """Upload sleeps from a CSV or Excel file (#38, slice 2). Parents only.
+
+    ``dry_run=true``: 200 with the preview, each line "new", "duplicate" or "problem" with its
+    problems; nothing is saved. Without it: the file is saved all or nothing through the same
+    checks as ``/bulk`` (201), or 422 with every problem and nothing saved. A file that can't
+    be used at all (not CSV or .xlsx, too big, no "Fell asleep" column, over 200 rows) is a
+    422 with one problem whose ``loc`` is ``["file"]``.
+    """
+    _close_overdue_for_parent(db, access)  # as for start (#29)
+    # One byte more than the limit is enough to tell the file is too big.
+    data = file.file.read(tuning.IMPORT_MAX_BYTES + 1)
+    try:
+        out = sleep_import.import_file(db, access.baby, access.user, data, save=not dry_run)
+    except sleep_import.ImportFileError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=[e.problem.model_dump()]
+        ) from e
+    except sleep_bulk.BulkRowsInvalid as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[p.model_dump() for p in e.problems],
+        ) from e
+    if out.saved:
+        response.status_code = status.HTTP_201_CREATED
+    return out
 
 
 @router.patch("/{sleep_id}")

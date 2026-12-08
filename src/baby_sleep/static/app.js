@@ -12,7 +12,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat", "bulk"];
+  "add-family", "main", "log", "chat", "bulk", "import"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
@@ -279,9 +279,11 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   // Never name a local `t`: it would hide the translation function t() (issue #9).
   const accessToken = auth ? await beforeDeadline(token(), signal) : null;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // A file to upload (FormData) goes as it is: the browser sets its own Content-Type (#38).
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   let res;
-  try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal }); }
+  try { res = await fetch(path, { method, headers, body: body === undefined || isForm ? body : JSON.stringify(body), signal }); }
   // fetch only throws when no response arrived (or it was given up on). Its own text ("Failed
   // to fetch") means nothing to a parent (issue #48).
   catch { throw noAnswer(signal); }
@@ -2352,7 +2354,8 @@ function onDeleteManual() {
 const BULK_MAX_ROWS = 200;
 /** A row longer than this (minutes) is flagged before sending: "14:30 → 14:15" typed for
  *  15:15 would otherwise become a 23 h 45 min sleep (the next-morning rule). It is a warning,
- *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night. */
+ *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night.
+ *  BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines (tests keep them equal). */
 const BULK_LONG_MIN = 16 * 60;
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
@@ -2365,6 +2368,13 @@ const BULK_PROBLEM_KEYS = {
   end_in_future: "bulk.err.endFuture",
   overlaps_existing: "bulk.err.overlapsLog",
   overlaps_row: "bulk.err.overlapsRow",
+  // Only from an uploaded file (#38, slice 2).
+  missing_value: "import.err.missing",
+  bad_time: "import.err.badTime",
+  clock_gap: "import.err.clockGap",
+  bad_tag: "import.err.badTag",
+  note_too_long: "import.err.noteTooLong",
+  still_asleep: "import.err.stillAsleep",
 };
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
@@ -2546,6 +2556,161 @@ async function onSaveBulk() {
   bulk.rows = sent.map((i, n) => ({ ...bulk.rows[i], status: answer.rows.find((x) => x.index === n)?.status ?? null }));
   bulk.result = answer;
   renderBulk(); // the summary under the rows says what was saved (no toast over the buttons)
+}
+
+// ---------------- upload a file of sleeps (#38, slice 2) ----------------
+// From the "Add several" screen: pick a CSV or Excel file (the template, or an exported file
+// edited), see the server's preview (POST /sleep/import?dry_run=true: each line "will add",
+// "duplicate, skipped" or its problems; nothing saved), then Import. The server reads the
+// times on the baby's clock and saves all or nothing, with the same checks as "Add several";
+// a very long sleep is flagged as on the form (a warning, not a block).
+
+// The file picked and the server's answer: { babyId, file, answer, saved }. A new pick, or
+// leaving for another baby, starts afresh; an answer for an older pick is dropped.
+let upload = null;
+// Whole-file problems from the server (SleepImportFileProblem.type) -> the text shown.
+const IMPORT_FILE_KEYS = {
+  too_big: "import.err.tooBig",
+  unreadable: "import.err.unreadable",
+  missing_columns: "import.err.missingColumns",
+  no_rows: "import.err.noRows",
+  too_many_rows: "import.err.tooManyRows",
+  too_many_new: "import.err.tooManyNew",
+};
+// The file's own column names (English, as in the export and the template), named in a
+// line's problem so the parent finds the cell.
+const IMPORT_COLUMNS = {
+  start_at: "Fell asleep", end_at: "Woke up", notes: "Notes",
+  fell_asleep_where: "Fell asleep where", fell_asleep_how: "Fell asleep how",
+};
+
+/** The picked file as the request body (multipart, field "file"). */
+function uploadBody(file) {
+  const form = new FormData();
+  form.append("file", file);
+  return form;
+}
+/** "Upload a file": the hidden file input changed. */
+function onImportFile(ev) {
+  const file = ev.target.files?.[0];
+  ev.target.value = ""; // so picking the same file again (after fixing it) is a change too
+  if (file) previewUpload(file);
+}
+/** Send the file for a preview and show the import screen with the answer. */
+async function previewUpload(file) {
+  const mine = { babyId: state.baby.id, file, answer: null, saved: false };
+  upload = mine;
+  show("import");
+  $("import-hint").textContent = t("import.hint", { file: file.name, baby: state.baby.name });
+  $("import-rows").innerHTML = "";
+  $("import-error").textContent = "";
+  $("import-summary").textContent = t("import.reading");
+  renderUploadButtons();
+  let answer;
+  try { answer = await api(babyPath("/sleep/import?dry_run=true"), { method: "POST", body: uploadBody(file) }); }
+  catch (e) {
+    if (upload !== mine) return;
+    $("import-summary").textContent = "";
+    $("import-error").textContent = uploadErrorText(e);
+    return;
+  }
+  if (upload !== mine) return;
+  mine.answer = answer;
+  renderUpload();
+}
+/** A failed upload as one sentence: a whole-file problem in the app's language, else the
+ *  error's own text (no connection, server error). */
+function uploadErrorText(e) {
+  const p = e.status === 422 && e.detail?.length === 1 && e.detail[0].loc?.length === 1 ? e.detail[0] : null;
+  const key = p && IMPORT_FILE_KEYS[p.type];
+  // Numbers in the reader's own way: "2,000" (the limits now reach the thousands).
+  const num = (x) => (typeof x === "number" ? fmtNum(x) : x);
+  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows) }) : e.message;
+}
+/** One problem of a line as text: the column, then what's wrong. An overlap names the other
+ *  line by the number the file gives it. */
+function uploadProblemText(p, rows) {
+  const column = IMPORT_COLUMNS[p.loc?.[3]];
+  const key = BULK_PROBLEM_KEYS[p.type];
+  let text;
+  if (p.type === "overlaps_row") text = t("import.err.overlapsLine", { n: rows[p.ctx?.other_row]?.line ?? "?" });
+  else text = key ? t(key) : String(p.msg || "");
+  // Times and tags name their column; an overlap or the future is about the whole sleep.
+  const whole = ["overlaps_row", "overlaps_existing", "end_before_start"].includes(p.type);
+  return column && !whole ? `${column}: ${text}` : text;
+}
+/** A line of the file as a card: its line number and status, the sleep (or the cells as
+ *  written, when they couldn't be read), the note and tags, problems and the long warning. */
+function uploadRowHtml(r, rows) {
+  const status = { new: "import.status.new", added: "bulk.status.added", duplicate: "bulk.status.duplicate", problem: "import.status.problem" }[r.status];
+  const minutes = r.start_at && r.end_at ? (Date.parse(r.end_at) - Date.parse(r.start_at)) / 6e4 : null;
+  const when = minutes !== null
+    ? `${fmtDay(r.start_at)} · ${fmtTime(r.start_at)} – ${fmtTime(r.end_at)} · ${fmtDur(minutes)}`
+    : `${r.start_text || "—"} – ${r.end_text || "—"}`; // "–", not an arrow: right in Hebrew too
+  const extra = [r.notes, sleepTagsText(r)].filter(Boolean).join(" · ");
+  const problems = r.problems.map((p) => uploadProblemText(p, rows));
+  const cls = problems.length ? " has-problem" : r.long ? " has-warning" : "";
+  return `<div class="bulk-row import-row${cls}">
+      <div class="bulk-row-head">
+        <span class="bulk-num">${escapeHtml(t("import.line", { n: r.line }))}</span>
+        <span class="bulk-status ${escapeHtml(r.status)}">${escapeHtml(t(status))}</span>
+      </div>
+      <p class="import-when"><bdi>${escapeHtml(when)}</bdi></p>
+      ${extra ? `<p class="hint import-extra">${escapeHtml(extra)}</p>` : ""}
+      ${problems.map((x) => `<p class="error bulk-problem">${escapeHtml(x)}</p>`).join("")}
+      ${r.long && !problems.length ? `<p class="bulk-warning">${escapeHtml(t("bulk.warn.long", { dur: fmtDur(minutes) }))}</p>` : ""}
+    </div>`;
+}
+/** "12 to add · 2 duplicates, skipped · 1 line with a problem" (the preview). */
+function uploadSummary({ added, skipped, problems }) {
+  if (!added && !skipped && !problems) return "";
+  if (!added && !problems) return tn("import.nothingNew", skipped, { n: skipped });
+  const parts = [tn("import.willAdd", added, { n: added })];
+  if (skipped) parts.push(tn("import.duplicates", skipped, { n: skipped }));
+  if (problems) parts.push(tn("import.problemLines", problems, { n: problems }));
+  return parts.join(" · ");
+}
+/** Draw the preview, or after saving, what was saved. */
+function renderUpload() {
+  const { answer, saved } = upload;
+  $("import-rows").innerHTML = answer.rows.map((r) => uploadRowHtml(r, answer.rows)).join("");
+  $("import-summary").textContent = saved ? bulkSummary(answer) : uploadSummary(answer);
+  $("import-error").textContent = !saved && answer.problems ? t("import.err.fixFile") : "";
+  renderUploadButtons();
+  if (!saved && answer.problems) $("import-rows").querySelector?.(".has-problem")?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+}
+/** Import N sleeps only when the preview has no problem and something to add; after saving,
+ *  View log. */
+function renderUploadButtons() {
+  const answer = upload?.answer, saved = Boolean(upload?.saved);
+  const save = $("import-save");
+  save.hidden = saved || !answer || answer.problems > 0 || answer.added === 0;
+  save.textContent = answer ? tn("import.save", answer.added, { n: answer.added }) : "";
+  $("import-done").hidden = !saved;
+  $("import-other").hidden = saved;
+}
+/** "Import N sleeps": send the same file again, this time to save. If the log changed since
+ *  the preview (the other parent added a sleep), nothing is saved: show the new preview. */
+async function onImportSave() {
+  const btn = $("import-save"), mine = upload;
+  if (btn.disabled || !mine?.answer || mine.saved) return; // a second tap while saving
+  $("import-error").textContent = "";
+  busy(btn, true);
+  let answer, failure;
+  try { answer = await api(babyPath("/sleep/import"), { method: "POST", body: uploadBody(mine.file) }); }
+  catch (e) { failure = e; }
+  finally { busy(btn, false); }
+  if (upload !== mine) return;
+  if (failure) {
+    if (failure.status === 422 && failure.detail?.some((p) => p.loc?.[1] === "rows")) {
+      await previewUpload(mine.file);
+      if (upload?.file === mine.file) $("import-error").textContent = t("import.err.changed");
+    } else $("import-error").textContent = uploadErrorText(failure);
+    return;
+  }
+  mine.answer = answer;
+  mine.saved = true;
+  renderUpload();
 }
 
 // ---------------- delete a sleep: ask first (#18) ----------------
@@ -2772,22 +2937,32 @@ async function onChangePassword(ev) {
   f.reset(); $("account-dialog").close(); toast(t("account.passwordChanged"));
 }
 
-// ---------------- Excel export ----------------
-async function onExport() {
-  const btn = $("export-btn");
+// ---------------- downloads: the export (Excel, CSV) and the upload template ----------------
+/** Download a file from the baby's API (`path` under /api/babies/<id>) and save it on the
+ *  phone under the server's file name (or `fallbackName`), then say `doneText`. */
+async function downloadFile(btn, path, fallbackName, doneText) {
   busy(btn, true);
   try {
     // apiFetch() words "no connection" and server errors like every other screen (issue #48).
-    const res = await apiFetch(babyPath("/sleep/export.xlsx"));
+    const res = await apiFetch(babyPath(path));
     const blob = await res.blob();
-    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || fallbackName;
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement("a"), { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    toast(t("log.excelDownloaded"));
+    toast(doneText);
   } catch (e) { toast(e.status === 404 ? t("log.notAvailable") : e.message); }
   finally { busy(btn, false); }
+}
+function onExport() {
+  return downloadFile($("export-btn"), "/sleep/export.xlsx", "sleep-log.xlsx", t("log.excelDownloaded"));
+}
+function onExportCsv() {
+  return downloadFile($("export-csv-btn"), "/sleep/export.csv", "sleep-log.csv", t("log.csvDownloaded"));
+}
+function onTemplate(ext) {
+  return downloadFile($(`template-${ext}`), `/sleep/import-template.${ext}`, `sleep-log-template.${ext}`, t("import.templateDownloaded"));
 }
 
 // ---------------- language ----------------
@@ -2925,6 +3100,14 @@ $("bulk-add").addEventListener("click", onBulkAddRow);
 $("bulk-save").addEventListener("click", onSaveBulk);
 $("bulk-more").addEventListener("click", openBulk);
 $("bulk-done").addEventListener("click", () => openLog());
+$("import-pick").addEventListener("click", () => $("import-file").click());
+$("import-file").addEventListener("change", onImportFile);
+$("template-csv").addEventListener("click", () => onTemplate("csv"));
+$("template-xlsx").addEventListener("click", () => onTemplate("xlsx"));
+$("import-back").addEventListener("click", openBulk);
+$("import-other").addEventListener("click", () => $("import-file").click());
+$("import-save").addEventListener("click", onImportSave);
+$("import-done").addEventListener("click", () => openLog());
 $("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog({ keepRange: true }); });
 $("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
 $("sleep-edit-start").addEventListener("click", () => { $("sleep-dialog").close(); openWhen(state.openSleep); });
@@ -2937,6 +3120,7 @@ $("notes-close").addEventListener("click", () => $("notes-dialog").close());
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
 $("export-btn").addEventListener("click", onExport);
+$("export-csv-btn").addEventListener("click", onExportCsv);
 $("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });
 $("invite-form").addEventListener("submit", onInvite);
 $("invite-role").addEventListener("change", syncInviteRole);

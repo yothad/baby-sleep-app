@@ -21,7 +21,7 @@ Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under 
 
 **Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
 
-Everyone who can see the log can also **download it as Excel** (log view → ⬇ Excel): one row per sleep in the baby's local time (with where/how it fell asleep), daily totals, and all comments.
+Everyone who can see the log can also **download it as Excel or CSV** (log view → ⬇ Excel / ⬇ CSV): one row per sleep in the baby's local time (with where/how it fell asleep), plus, in Excel, daily totals and all comments. Text people typed that starts with "=" (or, in the CSV, "+", "-", "@") is written as text, never as a spreadsheet formula (#47).
 
 ## Quick start (Windows / PowerShell)
 
@@ -152,7 +152,8 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.
-- Several finished sleeps can be added at once (`POST /api/babies/{id}/sleep/bulk`, the "Add several" screen, #38): all or nothing, up to 200 rows, every problem listed by row; a row identical to a logged sleep is skipped as a duplicate.
+- Several finished sleeps can be added at once (`POST /api/babies/{id}/sleep/bulk`, the "Add several" screen, #38): all or nothing, up to 200 rows, every problem listed by row; a row with the same start and end as a logged sleep (to the minute) is skipped as a duplicate.
+- Parents can also **upload a CSV or Excel file** of sleeps from that screen (`POST /api/babies/{id}/sleep/import`, `?dry_run=true` for the preview, #38): the columns of the export's "Sleep log" sheet (only "Fell asleep" and "Woke up" are needed), times on the baby's clock, the same checks as "Add several". A file may have up to 2,000 sleeps but add at most 200 new ones: sleeps already in the log don't count, so a whole export can be uploaded back. An empty file to fill in: `GET …/sleep/import-template.csv` / `.xlsx`. An exported file can be edited and uploaded back: what is already in the log is skipped (to the minute; a time in the hour the clocks repeat in autumn also matches its second reading).
 - `sleep_sessions.end_reason` says how a sleep ended: `button` (WAKE UP), `manual` (typed in) or `auto_limit` (#29: a sleep left open past its age limit, or a night past 09:00, is stopped there the next time a parent reads the status or the log; values in `src/baby_sleep/tuning.py`, rule in `docs/SLEEP_METRICS.md` §2). It is set exactly when `end_at` is; a DB check for that comes in a later PR, so old code keeps working during the deploy and after a rollback.
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 

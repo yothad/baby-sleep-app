@@ -271,6 +271,7 @@
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
         <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
+        <button class="chip" id="export-csv-btn" data-i18n="log.csv" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file">⬇ CSV</button>
       </div>
     </div>
     <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
@@ -286,6 +287,15 @@
       <span class="topbar-spacer"></span>
     </header>
     <p class="hint" id="bulk-hint"></p>
+    <!-- Upload a file of sleeps instead (#38, slice 2): the template, or an exported file. -->
+    <div class="bulk-file">
+      <button type="button" class="btn-ghost" id="import-pick" data-i18n="import.pick">⬆ Upload a file (CSV or Excel)</button>
+      <input type="file" id="import-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+      <p class="hint bulk-template"><span data-i18n="import.template">Empty file to fill in:</span>
+        <button type="button" class="link" id="template-csv" data-i18n="import.templateCsv">CSV</button>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="link" id="template-xlsx" data-i18n="import.templateXlsx">Excel</button></p>
+    </div>
     <div id="bulk-rows" class="bulk-rows"></div>
     <div class="bulk-footer">
       <p class="error" id="bulk-error" role="alert"></p>
@@ -296,6 +306,27 @@
         <button type="button" class="btn-primary" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
         <button type="button" class="btn-ghost" id="bulk-more" data-i18n="bulk.addMore" hidden>Add more</button>
         <button type="button" class="btn-primary" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Upload a file of sleeps: preview, then import (#38, slice 2) ===== -->
+  <section id="view-import" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="import-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="import.title">Upload sleeps</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <p class="hint" id="import-hint"></p>
+    <div id="import-rows" class="bulk-rows"></div>
+    <div class="bulk-footer">
+      <p class="error" id="import-error" role="alert"></p>
+      <p class="bulk-summary" id="import-summary" role="status"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="import-other" data-i18n="import.other">Choose another file</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-primary" id="import-save" hidden></button>
+        <button type="button" class="btn-primary" id="import-done" data-i18n="bulk.viewLog" hidden>View log</button>
       </div>
     </div>
   </section>

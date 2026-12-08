@@ -1,6 +1,6 @@
-"""Export a baby's sleep log to Excel (.xlsx).
+"""Export a baby's sleep log to Excel (.xlsx) or CSV, and the empty template to upload.
 
-Three sheets:
+The Excel file has three sheets:
 * **Sleep log**: one row per sleep, times in the baby's timezone, with its sleep day and
   whether it is night or a nap, and where and how the baby fell asleep when the parents said
   (#21; the last two columns, so the older columns keep their places).
@@ -13,13 +13,26 @@ Three sheets:
 
 Values are written as real numbers/dates (not formulas), so the file shows correctly
 in previews (Gmail, WhatsApp, phone viewers) as well as in Excel and Google Sheets.
+
+The **CSV** file is the "Sleep log" sheet alone, the same columns and rows as text (#38,
+Yotam 5 Dec), built from the same rows (``_sleep_log_rows``). The **template** for uploading
+sleeps (#38, slice 2) has the same columns too, so an exported file can be edited and
+uploaded back (``services.sleep_import`` reads it).
+
+**Text typed by people is never a formula** (#47): a spreadsheet runs a cell that starts with
+"=" (and, in a CSV, "+", "-" or "@"), so a note or a comment could become a working link that
+sends the file's data out. In the Excel file such text is stored as text (``_append``); in the
+CSV it gets an apostrophe in front, as OWASP suggests (``_csv_text``).
 """
 
+import csv
 import enum
 import io
 import uuid
 from collections import defaultdict
-from datetime import date, datetime
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from openpyxl import Workbook
@@ -31,13 +44,41 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, BabyMember, Comment, SleepSession, User, utcnow
 from baby_sleep.services.sleep import sleep_labels
-from baby_sleep.sleepstats.daily import Interval
+from baby_sleep.sleepstats.daily import Interval, SleepLabel
 
 HEADER_FILL = PatternFill("solid", fgColor="2A2640")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 DT_FMT = "yyyy-mm-dd hh:mm"
 DATE_FMT = "yyyy-mm-dd"
 DUR_FMT = "[h]:mm"
+
+# The "Sleep log" sheet's columns and widths, in order: shared by the Excel file, the CSV
+# file and the upload template. New columns go last, so the older ones keep their places
+# (#21); ``services.sleep_import`` finds the columns it reads by their names.
+SLEEP_LOG_COLUMNS: tuple[tuple[str, int], ...] = (
+    ("Sleep day", 12),
+    ("Night or nap", 12),
+    ("Fell asleep", 17),
+    ("Woke up", 17),
+    ("Duration", 10),
+    ("Minutes", 9),
+    ("How logged", 13),
+    ("Notes", 40),
+    ("Logged by", 14),
+    ("Comments", 10),
+    ("Fell asleep where", 17),
+    ("Fell asleep how", 16),
+)
+SLEEP_LOG_HEADERS = tuple(name for name, _ in SLEEP_LOG_COLUMNS)
+STILL_ASLEEP = "still asleep"  # "Woke up" of the sleep still running; the upload reads it too
+
+# What a cell of the sleep sheet may hold before it is written to Excel or to CSV.
+Cell = str | int | float | date | datetime | timedelta | None
+
+# A text cell starting with one of these is run as a formula by some spreadsheet (#47):
+# "=" always, "+", "-" and "@" when a CSV is opened, tab and carriage return in some
+# programs that drop them first.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
 
 def _local(dt: datetime | None, tz: ZoneInfo) -> datetime | None:
@@ -50,8 +91,17 @@ def _tag_text(tag: enum.StrEnum | None) -> str | None:
     return tag.value.replace("_", " ") if tag else None
 
 
-def _sheet(ws: Worksheet, headers: list[str], widths: list[int]) -> None:
-    ws.append(headers)
+def _append(ws: Worksheet, values: Sequence[Cell]) -> None:
+    """Add a row. Text that starts with "=" is stored as text, not as a formula (#47):
+    openpyxl makes any such string a formula, which Excel would then run."""
+    ws.append(list(values))
+    for cell in ws[ws.max_row]:
+        if isinstance(cell.value, str) and cell.value.startswith("="):
+            cell.data_type = "s"
+
+
+def _sheet(ws: Worksheet, headers: Sequence[str], widths: Sequence[int]) -> None:
+    ws.append(list(headers))
     for i, w in enumerate(widths, start=1):
         cell = ws.cell(row=1, column=i)
         cell.fill, cell.font = HEADER_FILL, HEADER_FONT
@@ -65,7 +115,20 @@ def _finish(ws: Worksheet) -> None:
         ws.auto_filter.ref = ws.dimensions
 
 
-def build_workbook(db: Session, baby: Baby) -> bytes:
+@dataclass(frozen=True)
+class _LogData:
+    """Everything the export reads from the database, read once for any file format."""
+
+    tz: ZoneInfo
+    sessions: list[SleepSession]
+    names: dict[uuid.UUID, str]  # member id → display name, former members included
+    comments: list[Comment]
+    comment_count: dict[uuid.UUID, int]  # sleep id → comments about it
+    now: datetime
+
+
+def _load(db: Session, baby: Baby) -> _LogData:
+    """Read the baby's sleeps (oldest first), comments and the names of who wrote them."""
     tz = ZoneInfo(baby.timezone)
     sessions = list(
         db.scalars(
@@ -93,60 +156,59 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     for c in comments:
         if c.sleep_session_id:
             comment_count[c.sleep_session_id] += 1
+    return _LogData(tz, sessions, names, comments, comment_count, utcnow())
 
-    now = utcnow()
-    # Sleep day and night/nap from sleepstats (#14), the same as the log screen.
-    labels = sleep_labels(db, baby, sessions, now)
 
-    wb = Workbook()
-
-    # ---- Sleep log ----
-    ws = wb.create_sheet("Sleep log")
-    if wb.active is not None and wb.active.title == "Sheet":
-        wb.remove(wb.active)
-    _sheet(
-        ws,
-        [
-            "Sleep day",
-            "Night or nap",
-            "Fell asleep",
-            "Woke up",
-            "Duration",
-            "Minutes",
-            "How logged",
-            "Notes",
-            "Logged by",
-            "Comments",
-            "Fell asleep where",
-            "Fell asleep how",
-        ],
-        [12, 12, 17, 17, 10, 9, 13, 40, 14, 10, 17, 16],
-    )
-    for s in sessions:
-        start = s.start_at.astimezone(tz).replace(tzinfo=None)
+def _sleep_log_rows(data: _LogData, labels: dict[uuid.UUID, SleepLabel]) -> list[list[Cell]]:
+    """One row per sleep, in the order of ``SLEEP_LOG_COLUMNS``: times on the baby's clock,
+    the duration as a ``timedelta``, empty cells as None. Shared by Excel and CSV."""
+    rows: list[list[Cell]] = []
+    for s in data.sessions:
         minutes = s.duration_minutes
-        ws.append(
+        rows.append(
             [
                 labels[s.id].sleep_day,
                 "night" if labels[s.id].night else "nap",
-                start,
-                _local(s.end_at, tz) if s.end_at else "still asleep",
-                (minutes / 1440) if minutes is not None else None,
+                _local(s.start_at, data.tz),
+                _local(s.end_at, data.tz) if s.end_at else STILL_ASLEEP,
+                timedelta(minutes=minutes) if minutes is not None else None,
                 minutes,
                 "button" if s.source.value == "button" else "manual",
                 s.notes or "",
-                names.get(s.created_by_id, "") if s.created_by_id else "",
-                comment_count.get(s.id, 0) or None,
+                data.names.get(s.created_by_id, "") if s.created_by_id else "",
+                data.comment_count.get(s.id, 0) or None,
                 _tag_text(s.fell_asleep_where),
                 _tag_text(s.fell_asleep_how),
             ]
         )
+    return rows
+
+
+def _sleep_log_sheet(wb: Workbook, rows: list[list[Cell]]) -> None:
+    """The "Sleep log" sheet: the headers, then ``rows`` with dates and durations formatted."""
+    ws = wb.create_sheet("Sleep log")
+    if wb.active is not None and wb.active.title == "Sheet":
+        wb.remove(wb.active)
+    _sheet(ws, SLEEP_LOG_HEADERS, [w for _, w in SLEEP_LOG_COLUMNS])
+    for row in rows:
+        _append(ws, row)
         r = ws.max_row
         ws.cell(r, 1).number_format = DATE_FMT
         ws.cell(r, 3).number_format = DT_FMT
         ws.cell(r, 4).number_format = DT_FMT
         ws.cell(r, 5).number_format = DUR_FMT
     _finish(ws)
+
+
+def build_workbook(db: Session, baby: Baby) -> bytes:
+    """The whole log as an Excel file: "Sleep log", "Daily totals" and "Comments"."""
+    data = _load(db, baby)
+    tz, sessions, names, comments, now = data.tz, data.sessions, data.names, data.comments, data.now
+    # Sleep day and night/nap from sleepstats (#14), the same as the log screen.
+    labels = sleep_labels(db, baby, sessions, now)
+
+    wb = Workbook()
+    _sleep_log_sheet(wb, _sleep_log_rows(data, labels))
 
     # ---- Daily totals ----
     # Finished sleeps only, as before: (whole minutes, is night) per sleep day. Rounded
@@ -174,7 +236,8 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     for day in sorted(days):
         mins = [m for m, _ in days[day]]
         night = sum(m for m, is_night in days[day] if is_night)
-        wd.append(
+        _append(
+            wd,
             [
                 day,
                 len(mins),
@@ -183,7 +246,7 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
                 sum(mins) / 1440,
                 sum(mins),
                 max(mins) / 1440,
-            ]
+            ],
         )
         r = wd.max_row
         wd.cell(r, 1).number_format = DATE_FMT
@@ -196,13 +259,14 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     _sheet(wc, ["Written", "By", "About sleep starting", "Comment"], [17, 14, 20, 70])
     starts = {s.id: _local(s.start_at, tz) for s in sessions}
     for c in comments:
-        wc.append(
+        _append(
+            wc,
             [
                 _local(c.created_at, tz),
                 names.get(c.author_id, "Former member") if c.author_id else "Former member",
                 starts.get(c.sleep_session_id) if c.sleep_session_id else "general note",
                 c.body,
-            ]
+            ],
         )
         r = wc.max_row
         wc.cell(r, 1).number_format = DT_FMT
@@ -213,6 +277,95 @@ def build_workbook(db: Session, baby: Baby) -> bytes:
     wb.properties.title = f"{baby.name} sleep log"
     wb.properties.creator = "Baby Sleep Log"
     wb.properties.created = now.replace(tzinfo=None)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+# ---------- CSV ----------
+
+
+def _csv_text(text: str) -> str:
+    """Text as a CSV cell that no spreadsheet runs as a formula (#47): an apostrophe goes in
+    front of a leading = + - @, tab or carriage return. The upload takes it off again."""
+    return "'" + text if text.startswith(FORMULA_START) else text
+
+
+def _csv_cell(value: Cell) -> str:
+    """One cell as CSV text, written the way the upload reads it back: dates as 2026-11-01,
+    times as 2026-11-01 07:00 (whole minutes, as the Excel sheet shows them), durations as
+    5:30, minutes to 0.1."""
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        minutes = int(value.total_seconds() // 60)  # as Excel's [h]:mm shows it
+        return f"{minutes // 60}:{minutes % 60:02d}"
+    if isinstance(value, float):
+        return f"{value:.1f}".removesuffix(".0")
+    if isinstance(value, int):
+        return str(value)
+    return _csv_text(value)
+
+
+def _csv_bytes(rows: list[Sequence[Cell]]) -> bytes:
+    """Rows as a CSV file in UTF-8 with a byte order mark, so Excel shows Hebrew notes right."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    for row in rows:
+        writer.writerow([_csv_cell(v) for v in row])
+    return buf.getvalue().encode("utf-8-sig")
+
+
+def build_csv(db: Session, baby: Baby) -> bytes:
+    """The "Sleep log" sheet as a CSV file: the same columns and rows as the Excel file."""
+    data = _load(db, baby)
+    labels = sleep_labels(db, baby, data.sessions, data.now)
+    return _csv_bytes([SLEEP_LOG_HEADERS, *_sleep_log_rows(data, labels)])
+
+
+# ---------- the template to upload sleeps (#38, slice 2) ----------
+
+# The Excel template's second sheet: how to fill it in. English, like the export.
+TEMPLATE_HELP = (
+    "How to fill in the Sleep log sheet",
+    "",
+    "One sleep per row. Only two columns are needed:",
+    "  Fell asleep: the date and time the sleep started, e.g. 2026-11-01 20:15",
+    "  Woke up: the date and time the baby woke up, e.g. 2026-11-02 06:30",
+    "Times are on the baby's clock (the time zone set for the baby in the app).",
+    "",
+    "You may also fill in:",
+    "  Notes: anything, up to 2000 characters",
+    "  Fell asleep where: crib, contact, stroller, car or other",
+    "  Fell asleep how: on their own, breast, bottle, rocked or other",
+    "",
+    "Leave the other columns empty: the app fills them in.",
+    "At most 200 sleeps per file. Nothing is saved until every row is fine;",
+    "a sleep already in the log is skipped, so uploading a file twice is harmless.",
+    "An exported file (CSV or Excel) can be edited and uploaded back the same way.",
+)
+
+
+def build_template_csv() -> bytes:
+    """The empty CSV template: the header row of the "Sleep log" sheet."""
+    return _csv_bytes([SLEEP_LOG_HEADERS])
+
+
+def build_template_xlsx() -> bytes:
+    """The empty Excel template: an empty "Sleep log" sheet and a "How to fill in" sheet."""
+    wb = Workbook()
+    _sleep_log_sheet(wb, [])
+    help_ws = wb.create_sheet("How to fill in")
+    help_ws.column_dimensions["A"].width = 90
+    for line in TEMPLATE_HELP:
+        help_ws.append([line])
+    help_ws["A1"].font = Font(bold=True)
+    wb.properties.title = "Sleep log template"
+    wb.properties.creator = "Baby Sleep Log"
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

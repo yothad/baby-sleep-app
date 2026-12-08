@@ -59,6 +59,51 @@ AUTO_STOP_NO_AGE = (3 * 60 + 30, 13 * 60)
 # fix the end); later lets a forgotten resettle run on into the day.
 AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 
+# ---------- adding several sleeps at once, and uploading a file of them (#38) ----------
+
+# A sleep longer than this is flagged "Is this right?" before it is saved, on the "Add
+# several" form and in the preview of an uploaded file. It catches a typo such as 14:30 →
+# 14:15 (meant 15:15), which the form's next-morning rule would read as a 23 h 45 min sleep.
+# A warning, not a block: the parent can save it as it is. The app's form uses the same
+# number (BULK_LONG_MIN in static/app.js; tests/test_import_screen.py keeps them equal).
+# Unit: minutes. Safe range: about 14 to 20 hours. Lower flags real long nights; higher
+# misses more typos.
+BULK_LONG_SLEEP_MIN = 16 * 60
+
+# The most sleeps one uploaded file may have, duplicates included. Only the new ones count
+# toward the 200 a file may add (BULK_MAX_ROWS in schemas.py), so a whole export can be
+# uploaded back, while a file of junk still can't keep the server busy (Yotam's decision on
+# #182). About a year of sleeps. Unit: rows (sleeps, the header not counted). Safe range:
+# 500 to 3,000; keep IMPORT_MAX_SHEET_ROWS above it. Higher means longer checks and more
+# memory per upload.
+IMPORT_MAX_FILE_ROWS = 2_000
+
+# The largest file the upload accepts. A full 2,000-row file (IMPORT_MAX_FILE_ROWS) is about
+# 300 KB as CSV and 150 KB as Excel; an exported Excel file with many comments is bigger,
+# but still under this. Unit: bytes. Safe range: 200 KB to 5 MB.
+# Higher only lets bigger junk through before it is refused.
+IMPORT_MAX_BYTES = 1_000_000
+
+# The most an uploaded Excel file may unpack to. An .xlsx file is a zip, and a tiny zip can
+# unpack to gigabytes (a "zip bomb"), so the sizes inside are checked before the file is
+# read. A 2,000-row sheet unpacks to a few MB. Unit: bytes. Safe range: 5 MB to 50 MB.
+IMPORT_MAX_UNPACKED_BYTES = 20_000_000
+
+# The most rows read from an uploaded Excel sheet, empty rows included. Reading stops there
+# and the file is refused as too big: openpyxl hands over every empty row before a far-away
+# cell, so without a cap a 5 KB file with one cell at row 1,000,000 would keep the server
+# busy for hours (review of #182). Keep it above IMPORT_MAX_FILE_ROWS, so a sheet a few rows
+# over that limit is counted for the "too many sleeps" message. Unit: rows. Safe range: 1,000 to
+# 50,000. Higher lets an odd file take longer before it is refused.
+IMPORT_MAX_SHEET_ROWS = 5_000
+
+# The most columns read from an uploaded Excel sheet. openpyxl pads every row to the sheet's
+# widest column, so one stray cell in the last column (16,384) would make every row 16,384
+# cells and a 30 KB file use about 700 MB of memory (review of #182; the free server has
+# 512 MB). The export, and so the template, has 12 columns. Columns beyond this are ignored.
+# Unit: columns. Safe range: 20 to 200.
+IMPORT_MAX_COLUMNS = 50
+
 # ---------- questions about the log: "Was this right?" and "Did you forget?" (#30) ----------
 
 # "She's still asleep" after an automatic stop reopens the sleep, and the automatic stop then
