@@ -489,6 +489,16 @@ def test_row_limit_and_shape(client: TestClient, world: World) -> None:
     assert r.status_code == 422
 
 
+def test_the_form_keeps_its_row_limit_even_for_duplicates(client: TestClient, world: World) -> None:
+    """Only the upload counts new sleeps alone (#182); one save of the form stays at most
+    ``BULK_MAX_ROWS`` rows, also when every row is already in the log."""
+    start = NOW - timedelta(days=400)
+    rows = [_row(start + timedelta(hours=2 * i), 60) for i in range(BULK_MAX_ROWS)]
+    assert client.post(_bulk(world), json={"rows": rows}, headers=world.mom).status_code == 201
+    again = [*rows, rows[0]]
+    assert client.post(_bulk(world), json={"rows": again}, headers=world.mom).status_code == 422
+
+
 def test_the_full_row_limit_is_accepted(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:

@@ -13,14 +13,17 @@ header, in any order, without minding case or spaces:
 * Anything else (sleep day, minutes, how logged, ...) is the app's own and ignored.
 
 Then the rows go through the same checks as the "Add several" form (``services.sleep_bulk``):
-all or nothing, at most ``BULK_MAX_ROWS`` rows, duplicates (to the minute) skipped, and the
-long-sleep flag. ``import_file(..., save=False)`` is the preview: each line's status and
-problems, nothing written.
+all or nothing, duplicates (to the minute) skipped, and the long-sleep flag. A file may have
+up to ``tuning.IMPORT_MAX_FILE_ROWS`` sleeps, but add at most ``BULK_MAX_ROWS`` new ones:
+duplicates don't count, so a whole export can be uploaded back (Yotam's decision on #182).
+``import_file(..., save=False)`` is the preview: each line's status and problems, nothing
+written.
 
 A problem with the whole file (not a CSV or .xlsx file, too big, no "Fell asleep" column,
-too many rows) raises ``ImportFileError``. Problems of single lines are listed per line, with
-``loc = ["file", "rows", <index>, <field>]`` where ``<index>`` counts the file's non-blank
-lines from 0 (the app shows the line number the file itself has, ``SleepImportRow.line``).
+too many rows, too many new sleeps) raises ``ImportFileError``. Problems of single lines are
+listed per line, with ``loc = ["file", "rows", <index>, <field>]`` where ``<index>`` counts
+the file's non-blank lines from 0 (the app shows the line number the file itself has,
+``SleepImportRow.line``).
 """
 
 import csv
@@ -123,8 +126,8 @@ def _xlsx_table(data: bytes) -> Table:
       hands over every empty row before a far-away cell);
     * only the first ``tuning.IMPORT_MAX_COLUMNS`` columns (openpyxl pads every row to the
       sheet's widest column, so one cell in column 16,384 would make each row 16,384 cells);
-    * blank rows aren't kept, and after the header and one row more than ``BULK_MAX_ROWS``
-      the rest are only counted, not kept.
+    * blank rows aren't kept, and after the header and one row more than
+      ``tuning.IMPORT_MAX_FILE_ROWS`` the rest are only counted, not kept.
     """
     _check_unpacked_size(data)
     try:
@@ -145,7 +148,7 @@ def _xlsx_table(data: bytes) -> Table:
             if _blank(row):
                 continue
             count += 1
-            if count <= BULK_MAX_ROWS + 2:  # the header, the limit and one more
+            if count <= tuning.IMPORT_MAX_FILE_ROWS + 2:  # the header, the limit, one more
                 rows.append((n, row))
         return Table(rows, count)
     except ImportFileError:
@@ -226,11 +229,27 @@ def _text(value: object) -> str:
 def _on_baby_clock(wall: datetime, tz: ZoneInfo) -> datetime | None:
     """A wall-clock time on the baby's clock as an instant, or None for a time the clocks
     skipped (02:30 on the night they move forward). A time the clocks go through twice
-    (the night they move back) is the first of the two, as everywhere in Python."""
+    (the night they move back) is the first of the two, as everywhere in Python; the
+    duplicate check also tries the second (``_second_reading``)."""
     aware = wall.replace(tzinfo=tz)
     if aware.astimezone(UTC).astimezone(tz).replace(tzinfo=None) != wall:
         return None
     return aware
+
+
+def _second_reading(aware: datetime) -> datetime | None:
+    """The other instant of a wall-clock time the clocks go through twice (01:30 on the night
+    they move back: the second 01:30, an hour later), else None. Only for a time read on the
+    baby's clock, not one the file gave with its own offset."""
+    if not isinstance(aware.tzinfo, ZoneInfo):
+        return None
+    second = aware.replace(fold=1)
+    return second if second.utcoffset() != aware.utcoffset() else None
+
+
+def _readings(aware: datetime) -> list[datetime]:
+    second = _second_reading(aware)
+    return [aware] if second is None else [aware, second]
 
 
 def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime | None:
@@ -300,11 +319,11 @@ def _read_lines(table: Table, tz: ZoneInfo) -> list[_Line]:
     data = numbered[1:]
     if not data:
         raise ImportFileError("no_rows", "The file has no sleeps under its header")
-    if table.count - 1 > BULK_MAX_ROWS:  # the header doesn't count
+    if table.count - 1 > tuning.IMPORT_MAX_FILE_ROWS:  # the header doesn't count
         raise ImportFileError(
             "too_many_rows",
-            f"At most {BULK_MAX_ROWS} sleeps per file",
-            {"max": BULK_MAX_ROWS, "rows": table.count - 1},
+            f"At most {tuning.IMPORT_MAX_FILE_ROWS} sleeps per file",
+            {"max": tuning.IMPORT_MAX_FILE_ROWS, "rows": table.count - 1},
         )
 
     def cell(row: list[object], name: str) -> object:
@@ -353,15 +372,38 @@ def _match_running(db: Session, baby_id: uuid.UUID, line: _Line) -> uuid.UUID | 
     """For a "still asleep" line: the running sleep's id when the line is that sleep (an
     exported file uploaded back while the baby sleeps), else None with the problem noted."""
     running = get_open_session(db, baby_id)
-    if (
-        running is not None
-        and line.start is not None
-        and running.start_at.replace(second=0, microsecond=0)
-        == line.start.astimezone(UTC).replace(second=0, microsecond=0)
-    ):
-        return running.id
+    if running is not None and line.start is not None:
+        logged = running.start_at.replace(second=0, microsecond=0)
+        for start in _readings(line.start):  # either reading of a repeated hour
+            if logged == start.astimezone(UTC).replace(second=0, microsecond=0):
+                line.start = start.astimezone(UTC)
+                return running.id
     line.problems.append(("end_at", "still_asleep", STILL_ASLEEP_MSG))
     return None
+
+
+def _prefer_logged_reading(
+    db: Session, baby_id: uuid.UUID, start: datetime, end: datetime
+) -> tuple[datetime, datetime]:
+    """A line's start and wake-up, for a line with a time in the hour the clocks go through
+    twice (the night they move back): if reading that time the second way makes the line a
+    sleep already in the log, to the minute, it is read that way. So an exported file uploaded
+    back, with a sleep in the second 01:xx, is a duplicate, not an overlap with itself
+    (Yotam's decision on #182). Otherwise the line keeps the first reading.
+
+    The times come back as UTC instants: two times on one ZoneInfo compare as wall clocks,
+    whichever reading they are, so the order check would be wrong across the change."""
+    starts, ends = _readings(start), _readings(end)
+    if len(starts) == 1 and len(ends) == 1:
+        return start, end
+    logged = sleep_bulk.logged_between(
+        db, baby_id, starts[0].astimezone(UTC), ends[-1].astimezone(UTC)
+    )
+    for s in starts:
+        for e in ends:
+            if any(sleep_bulk.same_to_the_minute(sleep, s, e) for sleep in logged):
+                return s.astimezone(UTC), e.astimezone(UTC)
+    return start.astimezone(UTC), end.astimezone(UTC)
 
 
 def import_file(
@@ -400,6 +442,7 @@ def import_file(
     for i, line in enumerate(lines):
         if line.start is None or line.end is None or line.still_asleep:
             continue
+        line.start, line.end = _prefer_logged_reading(db, baby.id, line.start, line.end)
         kept.append(i)
         rows.append(
             SleepBulkRow(
@@ -424,6 +467,16 @@ def import_file(
     duplicates = {
         kept[j]: sid for j, sid in check.duplicates.items() if not problems[kept[j]]
     } | running_match
+    # Only new sleeps count toward the limit of one batch: every line that isn't a sleep
+    # already in the log (also one with a problem, which is new once it is fixed).
+    logged = {kept[j] for j in check.duplicates} | running_match.keys()
+    new_count = len(lines) - len(logged)
+    if new_count > BULK_MAX_ROWS:
+        raise ImportFileError(
+            "too_many_new",
+            f"At most {BULK_MAX_ROWS} new sleeps per file",
+            {"max": BULK_MAX_ROWS, "rows": new_count},
+        )
 
     all_problems = [p for i in range(len(lines)) for p in problems[i]]
     added: dict[int, uuid.UUID] = {}

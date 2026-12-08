@@ -70,22 +70,30 @@ AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 # misses more typos.
 BULK_LONG_SLEEP_MIN = 16 * 60
 
-# The largest file the upload accepts. A full 200-row file (the row limit, BULK_MAX_ROWS in
-# schemas.py) is about 30 KB as CSV and 15 KB as Excel; an exported Excel file with many
-# comments is bigger, but still well under this. Unit: bytes. Safe range: 200 KB to 5 MB.
+# The most sleeps one uploaded file may have, duplicates included. Only the new ones count
+# toward the 200 a file may add (BULK_MAX_ROWS in schemas.py), so a whole export can be
+# uploaded back, while a file of junk still can't keep the server busy (Yotam's decision on
+# #182). About a year of sleeps. Unit: rows (sleeps, the header not counted). Safe range:
+# 500 to 3,000; keep IMPORT_MAX_SHEET_ROWS above it. Higher means longer checks and more
+# memory per upload.
+IMPORT_MAX_FILE_ROWS = 2_000
+
+# The largest file the upload accepts. A full 2,000-row file (IMPORT_MAX_FILE_ROWS) is about
+# 300 KB as CSV and 150 KB as Excel; an exported Excel file with many comments is bigger,
+# but still under this. Unit: bytes. Safe range: 200 KB to 5 MB.
 # Higher only lets bigger junk through before it is refused.
 IMPORT_MAX_BYTES = 1_000_000
 
 # The most an uploaded Excel file may unpack to. An .xlsx file is a zip, and a tiny zip can
 # unpack to gigabytes (a "zip bomb"), so the sizes inside are checked before the file is
-# read. A 200-row sheet unpacks to well under 1 MB. Unit: bytes. Safe range: 5 MB to 50 MB.
+# read. A 2,000-row sheet unpacks to a few MB. Unit: bytes. Safe range: 5 MB to 50 MB.
 IMPORT_MAX_UNPACKED_BYTES = 20_000_000
 
 # The most rows read from an uploaded Excel sheet, empty rows included. Reading stops there
 # and the file is refused as too big: openpyxl hands over every empty row before a far-away
 # cell, so without a cap a 5 KB file with one cell at row 1,000,000 would keep the server
-# busy for hours (review of #182). A 200-sleep sheet, or an export of a few months to count
-# its rows for the "too many sleeps" message, is far below. Unit: rows. Safe range: 1,000 to
+# busy for hours (review of #182). Keep it above IMPORT_MAX_FILE_ROWS, so a sheet a few rows
+# over that limit is counted for the "too many sleeps" message. Unit: rows. Safe range: 1,000 to
 # 50,000. Higher lets an odd file take longer before it is refused.
 IMPORT_MAX_SHEET_ROWS = 5_000
 

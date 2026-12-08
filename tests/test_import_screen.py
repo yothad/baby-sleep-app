@@ -67,8 +67,9 @@ def test_every_whole_file_problem_has_a_translated_text() -> None:
         strings = _strings(lang)
         for key in keys.values():
             assert strings.get(key), (lang, key)
-        assert "{max}" in strings["import.err.tooManyRows"], lang
-        assert "{rows}" in strings["import.err.tooManyRows"], lang
+        for key in ("import.err.tooManyRows", "import.err.tooManyNew"):
+            assert "{max}" in strings[key], (lang, key)
+            assert "{rows}" in strings[key], (lang, key)
 
 
 def test_the_screen_names_the_columns_the_server_reads() -> None:

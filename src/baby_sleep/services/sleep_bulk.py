@@ -112,16 +112,7 @@ def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[
 
     The bounds are inclusive on purpose: sleeps that only touch the batch are fetched too,
     and ``_overlaps`` alone decides that touching is allowed (one place for that rule)."""
-    lo, hi = min(s.start for s in spans), max(s.end for s in spans)
-    return list(
-        db.scalars(
-            select(SleepSession).where(
-                SleepSession.baby_id == baby_id,
-                SleepSession.start_at <= hi,
-                SleepSession.end_at.is_(None) | (SleepSession.end_at >= lo),
-            )
-        )
-    )
+    return logged_between(db, baby_id, min(s.start for s in spans), max(s.end for s in spans))
 
 
 def _overlaps(
@@ -157,14 +148,31 @@ def _to_the_minute(dt: datetime) -> datetime:
     return dt.replace(second=0, microsecond=0)
 
 
-def _same_sleep(logged: SleepSession, span: _Span) -> bool:
-    """Whether ``span`` is ``logged`` again: the same start and end, to the minute (see the
-    module docstring). A running sleep (no end) is never a duplicate of a finished row."""
+def same_to_the_minute(logged: SleepSession, start: datetime, end: datetime) -> bool:
+    """Whether ``start`` to ``end`` is ``logged`` again: the same start and end, to the minute
+    (see the module docstring). The one duplicate rule: the upload uses it too. A running
+    sleep (no end) is never a duplicate of a finished row."""
     if logged.end_at is None:
         return False
     return (_to_the_minute(logged.start_at), _to_the_minute(logged.end_at)) == (
-        _to_the_minute(span.start),
-        _to_the_minute(span.end),
+        _to_the_minute(start.astimezone(UTC)),
+        _to_the_minute(end.astimezone(UTC)),
+    )
+
+
+def logged_between(
+    db: Session, baby_id: uuid.UUID, lo: datetime, hi: datetime
+) -> list[SleepSession]:
+    """The baby's sleeps that start before ``hi`` and are still running or end after ``lo``
+    (inclusive bounds; see ``_logged_sleeps``)."""
+    return list(
+        db.scalars(
+            select(SleepSession).where(
+                SleepSession.baby_id == baby_id,
+                SleepSession.start_at <= hi,
+                SleepSession.end_at.is_(None) | (SleepSession.end_at >= lo),
+            )
+        )
     )
 
 
@@ -194,7 +202,7 @@ def check_rows(
     duplicates: dict[int, uuid.UUID] = {}
     new: list[_Span] = []
     for span in spans:
-        same = next((s for s in logged if _same_sleep(s, span)), None)
+        same = next((s for s in logged if same_to_the_minute(s, span.start, span.end)), None)
         if same is not None:
             duplicates[span.index] = same.id
             continue

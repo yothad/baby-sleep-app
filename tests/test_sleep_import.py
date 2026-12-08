@@ -82,8 +82,10 @@ def _upload(
     dry_run: bool = False,
     headers: dict[str, str] | None = None,
     name: str = "sleeps.csv",
+    baby_id: str | None = None,
 ) -> Any:
-    url = f"/api/babies/{world.baby_id}/sleep/import" + ("?dry_run=true" if dry_run else "")
+    baby = baby_id or world.baby_id
+    url = f"/api/babies/{baby}/sleep/import" + ("?dry_run=true" if dry_run else "")
     return client.post(
         url,
         files={"file": (name, data, "application/octet-stream")},
@@ -343,14 +345,83 @@ def test_files_that_cannot_be_read_get_one_clear_problem(
     assert problem["loc"] == ["file"] and problem["type"] == kind and problem["msg"]
 
 
-def test_more_rows_than_the_limit_are_refused(client: TestClient, world: World) -> None:
+def _lines(n: int, start: datetime) -> list[list[str]]:
+    """``n`` one-hour sleeps, one every 6 hours from ``start``."""
+    return [[_at(i * 6, start), _at(i * 6 + 1, start), ""] for i in range(n)]
+
+
+def test_more_new_rows_than_the_limit_are_refused(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    rows = _lines(BULK_MAX_ROWS + 1, DAY - timedelta(days=200))
+    for dry_run in (True, False):
+        r = _upload(client, world, _csv(rows), dry_run=dry_run)
+        assert r.status_code == 422
+        (problem,) = r.json()["detail"]
+        assert problem["loc"] == ["file"] and problem["type"] == "too_many_new"
+        assert problem["ctx"] == {"max": BULK_MAX_ROWS, "rows": BULK_MAX_ROWS + 1}
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_a_full_export_uploads_back_and_adds_at_most_the_limit(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Yotam's decision on #182: duplicates don't count toward the 200 new sleeps a file may
+    add, so a whole export (here 1,800 sleeps) with 200 new ones is accepted."""
+    start = DAY - timedelta(days=510)
+    rows = _lines(tuning.IMPORT_MAX_FILE_ROWS, start)
+    logged = rows[: tuning.IMPORT_MAX_FILE_ROWS - BULK_MAX_ROWS]
+    for k in range(0, len(logged), BULK_MAX_ROWS):  # in batches, through the form's endpoint
+        batch = [
+            {
+                "start_at": datetime.strptime(a, FMT).replace(tzinfo=IL).isoformat(),
+                "end_at": datetime.strptime(b, FMT).replace(tzinfo=IL).isoformat(),
+            }
+            for a, b, _ in logged[k : k + BULK_MAX_ROWS]
+        ]
+        r = client.post(
+            f"/api/babies/{world.baby_id}/sleep/bulk", json={"rows": batch}, headers=world.mom
+        )
+        assert r.status_code == 201, r.text
+
+    r = _upload(client, world, _csv(rows))
+    assert r.status_code == 201, r.text
+    assert (r.json()["added"], r.json()["skipped"]) == (BULK_MAX_ROWS, len(logged))
+    assert _count(db_session_factory, world.baby_id) == tuning.IMPORT_MAX_FILE_ROWS
+
+    # The whole log exported and uploaded back: 2,000 lines, all duplicates.
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["skipped"] == tuning.IMPORT_MAX_FILE_ROWS and r.json()["added"] == 0
+
+
+def test_201_new_rows_among_duplicates_are_refused(client: TestClient, world: World) -> None:
     start = DAY - timedelta(days=200)
-    rows = [[_at(i * 6, start), _at(i * 6 + 1, start), ""] for i in range(BULK_MAX_ROWS + 1)]
+    rows = _lines(BULK_MAX_ROWS + 11, start)
+    assert _upload(client, world, _csv(rows[:10])).status_code == 201
+    r = _upload(client, world, _csv(rows), dry_run=True)
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["type"] == "too_many_new"
+    assert r.json()["detail"][0]["ctx"] == {"max": BULK_MAX_ROWS, "rows": BULK_MAX_ROWS + 1}
+    # One fewer new line is fine.
+    assert _upload(client, world, _csv(rows[:-1]), dry_run=True).status_code == 200
+
+
+def test_more_rows_than_a_file_may_have_are_refused(client: TestClient, world: World) -> None:
+    rows = _lines(tuning.IMPORT_MAX_FILE_ROWS + 1, DAY - timedelta(days=600))
     r = _upload(client, world, _csv(rows), dry_run=True)
     assert r.status_code == 422
     (problem,) = r.json()["detail"]
     assert problem["type"] == "too_many_rows"
-    assert problem["ctx"] == {"max": BULK_MAX_ROWS, "rows": BULK_MAX_ROWS + 1}
+    assert problem["ctx"] == {
+        "max": tuning.IMPORT_MAX_FILE_ROWS,
+        "rows": tuning.IMPORT_MAX_FILE_ROWS + 1,
+    }
+
+
+def test_the_sheet_row_cap_stays_above_the_file_row_limit() -> None:
+    assert tuning.IMPORT_MAX_SHEET_ROWS > tuning.IMPORT_MAX_FILE_ROWS + 1
 
 
 def test_a_file_too_big_is_refused(client: TestClient, world: World) -> None:
@@ -425,6 +496,82 @@ def test_an_exported_file_uploads_back_as_duplicates(
         assert r.status_code == 200, (name, r.text)
         assert [x["status"] for x in r.json()["rows"]] == ["duplicate", "duplicate"], name
     assert _count(db_session_factory, world.baby_id) == 2
+
+
+def test_a_line_with_seconds_matches_a_sleep_to_the_minute(
+    client: TestClient, world: World
+) -> None:
+    """To the minute everywhere (Yotam's decision on #182): seconds on either side don't
+    make a line new."""
+    assert _upload(client, world, _csv([[_at(9), _at(10), ""]])).status_code == 201
+    data = _csv([[_at(9) + ":45", _at(10) + ":05", ""]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert rows[0]["status"] == "duplicate"
+
+
+def _log(client: TestClient, world: World, baby_id: str, start: str, end: str) -> None:
+    r = client.post(
+        f"/api/babies/{baby_id}/sleep",
+        json={"start_at": start, "end_at": end},
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize(
+    ("tz", "day", "first", "second"),
+    [
+        # Jerusalem moved back from 02:00 to 01:00 on 25 Oct 2026; New York on 1 Nov 2026.
+        ("Asia/Jerusalem", "2026-10-25", "+03:00", "+02:00"),
+        ("America/New_York", "2026-11-01", "-04:00", "-05:00"),
+    ],
+)
+def test_an_export_with_sleeps_in_the_repeated_hour_uploads_back_as_duplicates(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    tz: str,
+    day: str,
+    first: str,
+    second: str,
+) -> None:
+    """Option (b) on #182: the file says 01:40 for a sleep in the second 01:xx. Read as the
+    first 01:40 it would overlap its own sleep; the second reading makes it a duplicate."""
+    r = client.post("/api/babies", json={"name": "Fold", "timezone": tz}, headers=world.mom)
+    assert r.status_code in (200, 201), r.text
+    baby = r.json()["id"]
+    # In the first hour into the second, wholly in the second, and from the first hour on.
+    _log(client, world, baby, f"{day}T00:30:00{first}", f"{day}T01:40:00{second}")
+    _log(client, world, baby, f"{day}T01:45:00{second}", f"{day}T01:55:00{second}")
+    _log(client, world, baby, f"{day}T22:00:00{second}", f"{day}T23:00:00{second}")
+
+    for path, name in (("export.csv", "log.csv"), ("export.xlsx", "log.xlsx")):
+        exported = client.get(f"/api/babies/{baby}/sleep/{path}", headers=world.mom)
+        r = _upload(client, world, exported.content, dry_run=True, name=name, baby_id=baby)
+        assert r.status_code == 200, (name, r.text)
+        rows = r.json()["rows"]
+        assert [x["status"] for x in rows] == ["duplicate"] * 3, (name, rows)
+        r = _upload(client, world, exported.content, name=name, baby_id=baby)
+        assert r.status_code == 201 and r.json()["added"] == 0, (name, r.text)
+    assert _count(db_session_factory, baby) == 3
+
+
+@pytest.mark.parametrize(
+    ("tz", "day", "first"),
+    [("Asia/Jerusalem", "2026-10-25", "+03:00"), ("America/New_York", "2026-11-01", "-04:00")],
+)
+def test_a_new_line_in_the_repeated_hour_is_the_first_reading(
+    client: TestClient, world: World, tz: str, day: str, first: str
+) -> None:
+    r = client.post("/api/babies", json={"name": "Fold", "timezone": tz}, headers=world.mom)
+    baby = r.json()["id"]
+    data = _csv([[f"{day} 01:10", f"{day} 01:50", ""]])
+    row = _upload(client, world, data, dry_run=True, baby_id=baby).json()["rows"][0]
+    assert row["status"] == "new"
+    assert datetime.fromisoformat(row["start_at"]) == datetime.fromisoformat(
+        f"{day}T01:10:00{first}"
+    )
+    assert datetime.fromisoformat(row["end_at"]) == datetime.fromisoformat(f"{day}T01:50:00{first}")
 
 
 def test_still_asleep_is_only_allowed_for_the_running_sleep(
@@ -556,15 +703,17 @@ def test_formatted_empty_rows_under_the_cap_are_fine(client: TestClient, world: 
 
 
 def test_too_many_rows_in_excel_gives_the_real_count(client: TestClient, world: World) -> None:
-    start = DAY - timedelta(days=200)
+    start = DAY - timedelta(days=700)
+    n = tuning.IMPORT_MAX_FILE_ROWS + 40
 
     def fill(ws: Any) -> None:
-        for i in range(540):
+        for i in range(n):
             ws.append([_at(i * 6, start), _at(i * 6 + 1, start)])
 
     r = _upload(client, world, _sheet_bytes(fill), dry_run=True, name="big.xlsx")
     assert r.status_code == 422
-    assert r.json()["detail"][0]["ctx"] == {"max": BULK_MAX_ROWS, "rows": 540}
+    assert r.json()["detail"][0]["type"] == "too_many_rows"
+    assert r.json()["detail"][0]["ctx"] == {"max": tuning.IMPORT_MAX_FILE_ROWS, "rows": n}
 
 
 def test_a_csv_with_old_mac_line_endings_is_read(client: TestClient, world: World) -> None:
@@ -671,7 +820,7 @@ def test_a_stray_cell_in_the_last_column_does_not_blow_up_memory(
     assert r.status_code == 422
     # Every non-blank row is still counted for the message.
     assert r.json()["detail"][0]["ctx"] == {
-        "max": BULK_MAX_ROWS,
+        "max": tuning.IMPORT_MAX_FILE_ROWS,
         "rows": tuning.IMPORT_MAX_SHEET_ROWS - 2,
     }
 

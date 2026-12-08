@@ -2333,6 +2333,7 @@ const IMPORT_FILE_KEYS = {
   missing_columns: "import.err.missingColumns",
   no_rows: "import.err.noRows",
   too_many_rows: "import.err.tooManyRows",
+  too_many_new: "import.err.tooManyNew",
 };
 // The file's own column names (English, as in the export and the template), named in a
 // line's problem so the parent finds the cell.
