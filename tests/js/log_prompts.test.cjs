@@ -199,6 +199,7 @@ test("'No night sleep logged': No sends answer 'no' to its endpoint", async () =
   await s.app.checkPrompt();
   assert.equal(s.$("prompt-dialog").open, true);
   assert.match(s.$("prompt-question").textContent, /^prompt\.night\.question .*"day":"Sun 6 Dec"/);
+  assert.equal(s.$("prompt-add").textContent, "prompt.add");
   await s.app.onPromptNo();
   assert.deepEqual(plain(s.posts().map((c) => [c.url, c.body])), [["/api/babies/baby-a/sleep/prompt/missing-night", { gap_key: "2026-12-06", answer: "no" }]]);
   assert.equal(s.$("prompt-dialog").open, false);
@@ -208,6 +209,8 @@ test("'Did you forget…?': the time awake, then Add it saves through the questi
   const s = sandbox({ prompt: FORGOT });
   await s.app.checkPrompt();
   assert.match(s.$("prompt-question").textContent, /"dur":"dur\.hm/);
+  // The same "Add it" as the missing night (Yotam on PR #179).
+  assert.equal(s.$("prompt-add").textContent, "prompt.add");
   s.app.onPromptAdd();
   assert.equal(s.$("prompt-dialog").open, false);
   assert.equal(s.$("manual-dialog").open, true);

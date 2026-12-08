@@ -30,6 +30,7 @@ from baby_sleep.sleepstats.daily import (
     sleep_day_of,
 )
 from baby_sleep.sleepstats.store import refresh_for_change
+from baby_sleep.tuning import AT_AUTO_STOP_TOLERANCE_S
 
 
 class SleepError(Exception):
@@ -160,7 +161,8 @@ def stop_sleep(
     tags: TagChanges | None = None,
 ) -> SleepSession:
     """WAKE UP: end the open sleep at ``at`` (or now), ``end_reason = button``, setting any
-    tags sent (#21).
+    tags sent (#21). At the sleep's automatic stop time (the late WAKE UP popup's choice,
+    #157) it is ``auto_limit`` instead, so the end gets "Was this right?" (#30).
 
     It never replaces an automatic stop (#29, Yotam on PR #157): when the app already
     stopped the sleep, this is "not sleeping" like any other WAKE UP with nothing open, and
@@ -175,7 +177,9 @@ def stop_sleep(
     if end <= session.start_at:
         raise SleepError(WAKE_BEFORE_START)
     session.end_at = end
-    session.end_reason = EndReason.BUTTON
+    session.end_reason = (
+        EndReason.AUTO_LIMIT if _at_auto_stop(db, baby, session, at) else EndReason.BUTTON
+    )
     session.ended_by_id = user.id
     session.reviewed_at = None  # a "Still asleep" time (#30) means nothing once it has ended
     _apply_tags(session, tags)
@@ -184,6 +188,20 @@ def stop_sleep(
     db.commit()
     db.refresh(session)
     return session
+
+
+def _at_auto_stop(db: Session, baby: Baby, session: SleepSession, at: datetime | None) -> bool:
+    """Whether a WAKE UP's time is the sleep's automatic stop time: the late WAKE UP popup's
+    "At the automatic stop time" (#157). That end is the app's guess, not a time anyone saw,
+    so it is saved as ``auto_limit`` and gets "Was this right?" (#30, Yotam on PR #179).
+    A tap without a time ("End it now") never is."""
+    if at is None:
+        return False
+    # Imported here: auto_stop builds on this module.
+    from baby_sleep.services.auto_stop import auto_stop_at
+
+    gap = abs(at - auto_stop_at(db, baby, session))
+    return gap < timedelta(seconds=AT_AUTO_STOP_TOLERANCE_S)
 
 
 def add_manual(

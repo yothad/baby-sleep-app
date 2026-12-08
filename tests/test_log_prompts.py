@@ -5,6 +5,7 @@ server (``tests/js/log_prompts.test.cjs``; skipped where node isn't installed, C
 The API side is in ``test_prompts.py``. The Playwright runs (EN + HE, 360 px) are in the PR.
 """
 
+import json
 import re
 import shutil
 import subprocess
@@ -46,3 +47,27 @@ def test_the_question_sheet_is_in_the_page() -> None:
     html = (STATIC / "index.html").read_text("utf-8")
     for el in ("prompt-dialog", "prompt-question", "prompt-add", "prompt-no", "prompt-later"):
         assert f'id="{el}"' in html
+
+
+def test_both_gap_questions_share_one_add_it_label() -> None:
+    """ "Add it" on both the missing-night and the forgot-to-log question, in EN and HE
+    (Yotam on PR #179): one key, so the two can't drift apart again."""
+    for lang, add in (("en", "Add it"), ("he", "להוסיף")):
+        strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
+        assert strings["prompt.add"] == add, lang
+        assert "prompt.night.add" not in strings and "prompt.forgot.add" not in strings, lang
+
+
+def test_every_question_names_the_baby() -> None:
+    """All three questions follow the approved "Was this right?" style (Yotam on PR #179):
+    the baby's name, what the app saw, then the question."""
+    keys = (
+        "prompt.review.nap",
+        "prompt.review.night",
+        "prompt.night.question",
+        "prompt.forgot.question",
+    )
+    for lang in ("en", "he"):
+        strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
+        for key in keys:
+            assert "{baby}" in strings[key], (lang, key)

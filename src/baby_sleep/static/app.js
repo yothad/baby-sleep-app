@@ -1374,7 +1374,7 @@ function openGapPrompt(p) {
   $("prompt-question").textContent = night
     ? t("prompt.night.question", { baby: state.baby.name, day: fmtSleepDay(p.night_date) })
     : t("prompt.forgot.question", { baby: state.baby.name, dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
-  $("prompt-add").textContent = t(night ? "prompt.night.add" : "prompt.forgot.add");
+  $("prompt-add").textContent = t("prompt.add");
   $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: state.baby.name });
   $("prompt-error").textContent = "";
   $("prompt-dialog").showModal();

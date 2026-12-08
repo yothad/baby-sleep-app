@@ -418,6 +418,21 @@ def stopped_nap(
     return str(r.json()["id"])
 
 
+def test_wake_up_at_the_automatic_stop_time_is_asked_about_too(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
+) -> None:
+    """The late WAKE UP popup's "At the automatic stop time" (#157) ends the sleep at the
+    app's guess, so it gets "Was this right?" like a stop by the app (Yotam on PR #179)."""
+    r = client.post(f"{_base(world)}/stop", json={"at": STOPPED_AT.isoformat()}, headers=world.dad)
+    assert r.status_code == 200 and r.json()["end_reason"] == "auto_limit", r.text
+    p = _review(client, world, world.mom)
+    assert p is not None and p["gap_key"] == stopped_nap and p["can_still_asleep"] is True
+    assert _answer(client, world, stopped_nap, "right", world.mom) == 204
+    assert _prompt(client, world, world.dad) is None
+    assert _row(db_session_factory, stopped_nap).end_reason == EndReason.AUTO_LIMIT
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
 def test_opening_the_app_stops_the_sleep_and_asks_about_it(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
 ) -> None:
