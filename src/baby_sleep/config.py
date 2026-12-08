@@ -31,17 +31,12 @@ class Settings(BaseSettings):
     # Only for projects that still sign tokens with the legacy shared secret (HS256).
     # New projects use asymmetric keys, verified via the project's public JWKS; leave empty.
     supabase_jwt_secret: SecretStr = SecretStr("")
-    # Secret ("service role") key. ONLY for the admin CLI (creating the test user); the
-    # server never needs it. Keep it in your local .env, never in Render or the repo.
+    # Secret ("service role") key. Used by the server only to send invitation emails through
+    # Supabase Auth's "Invite user" (#172), and by the admin CLI (test user, demo logins).
+    # An environment variable only (Render, your local .env): never in the repo, logs or
+    # responses. Empty = no invitation emails: the server logs an error and the inviter
+    # gets the copy link (there's no SMTP fallback: Render's free plan blocks SMTP ports).
     supabase_secret_key: SecretStr = SecretStr("")
-
-    # ---- Email (invitations) via SMTP. Empty host = don't send, just log the link. ----
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: SecretStr = SecretStr("")
-    email_from: str = ""  # defaults to smtp_username
-    email_from_name: str = "Baby Sleep Log"
 
     # ---- Limits ----
     max_parents_per_baby: int = Field(default=2, ge=1)
@@ -115,8 +110,12 @@ class Settings(BaseSettings):
         return self.environment == "prod"
 
     @property
-    def email_enabled(self) -> bool:
-        return bool(self.smtp_host)
+    def supabase_invite_enabled(self) -> bool:
+        """Invitations can be emailed through Supabase Auth's "Invite user" (#172): the only
+        way the server sends them."""
+        return self.supabase_url.startswith("https://") and bool(
+            self.supabase_secret_key.get_secret_value()
+        )
 
 
 @lru_cache

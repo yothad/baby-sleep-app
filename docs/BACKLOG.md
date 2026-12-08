@@ -23,7 +23,7 @@ Nothing right now (#54, the demo account, is done).
 **Tidy-up for the release agent:** #129 · #130 · #135 · #167 · #152
 
 ### Backlog (not planned; Yotam decides when)
-#37 analysis: "stable" thresholds from real data (Yotam, when there's enough data) · #24 per-baby night window (revisit after #37)
+#37 analysis: "stable" thresholds from real data (Yotam, when there's enough data) · #24 per-baby night window (revisit after #37) · Invitation email fallback when Supabase isn't available (SMTP/other provider that works on Render): since #177 invitations go through Supabase only, and without it the inviter gets the copy link
 
 New issues start as `needs-triage` and wait for the next priorities session.
 
@@ -52,6 +52,7 @@ Status on 5 Dec 2026:
 | S0.15 | `dev` branch + staging app (Render + Supabase on the app's account; default branch `dev`) | **done**: 3 Dec ([SETUP.md §8](SETUP.md#8-staging-the-dev-app)) |
 | S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password + app password, Groq key, production DB password) | todo: postponed by Yotam |
 | S0.17 | Weekly release agent (`.claude/agents/release.md`): tidy `dev`, version bump, release PR; scheduled every Monday morning, plus on demand | **done**: 6 Dec |
+| S0.18 | Invitation emails through Supabase (#172, PR #177), for **staging** (before #177 reaches staging) and **production** (before the release): `SUPABASE_SECRET_KEY` on each Render service, the "Invite user" and "Magic Link" email templates in both Supabase projects, the Redirect URLs list, and the email rate limit ([SETUP.md, Invitation emails through Supabase](SETUP.md#invitation-emails-through-supabase-172)). Until then no invitation emails go out: every invitation shows the copy link. **After the release** ([SETUP.md step 5](SETUP.md#5-after-the-release-to-production)): send one test invite on production and check Render's logs have no "aren't set up" line; empty `SMTP_USERNAME` and `SMTP_PASSWORD` on both Render services (don't revoke the Gmail app password: Supabase's SMTP settings use it) | todo: Yotam |
 
 ## Already planned elsewhere
 - Predictions, sleep plans, recommendations, notifications: the roadmap table in the README.
