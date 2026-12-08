@@ -582,19 +582,49 @@ def test_wake_up_at_the_usual_limit_then_its_retry(
     overdue_nap: str,
 ) -> None:
     """The phone still shows the sleep running and the parent picks "at the automatic stop time":
-    the app sends the limit as the tap time. Its retry is refused (not sleeping) and the
-    newest sleep ends at exactly that time, which the app takes as its own tap."""
+    the app sends the limit as the tap time. That end is the app's guess, not a time anyone
+    saw, so it is saved as an automatic stop (``auto_limit``) and gets "Was this right?"
+    (#30, Yotam on PR #179). Its retry is refused (not sleeping) and the newest sleep ends at
+    exactly that time, which the app takes as its own tap."""
     limit = at(DAY, 13)
     first = _stop(client, world, limit)
-    assert first["code"] == 200 and first["end_reason"] == "button"
+    assert first["code"] == 200 and first["end_reason"] == "auto_limit"
     assert datetime.fromisoformat(str(first["end_at"])) == limit
     retry = _stop(client, world, limit)
     assert retry == {"code": 409, "detail": "Baby is not sleeping"}
     [newest, _] = _newest(client, world)
     assert newest["id"] == overdue_nap
     assert datetime.fromisoformat(str(newest["end_at"])) == limit
-    assert newest["end_reason"] == "button"
+    assert newest["end_reason"] == "auto_limit"
+    row = _row(db_session_factory, overdue_nap)
+    # Who chose it is kept, unlike a stop by the app itself; nothing to review yet.
+    assert row.ended_by_id is not None and row.reviewed_at is None
     assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+@pytest.mark.parametrize(
+    ("offset", "reason"),
+    [
+        (timedelta(0), "auto_limit"),
+        (timedelta(milliseconds=999), "auto_limit"),  # the app's ISO time, to the millisecond
+        (timedelta(seconds=-1), "button"),
+        (timedelta(seconds=1), "button"),
+        (-M, "button"),
+        (M, "button"),
+    ],
+)
+def test_only_a_wake_up_at_the_automatic_stop_time_counts_as_one(
+    client: TestClient, world: World, overdue_nap: str, offset: timedelta, reason: str
+) -> None:
+    """A WAKE UP a second or more away from the limit is a time the parent gave: button."""
+    assert _stop(client, world, at(DAY, 13) + offset)["end_reason"] == reason
+
+
+def test_a_plain_wake_up_now_is_still_a_button_stop(
+    client: TestClient, world: World, overdue_nap: str
+) -> None:
+    """No time sent ("End it now"): the tap time, never the limit."""
+    assert _stop(client, world, None)["end_reason"] == "button"
 
 
 def test_a_wake_up_never_replaces_an_automatic_stop(

@@ -17,7 +17,7 @@ from sqlalchemy import text
 from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
-from baby_sleep.routers import babies, chat, comments, invitations, me, sleep, stats
+from baby_sleep.routers import babies, chat, comments, invitations, me, prompts, sleep, stats
 from baby_sleep.services.invite_delivery import holds_invite_token
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -95,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         me.router,
         babies.router,
         invitations.router,
+        prompts.router,  # /sleep/prompt..., before /sleep/{sleep_id} so it is never read as an id
         sleep.router,
         stats.router,
         comments.router,

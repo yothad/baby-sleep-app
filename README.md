@@ -118,11 +118,13 @@ src/baby_sleep/
   security.py        verifies Supabase access tokens; invite tokens
   deps.py            current user + per-baby access checks (the one choke point)
   timezones.py       which baby timezone names are accepted
-  tuning.py          fixed values that may need tuning (token clock leeway, auto-stop limits)
-  routers/           HTTP endpoints (me, babies + members + invitations, sleep, comments,
-                     stats, chat)
+  tuning.py          fixed values that may need tuning (token clock leeway, auto-stop limits,
+                     when the app asks about the log)
+  routers/           HTTP endpoints (me, babies + members + invitations, sleep, questions
+                     about the log, comments, stats, chat)
   services/          business logic: family rules, sleep log (one or several at once),
-                     automatic stop of a forgotten sleep, stats, Excel export, email,
+                     automatic stop of a forgotten sleep, questions about the log
+                     ("Was this right?", "Forgot to log?"), stats, Excel export, email,
                      rate limiting, demo account, chat request ids, free-tier usage report
   sleepstats/        sleep numbers: night/nap, sleep days, windows, week comparison
                      (definitions in docs/SLEEP_METRICS.md)

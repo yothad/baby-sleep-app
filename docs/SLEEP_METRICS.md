@@ -125,6 +125,19 @@ So a real 17:30 bedtime is never cut at a nap limit. A consultant's read never c
 they see the sleep as open, as before, until a parent's read or new sleep ends it. No
 definition here changes.
 
+**After an automatic stop (#30).** The next time a parent opens the app it asks "Was this
+right?" (`services/prompts.py`). So does a late WAKE UP where the parent picked "At the
+automatic stop time": that end is the app's guess too, so it is saved as an automatic stop.
+"Still asleep" reopens the sleep; its automatic stop then
+counts from that answer: `STILL_ASLEEP_EXTRA_MIN` (2 h) after it, or the usual time if later.
+It is offered only within `STILL_ASLEEP_WINDOW_MIN` (2 h) of the stop; later, the parent sets
+the wake-up time instead. The same app-open questions also ask "No night sleep logged for last
+night" (07:00–12:00, when sleep day D has no night sleep, or its first one starts at 04:00 or
+later, rule 4a; only for a family that logged a night in the `MISSING_NIGHT_RECENT_NIGHTS_DAYS`
+sleep days before) and "Did you forget to log a sleep?" (awake longer than
+`FORGOT_SLEEP_AWAKE_LIMITS` for the age).
+They use the definitions here and change none.
+
 ## 3. Night metrics (per sleep day)
 
 | Column | Definition |
