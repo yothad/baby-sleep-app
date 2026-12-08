@@ -119,8 +119,13 @@ OTHER_PROVIDER = "other"
 
 # One refused request in chat_traces.error, as chat/llm.py and llm/provider.py write it:
 # "<provider name>: LLM request failed (429): <response body>". Several are joined by "; "
-# (and " retry: " for the numbers-check retry), so one error can hold several.
-RATE_LIMIT_ERROR = re.compile(r"([\w.-]+): LLM request failed \(429\)")
+# (and "retry: " for the numbers-check retry), so one error can hold several. The name is
+# free text (LLM_PROVIDER_NAME, e.g. "Groq Cloud"), so it is read whole from where the
+# chatbot puts it: the start of the text, or right after "; " or "retry: ".
+# tests/test_usage.py builds this text with the real chatbot code
+# (test_the_chatbot_error_text_*), so a change there makes a test fail instead of this
+# report quietly showing 0.
+RATE_LIMIT_ERROR = re.compile(r"(?:^|; |retry: )([^;:]+?): LLM request failed \(429\)")
 
 DASHBOARD_REMINDER = (
     f"Not readable here, check the dashboards: Render free hours "

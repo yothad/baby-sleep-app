@@ -10,11 +10,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import Result
 
+from baby_sleep.chat.llm import NamedProvider, complete
 from baby_sleep.config import Settings
+from baby_sleep.llm.provider import LLMError, Message, OpenAICompatibleProvider
 from baby_sleep.models import Baby, ChatTrace, LLMCall
 from baby_sleep.services.usage import (
     DATABASE_LIMIT_BYTES,
@@ -279,6 +282,83 @@ def test_rate_limits_are_read_from_the_error_text() -> None:
     assert rate_limits_in(GROQ_500) == {}  # other errors aren't rate limits
     assert rate_limits_in("Groq: LLM request failed (429): x") == {"groq": 1}  # any case
     assert rate_limits_in("") == {}
+    # A retry with no earlier error: pipeline.py writes "retry: …" at the start.
+    assert rate_limits_in(f"retry: {GROQ_429}") == {"groq": 1}
+
+
+def test_provider_names_with_spaces_or_slashes_are_kept_whole() -> None:
+    """LLM_PROVIDER_NAME is free text: "Groq Cloud" must not become "Cloud" (QA, #185)."""
+    error = (
+        "Groq Cloud: LLM request failed (429): x; google/gemini: LLM request failed (429): y"
+        " retry: Groq Cloud: LLM request failed (429): z"
+    )
+    assert rate_limits_in(error) == {"groq cloud": 2, "google/gemini": 1}
+
+
+def test_a_two_word_provider_name_lands_on_its_configured_lines(
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    settings = SETTINGS.model_copy(update={"llm_provider_name": "Groq Cloud"})
+    with db_session_factory() as db:
+        _trace(
+            db, datetime(2026, 12, 7, 9, 0, tzinfo=UTC), "Groq Cloud: LLM request failed (429): x"
+        )
+        db.commit()
+    r = _report(db_session_factory, settings=settings)
+    assert _line(r, "Groq cloud", "rate-limited (429) today").used == 1
+    assert not any(x.service == "Cloud" for x in r.lines)
+
+
+# ---- the error text as the real chatbot code writes it (chat/llm.py, llm/provider.py) ----
+# If Track B ever changes that text, these tests fail instead of the report quietly
+# showing 0 rate limits. They import the chatbot modules only; nothing there is changed.
+
+
+def _provider_answering(status: int) -> OpenAICompatibleProvider:
+    """A real OpenAICompatibleProvider whose HTTP calls get ``status`` from a fake server."""
+    body = (
+        {"choices": [{"message": {"content": "An answer."}}], "usage": {}}
+        if status == 200
+        else {"error": {"message": "Rate limit reached"}}
+    )
+    p = OpenAICompatibleProvider("https://llm.example/v1", "test-key")
+    p._client = httpx.Client(
+        base_url="https://llm.example/v1",
+        transport=httpx.MockTransport(lambda _req: httpx.Response(status, json=body)),
+    )
+    return p
+
+
+HI = [Message(role="user", content="hi")]
+
+
+def test_the_chatbot_error_text_when_every_provider_is_rate_limited() -> None:
+    """pipeline.py stores str(LLMError) when every provider failed."""
+    chain = [
+        NamedProvider("groq", _provider_answering(429), "m"),
+        NamedProvider("gemini", _provider_answering(429), "m"),
+    ]
+    with pytest.raises(LLMError) as e:
+        complete(chain, HI, 10)
+    assert rate_limits_in(str(e.value)) == {"groq": 1, "gemini": 1}
+
+
+def test_the_chatbot_error_text_when_the_fallback_answered() -> None:
+    """pipeline.py stores "; ".join(errors) when a later provider answered."""
+    chain = [
+        NamedProvider("Groq Cloud", _provider_answering(429), "m"),
+        NamedProvider("gemini", _provider_answering(200), "m"),
+    ]
+    result, used, errors = complete(chain, HI, 10)
+    assert used.name == "gemini" and result.text == "An answer."
+    assert rate_limits_in("; ".join(errors)) == {"groq cloud": 1}
+
+
+def test_other_chatbot_errors_are_not_rate_limits() -> None:
+    chain = [NamedProvider("groq", _provider_answering(500), "m")]
+    with pytest.raises(LLMError) as e:
+        complete(chain, HI, 10)
+    assert rate_limits_in(str(e.value)) == {}
 
 
 def test_rate_limit_errors_per_provider_today_and_this_month(
@@ -288,6 +368,7 @@ def test_rate_limit_errors_per_provider_today_and_this_month(
         today = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
         _trace(db, today, GROQ_429)
         _trace(db, today, f"{GROQ_429}; {GEMINI_429}")
+        _trace(db, today, f"{GROQ_429} retry: {GROQ_429}")  # two refusals in one trace
         _trace(db, today, GROQ_500)  # not a 429
         _trace(db, today, None)  # no error
         _trace(db, datetime(2026, 12, 2, 9, 0, tzinfo=UTC), GROQ_429)  # this month
@@ -295,14 +376,30 @@ def test_rate_limit_errors_per_provider_today_and_this_month(
         db.commit()
     r = _report(db_session_factory)
 
-    assert _line(r, "Groq", "rate-limited (429) today").used == 2
-    assert _line(r, "Groq", "rate-limited (429) this month").used == 3
+    assert _line(r, "Groq", "rate-limited (429) today").used == 4
+    assert _line(r, "Groq", "rate-limited (429) this month").used == 5
     assert _line(r, "Gemini", "rate-limited (429) today").used == 1
     assert _line(r, "Gemini", "rate-limited (429) this month").used == 1
     # Shown for information: a count of refusals has no limit of its own.
     assert _line(r, "Groq", "rate-limited (429) today").status is Status.NO_LIMIT
     # They don't change the call counts, which come from llm_calls only.
     assert _line(r, "Groq", "calls today").used == 0
+
+
+def test_rate_limit_day_and_month_bounds_are_utc(
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Same bounds as the calls: from 00:00 UTC (included) up to ``now`` (included)."""
+    with db_session_factory() as db:
+        _trace(db, datetime(2026, 12, 7, 0, 0, tzinfo=UTC), GROQ_429)  # exactly midnight: today
+        _trace(db, datetime(2026, 12, 6, 23, 59, 59, tzinfo=UTC), GROQ_429)  # month only
+        _trace(db, datetime(2026, 12, 1, 0, 0, tzinfo=UTC), GROQ_429)  # 1st, 00:00: month
+        _trace(db, datetime(2026, 11, 30, 23, 59, 59, tzinfo=UTC), GROQ_429)  # last month
+        _trace(db, datetime(2026, 12, 7, 15, 0, 1, tzinfo=UTC), GROQ_429)  # after NOW
+        db.commit()
+    r = _report(db_session_factory)  # NOW = 2026-12-07 15:00 UTC
+    assert _line(r, "Groq", "rate-limited (429) today").used == 1
+    assert _line(r, "Groq", "rate-limited (429) this month").used == 3
 
 
 def test_no_rate_limit_errors_shows_zero(db_session_factory: sessionmaker[Session]) -> None:
