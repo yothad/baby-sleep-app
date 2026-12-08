@@ -42,7 +42,16 @@ uv run alembic upgrade head
 uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without `SMTP_HOST`, invitation links are printed in the server log and shown to the inviter instead of emailed.
+Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without the Supabase secret key, invitations aren't emailed: the server logs an error and the inviter is asked to copy the link and send it themselves.
+
+**How invitation emails go out** (#172): through Supabase only.
+
+| Variable | What it does | Where |
+|---|---|---|
+| `SUPABASE_URL` (an `https://` address) + `SUPABASE_SECRET_KEY` | Invitations are emailed by **Supabase Auth**, from Supabase's servers (works on Render, whose free plan blocks SMTP ports): "Invite user" for a new address, a sign-in link to the invitation for an address that already has a login. The secret key is an environment variable only: never in the repo, logs or responses. | Render (production and staging), optional in your local `.env` |
+| not set (or a local Supabase on `http://`) | Not emailed: the server logs an error ("Supabase invites aren't set up"), and the app shows "The email couldn't be sent: copy this link…". There is no SMTP fallback (a fallback that works on Render is in [docs/BACKLOG.md](docs/BACKLOG.md)). | local runs |
+
+The app says "Invitation sent" only when the email really went; otherwise (an error, or nothing set up) it shows the copy-link button.
 
 Support tasks from the command line (`uv run baby-sleep --help` lists them all): `list`, `create-user` (pre-register someone; they sign up with the same email to claim it), `create-baby`, `add-member`, `remove-member`, and `recompute-stats` (rebuild the daily sleep numbers after a migration or a rule change), and `usage` (a read-only table of free-tier use against each limit: database size, LLM calls and tokens per provider today and this month in UTC, with "OK / near limit"; Render hours, GitHub Actions minutes and Supabase egress are a reminder to check their dashboards; run it with the production settings for real numbers). For testing: `seed-test-user`, `add-fake-days`, `remove-fake-days`; for the demo account on staging: `demo-setup`, `demo-refresh` ([docs/SETUP.md §8.4](docs/SETUP.md#84-demo-account-on-staging)).
 

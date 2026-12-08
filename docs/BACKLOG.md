@@ -1,6 +1,6 @@
 # Backlog and work queue
 
-**The backlog lives in GitHub Issues** (labels and meanings: [DEVELOPMENT.md §1, Labels](DEVELOPMENT.md#labels)). This file keeps the setup status and the **order of work** Yotam set in priorities sessions. The agents follow the queue below; within a priority they take items top to bottom, as one bug + one feature per pair of PRs (DEVELOPMENT.md §4). Last priorities session: **5 Dec 2026**.
+**The backlog lives in GitHub Issues** (labels and meanings: [DEVELOPMENT.md §1, Labels](DEVELOPMENT.md#labels)). This file keeps the setup status and the **order of work** Yotam set in priorities sessions. The agents follow the queue below; within a priority they take items top to bottom, as one bug + one feature per pair of PRs (DEVELOPMENT.md §4). Last priorities session: **7 Dec 2026**.
 
 ## Work queue
 
@@ -8,19 +8,22 @@
 Nothing right now (#54, the demo account, is done).
 
 ### P1: next
-**Bugs**, in order: ~~#10 night = fixed 19:00–07:00 window~~ · ~~#28 installed app logs people out~~ · ~~#48 chat: failed send shows a raw error (retry, else "Please try again later")~~ · ~~#49 360 px: buttons wrap, Family sheet cut off~~ (all done)
+**Bugs**, in order: ~~#10 night = fixed 19:00–07:00 window~~ · ~~#28 installed app logs people out~~ · ~~#48 chat: failed send shows a raw error (retry, else "Please try again later")~~ · ~~#49 360 px: buttons wrap, Family sheet cut off~~ (done) · #172 invitation emails fail on Render and the app still says "sent" (needs Yotam's choice of how to send) · #133 a parent's email written into a warning log
 
 **Features**, in order: ~~#54 demo account (do first)~~ · ~~#14 sleep day across the app (after #10)~~ · ~~#29 automatic stop for a forgotten sleep~~ · #30 "Was this right?" + "Forgot to log a sleep?" (after #29) · ~~#31 dashboards: stats API~~ · ~~#32 "last night" card (after #31)~~ · ~~#34 this week vs last week (after #31)~~ · ~~#21 where/how the baby fell asleep~~ · #42 browser tests, test families, smoke tests · ~~#43 free-tier usage report~~ · ~~#50 "Show older" in the log (past 30 days)~~ (struck through = done)
 
 ### P2: soon
-**Bugs:** ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open)
+**Bugs:** ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open) · #155 two saves at the same instant make a duplicate sleep · #151 "Link copied" toast hidden behind the Family sheet · #137 cold start shows only the logo
+**Follow-ups:** #159 auto-stop polish (edit race, popup ✕, toast behind the popup) · #158 the `end_reason` database check
+**Docs and settings** (one PR): #131 · #138 (plus the staging URL and the Gmail app password note) · #134
 **Features:** ~~#16 tap time + retry~~ (done) · ~~#18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep~~ (done) · #38 add many sleeps at once + CSV export (slice 1, the "Add several" form, done in #153; slice 2: Excel/CSV upload, template, CSV export) · #33 trends screen (after #31) · #36 data-quality hints (after #31) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
 
 ### P3: someday
-#8 consultant undoes "End access now" (S1, but P3 by Yotam's decision: no real families yet) · #15 consultants invite only the first parent (and a consultant's invite stops working when their access ends) · #26 offline queue · #35 consultant overview · #27 automatic weekly email · #22 reminder before consultant access ends · #39 account deletion · #40 privacy policy · #41 custom domain (decided: yes, before Google Play) · #47 Excel export: text starting with "=" becomes a formula
+#8 consultant undoes "End access now" (S1, but P3 by Yotam's decision: no real families yet) · #15 consultants invite only the first parent (and a consultant's invite stops working when their access ends) · #26 offline queue · #35 consultant overview · #27 automatic weekly email · #22 reminder before consultant access ends · #39 account deletion · #40 privacy policy · #41 custom domain (decided: yes, before Google Play) · #47 Excel export: text starting with "=" becomes a formula · #149 chat: retyping a waiting question asks it twice · #164 Send button and Add several warning · #156, #145, #144, #146 odd input gives 500 instead of 422 (one PR) · #165 where/how follow-ups · #132 drop `password_hash` · #163 clock-skew allowance / error codes · #147 count 429s in the usage report
+**Tidy-up for the release agent:** #129 · #130 · #135 · #167 · #152
 
 ### Backlog (not planned; Yotam decides when)
-#37 analysis: "stable" thresholds from real data (Yotam, when there's enough data) · #24 per-baby night window (revisit after #37)
+#37 analysis: "stable" thresholds from real data (Yotam, when there's enough data) · #24 per-baby night window (revisit after #37) · Invitation email fallback when Supabase isn't available (SMTP/other provider that works on Render): since #177 invitations go through Supabase only, and without it the inviter gets the copy link
 
 New issues start as `needs-triage` and wait for the next priorities session.
 
@@ -49,6 +52,7 @@ Status on 5 Dec 2026:
 | S0.15 | `dev` branch + staging app (Render + Supabase on the app's account; default branch `dev`) | **done**: 3 Dec ([SETUP.md §8](SETUP.md#8-staging-the-dev-app)) |
 | S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password + app password, Groq key, production DB password) | todo: postponed by Yotam |
 | S0.17 | Weekly release agent (`.claude/agents/release.md`): tidy `dev`, version bump, release PR; scheduled every Monday morning, plus on demand | **done**: 6 Dec |
+| S0.18 | Invitation emails through Supabase (#172, PR #177), for **staging** (before #177 reaches staging) and **production** (before the release): `SUPABASE_SECRET_KEY` on each Render service, the "Invite user" and "Magic Link" email templates in both Supabase projects, the Redirect URLs list, and the email rate limit ([SETUP.md, Invitation emails through Supabase](SETUP.md#invitation-emails-through-supabase-172)). Until then no invitation emails go out: every invitation shows the copy link. **After the release** ([SETUP.md step 5](SETUP.md#5-after-the-release-to-production)): send one test invite on production and check Render's logs have no "aren't set up" line; empty `SMTP_USERNAME` and `SMTP_PASSWORD` on both Render services (don't revoke the Gmail app password: Supabase's SMTP settings use it) | todo: Yotam |
 
 ## Already planned elsewhere
 - Predictions, sleep plans, recommendations, notifications: the roadmap table in the README.
