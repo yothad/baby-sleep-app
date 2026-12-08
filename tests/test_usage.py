@@ -1,6 +1,7 @@
 """Free-tier usage report (#43): ``services/usage.py`` and ``baby-sleep usage``.
 
-Synthetic ``llm_calls`` rows only; no network. "Today" and "this month" are UTC.
+Synthetic ``llm_calls`` and ``chat_traces`` rows only; no network. "Today" and "this month"
+are UTC.
 """
 
 import hashlib
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import Result
 
 from baby_sleep.config import Settings
-from baby_sleep.models import LLMCall
+from baby_sleep.models import Baby, ChatTrace, LLMCall
 from baby_sleep.services.usage import (
     DATABASE_LIMIT_BYTES,
     GEMINI_REQUESTS_PER_DAY,
@@ -26,6 +27,7 @@ from baby_sleep.services.usage import (
     UsageReport,
     UsageService,
     provider_for,
+    rate_limits_in,
 )
 
 RunCli = Callable[..., Result]
@@ -60,6 +62,24 @@ def _call(db: Session, at: datetime, model: str | None, tokens_in: int, tokens_o
             output_tokens=tokens_out,
         )
     )
+
+
+def _trace(db: Session, at: datetime, error: str | None) -> None:
+    """A synthetic chat trace with only the fields the report reads (plus required ones)."""
+    baby = Baby(name="Test Baby")
+    db.add(baby)
+    db.flush()
+    db.add(
+        ChatTrace(
+            created_at=at, baby_id=baby.id, question="q", kind="fallback", answer="a", error=error
+        )
+    )
+
+
+# The error text as chat/llm.py and llm/provider.py write it to chat_traces.error.
+GROQ_429 = 'groq: LLM request failed (429): {"error":{"message":"Rate limit reached"}}'
+GEMINI_429 = "gemini: LLM request failed (429): quota exceeded"
+GROQ_500 = "groq: LLM request failed (500): server error"
 
 
 def _line(report: UsageReport, service: str, what: str) -> UsageLine:
@@ -246,6 +266,51 @@ def test_now_in_another_timezone_is_converted_to_utc(
     assert _line(r, "Groq", "calls this month").used == 2
 
 
+# ---------- rate-limit (429) errors, from chat_traces.error (#147) ----------
+
+
+def test_rate_limits_are_read_from_the_error_text() -> None:
+    assert rate_limits_in(GROQ_429) == {"groq": 1}  # Groq refused, Gemini answered
+    assert rate_limits_in(f"{GROQ_429}; {GEMINI_429}") == {"groq": 1, "gemini": 1}  # both
+    assert rate_limits_in(f"{GROQ_429} retry: {GROQ_429}; {GEMINI_429}") == {
+        "groq": 2,  # the first request and the numbers-check retry
+        "gemini": 1,
+    }
+    assert rate_limits_in(GROQ_500) == {}  # other errors aren't rate limits
+    assert rate_limits_in("Groq: LLM request failed (429): x") == {"groq": 1}  # any case
+    assert rate_limits_in("") == {}
+
+
+def test_rate_limit_errors_per_provider_today_and_this_month(
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    with db_session_factory() as db:
+        today = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+        _trace(db, today, GROQ_429)
+        _trace(db, today, f"{GROQ_429}; {GEMINI_429}")
+        _trace(db, today, GROQ_500)  # not a 429
+        _trace(db, today, None)  # no error
+        _trace(db, datetime(2026, 12, 2, 9, 0, tzinfo=UTC), GROQ_429)  # this month
+        _trace(db, datetime(2026, 11, 30, 23, 59, tzinfo=UTC), GROQ_429)  # last month
+        db.commit()
+    r = _report(db_session_factory)
+
+    assert _line(r, "Groq", "rate-limited (429) today").used == 2
+    assert _line(r, "Groq", "rate-limited (429) this month").used == 3
+    assert _line(r, "Gemini", "rate-limited (429) today").used == 1
+    assert _line(r, "Gemini", "rate-limited (429) this month").used == 1
+    # Shown for information: a count of refusals has no limit of its own.
+    assert _line(r, "Groq", "rate-limited (429) today").status is Status.NO_LIMIT
+    # They don't change the call counts, which come from llm_calls only.
+    assert _line(r, "Groq", "calls today").used == 0
+
+
+def test_no_rate_limit_errors_shows_zero(db_session_factory: sessionmaker[Session]) -> None:
+    r = _report(db_session_factory)
+    assert _line(r, "Groq", "rate-limited (429) today").used == 0
+    assert _line(r, "Gemini", "rate-limited (429) this month").used == 0
+
+
 # ---------- database size ----------
 
 
@@ -276,6 +341,7 @@ def test_usage_command_prints_the_table_and_the_dashboard_reminder(
     monkeypatch.setattr(cli, "get_settings", lambda: SETTINGS)
     with db_session_factory() as db:
         _call(db, datetime.now(UTC), "openai/gpt-oss-120b", 123, 4)
+        _trace(db, datetime.now(UTC), GROQ_429)
         db.commit()
     r = run_cli("usage")
     assert r.exit_code == 0, r.output
@@ -283,6 +349,7 @@ def test_usage_command_prints_the_table_and_the_dashboard_reminder(
     assert "UTC" in out
     assert "Database" in out and "Groq" in out and "Gemini" in out
     assert "calls today" in out and "OK" in out
+    assert "rate-limited (429) today" in out
     assert "Render" in out and "GitHub Actions" in out  # the reminder line
     assert "Supabase egress" in out
 
