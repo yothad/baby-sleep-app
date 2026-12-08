@@ -28,6 +28,7 @@ from baby_sleep.services.invite_delivery import (
     InviteMessage,
     InviteSender,
     get_invite_sender,
+    mask_email,
 )
 
 SECRET = "sb_secret_synthetic_test_key_0000"
@@ -199,7 +200,7 @@ def test_not_configured_logs_an_error_and_says_not_sent(caplog):
     assert outcome is DeliveryOutcome.NOT_CONFIGURED and not outcome.sent
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1 and "Supabase invites aren't set up" in errors[0].getMessage()
-    assert "dad@example.com" in caplog.text and LINK not in caplog.text
+    assert "d***@example.com" in caplog.text and LINK not in caplog.text
 
 
 def test_not_configured_with_an_http_supabase_url(caplog):
@@ -224,6 +225,35 @@ def test_secret_key_and_token_never_logged(caplog):
         fake.sender().send(message())
     assert SECRET not in caplog.text
     assert "synthetic-token" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "sender",
+    [
+        lambda: FakeSupabase().sender(),
+        lambda: FakeSupabase(status=500, body={"msg": "down"}).sender(),
+        lambda: FakeSupabase(status=422, body=EXISTING_NEW).sender(),
+        lambda: FakeSupabase(status=422, body=EXISTING_NEW, otp_status=429).sender(),
+        lambda: FakeSupabase(error=True).sender(),
+        lambda: InviteSender(settings(supabase=False), transport=httpx.MockTransport(_no_call)),
+    ],
+    ids=["sent", "error", "sign-in-link", "sign-in-link-fails", "unreachable", "not-configured"],
+)
+def test_invitee_email_is_masked_in_the_log(caplog, sender):
+    """Error lines become Sentry events (info lines its breadcrumbs): the invitee is a third
+    party, so the log has only a masked address (review on #177)."""
+    caplog.set_level(logging.DEBUG)
+    sender().send(message())
+    assert "d***@example.com" in caplog.text
+    assert "dad@example.com" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("email", "masked"),
+    [("dad@example.com", "d***@example.com"), ("x@y.org", "x***@y.org"), ("no-at-sign", "***")],
+)
+def test_mask_email(email, masked):
+    assert mask_email(email) == masked
 
 
 def test_supabase_needs_both_url_and_key():

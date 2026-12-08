@@ -33,7 +33,7 @@ Do this once for **production** and once for **staging**, each with its own proj
 
 This key can create and change logins: keep it only in Render's environment (and your password manager). Never paste it into the repo, a chat, an issue or a screenshot. The app sends it only to Supabase, and never logs it or shows it.
 
-The app no longer reads the `SMTP_*` variables (invitations go only through Supabase). They can stay on Render, unused, until a fallback that works on Render is chosen (see `docs/BACKLOG.md`).
+The app no longer reads the `SMTP_*` variables (invitations go only through Supabase). After the release, clear the Gmail details from Render: [step 5](#5-after-the-release-to-production).
 
 ### 2. Supabase: the two email texts (10 min)
 Supabase → the project → **Authentication → Emails → Templates**. Paste the texts below (the same for both projects) and **Save** each.
@@ -84,6 +84,10 @@ Message body (Source / HTML):
 4. Invite an address that **already has** a staging login: the app also says **"Invitation sent to …"**, and that address gets "Your sign-in link for Baby Sleep Log". Tapping **Sign in** opens the invitation.
 5. As a consultant: **＋ Add family** with two parent emails. If every email went: "Family added. Invitations sent." If one didn't, **My families** lists it with **Copy invite link**.
 6. If invitations say "couldn't be sent": Render → the service → **Logs**, look for `Supabase invite to … failed:` (or `Supabase sign-in link to … failed:`) with the status and Supabase's error code. A wrong `SUPABASE_SECRET_KEY` shows `401`; `429` / `over_email_send_rate_limit` means the email limit in step 3. A **missing** key (or an `http://` `SUPABASE_URL`) shows `Invitation email to … not sent: Supabase invites aren't set up`.
+
+### 5. After the release to production
+1. **Check production:** on the live app, repeat steps 1–2 of step 4 with an address of yours: you should see **"Invitation sent to …"** and get the email. Then Render → `baby-sleep` → **Logs**: there must be **no** `Invitation email to … not sent: Supabase invites aren't set up` line. If there is one, the production key from step 1 is missing or misspelled, and every invitation on the live app falls back to the copy link.
+2. **Clear the unused Gmail details on Render:** on **both** `baby-sleep` and `baby-sleep-staging` → **Environment**: empty `SMTP_USERNAME` and `SMTP_PASSWORD` (the app no longer reads them, so they shouldn't sit there holding a live password) → **Save**. **Don't revoke the Gmail app password itself**: Supabase's own SMTP settings (Authentication → Emails → SMTP Settings) use it to send every sign-up, password-reset and invitation email. Keep it in your password manager.
 
 **Locally:** the app uses Supabase for invitations only with an `https://` `SUPABASE_URL`. With a local Supabase on `http://127.0.0.1:54321`, or without the secret key, no invitation email is sent: the server logs an error and the app shows the copy-link button.
 
@@ -434,7 +438,7 @@ The backup includes the migration version, so the next deploy carries on from th
 | Secret | Password manager | Render env | GitHub secret | Your PC |
 |---|---|---|---|---|
 | Supabase DB password / `DATABASE_URL` | ✅ | ✅ | ✅ `SUPABASE_DB_URL` | only typed in when needed |
-| Gmail app password (for Supabase's SMTP settings; `SMTP_PASSWORD` on Render is no longer used) | ✅ | – | – | – |
+| Gmail app password (used by Supabase's SMTP settings; `SMTP_PASSWORD` on Render is no longer read, empty it after the release: [step 5](#5-after-the-release-to-production)) | ✅ | – | – | – |
 | App Gmail account + backup codes | ✅ | – | – | – |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | Production Supabase secret key (`SUPABASE_SECRET_KEY`, invitation emails) | ✅ | ✅ | – | – |

@@ -23,6 +23,8 @@ fallback that works there is in ``docs/BACKLOG.md``.)
 The secret key is read from the settings and sent only in the request headers to
 Supabase; it is never logged or returned. The request URLs hold our invite token (in
 ``redirect_to``), so they are kept out of the log here and out of Sentry in ``main.py``.
+The invitee's address is logged masked (``d***@example.com``): error lines become Sentry
+events, and info lines its breadcrumbs, and the invitee is a third party.
 """
 
 import logging
@@ -41,6 +43,13 @@ log = logging.getLogger("baby_sleep.email")
 
 # The Supabase Auth paths whose request URL carries our invite token.
 TOKEN_PATHS = ("/auth/v1/invite", "/auth/v1/otp")
+
+
+def mask_email(email: str) -> str:
+    """``dad@example.com`` -> ``d***@example.com``: enough to tell invitations apart in the
+    log (with the time and the domain), without the invitee's full address."""
+    local, at, domain = email.partition("@")
+    return f"{local[:1]}***{at}{domain}" if at else "***"
 
 
 def holds_invite_token(text: str) -> bool:
@@ -108,7 +117,7 @@ class InviteSender:
                 "Invitation email to %s not sent: Supabase invites aren't set up "
                 "(SUPABASE_URL must be https:// and SUPABASE_SECRET_KEY set). "
                 "The inviter gets the copy link instead.",
-                msg.to,
+                mask_email(msg.to),
             )
             return DeliveryOutcome.NOT_CONFIGURED
         return self._via_supabase(msg)
@@ -143,7 +152,7 @@ class InviteSender:
                     },
                 )
                 if r.is_success:
-                    log.info("Supabase sent the invitation to %s", msg.to)
+                    log.info("Supabase sent the invitation to %s", mask_email(msg.to))
                     return DeliveryOutcome.SENT
                 if not _is_existing_user(r):
                     _log_failure("invite", msg.to, r)
@@ -154,13 +163,15 @@ class InviteSender:
                     json={"email": msg.to, "create_user": False},
                 )
                 if r.is_success:
-                    log.info("%s already has a login: Supabase sent a sign-in link", msg.to)
+                    log.info(
+                        "%s already has a login: Supabase sent a sign-in link", mask_email(msg.to)
+                    )
                     return DeliveryOutcome.SIGN_IN_LINK_SENT
                 _log_failure("sign-in link", msg.to, r)
                 return DeliveryOutcome.FAILED
         except httpx.HTTPError as e:
             # Only the error type: the message can hold the request URL, with the token.
-            log.error("Supabase invite to %s failed: %s", msg.to, type(e).__name__)
+            log.error("Supabase invite to %s failed: %s", mask_email(msg.to), type(e).__name__)
             return DeliveryOutcome.FAILED
 
 
@@ -188,7 +199,9 @@ def _is_existing_user(r: httpx.Response) -> bool:
 def _log_failure(what: str, to: str, r: httpx.Response) -> None:
     # Status and Supabase's error code only, never its message text: nothing Supabase
     # echoes back (should it ever include a header) can reach the log.
-    log.error("Supabase %s to %s failed: %s %s", what, to, r.status_code, _error_code(r))
+    log.error(
+        "Supabase %s to %s failed: %s %s", what, mask_email(to), r.status_code, _error_code(r)
+    )
 
 
 def get_invite_sender() -> InviteSender:

@@ -742,7 +742,11 @@ async function onAddFamily(ev) {
     // The same address twice (in any case) gets one invitation: two at once would both be
     // created, and send two emails (review on #177). Addresses are case-insensitive.
     const emails = typed.filter((e, i) => typed.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
-    const sameNote = emails.length < typed.length ? t("addFamily.sameEmail", { email: emails[0] }) : "";
+    // The address is isolated left-to-right so it reads in order in Hebrew: <bdi> in the result
+    // box (HTML), Unicode isolation marks in the toast (plain text).
+    const same = emails.length < typed.length;
+    const sameText = same ? t("addFamily.sameEmail", { email: `\u2066${emails[0]}\u2069` }) : "";
+    const sameHtml = same ? t("addFamily.sameEmail", { email: emailHtml(emails[0]) }) : "";
     // Both at once: each waits for the email to really go (#172), so the consultant waits
     // for the slower one, not for both one after the other.
     const results = await Promise.allSettled(emails.map((email) =>
@@ -754,20 +758,21 @@ async function onAddFamily(ev) {
     });
     state.me = await api("/api/me");
     openClients();
-    const withNote = (msg) => (sameNote ? `${msg} ${sameNote}` : msg);
+    const withNote = (msg) => (sameText ? `${msg} ${sameText}` : msg);
     if (failed.length) toast(withNote(t("addFamily.addedBut", { errors: failed.join("; ") })));
     else if (!notSent.length) toast(withNote(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne")));
     // An invitation whose email didn't go: say so, with its link to copy (#172).
-    if (notSent.length) showAddFamilyResult(notSent, failed.length ? "" : sameNote);
+    if (notSent.length) showAddFamilyResult(notSent, sameHtml);
   } catch (e) { $("add-family-error").textContent = e.message; }
   finally { busy(btn, false); }
 }
 
 /** On "My families" after Add family: the invitations whose email couldn't be sent, each with
- * its link to copy (#172). ``note``: an extra line (plain text), e.g. "same email twice". */
-function showAddFamilyResult(invs, note = "") {
+ * its link to copy (#172). ``noteHtml``: an extra sentence, already safe HTML (e.g. "same
+ * email twice", with the address escaped by emailHtml). */
+function showAddFamilyResult(invs, noteHtml = "") {
   const box = $("add-family-result");
-  const extra = note ? ` ${escapeHtml(note)}` : "";
+  const extra = noteHtml ? ` ${noteHtml}` : "";
   box.innerHTML = `<p>${t("addFamily.added")}${extra}</p>` + invs.map(inviteResultHtml).join("")
     + `<div class="copy"><button class="link" type="button" data-act="dismiss">${t("common.dismiss")}</button></div>`;
   wireCopyButtons(box, invs);

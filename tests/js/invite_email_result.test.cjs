@@ -38,7 +38,7 @@ function topLevel(name) {
 
 const CODE = [
   ...["onInvite", "inviteResultHtml", "wireCopyButtons", "copyInviteLink", "onAddFamily",
-    "showAddFamilyResult", "openedFromInviteEmail", "askForFirstPassword", "setResetMode", "onReset"].map(topLevel),
+    "showAddFamilyResult", "emailHtml", "openedFromInviteEmail", "askForFirstPassword", "setResetMode", "onReset"].map(topLevel),
   "globalThis.app = { onInvite, onAddFamily, openedFromInviteEmail, askForFirstPassword, onReset };",
 ].join("\n");
 
@@ -245,7 +245,8 @@ for (const [lang, strings] of [["en", EN], ["he", HE]]) {
     const { app, $, ctx } = sandbox(strings, { "dad@example.com": { email_sent: true } });
     await app.onAddFamily({ preventDefault() {}, target: addFamilyForm(" DAD@Example.com ") });
     assert.deepEqual(ctx.posts, ["dad@example.com"]); // one invitation, not two
-    const same = strings["addFamily.sameEmail"].replace("{email}", "dad@example.com");
+    // The toast is plain text, so the address is wrapped in Unicode LTR isolation marks there.
+    const same = strings["addFamily.sameEmail"].replace("{email}", "\u2066dad@example.com\u2069");
     assert.deepEqual(ctx.toasts, [`${strings["addFamily.addedOne"]} ${same}`]);
     assert.equal($("add-family-result").hidden, true);
   });
@@ -258,6 +259,8 @@ for (const [lang, strings] of [["en", EN], ["he", HE]]) {
     const box = $("add-family-result");
     assert.equal(box.hidden, false);
     assert.ok(box.innerHTML.includes(strings["addFamily.sameEmail"].split("{email}")[0]), box.innerHTML);
+    // The address is isolated left-to-right (as everywhere else), so it reads in order in Hebrew.
+    assert.ok(box.innerHTML.includes("<bdi>dad<wbr>@example.com</bdi>"), box.innerHTML);
     assert.equal(box.innerHTML.match(/data-copy=/g).length, 1);
   });
 }
