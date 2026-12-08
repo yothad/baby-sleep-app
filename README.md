@@ -42,15 +42,14 @@ uv run alembic upgrade head
 uv run uvicorn baby_sleep.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without email settings, invitation links are printed in the server log and the inviter is asked to copy the link and send it themselves.
+Open http://localhost:8000 for the app and http://localhost:8000/docs for the interactive API docs. For local sign-up, add `http://localhost:8000/**` to the Redirect URLs in Supabase (Authentication → URL Configuration). Without the Supabase secret key, invitations aren't emailed: the server logs an error and the inviter is asked to copy the link and send it themselves.
 
-**How invitation emails go out** (#172), the first way that is set up:
+**How invitation emails go out** (#172): through Supabase only.
 
 | Variable | What it does | Where |
 |---|---|---|
-| `SUPABASE_URL` (an `https://` address) + `SUPABASE_SECRET_KEY` | Invitations are emailed by **Supabase Auth**, from Supabase's servers (works on Render, whose free plan blocks SMTP ports): "Invite user" for a new address, a sign-in link to the invitation for an address that already has a login. The secret key is an environment variable only: never in the repo, logs or responses. A local Supabase on `http://` falls back to SMTP. | Render (production and staging), optional in your local `.env` |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `EMAIL_FROM`, `EMAIL_FROM_NAME` | Fallback: email over SMTP, used only when the Supabase secret key isn't set (e.g. locally). | local `.env`; on Render it can't connect |
-| none of these | Not emailed: the link is logged, and the app shows "The email couldn't be sent: copy this link…" | local runs |
+| `SUPABASE_URL` (an `https://` address) + `SUPABASE_SECRET_KEY` | Invitations are emailed by **Supabase Auth**, from Supabase's servers (works on Render, whose free plan blocks SMTP ports): "Invite user" for a new address, a sign-in link to the invitation for an address that already has a login. The secret key is an environment variable only: never in the repo, logs or responses. | Render (production and staging), optional in your local `.env` |
+| not set (or a local Supabase on `http://`) | Not emailed: the server logs an error ("Supabase invites aren't set up"), and the app shows "The email couldn't be sent: copy this link…". There is no SMTP fallback (a fallback that works on Render is in [docs/BACKLOG.md](docs/BACKLOG.md)). | local runs |
 
 The app says "Invitation sent" only when the email really went; otherwise (an error, or nothing set up) it shows the copy-link button.
 

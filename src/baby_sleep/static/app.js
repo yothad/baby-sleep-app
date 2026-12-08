@@ -738,7 +738,11 @@ async function onAddFamily(ev) {
       name: f.name.value.trim(), birth_date: f.birth_date.value || null,
       access_until: endOfDayIso(f.access_until.value),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
-    const emails = [f.parent1.value, f.parent2.value].map((x) => x.trim()).filter(Boolean);
+    const typed = [f.parent1.value, f.parent2.value].map((x) => x.trim()).filter(Boolean);
+    // The same address twice (in any case) gets one invitation: two at once would both be
+    // created, and send two emails (review on #177). Addresses are case-insensitive.
+    const emails = typed.filter((e, i) => typed.findIndex((x) => x.toLowerCase() === e.toLowerCase()) === i);
+    const sameNote = emails.length < typed.length ? t("addFamily.sameEmail", { email: emails[0] }) : "";
     // Both at once: each waits for the email to really go (#172), so the consultant waits
     // for the slower one, not for both one after the other.
     const results = await Promise.allSettled(emails.map((email) =>
@@ -750,19 +754,21 @@ async function onAddFamily(ev) {
     });
     state.me = await api("/api/me");
     openClients();
-    if (failed.length) toast(t("addFamily.addedBut", { errors: failed.join("; ") }));
-    else if (!notSent.length) toast(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne"));
+    const withNote = (msg) => (sameNote ? `${msg} ${sameNote}` : msg);
+    if (failed.length) toast(withNote(t("addFamily.addedBut", { errors: failed.join("; ") })));
+    else if (!notSent.length) toast(withNote(t(emails.length > 1 ? "addFamily.addedMany" : "addFamily.addedOne")));
     // An invitation whose email didn't go: say so, with its link to copy (#172).
-    if (notSent.length) showAddFamilyResult(notSent);
+    if (notSent.length) showAddFamilyResult(notSent, failed.length ? "" : sameNote);
   } catch (e) { $("add-family-error").textContent = e.message; }
   finally { busy(btn, false); }
 }
 
 /** On "My families" after Add family: the invitations whose email couldn't be sent, each with
- * its link to copy (#172). */
-function showAddFamilyResult(invs) {
+ * its link to copy (#172). ``note``: an extra line (plain text), e.g. "same email twice". */
+function showAddFamilyResult(invs, note = "") {
   const box = $("add-family-result");
-  box.innerHTML = `<p>${t("addFamily.added")}</p>` + invs.map(inviteResultHtml).join("")
+  const extra = note ? ` ${escapeHtml(note)}` : "";
+  box.innerHTML = `<p>${t("addFamily.added")}${extra}</p>` + invs.map(inviteResultHtml).join("")
     + `<div class="copy"><button class="link" type="button" data-act="dismiss">${t("common.dismiss")}</button></div>`;
   wireCopyButtons(box, invs);
   box.querySelector("[data-act=dismiss]").addEventListener("click", () => { box.hidden = true; });

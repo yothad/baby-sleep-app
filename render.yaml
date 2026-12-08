@@ -27,8 +27,9 @@ services:
         sync: false      # https://<your-service>.onrender.com (used in invite links)
       - key: SUPABASE_SECRET_KEY
         sync: false      # sb_secret_...: invitation emails go through Supabase "Invite user" (#172)
-      # --- Invitation emails by SMTP: only used when SUPABASE_SECRET_KEY is empty, and
-      # Render's free plan blocks SMTP ports, so on Render this never connects (#172). ---
+      # --- SMTP: NOT read by the app any more. Invitations go only through Supabase
+      # (SUPABASE_SECRET_KEY above); Render's free plan blocks SMTP ports (#172). Left
+      # here (unused) until a fallback that works on Render is chosen (docs/BACKLOG.md). ---
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT
@@ -83,8 +84,9 @@ services:
         sync: false      # https://baby-sleep-staging-pons.onrender.com (or the URL Render gives)
       - key: SUPABASE_SECRET_KEY
         sync: false      # STAGING project's sb_secret_...: invitation emails via Supabase (#172)
-      # --- Invitation emails by SMTP: only used when SUPABASE_SECRET_KEY is empty, and
-      # Render's free plan blocks SMTP ports, so on Render this never connects (#172). ---
+      # --- SMTP: NOT read by the app any more. Invitations go only through Supabase
+      # (SUPABASE_SECRET_KEY above); Render's free plan blocks SMTP ports (#172). Left
+      # here (unused) until a fallback that works on Render is chosen (docs/BACKLOG.md). ---
       - key: SMTP_HOST
         value: smtp.gmail.com
       - key: SMTP_PORT

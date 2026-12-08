@@ -3,8 +3,9 @@
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
+import httpx
+
 from baby_sleep.models import BabyMember, Invitation
-from baby_sleep.services import email as email_svc
 from baby_sleep.services.invite_delivery import InviteSender, get_invite_sender
 
 
@@ -68,8 +69,8 @@ def test_funnel_b_partner_invited_by_email(client, signup, caplog):
     inv = r.json()
     assert inv["email"] == "dad@x.com" and inv["role"] == "parent"
     assert inv["link"].startswith("https://app.test/?invite=")
-    assert inv["email_sent"] is False  # no SMTP in tests: logged instead
-    assert "Mom invited you to Gili's sleep log" in caplog.text
+    assert inv["email_sent"] is False  # no Supabase secret key in tests: not sent
+    assert "Supabase invites aren't set up" in caplog.text  # and the server log says why
 
     # The landing page (not logged in) can show what it's about.
     public = client.get(f"/api/invitations/{token_from(inv['link'])}").json()
@@ -358,69 +359,19 @@ def test_invites_are_rate_limited(client, signup):
 # ---------- email ----------
 
 
-def test_invitation_email_content():
-    subject, text, html = email_svc.invitation_email(
-        inviter_name="Yotam <script>",
-        baby_name="Gili",
-        role=email_svc.Role.CONSULTANT,
-        link="https://app.test/?invite=abc",
-        access_until=datetime(2027, 1, 31, 12, tzinfo=UTC),
-        tz="Asia/Jerusalem",
-        expires_days=14,
-    )
-    assert subject == "Yotam <script> invited you to follow Gili's sleep log"
-    assert "access until 31 Jan 2027" in text and "https://app.test/?invite=abc" in text
-    assert "<script>" not in html and "&lt;script&gt;" in html  # escaped
-    assert "Add to home screen" in text and "Add to home screen" in html
-
-
-def test_email_sent_when_smtp_configured(client, signup, monkeypatch):
-    sent = []
-
-    class FakeSMTP:
-        def __init__(self, host, port, timeout):
-            sent.append(("connect", host, port))
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-        def starttls(self, context):
-            sent.append("tls")
-
-        def login(self, user, pw):
-            sent.append(("login", user, pw))
-
-        def send_message(self, msg):
-            sent.append(("send", msg["To"], msg["From"], msg["Subject"]))
+def test_email_failure_does_not_break_invite(client, signup):
+    """Supabase unreachable: the invitation is still created, and the answer says the
+    email wasn't sent, so the app shows the copy link (#172)."""
+    from pydantic import SecretStr
 
     from baby_sleep.config import get_settings
 
-    monkeypatch.setattr(email_svc.smtplib, "SMTP", FakeSMTP)
-    s = get_settings().model_copy(
-        update={"smtp_host": "smtp.gmail.com", "smtp_username": "app@gmail.com"}
-    )
-    client.app.dependency_overrides[get_invite_sender] = lambda: InviteSender(s)
-    mom = signup("mom@x.com", "Mom")
-    baby = add_baby(client, mom)
-    r = invite(client, mom, baby["id"], "dad@x.com")
-    assert r.json()["email_sent"] is True
-    assert ("connect", "smtp.gmail.com", 587) in sent and "tls" in sent
-    send = next(x for x in sent if x[0] == "send")
-    assert send[1] == "dad@x.com" and "app@gmail.com" in send[2] and "Gili" in send[3]
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("network down")
 
-
-def test_email_failure_does_not_break_invite(client, signup, monkeypatch):
-    def boom(*a, **k):
-        raise OSError("network down")
-
-    from baby_sleep.config import get_settings
-
-    monkeypatch.setattr(email_svc.smtplib, "SMTP", boom)
-    s = get_settings().model_copy(update={"smtp_host": "smtp.gmail.com", "smtp_username": "a@b"})
-    client.app.dependency_overrides[get_invite_sender] = lambda: InviteSender(s)
+    s = get_settings().model_copy(update={"supabase_secret_key": SecretStr("synthetic-key")})
+    sender = InviteSender(s, transport=httpx.MockTransport(unreachable))
+    client.app.dependency_overrides[get_invite_sender] = lambda: sender
     mom = signup("mom@x.com")
     baby = add_baby(client, mom)
     r = invite(client, mom, baby["id"], "dad@x.com")

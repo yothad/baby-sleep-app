@@ -112,6 +112,7 @@
   "addFamily.added": "Family added.",
   "addFamily.addedOne": "Family added. Invitation sent.",
   "addFamily.addedMany": "Family added. Invitations sent.",
+  "addFamily.sameEmail": "Both parent emails were the same ({email}), so only one invitation was created.",
   "main.sleep": "SLEEP",
   "main.wakeUp": "WAKE UP",
   "main.ariaStart": "Start sleep",

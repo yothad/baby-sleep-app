@@ -7,7 +7,8 @@
 //     copy-link button is there in both cases and copies the link from the answer;
 //   - consultant "Add family": both invitations are sent at once (not one after the other);
 //     when every email went, the toast says "Invitations sent"; when one didn't, no "sent"
-//     toast, and "My families" lists that invitation with its own copy-link button;
+//     toast, and "My families" lists that invitation with its own copy-link button; the same
+//     email typed twice (any case) gets one invitation and a message saying so (#177);
 //   - a page opened from the invite email (session in the URL hash with type=invite) asks for a
 //     first password and a name before the invitation, saves the name with the password and
 //     gets a fresh token before routing, then puts the normal "Set a new password" back; other
@@ -237,6 +238,36 @@ test("Add family with one parent: one invitation, \"Invitation sent\"", async ()
   await app.onAddFamily({ preventDefault() {}, target: addFamilyForm("") });
   assert.deepEqual(ctx.posts, ["dad@example.com"]);
   assert.deepEqual(ctx.toasts, [EN["addFamily.addedOne"]]);
+});
+
+for (const [lang, strings] of [["en", EN], ["he", HE]]) {
+  test(`${lang}: Add family with the same email twice: one invitation, and says so`, async () => {
+    const { app, $, ctx } = sandbox(strings, { "dad@example.com": { email_sent: true } });
+    await app.onAddFamily({ preventDefault() {}, target: addFamilyForm(" DAD@Example.com ") });
+    assert.deepEqual(ctx.posts, ["dad@example.com"]); // one invitation, not two
+    const same = strings["addFamily.sameEmail"].replace("{email}", "dad@example.com");
+    assert.deepEqual(ctx.toasts, [`${strings["addFamily.addedOne"]} ${same}`]);
+    assert.equal($("add-family-result").hidden, true);
+  });
+
+  test(`${lang}: Add family, same email twice and not sent: the note is in the result box`, async () => {
+    const { app, $, ctx } = sandbox(strings, { "dad@example.com": { email_sent: false } });
+    await app.onAddFamily({ preventDefault() {}, target: addFamilyForm("dad@example.com") });
+    assert.deepEqual(ctx.posts, ["dad@example.com"]);
+    assert.deepEqual(ctx.toasts, []);
+    const box = $("add-family-result");
+    assert.equal(box.hidden, false);
+    assert.ok(box.innerHTML.includes(strings["addFamily.sameEmail"].split("{email}")[0]), box.innerHTML);
+    assert.equal(box.innerHTML.match(/data-copy=/g).length, 1);
+  });
+}
+
+test("Add family, same email twice: the email in the note is escaped", async () => {
+  const email = "a<b@example.com";
+  const { app, $ } = sandbox(EN, { [email]: { email_sent: false } });
+  const f = addFamilyForm(email); f.parent1.value = email;
+  await app.onAddFamily({ preventDefault() {}, target: f });
+  assert.ok(!$("add-family-result").innerHTML.includes("a<b"), $("add-family-result").innerHTML);
 });
 
 test("connect() checks for the invite email before routing", () => {

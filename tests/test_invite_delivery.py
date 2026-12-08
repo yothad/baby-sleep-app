@@ -1,11 +1,12 @@
-"""Invitation emails: sent through Supabase "Invite user", SMTP, or not at all (#172).
+"""Invitation emails: sent through Supabase "Invite user", or not at all (#172).
 
 On Render the SMTP connection never opened (the free plan blocks SMTP ports), yet the app
 said "sent", because the answer was ``email_sent = SMTP is configured`` and the email went
 out in the background. Now the email is sent before answering and ``email_sent`` is what
-really happened; Supabase's "Invite user" is used when the secret key is set, and for an
+really happened. Supabase's "Invite user" is the only way (SMTP was removed); for an
 address that already has a login, Supabase's sign-in link (so both answer "sent", and the
-inviter can't learn from the answer whether an address has an account).
+inviter can't learn from the answer whether an address has an account). Without the
+secret key, nothing is sent and the server logs an error.
 
 No test touches the network: Supabase is answered by an ``httpx.MockTransport``.
 """
@@ -21,8 +22,7 @@ from pydantic import SecretStr
 
 from baby_sleep import tuning
 from baby_sleep.config import Settings, get_settings
-from baby_sleep.models import Invitation, Role
-from baby_sleep.services import email as email_svc
+from baby_sleep.models import Invitation
 from baby_sleep.services.invite_delivery import (
     DeliveryOutcome,
     InviteMessage,
@@ -36,24 +36,16 @@ LINK = "https://app.test/?invite=synthetic-token-0123456789"
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
-def settings(supabase: bool = True, smtp: bool = False) -> Settings:
-    """The test settings with Supabase invites and/or SMTP switched on."""
-    update: dict[str, object] = {"supabase_secret_key": SecretStr(SECRET if supabase else "")}
-    if smtp:
-        update |= {"smtp_host": "smtp.gmail.com", "smtp_username": "app@example.com"}
-    return get_settings().model_copy(update=update)
+def settings(supabase: bool = True) -> Settings:
+    """The test settings with Supabase invites switched on (or off)."""
+    return get_settings().model_copy(
+        update={"supabase_secret_key": SecretStr(SECRET if supabase else "")}
+    )
 
 
-def message(role: Role = Role.PARENT) -> InviteMessage:
+def message() -> InviteMessage:
     return InviteMessage(
-        to="dad@example.com",
-        link=LINK,
-        inviter_name="Mom",
-        baby_name="Synthetic Baby",
-        role=role,
-        access_until=None,
-        tz="Asia/Jerusalem",
-        expires_days=14,
+        to="dad@example.com", link=LINK, inviter_name="Mom", baby_name="Synthetic Baby"
     )
 
 
@@ -116,7 +108,7 @@ EXISTING_OLD = {"code": 422, "msg": "A user with this email address has already 
 
 def test_supabase_invite_sent_with_our_link_and_names():
     fake = FakeSupabase()
-    assert fake.sender().send(message(Role.CONSULTANT)) is DeliveryOutcome.SENT
+    assert fake.sender().send(message()) is DeliveryOutcome.SENT
     (req,) = fake.requests
     assert req.method == "POST"
     assert str(req.url).startswith("https://testproject.supabase.co/auth/v1/invite?")
@@ -197,43 +189,28 @@ def test_supabase_error_message_text_is_not_logged(caplog):
     assert "500 unexpected_failure" in caplog.text and SECRET not in caplog.text
 
 
-def test_not_configured_logs_the_link_and_says_not_sent(caplog):
+def test_not_configured_logs_an_error_and_says_not_sent(caplog):
+    """No SMTP fallback (Yotam, #177): without Supabase nothing is sent, nothing is tried,
+    and the server log says clearly why. The token stays out of the log (and Sentry)."""
     caplog.set_level(logging.WARNING, "baby_sleep.email")
-    outcome = InviteSender(settings(supabase=False)).send(message())
-    assert outcome is DeliveryOutcome.NOT_CONFIGURED and not outcome.sent
-    assert LINK in caplog.text  # local runs: the link is in the server log
-
-
-def test_supabase_is_preferred_over_smtp(monkeypatch):
-    """With both set up, only Supabase is tried: SMTP can't connect on Render."""
-
-    def no_smtp(*a, **k):
-        raise AssertionError("SMTP must not be tried")
-
-    monkeypatch.setattr(email_svc.smtplib, "SMTP", no_smtp)
-    fake = FakeSupabase(status=500, body={"msg": "down"})
-    assert fake.sender(smtp=True).send(message()) is DeliveryOutcome.FAILED
-    assert len(fake.requests) == 1
-
-
-def test_smtp_used_when_supabase_is_not_set_up(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        "baby_sleep.services.invite_delivery.send_email",
-        lambda to, subject, text, html_body, s: calls.append((to, subject)) or True,
+    outcome = InviteSender(settings(supabase=False), transport=httpx.MockTransport(_no_call)).send(
+        message()
     )
-    sender = InviteSender(settings(supabase=False, smtp=True))
-    assert sender.send(message()) is DeliveryOutcome.SENT
-    assert calls == [("dad@example.com", "Mom invited you to Synthetic Baby's sleep log")]
+    assert outcome is DeliveryOutcome.NOT_CONFIGURED and not outcome.sent
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "Supabase invites aren't set up" in errors[0].getMessage()
+    assert "dad@example.com" in caplog.text and LINK not in caplog.text
 
 
-def test_smtp_failure_is_failed(monkeypatch):
-    def boom(*a, **k):
-        raise OSError("Network is unreachable")
+def test_not_configured_with_an_http_supabase_url(caplog):
+    """A local Supabase (``http://``) doesn't count as set up, even with a key."""
+    s = settings().model_copy(update={"supabase_url": "http://127.0.0.1:54321"})
+    sender = InviteSender(s, transport=httpx.MockTransport(_no_call))
+    assert sender.send(message()) is DeliveryOutcome.NOT_CONFIGURED
 
-    monkeypatch.setattr(email_svc.smtplib, "SMTP", boom)
-    sender = InviteSender(settings(supabase=False, smtp=True))
-    assert sender.send(message()) is DeliveryOutcome.FAILED
+
+def _no_call(request: httpx.Request) -> httpx.Response:
+    raise AssertionError("nothing may be called when Supabase invites aren't set up")
 
 
 def test_secret_key_and_token_never_logged(caplog):
@@ -314,8 +291,8 @@ def test_api_not_sent_still_gives_a_working_link(client, signup, db_session_fact
 
 
 def test_api_not_configured_says_not_sent(client, signup):
-    # The test settings have no secret key and no SMTP (conftest).
-    assert not get_settings().supabase_invite_enabled and not get_settings().email_enabled
+    # The test settings have no secret key (conftest).
+    assert not get_settings().supabase_invite_enabled
     mom, baby_id = _family(client, signup)
     assert _invite(client, mom, baby_id)["email_sent"] is False
 

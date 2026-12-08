@@ -25,7 +25,7 @@ Render's free plan blocks outgoing SMTP ports, so the app on Render can't reach 
 - An address that **already has a login** can't be invited by Supabase, so it gets Supabase's **sign-in link** ("Magic Link" email) instead, which opens the same invitation. The inviter sees "Invitation sent" in both cases, so the app never tells anyone whether an address has an account.
 - If the email can't be sent, the inviter sees "The email couldn't be sent: copy this link…" with **Copy invite link**, never "sent".
 
-Do this once for **production** and once for **staging**, each with its own project's values. **Do staging before the change reaches staging** (and production before a release): until the key is set, the app falls back to SMTP, and on Render every invitation then waits for the blocked SMTP connection (about 20 s) before showing the copy link.
+Do this once for **production** and once for **staging**, each with its own project's values. **Do staging before the change reaches staging** (and production before a release): until the key is set, **no invitation emails are sent at all** (there's no SMTP fallback any more): every invitation shows the copy link, and the server logs `Invitation email to … not sent: Supabase invites aren't set up`.
 
 ### 1. Render: add the secret key (5 min)
 1. Supabase → the project (production: `baby-sleep`; staging: `baby-sleep-staging`) → **Project Settings → API Keys → Secret keys** → **+ New secret key**, name it `render-invites` (a separate key, so you can revoke it alone later) → copy it (`sb_secret_…`).
@@ -33,7 +33,7 @@ Do this once for **production** and once for **staging**, each with its own proj
 
 This key can create and change logins: keep it only in Render's environment (and your password manager). Never paste it into the repo, a chat, an issue or a screenshot. The app sends it only to Supabase, and never logs it or shows it.
 
-The `SMTP_*` variables can stay: with the secret key set, they're not used.
+The app no longer reads the `SMTP_*` variables (invitations go only through Supabase). They can stay on Render, unused, until a fallback that works on Render is chosen (see `docs/BACKLOG.md`).
 
 ### 2. Supabase: the two email texts (10 min)
 Supabase → the project → **Authentication → Emails → Templates**. Paste the texts below (the same for both projects) and **Save** each.
@@ -83,9 +83,9 @@ Message body (Source / HTML):
 3. Open it on the phone and tap **Accept invitation**: the app asks you to **Choose a password** and your name, then shows **Join *baby*'s sleep log** → **Accept**.
 4. Invite an address that **already has** a staging login: the app also says **"Invitation sent to …"**, and that address gets "Your sign-in link for Baby Sleep Log". Tapping **Sign in** opens the invitation.
 5. As a consultant: **＋ Add family** with two parent emails. If every email went: "Family added. Invitations sent." If one didn't, **My families** lists it with **Copy invite link**.
-6. If invitations say "couldn't be sent": Render → the service → **Logs**, look for `Supabase invite to … failed:` (or `Supabase sign-in link to … failed:`) with the status and Supabase's error code. A wrong or missing `SUPABASE_SECRET_KEY` shows `401`; `429` / `over_email_send_rate_limit` means the email limit in step 3.
+6. If invitations say "couldn't be sent": Render → the service → **Logs**, look for `Supabase invite to … failed:` (or `Supabase sign-in link to … failed:`) with the status and Supabase's error code. A wrong `SUPABASE_SECRET_KEY` shows `401`; `429` / `over_email_send_rate_limit` means the email limit in step 3. A **missing** key (or an `http://` `SUPABASE_URL`) shows `Invitation email to … not sent: Supabase invites aren't set up`.
 
-**Locally:** the app uses Supabase for invitations only with an `https://` `SUPABASE_URL`. With a local Supabase on `http://127.0.0.1:54321`, or without the secret key, it falls back to SMTP, or just logs the link.
+**Locally:** the app uses Supabase for invitations only with an `https://` `SUPABASE_URL`. With a local Supabase on `http://127.0.0.1:54321`, or without the secret key, no invitation email is sent: the server logs an error and the app shows the copy-link button.
 
 ---
 
@@ -116,10 +116,7 @@ Render → `baby-sleep` → **Environment** → **Add environment variable** for
 | `SUPABASE_URL` | `https://wmmvbmusovafxitzsrhi.supabase.co` |
 | `SUPABASE_PUBLISHABLE_KEY` | the `sb_publishable_…` key |
 | `APP_BASE_URL` | `https://baby-sleep-slmp.onrender.com` |
-| `SMTP_HOST` | `smtp.gmail.com` |
-| `SMTP_PORT` | `587` |
-| `SMTP_USERNAME` | the app Gmail address |
-| `SMTP_PASSWORD` | the Gmail **app password** (16 characters, no spaces) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` | no longer used by the app (since #172, invitations go through Supabase); can be left empty |
 | `SUPABASE_SECRET_KEY` | for invitation emails: see [Invitation emails through Supabase](#invitation-emails-through-supabase-172) |
 | `SUPABASE_JWT_SECRET` | *only* if step 1 said Legacy HS256 and you didn't migrate |
 
@@ -204,9 +201,9 @@ You don't need to create any tables. The app does that on its first deploy.
 2. Click **New → Blueprint** and pick `yothad/baby-sleep-app`. Render reads `render.yaml` and shows two web services: `baby-sleep` (production, this section) and `baby-sleep-staging` (staging, set up in [§8](#8-staging-the-dev-app)).
 3. Fill in the variables it asks for:
    - `DATABASE_URL`: paste the value from step 2.
-   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`, `SMTP_USERNAME`, `SMTP_PASSWORD`: see [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 1–3.
+   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`: see [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 1–3.
    - `SENTRY_DSN`: leave **empty** for now (step 7).
-   - `ENVIRONMENT=prod`, `SMTP_HOST` and `SMTP_PORT` are preset.
+   - `ENVIRONMENT=prod` is preset (so are `SMTP_HOST` and `SMTP_PORT`, which the app no longer reads; leave `SMTP_USERNAME` and `SMTP_PASSWORD` empty).
 4. Click **Apply**. The first deploy takes about 3–5 minutes. In the logs you should see:
    ```
    Running upgrade  -> 2e4d9efcb5e4, initial schema
@@ -300,7 +297,7 @@ After the release that adds it to `render.yaml` is merged into `main`:
 | `SUPABASE_URL` | staging Project URL |
 | `SUPABASE_PUBLISHABLE_KEY` | staging publishable key |
 | `APP_BASE_URL` | `https://baby-sleep-staging-pons.onrender.com` |
-| `SMTP_USERNAME`, `SMTP_PASSWORD` | same as production |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | not used by the app any more: leave empty |
 | `SUPABASE_SECRET_KEY` | a secret key of the **staging** project, for invitation emails: see [Invitation emails through Supabase](#invitation-emails-through-supabase-172) |
 | `LLM_API_KEY` | same Groq key as production is fine (free tier, shared limit), or a second free key |
 | `APP_VARIANT` | `staging` (set by `render.yaml`): orange STAGING icons and the name "Sleep Log (staging)", so it's never mistaken for the live app |
@@ -437,7 +434,7 @@ The backup includes the migration version, so the next deploy carries on from th
 | Secret | Password manager | Render env | GitHub secret | Your PC |
 |---|---|---|---|---|
 | Supabase DB password / `DATABASE_URL` | ✅ | ✅ | ✅ `SUPABASE_DB_URL` | only typed in when needed |
-| Gmail app password (`SMTP_PASSWORD`) | ✅ | ✅ | – | – |
+| Gmail app password (for Supabase's SMTP settings; `SMTP_PASSWORD` on Render is no longer used) | ✅ | – | – | – |
 | App Gmail account + backup codes | ✅ | – | – | – |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | Production Supabase secret key (`SUPABASE_SECRET_KEY`, invitation emails) | ✅ | ✅ | – | – |

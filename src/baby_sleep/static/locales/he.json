@@ -112,6 +112,7 @@
   "addFamily.added": "המשפחה נוספה.",
   "addFamily.addedOne": "המשפחה נוספה. ההזמנה נשלחה.",
   "addFamily.addedMany": "המשפחה נוספה. ההזמנות נשלחו.",
+  "addFamily.sameEmail": "שתי כתובות האימייל של ההורים זהות ({email}), אז נוצרה הזמנה אחת.",
   "main.sleep": "נרדם/ה",
   "main.wakeUp": "התעורר/ה",
   "main.ariaStart": "התחלת שינה",

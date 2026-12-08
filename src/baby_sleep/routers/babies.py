@@ -174,7 +174,6 @@ def invite(
         raise _http(e) from e
     limiter.record_failure(key)
 
-    s = get_settings()
     link = invite_link(created.raw_token)
     # Sent before answering (not in the background), so the answer says whether the email
     # really went; if not, the app shows the copy-link fallback (#172).
@@ -184,10 +183,6 @@ def invite(
             link=link,
             inviter_name=access.user.display_name,
             baby_name=access.baby.name,
-            role=body.role,
-            access_until=body.access_until,
-            tz=access.baby.timezone,
-            expires_days=s.invitation_days,
         )
     )
     return invitation_out(created.invitation, email_sent=outcome.sent, link=link)
