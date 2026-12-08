@@ -42,8 +42,8 @@ from baby_sleep.sleepstats.store import load_daily, recompute_all
 
 TZ = ZoneInfo("Asia/Jerusalem")
 WINDOW = 10
-# The tests' "today". 8 Dec 2026 is a day the trimming bug of #180 showed on. Must be in
-# the past, so the stats (which run up to the real today) cover it.
+# The tests' "today". 8 Dec 2026 is a day the trimming bug of #180 showed on. Must be the
+# real today or earlier, so the stats (which run up to the real today) cover it.
 TODAY = date(2026, 12, 8)
 
 
@@ -200,17 +200,18 @@ _SWEEP_DAYS += [date(2026, 11, 1), date(2026, 11, 30), date(2026, 12, 7), TODAY]
 
 @pytest.mark.parametrize("at", [time(8, 0), time(13, 0), time(23, 30)], ids=str)
 @pytest.mark.parametrize("today", _SWEEP_DAYS, ids=str)
-@pytest.mark.parametrize("first_run", [True, False], ids=["fresh", "trim"])
+@pytest.mark.parametrize("last_run_days_ago", [None, 4, 40], ids=["fresh", "trim", "stale"])
 def test_the_window_is_exact_on_any_day(
-    db: Session, demo: Baby, today: date, at: time, first_run: bool
+    db: Session, demo: Baby, today: date, at: time, last_run_days_ago: int | None
 ) -> None:
     """#180: when the first day of the window starts with an early-morning nap (rule 4a),
     deleting the night before it turned that nap into a short "night" of the day before:
-    a stray day, with its stats, just outside the window. Checked on a fresh build and
-    on a refresh that trims, at several dates and times of day."""
+    a stray day, with its stats, just outside the window. Checked on a fresh build, on a
+    refresh that trims, and on a refresh after a gap longer than the window ("stale"),
+    at several dates and times of day."""
     svc = DemoService(db, window_days=WINDOW)
-    if not first_run:
-        svc.refresh(demo, now=_morning(4, today))
+    if last_run_days_ago is not None:
+        svc.refresh(demo, now=_morning(last_run_days_ago, today))
     now = datetime.combine(today, at, tzinfo=TZ).astimezone(UTC)
     svc.refresh(demo, now=now)
     first_kept = today - timedelta(days=WINDOW)
@@ -221,6 +222,16 @@ def test_the_window_is_exact_on_any_day(
         )
     )
     assert old_stats == 0
+
+
+def test_refresh_after_a_gap_longer_than_the_window_rebuilds_it(db: Session, demo: Baby) -> None:
+    """QA, PR #186: the daily refresh didn't run for longer than the window (a paused
+    workflow). One run must rebuild the whole window, not leave the log empty or short."""
+    svc = DemoService(db, window_days=WINDOW)
+    svc.refresh(demo, now=datetime.combine(date(2026, 11, 1), time(8), tzinfo=TZ))
+    svc.refresh(demo, now=datetime.combine(TODAY, time(8), tzinfo=TZ))
+    first_kept = TODAY - timedelta(days=WINDOW)
+    assert _sleep_days(db, demo) == [first_kept + timedelta(days=k) for k in range(WINDOW)]
 
 
 def test_refresh_recomputes_the_demo_babys_stats(db: Session, demo: Baby) -> None:
