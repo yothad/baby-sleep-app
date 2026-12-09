@@ -40,7 +40,7 @@ PASSED_ON = (
     *("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA"),
     # A test run under a fake clock (libfaketime, #202): the server keeps the tests' clock
     # and time zone, so the tokens they sign are not "from the future". Unset normally.
-    *("TZ", "LD_PRELOAD", "FAKETIME", "FAKETIME_DONT_RESET"),
+    *("TZ", "LD_PRELOAD", "FAKETIME", "FAKETIME_DONT_RESET", "FAKETIME_SHARED"),
 )
 
 
