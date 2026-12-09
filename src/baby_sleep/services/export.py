@@ -43,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, BabyMember, Comment, SleepSession, User, utcnow
+from baby_sleep.services.auto_stop import shown_as_auto_stopped
 from baby_sleep.services.sleep import sleep_labels
 from baby_sleep.sleepstats.daily import Interval, SleepLabel
 
@@ -127,9 +128,12 @@ class _LogData:
     now: datetime
 
 
-def _load(db: Session, baby: Baby) -> _LogData:
-    """Read the baby's sleeps (oldest first), comments and the names of who wrote them."""
+def _load(db: Session, baby: Baby, auto_stop_shown: bool = False) -> _LogData:
+    """Read the baby's sleeps (oldest first), comments and the names of who wrote them.
+    ``auto_stop_shown``: an overdue open sleep ends at its automatic stop, unsaved, as the
+    parents will see it (a consultant's file, #176)."""
     tz = ZoneInfo(baby.timezone)
+    now = utcnow()
     sessions = list(
         db.scalars(
             select(SleepSession)
@@ -137,6 +141,8 @@ def _load(db: Session, baby: Baby) -> _LogData:
             .order_by(SleepSession.start_at)
         )
     )
+    if auto_stop_shown:
+        sessions = shown_as_auto_stopped(db, baby, sessions, now)
     names: dict[uuid.UUID, str] = {
         u.id: u.display_name
         for u in db.scalars(
@@ -156,7 +162,7 @@ def _load(db: Session, baby: Baby) -> _LogData:
     for c in comments:
         if c.sleep_session_id:
             comment_count[c.sleep_session_id] += 1
-    return _LogData(tz, sessions, names, comments, comment_count, utcnow())
+    return _LogData(tz, sessions, names, comments, comment_count, now)
 
 
 def _sleep_log_rows(data: _LogData, labels: dict[uuid.UUID, SleepLabel]) -> list[list[Cell]]:
@@ -200,9 +206,10 @@ def _sleep_log_sheet(wb: Workbook, rows: list[list[Cell]]) -> None:
     _finish(ws)
 
 
-def build_workbook(db: Session, baby: Baby) -> bytes:
-    """The whole log as an Excel file: "Sleep log", "Daily totals" and "Comments"."""
-    data = _load(db, baby)
+def build_workbook(db: Session, baby: Baby, auto_stop_shown: bool = False) -> bytes:
+    """The whole log as an Excel file: "Sleep log", "Daily totals" and "Comments".
+    ``auto_stop_shown``: as in ``_load`` (a consultant's file, #176)."""
+    data = _load(db, baby, auto_stop_shown)
     tz, sessions, names, comments, now = data.tz, data.sessions, data.names, data.comments, data.now
     # Sleep day and night/nap from sleepstats (#14), the same as the log screen.
     labels = sleep_labels(db, baby, sessions, now)
@@ -320,9 +327,9 @@ def _csv_bytes(rows: list[Sequence[Cell]]) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-def build_csv(db: Session, baby: Baby) -> bytes:
+def build_csv(db: Session, baby: Baby, auto_stop_shown: bool = False) -> bytes:
     """The "Sleep log" sheet as a CSV file: the same columns and rows as the Excel file."""
-    data = _load(db, baby)
+    data = _load(db, baby, auto_stop_shown)
     labels = sleep_labels(db, baby, data.sessions, data.now)
     return _csv_bytes([SLEEP_LOG_HEADERS, *_sleep_log_rows(data, labels)])
 
