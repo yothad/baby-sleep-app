@@ -4,8 +4,9 @@ The rules under test:
 
 * The file has the columns of the export's "Sleep log" sheet. Only **Fell asleep** and
   **Woke up** are needed; **Notes**, **Fell asleep where** and **Fell asleep how** are read
-  when present; every other column (sleep day, minutes, ...) is filled by the app and ignored.
-  So an exported file can be edited and uploaded back.
+  when present; every other column (sleep day, minutes, how logged, ended, ...) is filled by
+  the app and ignored. So an exported file can be edited and uploaded back, with or without
+  the "Ended" column of #174 (files exported before it don't have it).
 * Times in the file are wall-clock times **on the baby's clock** (as the export writes them).
 * ``?dry_run=true`` returns the **preview**: each line "new", "duplicate" or "problem" with
   its problems, and a long-sleep flag. Nothing is saved.
@@ -35,11 +36,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep import tuning
-from baby_sleep.models import Baby, BabyMember, SleepSession, SleepSource, User
+from baby_sleep.models import Baby, BabyMember, EndReason, SleepSession, SleepSource, User
 from baby_sleep.schemas import BULK_MAX_ROWS
 from baby_sleep.services import sleep_bulk, sleep_import
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
 from tests.conftest import World, assert_stats_match_recompute
+from tests.test_export import one_sleep_of_each_ending
 
 IL = ZoneInfo("Asia/Jerusalem")  # the synthetic baby's time zone (the default)
 # A whole minute a few days back, on the baby's clock.
@@ -574,6 +576,54 @@ def test_an_exported_file_uploads_back_as_duplicates(
         assert r.status_code == 200, (name, r.text)
         assert [x["status"] for x in r.json()["rows"]] == ["duplicate", "duplicate"], name
     assert _count(db_session_factory, world.baby_id) == 2
+
+
+def _without_last_column(data: bytes, name: str) -> bytes:
+    """An exported file with its last column ("Ended") taken off: a file exported before #174."""
+    if name.endswith(".csv"):
+        rows = list(csv.reader(io.StringIO(data.decode("utf-8-sig"))))
+        assert rows[0][-1] == "Ended"
+        return _csv([r[:-1] for r in rows[1:]], header=rows[0][:-1])
+    wb = load_workbook(io.BytesIO(data))
+    ws = wb["Sleep log"]
+    assert ws.cell(1, ws.max_column).value == "Ended"
+    ws.delete_cols(ws.max_column)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_an_export_with_or_without_the_ended_column_uploads_back_as_duplicates(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#174: the "Ended" column (button / automatic / typed) is ignored by the upload, so a
+    new export and one from before the column both round-trip: every sleep a duplicate (the
+    running one too), whatever way it ended, and nothing saved."""
+    one_sleep_of_each_ending(client, world, db_session_factory)
+    for path, name in (("export.csv", "log.csv"), ("export.xlsx", "log.xlsx")):
+        exported = client.get(f"/api/babies/{world.baby_id}/sleep/{path}", headers=world.mom)
+        assert exported.status_code == 200
+        for data in (exported.content, _without_last_column(exported.content, name)):
+            r = _upload(client, world, data, name=name)
+            assert r.status_code == 201, (name, r.text)
+            body = r.json()
+            assert [x["status"] for x in body["rows"]] == ["duplicate"] * 4, (name, body)
+            assert (body["added"], body["skipped"], body["problems"]) == (0, 4, 0), name
+    assert _count(db_session_factory, world.baby_id) == 4
+
+
+def test_the_ended_column_of_a_new_line_is_ignored(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Whatever "Ended" says in a file (even "automatic" or a stray word), an uploaded sleep
+    was typed in: it is saved as ended by hand, and the cell never makes a problem."""
+    header = ["Fell asleep", "Woke up", "Ended"]
+    data = _csv([[_at(9), _at(10), "automatic"], [_at(13), _at(14), "whenever"]], header=header)
+    r = _upload(client, world, data)
+    assert r.status_code == 201, r.text
+    assert r.json()["added"] == 2
+    sleeps = _sleeps(db_session_factory, world.baby_id)
+    assert [s.end_reason for s in sleeps] == [EndReason.MANUAL, EndReason.MANUAL]
 
 
 def test_a_line_with_seconds_matches_a_sleep_to_the_minute(

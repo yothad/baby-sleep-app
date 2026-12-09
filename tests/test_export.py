@@ -2,9 +2,13 @@
 
 import csv
 import io
-from datetime import datetime, timedelta
+import uuid
+from datetime import datetime, time, timedelta
 
 from openpyxl import load_workbook
+
+from baby_sleep.models import Baby
+from tests.test_auto_stop import DAY, at, born_months_before
 
 
 def _add(client, world, start, end, notes=None):
@@ -108,11 +112,56 @@ def test_export_has_where_and_how_columns(client, world):
 
     wb = load_workbook(io.BytesIO(_export(client, world, world.consultant).content))
     log = list(wb["Sleep log"].iter_rows(values_only=True))
-    assert log[0][-2:] == ("Fell asleep where", "Fell asleep how")
+    assert log[0][10:12] == ("Fell asleep where", "Fell asleep how")
     # Existing columns keep their places (Notes is still the 8th).
     assert log[0][7] == "Notes"
-    assert log[1][-2:] == ("stroller", "on their own")
-    assert log[2][-2:] == (None, None)
+    assert log[1][10:12] == ("stroller", "on their own")
+    assert log[2][10:12] == (None, None)
+
+
+def one_sleep_of_each_ending(client, world, db_session_factory) -> None:
+    """Four sleeps of a 9-month-old, one per way a sleep ends (#174), oldest first:
+    typed in, stopped automatically (a nap left running past its 3 h limit, closed when the
+    app is opened), ended with WAKE UP, and one still running."""
+    with db_session_factory() as s:
+        baby = s.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        baby.birth_date = born_months_before(DAY, 9)
+        s.commit()
+    base = f"/api/babies/{world.baby_id}/sleep"
+    night_before = at(DAY - timedelta(days=1), 19)
+    typed = {"start_at": night_before.isoformat(), "end_at": at(DAY, 6, 30).isoformat()}
+    assert client.post(base, json=typed, headers=world.mom).status_code == 201
+    r = client.post(f"{base}/start", json={"at": at(DAY, 10).isoformat()}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    client.get(f"{base}/status", headers=world.mom)  # stops the nap at 13:00 (auto_limit)
+    r = client.post(f"{base}/start", json={"at": at(DAY, 15).isoformat()}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    r = client.post(f"{base}/stop", json={"at": at(DAY, 16).isoformat()}, headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert client.post(f"{base}/start", headers=world.mom).status_code == 201
+
+
+def test_export_says_how_each_sleep_ended(client, world, db_session_factory):
+    """#174: a last column "Ended" (button / automatic / typed), so a guessed end of a
+    forgotten sleep isn't read as a real wake-up. "How logged" still says how it started."""
+    one_sleep_of_each_ending(client, world, db_session_factory)
+    wb = load_workbook(io.BytesIO(_export(client, world, world.consultant).content))
+    log = list(wb["Sleep log"].iter_rows(values_only=True))
+    assert log[0][-1] == "Ended"
+    assert log[0][6] == "How logged" and log[0][10:12] == ("Fell asleep where", "Fell asleep how")
+    assert [(row[6], row[-1]) for row in log[1:]] == [
+        ("manual", "typed"),
+        ("button", "automatic"),  # started with SLEEP, ended by the app at the 3 h limit
+        ("button", "button"),
+        ("button", None),  # still running: it hasn't ended
+    ]
+    assert log[2][2:4] == (datetime.combine(DAY, time(10)), datetime.combine(DAY, time(13)))
+
+    # The CSV file has the same column and values; the running sleep's cell is empty.
+    rows = _csv_rows(client, world, world.mom)
+    assert rows[0][-1] == "Ended"
+    assert [r[-1] for r in rows[1:]] == ["typed", "automatic", "button", ""]
 
 
 # ---------- CSV export (#38) and text that looks like a formula (#47) ----------
@@ -165,12 +214,14 @@ def test_csv_export_has_the_sleep_log_sheet(client, world):
         "1",
         "",
         "",
+        "typed",
     ]
     nap = rows[2]
     assert nap[3:6] == ["2026-11-01 11:30", "1:30", "90.3"]  # seconds kept in the minutes
-    assert nap[7] == "שינה בעגלה" and nap[-2:] == ["stroller", "on their own"]
+    assert nap[7] == "שינה בעגלה" and nap[10:12] == ["stroller", "on their own"]
     running = rows[3]
     assert running[3] == "still asleep" and running[4:6] == ["", ""] and running[6] == "button"
+    assert running[-1] == ""  # "Ended": not yet
     assert len(rows) == 4
 
 
