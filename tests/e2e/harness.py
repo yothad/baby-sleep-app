@@ -165,6 +165,9 @@ class Api:
             base_url=base_url, headers={"Authorization": f"Bearer {person.token()}"}, timeout=10
         )
 
+    def close(self) -> None:
+        self.client.close()
+
     def get(self, path: str, **kw: Any) -> Any:
         r = self.client.get(path, **kw)
         r.raise_for_status()
@@ -206,13 +209,20 @@ class App:
         self.base_url = base_url
         self.auth = auth
         self.contexts: list[BrowserContext] = []
+        self.apis: list[Api] = []
         self.page_errors: list[str] = []
+
+    def api(self, person: Person) -> Api:
+        """An ``Api`` for ``person``, closed with the app at the end of the test."""
+        api = Api(self.base_url, person)
+        self.apis.append(api)
+        return api
 
     def new_family(self, baby_name: str = "Test Baby") -> Family:
         """A new parent and baby, made through the API (fast; the screens are tested
         elsewhere)."""
         parent = self.auth.add(new_person("parent"))
-        api = Api(self.base_url, parent)
+        api = self.api(parent)
         api.get("/api/me")  # the first call creates the account
         baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
         return Family(parent, baby["id"], baby_name, api)
@@ -238,6 +248,9 @@ class App:
             service_workers="block",
         )
         ctx.set_default_timeout(WAIT_MS)
+        # A trace (each step with a screenshot and the page's DOM) is kept only if the test
+        # fails (close(failed_dir=...)); open it with `uv run playwright show-trace`.
+        ctx.tracing.start(screenshots=True, snapshots=True)
         self.contexts.append(ctx)
         ctx.expose_function("__e2eAuth", self.auth.handle)
         ctx.route("**/vendor/supabase-*.js", self._serve_fake_supabase)
@@ -268,6 +281,17 @@ class App:
     def _serve_fake_supabase(route: Any) -> None:
         route.fulfill(status=200, content_type="text/javascript", body=FAKE_SUPABASE_JS)
 
-    def close(self) -> None:
-        for ctx in self.contexts:
+    def close(self, failed_dir: Path | None = None) -> None:
+        """Close the pages and API clients. ``failed_dir``: the test failed, so save each
+        page's trace and a screenshot there (CI uploads them)."""
+        for i, ctx in enumerate(self.contexts):
+            if failed_dir is None:
+                ctx.tracing.stop()
+            else:
+                failed_dir.mkdir(parents=True, exist_ok=True)
+                for j, page in enumerate(ctx.pages):
+                    page.screenshot(path=failed_dir / f"page{i}-{j}.png", full_page=True)
+                ctx.tracing.stop(path=failed_dir / f"trace{i}.zip")
             ctx.close()
+        for api in self.apis:
+            api.close()

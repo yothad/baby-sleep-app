@@ -22,7 +22,8 @@ uv run pytest                             # SQLite (leaves out the browser tests
 uv run pytest -m smoke                    # smoke: app starts, health, main pages, migrations (seconds)
 uv run pytest -m e2e                      # browser tests in tests/e2e (Chromium, fake sign-in, ~20 s)
 uv run playwright install chromium        # once, only where Chromium isn't there (cloud sessions have it)
-uv run baby-sleep qa-seed --json qa.json  # synthetic QA families (2 parents, consultants, logs); never prod
+uv run baby-sleep qa-seed --json data/qa.json  # after `alembic upgrade head`: synthetic QA families
+                                          # (2 parents, consultants, logs); local SQLite/Postgres only, never prod
 TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py

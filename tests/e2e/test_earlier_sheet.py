@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import Api, App, Family, en, local_input, new_person
+from tests.e2e.harness import App, Family, en, local_input, new_person
 
 LEEWAY = timedelta(seconds=75)
 
@@ -119,15 +119,15 @@ def test_picker_takes_only_minutes_before_now(app: App) -> None:
     "Pick a time before now.", an empty picker is "Pick a time.", the picker's max is one
     minute ago, and nothing is saved."""
     family = app.new_family()
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
+    # Freeze the page's clock: "now" stays this instant, so the current minute can't turn
+    # into the previous one between filling the picker and pressing Save.
+    frozen = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=2)
+    page.clock.pause_at(frozen)
     _open_sheet(page)
     picker = page.locator("#when-form input[name=at]")
-    one_minute_ago = local_input(datetime.now(UTC) - timedelta(minutes=1))
-    assert picker.get_attribute("max") in (
-        one_minute_ago,
-        local_input(datetime.now(UTC) - timedelta(minutes=2)),  # the minute just turned
-    )
-    for when in (datetime.now(UTC), datetime.now(UTC) + timedelta(minutes=20)):
+    assert picker.get_attribute("max") == local_input(frozen - timedelta(minutes=1))
+    for when in (frozen, frozen + timedelta(minutes=20)):
         picker.fill(local_input(when))
         page.click("#when-form button[type=submit]")
         expect(page.locator("#when-error")).to_have_text(en("when.err.pickPast"))
@@ -157,7 +157,7 @@ def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
         json={"email": consultant.email, "role": "consultant", "access_until": until},
     )
     [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
-    consultant_api = Api(app.base_url, consultant)
+    consultant_api = app.api(consultant)
     consultant_api.get("/api/me")
     consultant_api.post(f"/api/invitations/{token}/accept")
 

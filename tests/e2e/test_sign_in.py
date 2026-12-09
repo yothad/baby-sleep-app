@@ -2,7 +2,7 @@
 
 from playwright.sync_api import expect
 
-from tests.e2e.harness import PASSWORD, Api, App, en, new_person
+from tests.e2e.harness import PASSWORD, App, en, new_person
 
 
 def test_log_in_wrong_then_right_password(app: App) -> None:
@@ -38,7 +38,7 @@ def test_sign_up_add_baby_then_log_out(app: App) -> None:
 
     # The account and the baby really are on the server, under the name typed at sign-up.
     signed_up = app.auth.people[person.email]
-    me = Api(app.base_url, signed_up).get("/api/me")
+    me = app.api(signed_up).get("/api/me")
     assert me["display_name"] == person.name
     assert [(b["name"], b["role"]) for b in me["babies"]] == [("Noa", "parent")]
 

@@ -70,7 +70,8 @@ def test_double_tap_undo_removes_the_mistaken_sleep(app: App) -> None:
 def test_add_a_sleep_by_hand(app: App) -> None:
     family = app.new_family()
     page = app.open(family.parent)
-    start, end = days_ago_at(3, 13, 5), days_ago_at(3, 14, 20)
+    day = days_ago_at(3, 0)  # once: around midnight two calls could land on different days
+    start, end = day + timedelta(hours=13, minutes=5), day + timedelta(hours=14, minutes=20)
 
     page.click("#manual-btn")
     sheet = page.locator("#manual-dialog")
@@ -106,7 +107,13 @@ def test_add_refuses_a_wake_up_in_the_future(app: App) -> None:
 
 def test_edit_a_sleep_from_the_log(app: App) -> None:
     family = app.new_family()
-    sleep = family.api.add_sleep(family.baby_id, days_ago_at(3, 9), days_ago_at(3, 10))
+    day = days_ago_at(3, 0)  # once: around midnight two calls could land on different days
+    start, end, new_end = (
+        day + timedelta(hours=9),
+        day + timedelta(hours=10),
+        day + timedelta(hours=10, minutes=30),
+    )
+    sleep = family.api.add_sleep(family.baby_id, start, end)
     page = app.open(family.parent)
 
     page.click("#log-btn")
@@ -117,17 +124,15 @@ def test_edit_a_sleep_from_the_log(app: App) -> None:
     page.click("#sleep-edit")
 
     expect(page.locator("#manual-title")).to_have_text(en("manual.editTitle"))
-    expect(page.locator("#manual-form input[name=start_at]")).to_have_value(
-        local_input(days_ago_at(3, 9))
-    )
-    page.fill("#manual-form input[name=end_at]", local_input(days_ago_at(3, 10, 30)))
+    expect(page.locator("#manual-form input[name=start_at]")).to_have_value(local_input(start))
+    page.fill("#manual-form input[name=end_at]", local_input(new_end))
     page.click("#manual-form button[type=submit]")
     expect(page.locator("#manual-dialog")).to_be_hidden()
     expect(page.locator("#toast")).to_have_text(en("manual.updated"))
 
     [saved] = family.api.sleeps(family.baby_id)
-    assert _when(saved["start_at"]) == days_ago_at(3, 9)  # untouched field: kept exactly
-    assert _when(saved["end_at"]) == days_ago_at(3, 10, 30)
+    assert _when(saved["start_at"]) == start  # untouched field: kept exactly
+    assert _when(saved["end_at"]) == new_end
     assert saved["duration_minutes"] == 90
     # The log on screen shows the new length.
     expect(page.locator(f'.entry[data-id="{sleep["id"]}"] .dur')).to_contain_text(

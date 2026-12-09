@@ -15,7 +15,15 @@ with the same email would simply be linked to the row (deps.py, rule 2).
 
 Running it again adds nothing new: people, babies and memberships are found by email and
 name; the full log is only topped up to last night, and the sparse log is only written
-once. It never deletes or overwrites anything, and the CLI refuses to run in production.
+once. It never deletes anything and never changes a row that is already there: a QA email
+already linked to a different Supabase account stops the seed with ``QASeedError``.
+
+Where it may run (``check_target``, called by ``QASeeder.seed`` itself, so no caller can
+skip it): never with ``ENVIRONMENT=prod``, and otherwise only on SQLite or a Postgres on this
+machine (localhost). A remote database (Supabase staging or production, reached from a
+laptop whose shell or ``.env`` holds its ``DATABASE_URL`` but not ``ENVIRONMENT=prod``) is
+refused unless ``allow_remote_db=True`` (``--allow-remote-db``), for a throwaway remote
+database on purpose. Production is refused even then.
 """
 
 import uuid
@@ -23,9 +31,10 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import URL, select
 from sqlalchemy.orm import Session
 
+from baby_sleep.config import Settings
 from baby_sleep.devtools import add_fake_days, ensure_app_user
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, SleepSession, SleepSource, User
 from baby_sleep.sleepstats.fake import Profile
@@ -41,6 +50,31 @@ FULL_BABY = "Full Baby"
 SPARSE_BABY = "Sparse Baby"
 # Written on the sparse log's sleeps, so they are recognisable as test data.
 QA_NOTE = "qa-seed"
+# Postgres hosts counted as "this machine". An empty host is a local Unix socket.
+LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
+
+
+class QASeedError(RuntimeError):
+    """The seed refused to run, or stopped before writing anything it shouldn't."""
+
+
+def check_target(settings: Settings, url: URL, allow_remote_db: bool = False) -> None:
+    """Raise ``QASeedError`` unless synthetic QA data may be written to the database at
+    ``url`` (the session's real connection, not only what the settings say).
+
+    Always refused with ``ENVIRONMENT=prod``. Otherwise SQLite and localhost Postgres are
+    fine; any other database only with ``allow_remote_db``."""
+    if settings.is_prod:
+        raise QASeedError("qa-seed never runs in production (ENVIRONMENT=prod)")
+    local = url.get_backend_name() == "sqlite" or (
+        url.get_backend_name() == "postgresql" and (url.host or "") in LOCAL_HOSTS
+    )
+    if not local and not allow_remote_db:
+        raise QASeedError(
+            f"qa-seed only writes to SQLite or a Postgres on this machine, not to "
+            f"{url.get_backend_name()} at {url.host}. This may be staging or production. "
+            "For a throwaway remote database, add --allow-remote-db."
+        )
 
 
 @dataclass(frozen=True)
@@ -107,13 +141,19 @@ class QASeedResult:
 
 
 class QASeeder:
-    """Creates (or tops up) the QA families in one database session. Doesn't commit."""
+    """Creates (or tops up) the QA families in one database session. Doesn't commit.
 
-    def __init__(self, db: Session) -> None:
+    ``settings`` and ``allow_remote_db`` decide where it may write (``check_target``)."""
+
+    def __init__(self, db: Session, settings: Settings, allow_remote_db: bool = False) -> None:
         self.db = db
+        self.settings = settings
+        self.allow_remote_db = allow_remote_db
 
     def seed(self, now: datetime | None = None, days: int = FULL_LOG_DAYS) -> QASeedResult:
-        """Create the two families and their logs; ``now`` is for tests (default: now, UTC)."""
+        """Create the two families and their logs; ``now`` is for tests (default: now, UTC).
+        Checks the target first, before a single query."""
+        check_target(self.settings, self.db.get_bind().engine.url, self.allow_remote_db)
         now = now or datetime.now(UTC)
         today = now.astimezone(ZoneInfo(QA_TIMEZONE)).date()
         users = {p.key: self._person(p) for p in PEOPLE}
@@ -122,7 +162,7 @@ class QASeeder:
             self.db,
             PERSON["parent1"].email,
             PERSON["parent1"].name,
-            PERSON["parent1"].auth_id,
+            None,  # the id is set (or checked) by _person, never overwritten
             _months_ago(today, 7),
             FULL_BABY,
         )
@@ -140,7 +180,7 @@ class QASeeder:
             self.db,
             PERSON["sparse_parent"].email,
             PERSON["sparse_parent"].name,
-            PERSON["sparse_parent"].auth_id,
+            None,
             _months_ago(today, 4),
             SPARSE_BABY,
         )
@@ -149,12 +189,22 @@ class QASeeder:
         return QASeedResult(full.id, sparse.id, added)
 
     def _person(self, p: QAPerson) -> User:
-        """Find the person by email (or create them), with their fixed Supabase id."""
+        """Find the person by email (or create them), with their fixed Supabase id.
+
+        An existing row keeps everything it has. Its Supabase id is only filled in when it
+        has none; one linked to a different Supabase account stops the seed, because
+        re-linking it would sign that account out of its data."""
         user = self.db.scalar(select(User).where(User.email == p.email))
         if user is None:
             user = User(email=p.email, display_name=p.name, account_type=p.account_type)
             self.db.add(user)
-        user.auth_id = p.auth_id
+        if user.auth_id is None:
+            user.auth_id = p.auth_id
+        elif user.auth_id != p.auth_id:
+            raise QASeedError(
+                f"{p.email} is already linked to another Supabase account; qa-seed leaves "
+                "it alone. Use a fresh database, or remove that user first."
+            )
         self.db.flush()
         return user
 

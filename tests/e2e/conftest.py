@@ -23,6 +23,8 @@ from tests.e2e.harness import PASSWORD, App, FakeAuth, Person
 from tests.live_server import LiveServer
 
 HERE = Path(__file__).resolve().parent
+# Where a failed test leaves its traces and screenshots (git-ignored; CI uploads it).
+ARTIFACTS = HERE.parents[1] / "test-results" / "e2e"
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -67,12 +69,17 @@ def browser() -> Iterator[Browser]:
 
 
 @pytest.fixture
-def app(browser: Browser, server: LiveServer, fake_auth: FakeAuth) -> Iterator[App]:
+def app(
+    request: pytest.FixtureRequest, browser: Browser, server: LiveServer, fake_auth: FakeAuth
+) -> Iterator[App]:
     """Pages of the app for one test. Fails the test if the page threw a JavaScript error
-    (the kind of bug #9 was), and shows the server's log when the test failed."""
+    (the kind of bug #9 was). When the test failed, its traces and screenshots go to
+    ``test-results/e2e/<test>/`` and the server's log into the report."""
     a = App(browser, server.url, fake_auth)
     yield a
-    a.close()
+    failed = getattr(request.node, "e2e_call_failed", False)
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in request.node.name)
+    a.close(failed_dir=ARTIFACTS / safe_name if failed else None)
     assert not a.page_errors, f"JavaScript errors on the page: {a.page_errors}"
 
 
@@ -80,6 +87,8 @@ def app(browser: Browser, server: LiveServer, fake_auth: FakeAuth) -> Iterator[A
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Any:
     """On a failure, add the end of the live server's log to the report."""
     report = yield
+    if report.when == "call":
+        item.e2e_call_failed = report.failed  # type: ignore[attr-defined]  # read by `app`
     srv = item.funcargs.get("server") if hasattr(item, "funcargs") else None
     if report.failed and isinstance(srv, LiveServer):
         report.sections.append(("live server log (last 3000 chars)", srv.log()[-3000:]))

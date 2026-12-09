@@ -21,7 +21,7 @@ import sys
 import time
 from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import IO, Self
 
 import httpx
 from alembic import command
@@ -31,6 +31,10 @@ from tests.conftest import TEST_JWT_SECRET, TEST_SUPABASE_URL
 
 ROOT = Path(__file__).resolve().parents[1]
 STARTUP_TIMEOUT_S = 30
+# The only variables passed on from the test's own environment: what Python, uv and a
+# subprocess need to run. Everything the app reads comes from LiveServer.env, so a key in a
+# developer's shell (today's or one added later) never reaches the server under test.
+PASSED_ON = ("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "VIRTUAL_ENV")
 
 
 def free_port() -> int:
@@ -85,13 +89,20 @@ class LiveServer:
             **(env or {}),
         }
         self._proc: subprocess.Popen[bytes] | None = None
+        self._log: IO[bytes] | None = None
+
+    def process_env(self) -> dict[str, str]:
+        """The environment of the server and CLI processes: the few basics in
+        ``PASSED_ON`` from ours, then the app's settings from ``self.env``."""
+        basics = {k: v for k in PASSED_ON if (v := os.environ.get(k)) is not None}
+        return {**basics, **self.env}
 
     def run_cli(self, *args: str) -> str:
         """Run ``baby-sleep <args>`` against this server's database; returns its output."""
         done = subprocess.run(  # noqa: S603 - our own CLI with fixed arguments
             [sys.executable, "-m", "baby_sleep.cli", *args],
             cwd=self.workdir,
-            env={**os.environ, **self.env},
+            env=self.process_env(),
             capture_output=True,
             text=True,
             check=False,
@@ -103,7 +114,7 @@ class LiveServer:
     def start(self) -> None:
         """Migrate the empty database, start uvicorn and wait until it answers."""
         migrate(self.database_url)
-        log = self.log_path.open("wb")
+        self._log = self.log_path.open("wb")
         self._proc = subprocess.Popen(  # noqa: S603 - fixed command: uvicorn serving our app
             [
                 sys.executable,
@@ -118,8 +129,8 @@ class LiveServer:
                 "warning",
             ],
             cwd=self.workdir,  # no .env here
-            env={**os.environ, **self.env},
-            stdout=log,
+            env=self.process_env(),
+            stdout=self._log,
             stderr=subprocess.STDOUT,
         )
         deadline = time.monotonic() + STARTUP_TIMEOUT_S
@@ -146,6 +157,9 @@ class LiveServer:
             self._proc.kill()
             self._proc.wait()
         self._proc = None
+        if self._log is not None:
+            self._log.close()
+            self._log = None
 
     def log(self) -> str:
         """What the server printed so far (warnings and errors)."""

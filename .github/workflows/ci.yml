@@ -69,9 +69,9 @@ jobs:
           uv export --no-dev --no-hashes --no-emit-project -o /tmp/req.txt -q
           diff <(grep -v '^#' requirements.txt) <(grep -v '^#' /tmp/req.txt)
 
-  # Smoke and browser tests (#42): the real app started as a process on a database built by
-  # the migrations, then driven in Chromium with the fake sign-in (tests/e2e). Runs next to
-  # `test`, so CI takes no longer. About 70 s per run (most of it installing Chromium).
+  # Browser tests (#42): the real app started as a process on a database built by the
+  # migrations, then driven in Chromium with the fake sign-in (tests/e2e). Runs next to
+  # `test` (which already runs the smoke tests), so CI takes no longer. About a minute.
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -85,16 +85,35 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      # Playwright's headless Chromium (the version uv.lock's playwright expects) and the
-      # system libraries it needs.
-      - name: Install Chromium
-        run: uv run playwright install --with-deps --only-shell chromium
+      # Playwright's Chromium is cached per Playwright version (pinned in uv.lock), so it is
+      # downloaded again only when that version changes.
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(uv run --no-sync python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
 
-      - name: Smoke tests
-        run: uv run pytest -m smoke
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      # The headless Chromium (skipped when the cache has it) and the system libraries it
+      # needs (always: they aren't cached).
+      - name: Install Chromium
+        run: uv run --no-sync playwright install --with-deps --only-shell chromium
 
       - name: Browser tests (e2e)
-        run: uv run pytest -m e2e
+        run: uv run --no-sync pytest -m e2e
+
+      # Only when a test failed: each failed test's Playwright traces and screenshots
+      # (open a trace with `uv run playwright show-trace trace0.zip`).
+      - name: Upload traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failures
+          path: test-results/e2e/
+          retention-days: 7
+          if-no-files-found: ignore
 
   docker:
     runs-on: ubuntu-latest

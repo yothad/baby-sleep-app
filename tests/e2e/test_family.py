@@ -68,7 +68,11 @@ def test_active_consultant_reads_the_log(app: App, qa_seed: dict[str, Any]) -> N
 
 
 def test_consultant_whose_access_ended_sees_no_log(app: App, qa_seed: dict[str, Any]) -> None:
-    page = app.open(app.auth.people["qa.consultant.ended@example.com"])
+    ended = app.auth.people["qa.consultant.ended@example.com"]
+    # The server itself refuses (not only the screen hiding it): 404, as for a stranger.
+    r = app.api(ended).client.get(f"/api/babies/{qa_seed['babies']['full']}/sleep")
+    assert r.status_code == 404, r.text
+    page = app.open(ended)
     client = page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]')
     expect(client.locator(".ended")).to_contain_text(en("clients.accessEnded"))
     client.click()

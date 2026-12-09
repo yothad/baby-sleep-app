@@ -2,15 +2,19 @@
 
 import json
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, make_url, select
+from sqlalchemy.orm import sessionmaker
 
-from baby_sleep.config import get_settings
-from baby_sleep.models import Baby, BabyMember, SleepSession
-from baby_sleep.services.qa_seed import PERSON, QASeeder, qa_auth_id
+from baby_sleep import cli
+from baby_sleep.config import Settings, get_settings
+from baby_sleep.db import make_engine
+from baby_sleep.models import Baby, BabyMember, SleepSession, User
+from baby_sleep.services.qa_seed import PERSON, QASeeder, QASeedError, check_target, qa_auth_id
 from tests.conftest import auth_headers
 
 
@@ -76,7 +80,7 @@ def test_qa_seed_again_adds_nothing(run_cli, db_session_factory) -> None:
 def test_qa_seed_consultant_dates(db_session_factory) -> None:
     now = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
     with db_session_factory() as db:
-        res = QASeeder(db).seed(now=now, days=3)
+        res = QASeeder(db, get_settings()).seed(now=now, days=3)
         members = db.scalars(select(BabyMember).where(BabyMember.baby_id == res.full_baby_id))
         until = {m.user.email: m.access_until for m in members}
     assert until[PERSON["consultant"].email] == now + timedelta(days=30)
@@ -84,14 +88,98 @@ def test_qa_seed_consultant_dates(db_session_factory) -> None:
     assert until[PERSON["parent2"].email] is None
 
 
-def test_qa_seed_refuses_production(run_cli, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("ENVIRONMENT", "prod")
-    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@db.invalid:5432/x")
-    monkeypatch.setenv("APP_BASE_URL", "https://app.test")
+# A Supabase pooler address, as in a staging or production .env (never contacted here).
+POOLER_URL = "postgresql://postgres.abcd:pw@aws-1-eu-central-1.pooler.supabase.com:5432/postgres"
+
+
+@pytest.fixture
+def fresh_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[pytest.MonkeyPatch]:
+    """Lets a test change the settings through the environment, read again afterwards."""
     get_settings.cache_clear()
-    try:
-        r = run_cli("qa-seed")
-    finally:
-        get_settings.cache_clear()
+    yield monkeypatch
+    get_settings.cache_clear()
+
+
+def test_remote_database_refused_without_environment_prod(run_cli, fresh_settings) -> None:
+    """The setup the docs describe for `usage` / `demo-refresh`: a shell or .env with the
+    staging or production DATABASE_URL, and ENVIRONMENT not set (so "dev")."""
+    fresh_settings.delenv("ENVIRONMENT", raising=False)
+    fresh_settings.setenv("DATABASE_URL", POOLER_URL)
+    fresh_settings.setattr(cli, "get_sessionmaker", lambda: sessionmaker(make_engine(POOLER_URL)))
+    r = run_cli("qa-seed")
+    assert r.exit_code == 1
+    assert "pooler.supabase.com" in r.output and "--allow-remote-db" in r.output
+
+
+def test_check_target_rules() -> None:
+    dev, prod = (
+        Settings(environment="dev"),
+        Settings(
+            environment="prod",
+            database_url=POOLER_URL,
+            supabase_url="https://x.supabase.co",
+            supabase_publishable_key="k",
+            app_base_url="https://app.test",
+        ),
+    )
+    for local in ("sqlite:///x.db", "postgresql://u@localhost/t", "postgresql://u@127.0.0.1/t"):
+        check_target(dev, make_url(local))
+    with pytest.raises(QASeedError, match="allow-remote-db"):
+        check_target(dev, make_url(POOLER_URL))
+    check_target(dev, make_url(POOLER_URL), allow_remote_db=True)  # the flag allows it
+    with pytest.raises(QASeedError, match="production"):
+        check_target(prod, make_url("sqlite:///x.db"), allow_remote_db=True)
+
+
+def test_seed_checks_the_target_itself(fresh_settings) -> None:
+    """Any caller of QASeeder gets the check, not only the CLI; nothing is queried."""
+    fresh_settings.delenv("ENVIRONMENT", raising=False)
+    with sessionmaker(make_engine(POOLER_URL))() as db, pytest.raises(QASeedError):
+        QASeeder(db, get_settings()).seed()
+
+
+def test_production_refused_even_with_the_flag(run_cli, fresh_settings) -> None:
+    fresh_settings.setenv("ENVIRONMENT", "prod")
+    fresh_settings.setenv("DATABASE_URL", "postgresql://u:p@db.invalid:5432/x")
+    fresh_settings.setenv("SUPABASE_URL", "https://x.supabase.co")
+    r = run_cli("qa-seed", "--allow-remote-db")
     assert r.exit_code == 1
     assert "never runs in production" in r.output
+
+
+def test_incomplete_production_settings_get_a_plain_refusal(run_cli, fresh_settings) -> None:
+    """QA on #198: ENVIRONMENT=prod with a SQLite URL fails the settings' own check; the
+    command says it refused instead of showing a traceback."""
+    fresh_settings.setenv("ENVIRONMENT", "prod")
+    fresh_settings.setenv("DATABASE_URL", "sqlite:///x.db")
+    r = run_cli("qa-seed")
+    assert r.exit_code == 1
+    assert "qa-seed refused" in r.output and "nothing was written" in r.output
+    assert r.exception is None or isinstance(r.exception, SystemExit)
+
+
+def test_seed_never_relinks_a_person_to_another_account(db_session_factory) -> None:
+    other = uuid.uuid4()
+    with db_session_factory() as db:
+        db.add(User(email=PERSON["parent1"].email, display_name="Someone", auth_id=other))
+        db.commit()
+    with db_session_factory() as db, pytest.raises(QASeedError, match="another Supabase"):
+        QASeeder(db, get_settings()).seed(days=1)
+    with db_session_factory() as db:
+        user = db.scalar(select(User).where(User.email == PERSON["parent1"].email))
+        assert user is not None
+        assert (user.auth_id, user.display_name) == (other, "Someone")
+        assert db.scalar(select(func.count()).select_from(Baby)) == 0
+
+
+def test_seed_fills_in_a_missing_supabase_id(db_session_factory) -> None:
+    """A QA person made earlier without an id (e.g. by create-user) gets the fixed one."""
+    with db_session_factory() as db:
+        db.add(User(email=PERSON["parent2"].email, display_name="Made by hand"))
+        db.commit()
+        QASeeder(db, get_settings()).seed(days=1)
+        db.commit()
+        user = db.scalar(select(User).where(User.email == PERSON["parent2"].email))
+        assert user is not None
+        assert user.auth_id == PERSON["parent2"].auth_id
+        assert user.display_name == "Made by hand"  # nothing else changed
