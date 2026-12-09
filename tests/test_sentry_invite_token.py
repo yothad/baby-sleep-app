@@ -7,54 +7,15 @@ family. A failed invite logs an error, which Sentry turns into an event carrying
 breadcrumbs, so ``main.drop_invite_breadcrumbs`` must drop them.
 
 Sentry is started with the app's own options and a transport that keeps the events in a
-list: nothing leaves the machine, and Supabase is answered by an ``httpx.MockTransport``.
+list (the ``sentry`` fixture in ``conftest.py``): nothing leaves the machine, and
+Supabase is answered by an ``httpx.MockTransport``.
 """
-
-import json
-from collections.abc import Iterator
 
 import pytest
 import sentry_sdk
-from sentry_sdk.envelope import Envelope
-from sentry_sdk.transport import Transport
 
-from baby_sleep.main import drop_invite_breadcrumbs, sentry_options
+from baby_sleep.main import drop_invite_breadcrumbs
 from tests.test_invite_delivery import EXISTING_NEW, LINK, SECRET, FakeSupabase, message
-
-
-class KeepEvents(Transport):
-    """A Sentry transport that keeps every envelope instead of sending it."""
-
-    def __init__(self, options=None):
-        super().__init__(options)
-        self.envelopes: list[Envelope] = []
-
-    def capture_envelope(self, envelope: Envelope) -> None:
-        self.envelopes.append(envelope)
-
-    def text(self) -> str:
-        return "\n".join(
-            json.dumps(item.payload.json, default=str)
-            for env in self.envelopes
-            for item in env.items
-            if item.payload.json is not None
-        )
-
-
-@pytest.fixture
-def sentry() -> Iterator[KeepEvents]:
-    from baby_sleep.config import get_settings
-
-    keep = KeepEvents()
-    options = sentry_options(get_settings().model_copy(update={"sentry_dsn": ""}))
-    options["dsn"] = "https://public@sentry.invalid/1"  # never contacted: the transport keeps all
-    sentry_sdk.init(**options, transport=keep)
-    try:
-        yield keep
-    finally:
-        sentry_sdk.flush()
-        sentry_sdk.get_client().close()
-        sentry_sdk.init()  # an inactive client again, as without SENTRY_DSN
 
 
 @pytest.mark.parametrize(

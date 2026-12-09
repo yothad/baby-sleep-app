@@ -34,6 +34,7 @@ from enum import StrEnum
 import httpx
 
 from baby_sleep.config import Settings, get_settings
+from baby_sleep.services.invite_redaction import holds_invite_token
 from baby_sleep.tuning import (
     SUPABASE_INVITE_CONNECT_TIMEOUT_SECONDS,
     SUPABASE_INVITE_TIMEOUT_SECONDS,
@@ -41,20 +42,12 @@ from baby_sleep.tuning import (
 
 log = logging.getLogger("baby_sleep.email")
 
-# The Supabase Auth paths whose request URL carries our invite token.
-TOKEN_PATHS = ("/auth/v1/invite", "/auth/v1/otp")
-
 
 def mask_email(email: str) -> str:
     """``dad@example.com`` -> ``d***@example.com``: enough to tell invitations apart in the
     log (with the time and the domain), without the invitee's full address."""
     local, at, domain = email.partition("@")
     return f"{local[:1]}***{at}{domain}" if at else "***"
-
-
-def holds_invite_token(text: str) -> bool:
-    """True for a URL (or log line) of a request that carries our invite token."""
-    return any(p in text for p in TOKEN_PATHS)
 
 
 class _HideInviteRequests(logging.Filter):

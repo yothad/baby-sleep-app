@@ -9,7 +9,7 @@ Rules (see docs/SIGNUP_PLAN.md):
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
@@ -151,7 +151,9 @@ def remove_member(db: Session, acting: BabyMember, target: BabyMember) -> None:
 @dataclass
 class CreatedInvite:
     invitation: Invitation
-    raw_token: str
+    # Kept out of repr(): Sentry shows local variables as their repr, and the raw token
+    # must not reach it (#178).
+    raw_token: str = field(repr=False)
 
 
 def create_invitation(
