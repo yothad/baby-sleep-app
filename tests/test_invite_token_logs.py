@@ -23,12 +23,13 @@ from fastapi.testclient import TestClient
 
 from baby_sleep import main
 from baby_sleep.security import INVITE_TOKEN_LENGTH
-from baby_sleep.services import family
+from baby_sleep.services import family, invite_redaction
 from baby_sleep.services.invite_redaction import (
     holds_invite_token,
     mask_invite_tokens,
     mask_invite_tokens_in_access_log,
     scrub_invite_tokens,
+    stripped_event,
 )
 
 # Shaped like a real token (43 characters from ``A-Z a-z 0-9 - _``), with a ``_`` and a
@@ -293,3 +294,65 @@ def test_token_of_a_new_invitation_not_in_sentry(sentry, client, signup, monkeyp
     text = sentry.text()
     assert "settings unavailable" in text and "[Filtered]" in text
     assert made[0] not in text
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"exception": {"values": [None]}},
+        {"exception": {"values": ["x"]}},
+        {"exception": {"values": 5}},
+        {"exception": {"values": [{"type": "E", "stacktrace": "not a dict"}]}},
+        {"exception": {"values": [{"type": "E", "stacktrace": {"frames": "x"}}]}},
+        {"exception": "x"},
+        {"level": ["not", "a", "string"]},
+        "not an event",
+        None,
+    ],
+)
+def test_stripped_event_never_raises(event):
+    """The fallback runs because the event was unexpected, so it must cope with any shape."""
+    out = stripped_event(event)
+    assert out["message"].startswith("Event stripped")
+    assert not isinstance(out.get("level"), list)
+
+
+def test_stripped_event_falls_back_to_fixed_event(monkeypatch):
+    """Even an error inside the stripping itself still gives an event to send."""
+
+    def broken(exc):  # type: ignore[no-untyped-def]
+        raise TypeError("unexpected")
+
+    monkeypatch.setattr(invite_redaction, "_stripped_exception", broken)
+    event = {"exception": {"values": [{"type": "E"}]}, "request": {"url": "x"}}
+    assert stripped_event(event) == {
+        "level": "error",
+        "message": "Event stripped: masking invite tokens in it failed (#178).",
+    }
+
+
+def test_stripped_event_keeps_types_and_locations():
+    event = {
+        "level": "error",
+        "request": {"url": f"http://h/?invite={FAKE_TOKEN}"},
+        "exception": {
+            "values": [
+                {
+                    "type": "RuntimeError",
+                    "value": f"failed for {FAKE_TOKEN}",
+                    "stacktrace": {
+                        "frames": [{"filename": "a.py", "function": "f", "lineno": 3, "vars": {}}]
+                    },
+                }
+            ]
+        },
+    }
+    out = stripped_event(event)
+    assert out["exception"]["values"] == [
+        {
+            "type": "RuntimeError",
+            "value": "(hidden)",
+            "stacktrace": {"frames": [{"filename": "a.py", "function": "f", "lineno": 3}]},
+        }
+    ]
+    assert FAKE_TOKEN not in str(out) and "request" not in out

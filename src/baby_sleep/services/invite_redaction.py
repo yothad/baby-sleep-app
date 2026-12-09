@@ -143,30 +143,57 @@ def scrub_invite_tokens(event: dict[str, Any]) -> dict[str, Any]:
 _SAFE_EVENT_KEYS = ("event_id", "timestamp", "level", "platform", "release", "environment")
 
 
-def stripped_event(event: dict[str, Any]) -> dict[str, Any]:
+_STRIPPED_MESSAGE = "Event stripped: masking invite tokens in it failed (#178)."
+
+
+def _as_list(value: Any) -> list[Any]:
+    """``value`` if it is a list, else an empty list (events can be malformed)."""
+    return value if isinstance(value, list) else []
+
+
+def _as_dict(value: Any) -> dict[str, Any]:
+    """``value`` if it is a dict, else an empty dict (events can be malformed)."""
+    return value if isinstance(value, dict) else {}
+
+
+def _stripped_exception(exc: dict[str, Any]) -> dict[str, Any]:
+    """An exception's type and code locations (file, function, line), nothing else."""
+    frames = _as_list(_as_dict(exc.get("stacktrace")).get("frames"))
+    return {
+        "type": str(exc.get("type", "")),
+        "value": "(hidden)",
+        "stacktrace": {
+            "frames": [
+                {k: f[k] for k in ("filename", "function", "lineno") if k in f}
+                for f in frames
+                if isinstance(f, dict)
+            ]
+        },
+    }
+
+
+def stripped_event(event: Any) -> dict[str, Any]:
     """A minimal copy of ``event``, sent instead of dropping it when the scrub fails: the
-    error types and the code locations (file, function, line), nothing else."""
-    out: dict[str, Any] = {k: event[k] for k in _SAFE_EVENT_KEYS if k in event}
-    out["message"] = "Event stripped: masking invite tokens in it failed (#178)."
-    exceptions = []
-    for exc in (event.get("exception") or {}).get("values") or []:
-        frames = ((exc or {}).get("stacktrace") or {}).get("frames") or []
-        exceptions.append(
-            {
-                "type": str(exc.get("type", "")),
-                "value": "(hidden)",
-                "stacktrace": {
-                    "frames": [
-                        {k: f[k] for k in ("filename", "function", "lineno") if k in f}
-                        for f in frames
-                        if isinstance(f, dict)
-                    ]
-                },
-            }
-        )
-    if exceptions:
-        out["exception"] = {"values": exceptions}
-    return out
+    error types and the code locations, nothing else.
+
+    It never raises: it runs only because something about the event was unexpected, so
+    every shape is checked, and if anything still goes wrong a fixed minimal event (just
+    the message) is returned."""
+    try:
+        event = _as_dict(event)
+        out: dict[str, Any] = {
+            k: event[k]
+            for k in _SAFE_EVENT_KEYS
+            if isinstance(event.get(k), str | int | float) and not isinstance(event[k], bool)
+        }
+        out["message"] = _STRIPPED_MESSAGE
+        values = _as_list(_as_dict(event.get("exception")).get("values"))
+        exceptions = [_stripped_exception(exc) for exc in values if isinstance(exc, dict)]
+        if exceptions:
+            out["exception"] = {"values": exceptions}
+        return out
+    except Exception:
+        return {"level": "error", "message": _STRIPPED_MESSAGE}
 
 
 class MaskInviteTokens(logging.Filter):
