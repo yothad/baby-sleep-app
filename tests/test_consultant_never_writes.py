@@ -14,7 +14,7 @@ Synthetic babies only.
 import importlib
 import pkgutil
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -26,9 +26,20 @@ from sqlalchemy.orm import Session, sessionmaker
 from baby_sleep import routers as routers_pkg
 from baby_sleep.deps import write_access
 from baby_sleep.models import SleepSession
-from tests.conftest import World, stats_rows
+from tests.conftest import ClockAt, World, stats_rows, today_at
 
-NOW = datetime.now(UTC).replace(microsecond=0)
+# 14:00 Israel time today, a fixed time of day (#202).
+NOW = today_at(14)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_time_of_day(clock_at: ClockAt) -> None:
+    """The app's clock reads ``NOW`` when each test starts (#202): with the real clock, a
+    sleep started 2 h before a ``NOW`` read when the file was loaded can begin before 07:00
+    (a night) and already be past the 09:00 night cap when the test runs."""
+    clock_at(NOW)
+
+
 H = timedelta(hours=1)
 
 

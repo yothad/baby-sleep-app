@@ -38,6 +38,9 @@ PASSED_ON = (
     *("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV"),
     # Windows: Python and uv look for their folders here.
     *("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA"),
+    # A test run under a fake clock (libfaketime, #202): the server keeps the tests' clock
+    # and time zone, so the tokens they sign are not "from the future". Unset normally.
+    *("TZ", "LD_PRELOAD", "FAKETIME", "FAKETIME_DONT_RESET"),
 )
 
 

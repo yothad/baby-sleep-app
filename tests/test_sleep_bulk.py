@@ -20,7 +20,7 @@ Synthetic babies only.
 """
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -33,11 +33,26 @@ from baby_sleep.models import BabyMember, SleepDailyStats, SleepSession
 from baby_sleep.schemas import BULK_MAX_ROWS
 from baby_sleep.services import sleep_bulk
 from baby_sleep.sleepstats import store
-from tests.conftest import World, assert_stats_match_recompute, count_stats_rows
+from tests.conftest import (
+    ClockAt,
+    World,
+    assert_stats_match_recompute,
+    count_stats_rows,
+    today_at,
+)
 
 IL = ZoneInfo("Asia/Jerusalem")
 # Whole minutes, a few days back: recent enough that a full recompute covers the same days.
-NOW = datetime.now(UTC).replace(second=0, microsecond=0)
+# 14:00 Israel time today, a fixed time of day (#202).
+NOW = today_at(14)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_time_of_day(clock_at: ClockAt) -> None:
+    """The app's clock reads ``NOW`` when each test starts (#202): with the real clock, a
+    sleep started 2 h before a ``NOW`` read when the file was loaded can begin before 07:00
+    (a night) and already be past the 09:00 night cap when the test runs."""
+    clock_at(NOW)
 
 
 def _bulk(world: World) -> str:
