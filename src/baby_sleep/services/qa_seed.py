@@ -20,13 +20,16 @@ already linked to a different Supabase account stops the seed with ``QASeedError
 
 Where it may run (``check_target``, called by ``QASeeder.seed`` itself, so no caller can
 skip it): never with ``ENVIRONMENT=prod``, and otherwise only on SQLite or a Postgres on this
-machine (localhost). A remote database (Supabase staging or production, reached from a
-laptop whose shell or ``.env`` holds its ``DATABASE_URL`` but not ``ENVIRONMENT=prod``) is
+machine (localhost or a local socket, worked out from what the Postgres driver would
+receive, never by connecting). A remote database (Supabase staging or production, reached
+from a laptop whose shell or ``.env`` holds its ``DATABASE_URL`` but not ``ENVIRONMENT=prod``) is
 refused unless ``allow_remote_db=True`` (``--allow-remote-db``), for a throwaway remote
 database on purpose. Production is refused even then.
 """
 
+import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -51,30 +54,68 @@ SPARSE_BABY = "Sparse Baby"
 # Written on the sparse log's sleeps, so they are recognisable as test data.
 QA_NOTE = "qa-seed"
 # Postgres hosts counted as "this machine". An empty host is a local Unix socket.
-LOCAL_HOSTS = frozenset({"", "localhost", "127.0.0.1", "::1"})
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# libpq settings that can send the connection somewhere other than the URL's host (#198).
+REDIRECTING_PARAMS = ("hostaddr", "service")
+REDIRECTING_ENV = ("PGHOSTADDR", "PGSERVICE")
 
 
 class QASeedError(RuntimeError):
     """The seed refused to run, or stopped before writing anything it shouldn't."""
 
 
-def check_target(settings: Settings, url: URL, allow_remote_db: bool = False) -> None:
+def check_target(
+    settings: Settings,
+    url: URL,
+    allow_remote_db: bool = False,
+    environ: Mapping[str, str] | None = None,
+) -> None:
     """Raise ``QASeedError`` unless synthetic QA data may be written to the database at
     ``url`` (the session's real connection, not only what the settings say).
 
-    Always refused with ``ENVIRONMENT=prod``. Otherwise SQLite and localhost Postgres are
-    fine; any other database only with ``allow_remote_db``."""
+    Always refused with ``ENVIRONMENT=prod``. Otherwise SQLite and a Postgres on this
+    machine are fine; anything else only with ``allow_remote_db``. Nothing is connected to:
+    the decision comes from the arguments the driver would receive (``environ``: the
+    process environment, read by libpq; a parameter for tests)."""
     if settings.is_prod:
         raise QASeedError("qa-seed never runs in production (ENVIRONMENT=prod)")
-    local = url.get_backend_name() == "sqlite" or (
-        url.get_backend_name() == "postgresql" and (url.host or "") in LOCAL_HOSTS
-    )
-    if not local and not allow_remote_db:
+    problem = _remote_reason(url, os.environ if environ is None else environ)
+    if problem and not allow_remote_db:
         raise QASeedError(
-            f"qa-seed only writes to SQLite or a Postgres on this machine, not to "
-            f"{url.get_backend_name()} at {url.host}. This may be staging or production. "
-            "For a throwaway remote database, add --allow-remote-db."
+            f"qa-seed only writes to SQLite or a Postgres on this machine: {problem}. "
+            "This may be staging or production. For a throwaway remote database, add "
+            "--allow-remote-db."
         )
+
+
+def _remote_reason(url: URL, environ: Mapping[str, str]) -> str | None:
+    """Why ``url`` may reach another machine, or None when it is surely local.
+
+    For Postgres it reads what psycopg will actually be given
+    (``dialect.create_connect_args``): a ``?host=`` in the query string wins over the
+    URL's host, there may be several hosts, and ``hostaddr``, ``service`` and the PG*
+    environment variables can redirect the connection."""
+    backend = url.get_backend_name()
+    if backend == "sqlite":
+        return None
+    if backend != "postgresql":
+        return f"{backend} is not SQLite or Postgres"
+    _, kwargs = url.get_dialect()().create_connect_args(url)
+    for key in REDIRECTING_PARAMS:
+        if kwargs.get(key):
+            return f"the connection sets {key}"
+    for var in REDIRECTING_ENV:
+        if environ.get(var):
+            return f"{var} is set"
+    for host in str(kwargs.get("host") or "").split(","):
+        host = host.strip()
+        if not host:
+            # No host: libpq takes PGHOST / PGHOSTADDR, else the local socket.
+            if environ.get("PGHOST") or environ.get("PGHOSTADDR"):
+                return "no host in the URL and PGHOST is set"
+        elif host not in LOCAL_HOSTS and not host.startswith("/"):  # "/…" = a local socket
+            return f"host {host}"
+    return None
 
 
 @dataclass(frozen=True)

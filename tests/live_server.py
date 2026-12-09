@@ -34,7 +34,11 @@ STARTUP_TIMEOUT_S = 30
 # The only variables passed on from the test's own environment: what Python, uv and a
 # subprocess need to run. Everything the app reads comes from LiveServer.env, so a key in a
 # developer's shell (today's or one added later) never reaches the server under test.
-PASSED_ON = ("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "VIRTUAL_ENV")
+PASSED_ON = (
+    *("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV"),
+    # Windows: Python and uv look for their folders here.
+    *("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA"),
+)
 
 
 def free_port() -> int:

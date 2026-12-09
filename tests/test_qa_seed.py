@@ -122,13 +122,46 @@ def test_check_target_rules() -> None:
             app_base_url="https://app.test",
         ),
     )
-    for local in ("sqlite:///x.db", "postgresql://u@localhost/t", "postgresql://u@127.0.0.1/t"):
-        check_target(dev, make_url(local))
-    with pytest.raises(QASeedError, match="allow-remote-db"):
-        check_target(dev, make_url(POOLER_URL))
-    check_target(dev, make_url(POOLER_URL), allow_remote_db=True)  # the flag allows it
+    clean: dict[str, str] = {}  # no PG* variables
+
+    def ok(url: str, env: dict[str, str] = clean) -> None:
+        check_target(dev, make_url(url), environ=env)
+
+    def refused(url: str, env: dict[str, str] = clean) -> None:
+        with pytest.raises(QASeedError, match="allow-remote-db"):
+            check_target(dev, make_url(url), environ=env)
+        check_target(dev, make_url(url), allow_remote_db=True, environ=env)  # the flag allows it
+        with pytest.raises(QASeedError, match="production"):  # prod: never, even with the flag
+            check_target(prod, make_url(url), allow_remote_db=True, environ=env)
+
+    for local in (
+        "sqlite:///x.db",
+        "postgresql://u@localhost/t",
+        "postgresql://u@127.0.0.1:5442/t",
+        "postgresql://u@[::1]/t",
+        "postgresql://u@/t",  # the local socket
+        "postgresql://u@/t?host=/var/run/postgresql",
+        "postgresql://u@localhost/t?host=localhost&host=/tmp",
+    ):
+        ok(local)
+    # What psycopg really receives decides (review on #198), not only the URL's host part.
+    for remote in (
+        POOLER_URL,
+        "postgresql://u:p@/x?host=db.example.com",
+        "postgresql://u:p@localhost/x?host=db.example.com",
+        "postgresql://u:p@localhost/x?host=localhost&host=db.example.com",
+        "postgresql://u:p@localhost/x?hostaddr=203.0.113.5",
+        "postgresql://u:p@localhost/x?service=staging",
+        "mysql://u:p@localhost/x",
+    ):
+        refused(remote)
+    # No host in the URL: local only while libpq has no host from the environment either.
+    for var, value in (("PGHOST", "db.example.com"), ("PGHOSTADDR", "203.0.113.5")):
+        refused("postgresql://u@/t", {var: value})
+    refused("postgresql://u@localhost/t", {"PGSERVICE": "staging"})
+    refused("postgresql://u@localhost/t", {"PGHOSTADDR": "203.0.113.5"})
     with pytest.raises(QASeedError, match="production"):
-        check_target(prod, make_url("sqlite:///x.db"), allow_remote_db=True)
+        check_target(prod, make_url("sqlite:///x.db"), allow_remote_db=True, environ=clean)
 
 
 def test_seed_checks_the_target_itself(fresh_settings) -> None:
