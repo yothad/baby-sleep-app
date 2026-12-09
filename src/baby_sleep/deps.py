@@ -54,7 +54,8 @@ def _find_or_create_user(db: Session, c: AuthClaims) -> User:
     user = db.scalar(select(User).where(func.lower(User.email) == c.email))
     if user is not None:
         if user.auth_id is not None and user.auth_id != c.auth_id:
-            log.warning("Re-linking %s to a new Supabase account", c.email)
+            # Our user id only: logs never carry an email or other personal data (#133).
+            log.warning("Re-linking user %s to a new Supabase account", user.id)
         user.auth_id = c.auth_id
         db.commit()
         return user
