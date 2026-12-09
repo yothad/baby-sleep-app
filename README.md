@@ -21,7 +21,7 @@ Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under 
 
 **Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
 
-Everyone who can see the log can also **download it as Excel or CSV** (log view → ⬇ Excel / ⬇ CSV): one row per sleep in the baby's local time (with where/how it fell asleep), plus, in Excel, daily totals and all comments. Text people typed that starts with "=" (or, in the CSV, "+", "-", "@") is written as text, never as a spreadsheet formula (#47).
+Everyone who can see the log can also **download it as Excel or CSV** (log view → ⬇ Excel / ⬇ CSV): one row per sleep in the baby's local time (with where/how it fell asleep, and how it ended: *button*, *automatic* when the app set the wake-up time by stopping a forgotten sleep at its time limit (it stays *automatic* even after a parent confirms it with "Right"; a time a parent corrects becomes *typed*), or *typed*; empty while it is still running, #174), plus, in Excel, daily totals and all comments. Text people typed that starts with "=" (or, in the CSV, "+", "-", "@") is written as text, never as a spreadsheet formula (#47).
 
 ## Quick start (Windows / PowerShell)
 

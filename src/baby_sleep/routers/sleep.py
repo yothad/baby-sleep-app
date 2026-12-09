@@ -2,7 +2,8 @@
 
 Parents (WriteAccess) can start/stop/add/edit/delete/reopen/undo; the consultant
 (ReadAccess) can only read, and only until their access ends. A consultant never changes
-the log, not even through a read: only a parent's read closes an overdue sleep (#29).
+the log, not even through a read: only a parent's read closes an overdue sleep (#29). The
+consultant is shown it as the parents will see it, ending at its automatic stop (#176).
 """
 
 import uuid
@@ -59,13 +60,28 @@ def _close_overdue_for_parent(db: DB, access: BabyAccess) -> None:
         auto_stop.close_overdue(db, access.baby)
 
 
+def _as_shown(db: DB, access: BabyAccess, rows: list[SleepSession]) -> list[SleepSession]:
+    """The sleeps as this reader is shown them. A parent's read has already closed an
+    overdue sleep (``_close_overdue_for_parent``); a consultant's never does, so they are
+    shown it as the parents will see it, ending at its automatic stop, unsaved (#176)."""
+    if access.role == Role.PARENT:
+        return rows
+    return auto_stop.shown_as_auto_stopped(db, access.baby, rows)
+
+
 @router.get("/status")
 def get_status(db: DB, access: ReadAccess) -> SleepStatus:
     """Asleep or awake right now. A sleep open past its age limit is stopped first when a
-    parent asks (#29); a consultant sees it running, with its ``auto_stop_at``."""
+    parent asks (#29); a consultant is shown it already stopped, though nothing is saved
+    (#176). Within its limit, the sleep comes with its ``auto_stop_at``."""
     _close_overdue_for_parent(db, access)
     current = svc.get_open_session(db, access.baby.id)
-    last = svc.get_last_finished(db, access.baby.id)
+    shown = _as_shown(db, access, [current])[0] if current else None
+    last: SleepSession | None
+    if shown is not None and shown.end_at is not None:  # past its stop, for a consultant
+        current, last = None, shown
+    else:
+        last = svc.get_last_finished(db, access.baby.id)
     return SleepStatus(
         is_sleeping=current is not None,
         current=SleepOut.model_validate(current) if current else None,
@@ -150,9 +166,11 @@ def list_log(
 ) -> list[SleepLogOut]:
     """The log, newest first. Each sleep says which sleep day it belongs to and whether it
     is night or a nap (#14), so the app groups by sleep day, never by calendar date. A
-    sleep open past its age limit is stopped first when a parent asks (#29)."""
+    sleep open past its age limit is stopped first when a parent asks (#29), and shown
+    stopped to a consultant (#176)."""
     _close_overdue_for_parent(db, access)
     rows = svc.list_sessions(db, access.baby.id, since=since, until=until, limit=limit)
+    rows = _as_shown(db, access, rows)
     counts = svc.comment_counts(db, [r.id for r in rows])
     labels = svc.sleep_labels(db, access.baby, rows)
     return [
@@ -194,16 +212,17 @@ def _export_name(baby: Baby, extension: str) -> str:
 
 @router.get("/export.xlsx", response_class=Response)
 def export_excel(db: DB, access: ReadAccess) -> Response:
-    """The whole log as an Excel file (parents, and consultants while their access lasts)."""
-    data = export.build_workbook(db, access.baby)
+    """The whole log as an Excel file (parents, and consultants while their access lasts).
+    A consultant's file shows an overdue sleep ending at its automatic stop (#176)."""
+    data = export.build_workbook(db, access.baby, auto_stop_shown=access.role != Role.PARENT)
     return _download(data, XLSX_TYPE, _export_name(access.baby, "xlsx"))
 
 
 @router.get("/export.csv", response_class=Response)
 def export_csv(db: DB, access: ReadAccess) -> Response:
     """The "Sleep log" sheet as a CSV file (#38): the same columns and rows as the Excel file.
-    Parents, and consultants while their access lasts."""
-    data = export.build_csv(db, access.baby)
+    Parents, and consultants while their access lasts; for a consultant as in the Excel file."""
+    data = export.build_csv(db, access.baby, auto_stop_shown=access.role != Role.PARENT)
     return _download(data, CSV_TYPE, _export_name(access.baby, "csv"))
 
 
