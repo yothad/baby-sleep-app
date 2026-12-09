@@ -1,12 +1,15 @@
 import json
 import os
+import sys
 import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import time as dt_time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # Tests sign Supabase-style tokens with a shared secret (HS256). Must be set before the
 # app reads its settings.
@@ -33,7 +36,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sentry_sdk.envelope import Envelope  # noqa: E402
 from sentry_sdk.transport import Transport  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
-from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.orm import Session, configure_mappers, sessionmaker  # noqa: E402
 from typer.testing import CliRunner, Result  # noqa: E402
 
 from baby_sleep import cli  # noqa: E402
@@ -256,6 +259,76 @@ def scenarios() -> Iterator[ScenarioWorld]:
         w = ScenarioWorld(str(Path(tmp) / "scenarios.db"))
         yield w
         w.close()
+
+
+# ---------- a fixed time of day for the app's clock (#202) ----------
+
+ISRAEL = ZoneInfo("Asia/Jerusalem")
+
+
+def today_at(hh: int, mm: int = 0) -> datetime:
+    """``hh:mm`` Israel time on today's date (Israel), as UTC, to the second."""
+    local_day = datetime.now(ISRAEL).date()
+    return datetime.combine(local_day, dt_time(hh, mm), tzinfo=ISRAEL).astimezone(UTC)
+
+
+ClockAt = Callable[[datetime], None]
+
+
+class _CountsRealDatetimes(type):
+    """Metaclass of ``ShiftedDatetime``: an ordinary ``datetime`` still counts as one, so
+    the app's ``isinstance(x, datetime)`` checks (the CSV export, the upload) answer as they
+    do without ``clock_at`` (freezegun does the same)."""
+
+    def __instancecheck__(cls, obj: object) -> bool:
+        return isinstance(obj, datetime)
+
+    def __subclasscheck__(cls, sub: type) -> bool:
+        return issubclass(sub, datetime)
+
+
+class ShiftedDatetime(datetime, metaclass=_CountsRealDatetimes):
+    """``datetime`` whose ``now()`` is the real time plus ``offset`` (set by ``clock_at``)."""
+
+    offset = timedelta(0)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+        utc = datetime.now(UTC) + cls.offset
+        return utc.astimezone(tz) if tz else utc.astimezone().replace(tzinfo=None)
+
+
+@pytest.fixture
+def clock_at(monkeypatch: pytest.MonkeyPatch) -> ClockAt:
+    """Moves the app's clock to a given moment; it keeps ticking from there.
+
+    ``clock_at(today_at(14))`` makes "now" 14:00 Israel time for every ``datetime.now`` the
+    app calls (``services.sleep._now``, ``models.utcnow``, ``routers.stats.get_now``, the
+    automatic stop, the schema checks, ...), whatever the real time is. Without it, a test
+    that logs a sleep "2 hours ago" is a night before 07:00, and its 09:00 clock cap stops it
+    when the suite runs around 09:00 (#202).
+
+    It uses the same tool as the other clock tests (``monkeypatch`` on the module's clock,
+    like ``chat_requests.utcnow`` in test_chat_requests.py), on every ``baby_sleep`` module
+    at once, so a new ``datetime.now`` in the app is covered too.
+
+    What stays on the real clock:
+    * the tests' own ``datetime`` (this file and the test modules);
+    * token expiry: ``time.time()`` in ``security`` and PyJWT's own clock, which is what the
+      tests sign tokens with;
+    * ``time.monotonic()`` in ``services.rate_limit``;
+    * ``date.today()`` (in ``cli.py``);
+    * a ``baby_sleep`` module first imported after ``clock_at`` is called."""
+    # Resolve every model's column types now, with the real ``datetime`` class.
+    configure_mappers()
+
+    def move_to(moment: datetime) -> None:
+        monkeypatch.setattr(ShiftedDatetime, "offset", moment - datetime.now(UTC))
+        for name, module in list(sys.modules.items()):
+            if name.startswith("baby_sleep") and getattr(module, "datetime", None) is datetime:
+                monkeypatch.setattr(module, "datetime", ShiftedDatetime)
+
+    return move_to
 
 
 # ---------- sleep_daily_stats helpers (shared by the tests that write sleeps) ----------

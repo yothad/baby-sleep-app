@@ -13,19 +13,31 @@ Two endpoints, both for the most recent sleep only:
 Both follow the same access rules as stop / edit / delete (``write_access``: the baby's
 parents, never the consultant), and every change leaves ``sleep_daily_stats`` exactly as a
 full ``recompute-stats`` would.
+
+Every test runs at 14:00 Israel time (``clock_at``, #202): the sleeps below start up to 6 hours
+before "now", so on the real clock some would start before 07:00 and count as a night, which
+the 09:00 night clock cap stops on its own when the suite runs around 09:00.
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import BabyMember
-from tests.conftest import World, assert_stats_match_recompute, stats_rows
+from tests.conftest import ClockAt, World, assert_stats_match_recompute, stats_rows, today_at
 
-NOW = datetime.now(UTC).replace(microsecond=0)
+# 14:00 today: the earliest sleep below (6 h before) starts at 08:00, a nap after the 07:00
+# cut, and the open ones (up to 2.5 h) stay under the 3 h nap limit.
+NOW = today_at(14)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_time_of_day(clock_at: ClockAt) -> None:
+    """The app's clock reads ``NOW`` when each test starts (and ticks from there)."""
+    clock_at(NOW)
 
 
 def _base(world: World) -> str:
@@ -134,7 +146,7 @@ def _end_consultant_access(factory: sessionmaker[Session], member_id: str) -> No
     with factory() as db:
         m = db.get(BabyMember, uuid.UUID(member_id))
         assert m is not None
-        m.access_until = datetime.now(UTC) - timedelta(minutes=1)
+        m.access_until = NOW - timedelta(minutes=1)
         db.commit()
 
 
@@ -202,7 +214,7 @@ def test_double_tap_is_fully_undone_and_naps_unchanged(
 
 
 # Hours ago, but under every automatic-stop limit (#29: 3 h for a nap with no birth date),
-# so the status read below still finds it open whatever the time of day.
+# so the status read below still finds it open (at 14:00, all three are naps).
 @pytest.mark.parametrize(
     "started_ago", [timedelta(0), timedelta(minutes=30), timedelta(hours=2, minutes=30)]
 )
@@ -212,7 +224,7 @@ def test_discard_refuses_an_open_sleep_of_any_age(
     """Blocking 1 (review): an ongoing sleep is never removed by Undo, even one just started
     (no Undo after SLEEP) or one started hours ago (a toast left on a frozen screen)."""
     base = _base(world)
-    body = {"at": (datetime.now(UTC) - started_ago).isoformat()} if started_ago else None
+    body = {"at": (NOW - started_ago).isoformat()} if started_ago else None
     sid = client.post(f"{base}/start", json=body, headers=world.mom).json()["id"]
     r = client.post(f"{base}/{sid}/discard", headers=world.mom)
     assert r.status_code == 409
