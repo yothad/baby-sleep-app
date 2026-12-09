@@ -71,7 +71,7 @@ jobs:
 
   # Smoke and browser tests (#42): the real app started as a process on a database built by
   # the migrations, then driven in Chromium with the fake sign-in (tests/e2e). Runs next to
-  # `test`, so CI takes no longer; about 2-3 billed minutes per run.
+  # `test`, so CI takes no longer. About 70 s per run (most of it installing Chromium).
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 10
