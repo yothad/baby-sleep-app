@@ -5,50 +5,106 @@ so the token must never be written anywhere but the invite link itself. It trave
 URLs in three shapes, and this module is the one place that knows them:
 
 - our invite link: ``/?invite=<token>``;
-- the same link URL-encoded inside Supabase's ``redirect_to``: ``…%3Finvite%3D<token>``;
+- the same link URL-encoded inside Supabase's ``redirect_to``: ``…%3Finvite%3D<token>``
+  (or encoded twice, ``invite%253D<token>``, if something re-encodes the link);
 - our own API: ``/api/invitations/<token>`` (preview) and ``…/<token>/accept``.
 
+The token may also arrive with some of its characters percent-escaped (``_`` as ``%5F``):
+the browser decodes them, so the link still works, and the mask must cover them too.
+
 ``mask_invite_tokens`` replaces the token in any text with ``***``; ``holds_invite_token``
-tells whether a text carries one. The token itself stays in the URL: moving it would break
-the invite links already sent.
+tells whether a text carries one; ``scrub_invite_tokens`` masks a whole Sentry event. The
+token itself stays in the URL: moving it would break the invite links already sent.
 """
 
 import logging
 import re
 from typing import Any
+from urllib.parse import unquote
+
+from baby_sleep.security import INVITE_TOKEN_LENGTH
 
 MASK = "***"
 
 # The Supabase Auth paths whose request URL carries our invite token (#172).
 TOKEN_PATHS = ("/auth/v1/invite", "/auth/v1/otp")
 
-# A token is ``secrets.token_urlsafe`` output (letters, digits, ``-`` and ``_``), so the
-# match stops at ``/``, ``&``, ``?``, a space or a quote; ``***`` itself never matches.
-_TOKEN_IN_URL = re.compile(r"(invite=|invite%3D|/api/invitations/)([A-Za-z0-9_-]+)", re.I)
+# Local variable names that hold the raw token or the invite link while an invitation is
+# created (``family.create_invitation``: ``raw``; ``routers/babies.py``: ``raw_token``,
+# ``link``). Sentry's event scrubber replaces their values with ``[Filtered]``.
+TOKEN_VARIABLE_NAMES = ("raw", "raw_token", "link")
 
-# Real tokens are 20-100 characters (the router refuses others). Only strings at least this
-# long are hunted down elsewhere in a Sentry event, so a stray ``?invite=1`` can't turn
-# every ``1`` in the event into ``***``.
-_MIN_TOKEN_LENGTH = 20
+# Token characters: ``secrets.token_urlsafe`` output.
+_TOKEN_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+
+# Where a token starts: ``invite=``, ``invite%3D``, ``invite%253D`` (encoded once more per
+# ``25``), or the invitation API path. The value is taken greedily as token characters and
+# ``%XX`` escapes (``%255F`` when double-encoded); ``_token_part`` then trims it back to the
+# escapes that stand for token characters, so a following ``%26`` (an encoded ``&``) and
+# the rest of an encoded ``redirect_to`` are kept.
+_TOKEN_IN_URL = re.compile(
+    r"(invite(?:=|%(?:25)*3D)|/api/invitations/)"
+    r"((?:[A-Za-z0-9_-]|%(?:25)*[0-9A-Fa-f]{2})+)",
+    re.IGNORECASE,
+)
+_PIECE = re.compile(r"[A-Za-z0-9_-]|%(?:25)*[0-9A-Fa-f]{2}")
+
+
+def _decode(text: str) -> str:
+    """``text`` with its escapes undone, as many times as it was encoded
+    (``abc%255Fdef`` -> ``abc_def``)."""
+    while "%" in text and text != unquote(text):
+        text = unquote(text)
+    return text
+
+
+def _token_part(value: str) -> str:
+    """The leading part of a matched value that is the token: token characters, and
+    escapes that decode to one. ``abc%5Fdef%26type`` -> ``abc%5Fdef``."""
+    end = 0
+    for piece in _PIECE.finditer(value):
+        if _decode(piece.group()) not in _TOKEN_CHARS:
+            break
+        end = piece.end()
+    return value[:end]
+
+
+def _mask_match(m: re.Match[str]) -> str:
+    token = _token_part(m.group(2))
+    if not token:
+        return m.group(0)
+    return m.group(1) + MASK + m.group(2)[len(token) :]
 
 
 def mask_invite_tokens(text: str) -> str:
     """``GET /api/invitations/abc…/accept`` -> ``GET /api/invitations/***/accept``, and
     ``/?invite=abc…`` -> ``/?invite=***``. Text without a token comes back unchanged."""
-    return _TOKEN_IN_URL.sub(lambda m: m.group(1) + MASK, text)
+    return _TOKEN_IN_URL.sub(_mask_match, text)
 
 
 def holds_invite_token(text: str) -> bool:
     """True for a URL (or log line) of a request that carries our invite token."""
-    return any(p in text for p in TOKEN_PATHS) or _TOKEN_IN_URL.search(text) is not None
+    return any(p in text for p in TOKEN_PATHS) or mask_invite_tokens(text) != text
+
+
+def _real_tokens(text: str) -> set[str]:
+    """The decoded tokens in ``text`` that have the shape of a real one (43 token
+    characters). A value like ``?invite=get_invitation_by_token`` doesn't, so a function of
+    that name isn't masked throughout the event."""
+    found = set()
+    for m in _TOKEN_IN_URL.finditer(text):
+        token = _decode(_token_part(m.group(2)))
+        if len(token) == INVITE_TOKEN_LENGTH and set(token) <= _TOKEN_CHARS:
+            found.add(token)
+    return found
 
 
 def _strings(value: Any) -> list[str]:
-    """Every string inside nested dicts and lists (a Sentry event is plain JSON)."""
+    """Every string inside nested dicts and lists, keys included (a Sentry event is JSON)."""
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [s for v in value.values() for s in _strings(v)]
+        return [s for k, v in value.items() for s in [*_strings(k), *_strings(v)]]
     if isinstance(value, list | tuple):
         return [s for v in value for s in _strings(v)]
     return []
@@ -61,7 +117,9 @@ def _replace_everywhere(value: Any, tokens: set[str]) -> Any:
             value = value.replace(token, MASK)
         return mask_invite_tokens(value)
     if isinstance(value, dict):
-        return {k: _replace_everywhere(v, tokens) for k, v in value.items()}
+        return {
+            _replace_everywhere(k, tokens): _replace_everywhere(v, tokens) for k, v in value.items()
+        }
     if isinstance(value, list | tuple):
         return [_replace_everywhere(v, tokens) for v in value]
     return value
@@ -74,14 +132,41 @@ def scrub_invite_tokens(event: dict[str, Any]) -> dict[str, Any]:
     query, but also, bare, in the stack frames' local variables (``token``, the route's
     path parameters). So the tokens are first found where they sit in a URL, then that
     exact string is masked wherever else it appears."""
-    tokens = {
-        m.group(2)
-        for s in _strings(event)
-        for m in _TOKEN_IN_URL.finditer(s)
-        if len(m.group(2)) >= _MIN_TOKEN_LENGTH
-    }
+    tokens = {t for s in _strings(event) for t in _real_tokens(s)}
     scrubbed: dict[str, Any] = _replace_everywhere(event, tokens)
     return scrubbed
+
+
+# What's left of an event when scrubbing it failed: enough to see that, and where, an error
+# happened, without the request, local variables, breadcrumbs or messages that may hold a
+# token.
+_SAFE_EVENT_KEYS = ("event_id", "timestamp", "level", "platform", "release", "environment")
+
+
+def stripped_event(event: dict[str, Any]) -> dict[str, Any]:
+    """A minimal copy of ``event``, sent instead of dropping it when the scrub fails: the
+    error types and the code locations (file, function, line), nothing else."""
+    out: dict[str, Any] = {k: event[k] for k in _SAFE_EVENT_KEYS if k in event}
+    out["message"] = "Event stripped: masking invite tokens in it failed (#178)."
+    exceptions = []
+    for exc in (event.get("exception") or {}).get("values") or []:
+        frames = ((exc or {}).get("stacktrace") or {}).get("frames") or []
+        exceptions.append(
+            {
+                "type": str(exc.get("type", "")),
+                "value": "(hidden)",
+                "stacktrace": {
+                    "frames": [
+                        {k: f[k] for k in ("filename", "function", "lineno") if k in f}
+                        for f in frames
+                        if isinstance(f, dict)
+                    ]
+                },
+            }
+        )
+    if exceptions:
+        out["exception"] = {"values": exceptions}
+    return out
 
 
 class MaskInviteTokens(logging.Filter):

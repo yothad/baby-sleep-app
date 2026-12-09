@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import time
@@ -22,7 +23,10 @@ os.environ.update(
 
 import jwt  # noqa: E402
 import pytest  # noqa: E402
+import sentry_sdk  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sentry_sdk.envelope import Envelope  # noqa: E402
+from sentry_sdk.transport import Transport  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from typer.testing import CliRunner, Result  # noqa: E402
@@ -34,7 +38,7 @@ from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
 from baby_sleep.config import Settings, get_settings  # noqa: E402
 from baby_sleep.db import get_db, make_engine  # noqa: E402
 from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult  # noqa: E402
-from baby_sleep.main import create_app  # noqa: E402
+from baby_sleep.main import create_app, sentry_options  # noqa: E402
 from baby_sleep.models import (  # noqa: E402
     AccountType,
     Baby,
@@ -286,3 +290,40 @@ def assert_stats_match_recompute(factory: sessionmaker[Session], baby_id: str) -
         db.flush()
         assert stats_rows(db, baby_id) == after_change
         db.rollback()
+
+
+# ---------- Sentry, kept local ----------
+
+
+class KeepEvents(Transport):
+    """A Sentry transport that keeps every envelope instead of sending it."""
+
+    def __init__(self, options=None):
+        super().__init__(options)
+        self.envelopes: list[Envelope] = []
+
+    def capture_envelope(self, envelope: Envelope) -> None:
+        self.envelopes.append(envelope)
+
+    def text(self) -> str:
+        return "\n".join(
+            json.dumps(item.payload.json, default=str)
+            for env in self.envelopes
+            for item in env.items
+            if item.payload.json is not None
+        )
+
+
+@pytest.fixture
+def sentry() -> Iterator[KeepEvents]:
+    """Sentry started with the app's own options; events are kept locally, never sent."""
+    keep = KeepEvents()
+    options = sentry_options(get_settings().model_copy(update={"sentry_dsn": ""}))
+    options["dsn"] = "https://public@sentry.invalid/1"  # never contacted: the transport keeps all
+    sentry_sdk.init(**options, transport=keep)
+    try:
+        yield keep
+    finally:
+        sentry_sdk.flush()
+        sentry_sdk.get_client().close()
+        sentry_sdk.init()  # an inactive client again, as without SENTRY_DSN

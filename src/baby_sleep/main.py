@@ -9,9 +9,11 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import sentry_sdk
 from fastapi import FastAPI, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 from sqlalchemy import text
 
 from baby_sleep import __version__
@@ -19,9 +21,11 @@ from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
 from baby_sleep.routers import babies, chat, comments, invitations, me, prompts, sleep, stats
 from baby_sleep.services.invite_redaction import (
+    TOKEN_VARIABLE_NAMES,
     holds_invite_token,
     mask_invite_tokens_in_access_log,
     scrub_invite_tokens,
+    stripped_event,
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -54,8 +58,21 @@ def drop_invite_breadcrumbs(crumb: dict[str, Any], hint: dict[str, Any]) -> dict
 def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any]:
     """Sentry ``before_send``: mask our invite tokens in an error event (#178). An error
     while answering ``/?invite=<token>`` or ``/api/invitations/<token>`` carries the token
-    in the request URL and query, and in the stack frames' local variables."""
-    return scrub_invite_tokens(event)
+    in the request URL and query, and in the stack frames' local variables.
+
+    If masking itself fails, a stripped-down event (error types and code locations only)
+    is sent instead: the error is still seen, and nothing that may hold a token goes out."""
+    try:
+        return scrub_invite_tokens(event)
+    except Exception:
+        return stripped_event(event)
+
+
+def _event_scrubber() -> EventScrubber:
+    """Sentry's own scrubber, with its default list plus the local variable names that
+    hold an invite token while one is created (#178): their values become
+    ``[Filtered]``. That token is in no URL yet, so ``scrub_invite_events`` can't find it."""
+    return EventScrubber(denylist=[*DEFAULT_DENYLIST, *TOKEN_VARIABLE_NAMES])
 
 
 def sentry_options(settings: Settings) -> dict[str, Any]:
@@ -68,14 +85,13 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "traces_sample_rate": 0.0,  # errors only
         "before_breadcrumb": drop_invite_breadcrumbs,
         "before_send": scrub_invite_events,
+        "event_scrubber": _event_scrubber(),
     }
 
 
 def _init_sentry(settings: Settings) -> None:
     if not settings.sentry_dsn:
         return
-    import sentry_sdk  # imported lazily: only needed when a DSN is configured
-
     sentry_sdk.init(**sentry_options(settings))
     log.info("Sentry error reporting enabled")
 
