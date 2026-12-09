@@ -10,7 +10,8 @@ header, in any order, without minding case or spaces:
   its own offset (``2026-11-01T18:15:00+00:00``) keeps it.
 * **Notes**, **Fell asleep where**, **Fell asleep how** (optional): the where/how words as the
   export writes them ("on their own").
-* Anything else (sleep day, minutes, how logged, ...) is the app's own and ignored.
+* Anything else (sleep day, minutes, how logged, ended, ...) is the app's own and ignored, so
+  an export from before a column was added (such as "Ended", #174) uploads back the same.
 
 Then the rows go through the same checks as the "Add several" form (``services.sleep_bulk``):
 all or nothing, duplicates (to the minute) skipped, and the long-sleep flag. A file may have

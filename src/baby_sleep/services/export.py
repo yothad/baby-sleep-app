@@ -3,7 +3,11 @@
 The Excel file has three sheets:
 * **Sleep log**: one row per sleep, times in the baby's timezone, with its sleep day and
   whether it is night or a nap, and where and how the baby fell asleep when the parents said
-  (#21; the last two columns, so the older columns keep their places).
+  (#21), and how the sleep ended: "button" (WAKE UP), "automatic" (the app set the wake-up
+  time, stopping a forgotten sleep at its time limit; it stays so after a parent's "Right")
+  or "typed" (#174; empty only while it is running).
+  New columns are added last, so the older columns keep their places. "How logged" says how
+  the sleep was started (button or manual), "Ended" how it ended.
 * **Daily totals**: per sleep day (SLEEP_METRICS §1, #14: the naps of D + the night that
   starts on the evening of D, so a 02:30 sleep counts for the day before): number of
   sleeps, naps, night, total, longest stretch. Minutes here are rounded per sleep to
@@ -42,7 +46,8 @@ from openpyxl.worksheet.worksheet import Worksheet
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import Baby, BabyMember, Comment, SleepSession, User, utcnow
+from baby_sleep.models import Baby, BabyMember, Comment, EndReason, SleepSession, User, utcnow
+from baby_sleep.services.auto_stop import shown_as_auto_stopped
 from baby_sleep.services.sleep import sleep_labels
 from baby_sleep.sleepstats.daily import Interval, SleepLabel
 
@@ -68,9 +73,29 @@ SLEEP_LOG_COLUMNS: tuple[tuple[str, int], ...] = (
     ("Comments", 10),
     ("Fell asleep where", 17),
     ("Fell asleep how", 16),
+    ("Ended", 11),
 )
 SLEEP_LOG_HEADERS = tuple(name for name, _ in SLEEP_LOG_COLUMNS)
 STILL_ASLEEP = "still asleep"  # "Woke up" of the sleep still running; the upload reads it too
+
+# The "Ended" column (#174): how each sleep ended, in the words Yotam chose. The upload
+# ignores this column: a sleep added from a file is always typed in.
+ENDED_TEXT: dict[EndReason, str] = {
+    EndReason.BUTTON: "button",
+    EndReason.AUTO_LIMIT: "automatic",
+    EndReason.MANUAL: "typed",
+}
+
+
+def _ended_text(s: SleepSession) -> str | None:
+    """The "Ended" cell (#174): empty only while the sleep is running (no end time). A
+    finished sleep saved without a reason (written straight to the database: every path of
+    the app sets one) shows "typed", as the database's own default for such a row does
+    (``models._end_reason_on_insert``), never a blank that reads as "still running"."""
+    if s.end_at is None:
+        return None
+    return ENDED_TEXT[s.end_reason or EndReason.MANUAL]
+
 
 # What a cell of the sleep sheet may hold before it is written to Excel or to CSV.
 Cell = str | int | float | date | datetime | timedelta | None
@@ -127,9 +152,12 @@ class _LogData:
     now: datetime
 
 
-def _load(db: Session, baby: Baby) -> _LogData:
-    """Read the baby's sleeps (oldest first), comments and the names of who wrote them."""
+def _load(db: Session, baby: Baby, auto_stop_shown: bool = False) -> _LogData:
+    """Read the baby's sleeps (oldest first), comments and the names of who wrote them.
+    ``auto_stop_shown``: an overdue open sleep ends at its automatic stop, unsaved, as the
+    parents will see it (a consultant's file, #176)."""
     tz = ZoneInfo(baby.timezone)
+    now = utcnow()
     sessions = list(
         db.scalars(
             select(SleepSession)
@@ -137,6 +165,8 @@ def _load(db: Session, baby: Baby) -> _LogData:
             .order_by(SleepSession.start_at)
         )
     )
+    if auto_stop_shown:
+        sessions = shown_as_auto_stopped(db, baby, sessions, now)
     names: dict[uuid.UUID, str] = {
         u.id: u.display_name
         for u in db.scalars(
@@ -156,7 +186,7 @@ def _load(db: Session, baby: Baby) -> _LogData:
     for c in comments:
         if c.sleep_session_id:
             comment_count[c.sleep_session_id] += 1
-    return _LogData(tz, sessions, names, comments, comment_count, utcnow())
+    return _LogData(tz, sessions, names, comments, comment_count, now)
 
 
 def _sleep_log_rows(data: _LogData, labels: dict[uuid.UUID, SleepLabel]) -> list[list[Cell]]:
@@ -179,6 +209,7 @@ def _sleep_log_rows(data: _LogData, labels: dict[uuid.UUID, SleepLabel]) -> list
                 data.comment_count.get(s.id, 0) or None,
                 _tag_text(s.fell_asleep_where),
                 _tag_text(s.fell_asleep_how),
+                _ended_text(s),
             ]
         )
     return rows
@@ -200,9 +231,10 @@ def _sleep_log_sheet(wb: Workbook, rows: list[list[Cell]]) -> None:
     _finish(ws)
 
 
-def build_workbook(db: Session, baby: Baby) -> bytes:
-    """The whole log as an Excel file: "Sleep log", "Daily totals" and "Comments"."""
-    data = _load(db, baby)
+def build_workbook(db: Session, baby: Baby, auto_stop_shown: bool = False) -> bytes:
+    """The whole log as an Excel file: "Sleep log", "Daily totals" and "Comments".
+    ``auto_stop_shown``: as in ``_load`` (a consultant's file, #176)."""
+    data = _load(db, baby, auto_stop_shown)
     tz, sessions, names, comments, now = data.tz, data.sessions, data.names, data.comments, data.now
     # Sleep day and night/nap from sleepstats (#14), the same as the log screen.
     labels = sleep_labels(db, baby, sessions, now)
@@ -320,9 +352,9 @@ def _csv_bytes(rows: list[Sequence[Cell]]) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-def build_csv(db: Session, baby: Baby) -> bytes:
+def build_csv(db: Session, baby: Baby, auto_stop_shown: bool = False) -> bytes:
     """The "Sleep log" sheet as a CSV file: the same columns and rows as the Excel file."""
-    data = _load(db, baby)
+    data = _load(db, baby, auto_stop_shown)
     labels = sleep_labels(db, baby, data.sessions, data.now)
     return _csv_bytes([SLEEP_LOG_HEADERS, *_sleep_log_rows(data, labels)])
 

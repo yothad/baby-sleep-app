@@ -20,8 +20,11 @@ The limit (``auto_stop_at``) depends on:
   09:00 local), whichever comes first: 09:00 of the morning that ends the sleep's sleep day
   (``night_clock_cap``). So a resettle forgotten at 05:30 stops at 09:00.
 
-Only a parent's read closes a sleep: a consultant never changes the log (Yotam on PR #157),
-so for them the sleep shows as still running until a parent's read or write closes it.
+Only a parent's read closes a sleep: a consultant never changes the log (Yotam on PR #157).
+Past its limit, a consultant is shown the sleep as the parents will see it once the stop is
+saved: ending at ``auto_stop_at``, stopped automatically (``shown_as_auto_stopped``, #176,
+Yotam's option 1), in the log, its day totals, the status and the exports. Nothing is saved;
+before the limit it shows as running, as for the parents.
 
 The limit is a pure function of the sleep's start, the birth date and the sleeps before
 it, so both parents' phones and every read agree on it. One exception (#30): a sleep a
@@ -35,7 +38,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import update
+from sqlalchemy import inspect, update
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Baby, EndReason, SleepSession
@@ -147,6 +150,41 @@ def auto_stop_at(db: Session, baby: Baby, sleep: SleepSession) -> datetime:
     return max(usual, sleep.reviewed_at + timedelta(minutes=STILL_ASLEEP_EXTRA_MIN))
 
 
+def _auto_stop_values(end: datetime) -> dict[str, object]:
+    """The values an automatic stop at ``end`` gives a sleep. One place, so the stop that is
+    saved (``close_overdue``) and the one only shown to a consultant (#176) always agree."""
+    # reviewed_at cleared: a new automatic stop gets its own "Was this right?" (#30).
+    return {
+        "end_at": end,
+        "end_reason": EndReason.AUTO_LIMIT,
+        "ended_by_id": None,
+        "reviewed_at": None,
+    }
+
+
+def shown_as_auto_stopped(
+    db: Session, baby: Baby, rows: list[SleepSession], now: datetime | None = None
+) -> list[SleepSession]:
+    """``rows`` as the parents will see them once an overdue sleep's automatic stop is saved
+    (#176): an open sleep past its ``auto_stop_at`` is replaced by a copy ended then, with the
+    same values ``close_overdue`` writes. For a consultant, whose read never writes.
+
+    The copy is a new object, never added to the database session, so nothing is saved
+    (not even by a later flush or commit) and the loaded sleep itself stays open. Every
+    other row, and an open sleep still within its limit, comes back as it is.
+    """
+    now = now or datetime.now(UTC)
+    shown: list[SleepSession] = []
+    for row in rows:
+        end = auto_stop_at(db, baby, row) if row.end_at is None else None
+        if end is None or now < end:  # finished, or still within its limit
+            shown.append(row)
+            continue
+        columns = {a.key: getattr(row, a.key) for a in inspect(SleepSession).column_attrs}
+        shown.append(SleepSession(**{**columns, **_auto_stop_values(end)}))
+    return shown
+
+
 def _lock_open(db: Session, sleep_id: uuid.UUID) -> SleepSession | None:
     """The sleep read again under a row lock (FOR UPDATE on Postgres; SQLite ignores it
     but runs one writer at a time), with what is saved now, or None if it was deleted.
@@ -186,8 +224,7 @@ def close_overdue(db: Session, baby: Baby, now: datetime | None = None) -> Sleep
             SleepSession.end_at.is_(None),
             SleepSession.start_at == fresh.start_at,
         )
-        # reviewed_at cleared: a new automatic stop gets its own "Was this right?" (#30).
-        .values(end_at=end, end_reason=EndReason.AUTO_LIMIT, ended_by_id=None, reviewed_at=None)
+        .values(**_auto_stop_values(end))
         .execution_options(synchronize_session=False)
     )
     if done.rowcount != 1:  # type: ignore[attr-defined]  # stopped or changed meanwhile
