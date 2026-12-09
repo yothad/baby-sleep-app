@@ -8,6 +8,8 @@
   ``start + limit`` with ``end_reason = auto_limit`` and rebuild the stats once, for a
   parent only (a consultant never changes the log), also with two readers at once. A
   parent's new sleep (SLEEP, add by hand, add several) closes it first too.
+* **What a consultant sees** (#176): an overdue sleep shown ending at its automatic stop
+  (log, day totals, status, exports), as the parents will see it, with nothing saved.
 * **WAKE UP on an overdue sleep:** "end it now" or "at the automatic stop time", safe to retry
   with the same tap time (#122). It never replaces an automatic stop: "not sleeping", also
   when it arrives while the automatic stop holds the row lock (Postgres only).
@@ -16,6 +18,7 @@
 Synthetic babies only. Runs on SQLite, and on Postgres with TEST_DATABASE_URL.
 """
 
+import io
 import threading
 import uuid
 from collections.abc import Iterator
@@ -24,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -399,14 +403,26 @@ def test_status_gives_the_limit_of_a_sleep_still_within_it(
     assert expected - start == 3 * H or timedelta(0) < expected - start <= 13 * H
 
 
+def _stats_rows(factory: sessionmaker[Session], world: World) -> list[tuple[object, ...]]:
+    """The baby's daily stats rows, as plain values, to check that a read changed nothing."""
+    with factory() as s:
+        rows = s.scalars(
+            select(SleepDailyStats)
+            .where(SleepDailyStats.baby_id == uuid.UUID(world.baby_id))
+            .order_by(SleepDailyStats.date)
+        )
+        return [(r.id, r.date, r.nap_min_total, r.night_sleep_min, r.computed_at) for r in rows]
+
+
 def test_a_consultant_read_never_stops_it_and_outsiders_change_nothing(
     client: TestClient,
     world: World,
     db_session_factory: sessionmaker[Session],
     overdue_nap: str,
 ) -> None:
-    """Yotam on PR #157: a consultant never changes the log, not even by reading it. For
-    them the sleep shows as running (with its automatic stop time) until a parent reads."""
+    """Yotam on PR #157: a consultant never changes the log, not even by reading it. Since
+    #176 they see the overdue sleep as the parents will (``test_a_consultant_sees_...``),
+    but nothing is saved until a parent reads."""
     base = _base(world)
     # The other baby's parent, and the consultant after their access ended: 404, untouched.
     assert client.get(f"{base}/status", headers=world.stranger).status_code == 404
@@ -419,25 +435,126 @@ def test_a_consultant_read_never_stops_it_and_outsiders_change_nothing(
     assert client.get(f"{base}/status", headers=world.consultant).status_code == 404
     assert client.get(base, headers=world.consultant).status_code == 404
     assert _row(db_session_factory, overdue_nap).end_at is None
-    # While their access lasts, the consultant reads it as still running.
+    # While their access lasts, the consultant reads everything; still nothing is saved.
     with db_session_factory() as s:
         m = s.get(BabyMember, uuid.UUID(world.consultant_member_id))
         assert m is not None
         m.access_until = None
         s.commit()
-    status = client.get(f"{base}/status", headers=world.consultant).json()
-    assert status["is_sleeping"] is True and status["current"]["id"] == overdue_nap
-    assert datetime.fromisoformat(status["auto_stop_at"]) == at(DAY, 13)
-    log = client.get(base, headers=world.consultant).json()
-    assert log[0]["id"] == overdue_nap and log[0]["end_at"] is None
-    for path in ("/stats", "/stats/compare"):
-        client.get(f"/api/babies/{world.baby_id}{path}", headers=world.consultant)
-    client.get(f"{base}/export.xlsx", headers=world.consultant)
+    stats_before = _stats_rows(db_session_factory, world)
+    for path in ("/sleep/status", "/sleep", "/stats", "/stats/compare"):
+        assert client.get(f"/api/babies/{world.baby_id}{path}", headers=world.consultant).is_success
+    for path in ("/export.xlsx", "/export.csv"):
+        assert client.get(f"{base}{path}", headers=world.consultant).is_success
     row = _row(db_session_factory, overdue_nap)
     assert row.end_at is None and row.end_reason is None
+    assert _stats_rows(db_session_factory, world) == stats_before
     # A parent's read stops it.
     assert client.get(f"{base}/status", headers=world.dad).json()["is_sleeping"] is False
     assert _row(db_session_factory, overdue_nap).end_reason == EndReason.AUTO_LIMIT
+
+
+def test_a_consultant_sees_an_overdue_sleep_as_the_parents_will(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+) -> None:
+    """#176, option 1: past its automatic stop, the consultant sees the sleep ending at that
+    time, "stopped automatically", in the log (row and day total) and in /sleep/status,
+    exactly as the parents see it once a parent's read saves the stop."""
+    base = _base(world)
+    status = client.get(f"{base}/status", headers=world.consultant).json()
+    assert status["is_sleeping"] is False and status["current"] is None
+    assert status["auto_stop_at"] is None
+    assert datetime.fromisoformat(status["last_woke_at"]) == at(DAY, 13)
+    seen = client.get(base, headers=world.consultant).json()
+    assert seen[0]["id"] == overdue_nap and seen[0]["end_reason"] == "auto_limit"
+    assert datetime.fromisoformat(seen[0]["end_at"]) == at(DAY, 13)
+    assert seen[0]["duration_minutes"] == 180 and seen[0]["night"] is False
+    assert seen[0]["sleep_day"] == DAY.isoformat()
+    assert _row(db_session_factory, overdue_nap).end_at is None  # shown, not saved
+
+    # A parent opens the app: the stop is saved, and both now read the same log and status.
+    parent_status = client.get(f"{base}/status", headers=world.mom).json()
+    assert client.get(base, headers=world.mom).json() == seen
+    assert client.get(base, headers=world.consultant).json() == seen
+    assert client.get(f"{base}/status", headers=world.consultant).json() == parent_status
+    assert parent_status == status
+
+
+def test_a_consultant_sees_a_sleep_within_its_limit_as_running(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#176: before the automatic stop time, nothing changes for the consultant."""
+    _set_birth(db_session_factory, world, 9)
+    start = (datetime.now(UTC) - H).replace(microsecond=0)  # under every limit
+    sid = _start(client, world, start)
+    status = client.get(f"{_base(world)}/status", headers=world.consultant).json()
+    assert status["is_sleeping"] is True and status["current"]["id"] == sid
+    assert status["auto_stop_at"] is not None
+    assert datetime.fromisoformat(status["auto_stop_at"]) > datetime.now(UTC)
+    log = client.get(_base(world), headers=world.consultant).json()
+    assert log[0]["id"] == sid and log[0]["end_at"] is None and log[0]["end_reason"] is None
+    assert client.get(_base(world), headers=world.mom).json() == log
+
+
+def _sleep_sheet_last_row(content: bytes) -> tuple[object, ...]:
+    wb = load_workbook(io.BytesIO(content))
+    return list(wb["Sleep log"].iter_rows(values_only=True))[-1]
+
+
+def test_a_consultants_export_shows_the_automatic_stop(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+) -> None:
+    """#176: the consultant's Excel and CSV files show the overdue sleep ending at its
+    automatic stop, and the "Daily totals" sheet counts it, as after a parent's read."""
+    base = _base(world)
+    xlsx = client.get(f"{base}/export.xlsx", headers=world.consultant).content
+    last = _sleep_sheet_last_row(xlsx)
+    assert last[2:6] == (
+        at(DAY, 10).astimezone(TZ).replace(tzinfo=None),
+        at(DAY, 13).astimezone(TZ).replace(tzinfo=None),
+        timedelta(hours=3),
+        180,
+    )
+    totals = list(load_workbook(io.BytesIO(xlsx))["Daily totals"].iter_rows(values_only=True))
+    day_row = next(r for r in totals if r[0] == datetime.combine(DAY, time()))
+    assert day_row[2] == 180  # naps (minutes)
+    lines = client.get(f"{base}/export.csv", headers=world.consultant).text.splitlines()
+    assert lines[-1].split(",")[3] == at(DAY, 13).astimezone(TZ).strftime("%Y-%m-%d %H:%M")
+    assert _row(db_session_factory, overdue_nap).end_at is None  # shown, not saved
+    # Once a parent's read saves the stop, the consultant's file reads the same.
+    client.get(f"{base}/status", headers=world.dad)
+    after = client.get(f"{base}/export.xlsx", headers=world.consultant).content
+    assert _sleep_sheet_last_row(after) == last
+
+
+def test_shown_as_auto_stopped_is_a_copy_never_saved(db: Session) -> None:
+    """The service behind #176: an overdue open sleep comes back as a new, unsaved object
+    ended at ``auto_stop_at`` with the automatic stop's values; the sleep itself, a finished
+    sleep and one still within its limit are handed back as they are."""
+    baby = _baby(db, born_months_before(DAY, 9))
+    done = _sleep(db, baby, at(DAY, 7), at(DAY, 8))
+    nap = _sleep(db, baby, at(DAY, 10))
+    db.commit()
+    limit = auto_stop_at(db, baby, nap)
+    assert limit == at(DAY, 13)
+    within = auto_stop.shown_as_auto_stopped(db, baby, [nap, done], now=limit - M)
+    assert within[0] is nap and within[1] is done
+    shown, same = auto_stop.shown_as_auto_stopped(db, baby, [nap, done], now=limit)
+    assert same is done and shown is not nap
+    assert (shown.id, shown.start_at, shown.end_at) == (nap.id, nap.start_at, limit)
+    assert shown.end_reason == EndReason.AUTO_LIMIT and shown.duration_minutes == 180
+    assert shown.created_by_id == nap.created_by_id and shown.source == nap.source
+    assert nap.end_at is None and nap.end_reason is None
+    assert shown not in db and not db.dirty and not db.new
+    db.commit()
+    db.expire_all()
+    assert db.get(SleepSession, nap.id).end_at is None  # type: ignore[union-attr]
 
 
 def test_a_parents_new_sleep_stops_the_overdue_one_first(

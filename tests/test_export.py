@@ -7,7 +7,8 @@ from datetime import datetime, time, timedelta
 
 from openpyxl import load_workbook
 
-from baby_sleep.models import Baby
+from baby_sleep.models import Baby, EndReason, SleepSession
+from baby_sleep.services.export import ENDED_TEXT
 from tests.test_auto_stop import DAY, at, born_months_before
 
 
@@ -162,6 +163,52 @@ def test_export_says_how_each_sleep_ended(client, world, db_session_factory):
     rows = _csv_rows(client, world, world.mom)
     assert rows[0][-1] == "Ended"
     assert [r[-1] for r in rows[1:]] == ["typed", "automatic", "button", ""]
+
+
+def test_every_end_reason_has_a_word_in_the_ended_column():
+    """A new way a sleep can end must get its word here, or the download would fail."""
+    assert set(ENDED_TEXT) == set(EndReason)
+
+
+def test_a_finished_sleep_without_a_reason_is_not_shown_as_running(
+    client, world, db_session_factory
+):
+    """Every path of the app saves a reason with the end time, but a row written straight to
+    the database might not: its "Ended" says "typed" (the database's own default for a
+    finished row), never the empty cell of a running sleep."""
+    sid = _add(client, world, "2026-11-01T08:00:00+00:00", "2026-11-01T09:00:00+00:00")
+    with db_session_factory() as s:
+        row = s.get(SleepSession, uuid.UUID(sid))
+        assert row is not None
+        row.end_reason = None
+        s.commit()
+    wb = load_workbook(io.BytesIO(_export(client, world, world.mom).content))
+    assert list(wb["Sleep log"].iter_rows(values_only=True))[1][-1] == "typed"
+    assert _csv_rows(client, world, world.mom)[1][-1] == "typed"
+
+
+def test_a_consultants_export_of_an_overdue_open_sleep_says_automatic(
+    client, world, db_session_factory
+):
+    """#176 + #174: a consultant's read never saves the automatic stop, but their file shows
+    the overdue sleep as the parents will see it: ended at its limit, "automatic"."""
+    with db_session_factory() as s:
+        baby = s.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        baby.birth_date = born_months_before(DAY, 9)
+        s.commit()
+    base = f"/api/babies/{world.baby_id}/sleep"
+    r = client.post(f"{base}/start", json={"at": at(DAY, 10).isoformat()}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+
+    wb = load_workbook(io.BytesIO(_export(client, world, world.consultant).content))
+    last = list(wb["Sleep log"].iter_rows(values_only=True))[-1]
+    assert last[3] == datetime.combine(DAY, time(13)) and last[-1] == "automatic"
+    assert _csv_rows(client, world, world.consultant)[-1][-1] == "automatic"
+    with db_session_factory() as s:  # shown, not saved
+        row = s.get(SleepSession, uuid.UUID(sid))
+        assert row is not None and row.end_at is None and row.end_reason is None
 
 
 # ---------- CSV export (#38) and text that looks like a formula (#47) ----------
