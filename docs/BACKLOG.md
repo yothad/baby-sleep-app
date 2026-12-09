@@ -8,7 +8,7 @@
 #190 analysis: Claude Code token usage of the agent cycles (Yotam's request for the 8→9 Dec cycle; a report, not code) · #178 invite tokens in the server access log (P1)
 
 ### P1: next
-**Bugs**, in order: ~~#10 night = fixed 19:00–07:00 window~~ · ~~#28 installed app logs people out~~ · ~~#48 chat: failed send shows a raw error (retry, else "Please try again later")~~ · ~~#49 360 px: buttons wrap, Family sheet cut off~~ (done) · ~~#172 invitation emails fail on Render and the app still says "sent"~~ (done, v0.2.1) · ~~#180 demo window / flaky test~~ (done, v0.2.1) · #178 invite tokens in the server access log · #133 a parent's email written into a warning log
+**Bugs**, in order: ~~#10 night = fixed 19:00–07:00 window~~ · ~~#28 installed app logs people out~~ · ~~#48 chat: failed send shows a raw error (retry, else "Please try again later")~~ · ~~#49 360 px: buttons wrap, Family sheet cut off~~ (done) · ~~#172 invitation emails fail on Render and the app still says "sent"~~ (done, v0.2.1) · ~~#180 demo window / flaky test~~ (done, v0.2.1) · ~~#178 invite tokens in the server access log~~ (done) · #133 a parent's email written into a warning log
 
 **Features**, in order: ~~#54 demo account (do first)~~ · ~~#14 sleep day across the app (after #10)~~ · ~~#29 automatic stop for a forgotten sleep~~ · ~~#30 "Was this right?" + "Forgot to log a sleep?"~~ (done) · ~~#31 dashboards: stats API~~ · ~~#32 "last night" card (after #31)~~ · ~~#34 this week vs last week (after #31)~~ · ~~#21 where/how the baby fell asleep~~ · #42 browser tests, test families, smoke tests · ~~#43 free-tier usage report~~ · ~~#50 "Show older" in the log (past 30 days)~~ (struck through = done)
 

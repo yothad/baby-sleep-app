@@ -18,7 +18,11 @@ from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
 from baby_sleep.routers import babies, chat, comments, invitations, me, prompts, sleep, stats
-from baby_sleep.services.invite_delivery import holds_invite_token
+from baby_sleep.services.invite_redaction import (
+    holds_invite_token,
+    mask_invite_tokens_in_access_log,
+    scrub_invite_tokens,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 # App icons that have a marked twin in static/icons/staging/ (same file names).
@@ -47,6 +51,13 @@ def drop_invite_breadcrumbs(crumb: dict[str, Any], hint: dict[str, Any]) -> dict
     return None if holds_invite_token(where) else crumb
 
 
+def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any]:
+    """Sentry ``before_send``: mask our invite tokens in an error event (#178). An error
+    while answering ``/?invite=<token>`` or ``/api/invitations/<token>`` carries the token
+    in the request URL and query, and in the stack frames' local variables."""
+    return scrub_invite_tokens(event)
+
+
 def sentry_options(settings: Settings) -> dict[str, Any]:
     """The options ``sentry_sdk.init`` gets (a function, so a test can check them)."""
     return {
@@ -56,6 +67,7 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "send_default_pii": False,  # don't ship emails / IPs / request bodies to Sentry
         "traces_sample_rate": 0.0,  # errors only
         "before_breadcrumb": drop_invite_breadcrumbs,
+        "before_send": scrub_invite_events,
     }
 
 
@@ -71,6 +83,7 @@ def _init_sentry(settings: Settings) -> None:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     _init_sentry(settings)
+    mask_invite_tokens_in_access_log()  # here, so plain `uvicorn baby_sleep.main:app` gets it
 
     app = FastAPI(
         title="Baby Sleep Log",
