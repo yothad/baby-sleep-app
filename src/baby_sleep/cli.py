@@ -19,6 +19,10 @@ Demo account (#54, docs/SETUP.md "Demo account"):
     uv run baby-sleep demo-refresh                   # daily (GitHub Actions): up to last night
     uv run baby-sleep demo-refresh --from-scratch    # wipe the demo baby only, rebuild
 
+QA families for the browser tests and QA agents (#42; synthetic, never in production):
+    uv run baby-sleep qa-seed                        # two families: parents, consultants, logs
+    uv run baby-sleep qa-seed --json qa.json         # also write their ids for a test script
+
 Free-tier usage (#43; read-only, no network):
     uv run baby-sleep usage                          # database size, LLM calls/tokens vs limits
 
@@ -26,8 +30,10 @@ A user created here has no password: they sign up in the app with the same email
 are linked to this account automatically.
 """
 
+import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -58,6 +64,7 @@ from baby_sleep.services.demo import (
     DemoService,
 )
 from baby_sleep.services.family import active_members
+from baby_sleep.services.qa_seed import FULL_LOG_DAYS, PEOPLE, QASeeder
 from baby_sleep.services.usage import UsageService
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
@@ -342,6 +349,34 @@ def demo_refresh(
             f"{r.baby_name}: +{r.added} sleeps, -{r.removed} removed; "
             f"log now covers {r.first_day} .. {r.last_day}"
         )
+
+
+@app.command()
+def qa_seed(
+    days: Annotated[int, typer.Option(min=1, help="Days of fake sleeps for Full Baby")] = (
+        FULL_LOG_DAYS
+    ),
+    json_out: Annotated[
+        Path | None, typer.Option("--json", help="Also write the ids and emails to this file")
+    ] = None,
+) -> None:
+    """Synthetic QA families (#42): Full Baby (two parents, an active consultant, one whose
+    access ended, a full log) and Sparse Baby (three sleeps). Safe to run again; refuses to
+    run in production."""
+    if get_settings().is_prod:
+        typer.echo("Error: qa-seed never runs in production (ENVIRONMENT=prod)", err=True)
+        raise typer.Exit(1)
+    with get_sessionmaker()() as db:
+        result = QASeeder(db).seed(days=days)
+        db.commit()
+    typer.echo(f"Full Baby  id={result.full_baby_id}")
+    typer.echo(f"Sparse Baby  id={result.sparse_baby_id}")
+    typer.echo(f"Sleeps added: {result.sleeps_added}")
+    for p in PEOPLE:
+        typer.echo(f"  {p.key:17} {p.email:34} auth_id={p.auth_id}")
+    if json_out is not None:
+        json_out.write_text(json.dumps(result.as_json(), indent=2), encoding="utf-8")
+        typer.echo(f"Written: {json_out}")
 
 
 if __name__ == "__main__":

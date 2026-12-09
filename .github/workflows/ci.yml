@@ -69,6 +69,33 @@ jobs:
           uv export --no-dev --no-hashes --no-emit-project -o /tmp/req.txt -q
           diff <(grep -v '^#' requirements.txt) <(grep -v '^#' /tmp/req.txt)
 
+  # Smoke and browser tests (#42): the real app started as a process on a database built by
+  # the migrations, then driven in Chromium with the fake sign-in (tests/e2e). Runs next to
+  # `test`, so CI takes no longer; about 2-3 billed minutes per run.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # Playwright's headless Chromium (the version uv.lock's playwright expects) and the
+      # system libraries it needs.
+      - name: Install Chromium
+        run: uv run playwright install --with-deps --only-shell chromium
+
+      - name: Smoke tests
+        run: uv run pytest -m smoke
+
+      - name: Browser tests (e2e)
+        run: uv run pytest -m e2e
+
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15

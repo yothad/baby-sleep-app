@@ -1,0 +1,200 @@
+"""Synthetic families for QA and the browser tests (#42): ``uv run baby-sleep qa-seed``.
+
+Two families, all synthetic (``@example.com`` addresses, made-up names):
+
+* **Full Baby** (about 7 months old): two parents, an active consultant (access for
+  ``ACTIVE_CONSULTANT_DAYS`` more days) and a consultant whose access ended yesterday,
+  with ``FULL_LOG_DAYS`` days of fake sleeps up to last night.
+* **Sparse Baby** (about 4 months old): one parent and only three logged sleeps in the
+  last week, for the empty-ish screens.
+
+Each person gets a fixed Supabase id (``auth_id``), worked out from their email
+(``qa_auth_id``). The browser tests and the QA agents sign a test token with that id
+(the fake sign-in, ``tests/e2e/``), so no real Supabase account is needed. A real sign-up
+with the same email would simply be linked to the row (deps.py, rule 2).
+
+Running it again adds nothing new: people, babies and memberships are found by email and
+name; the full log is only topped up to last night, and the sparse log is only written
+once. It never deletes or overwrites anything, and the CLI refuses to run in production.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from baby_sleep.devtools import add_fake_days, ensure_app_user
+from baby_sleep.models import AccountType, Baby, BabyMember, Role, SleepSession, SleepSource, User
+from baby_sleep.sleepstats.fake import Profile
+from baby_sleep.sleepstats.store import recompute_all
+
+# Fixed namespace for the QA people's Supabase ids, so the same email always gets the same
+# id on every machine (the browser tests sign tokens for it). Any constant UUID would do.
+QA_NAMESPACE = uuid.UUID("6f0c2a52-3c1e-4f43-9a51-6a1f42e2b042")
+QA_TIMEZONE = "Asia/Jerusalem"
+FULL_LOG_DAYS = 30
+ACTIVE_CONSULTANT_DAYS = 30
+FULL_BABY = "Full Baby"
+SPARSE_BABY = "Sparse Baby"
+# Written on the sparse log's sleeps, so they are recognisable as test data.
+QA_NOTE = "qa-seed"
+
+
+@dataclass(frozen=True)
+class QAPerson:
+    """One synthetic person. ``key`` is the short name the tests use (``parent1``...)."""
+
+    key: str
+    email: str
+    name: str
+    account_type: AccountType
+
+    @property
+    def auth_id(self) -> uuid.UUID:
+        """The fixed Supabase id the fake sign-in puts in this person's token."""
+        return qa_auth_id(self.email)
+
+
+PEOPLE: tuple[QAPerson, ...] = (
+    QAPerson("parent1", "qa.parent1@example.com", "Parent One", AccountType.PARENT),
+    QAPerson("parent2", "qa.parent2@example.com", "Parent Two", AccountType.PARENT),
+    QAPerson(
+        "consultant", "qa.consultant@example.com", "Active Consultant", AccountType.CONSULTANT
+    ),
+    QAPerson(
+        "ended_consultant",
+        "qa.consultant.ended@example.com",
+        "Ended Consultant",
+        AccountType.CONSULTANT,
+    ),
+    QAPerson("sparse_parent", "qa.sparse@example.com", "Sparse Parent", AccountType.PARENT),
+)
+PERSON = {p.key: p for p in PEOPLE}
+
+
+def qa_auth_id(email: str) -> uuid.UUID:
+    """The Supabase id of a QA person: the same for the same email, everywhere."""
+    return uuid.uuid5(QA_NAMESPACE, email.strip().lower())
+
+
+@dataclass(frozen=True)
+class QASeedResult:
+    """What ``QASeeder.seed`` left in the database: the babies' ids, and how many sleeps it
+    added this time (0 on a rerun the same day)."""
+
+    full_baby_id: uuid.UUID
+    sparse_baby_id: uuid.UUID
+    sleeps_added: int
+
+    def as_json(self) -> dict[str, object]:
+        """Everything a test or a QA script needs to sign in as each person (JSON-ready)."""
+        return {
+            "babies": {"full": str(self.full_baby_id), "sparse": str(self.sparse_baby_id)},
+            "people": {
+                p.key: {
+                    "email": p.email,
+                    "name": p.name,
+                    "account_type": p.account_type.value,
+                    "auth_id": str(p.auth_id),
+                }
+                for p in PEOPLE
+            },
+            "sleeps_added": self.sleeps_added,
+        }
+
+
+class QASeeder:
+    """Creates (or tops up) the QA families in one database session. Doesn't commit."""
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def seed(self, now: datetime | None = None, days: int = FULL_LOG_DAYS) -> QASeedResult:
+        """Create the two families and their logs; ``now`` is for tests (default: now, UTC)."""
+        now = now or datetime.now(UTC)
+        today = now.astimezone(ZoneInfo(QA_TIMEZONE)).date()
+        users = {p.key: self._person(p) for p in PEOPLE}
+
+        p1, full = ensure_app_user(
+            self.db,
+            PERSON["parent1"].email,
+            PERSON["parent1"].name,
+            PERSON["parent1"].auth_id,
+            _months_ago(today, 7),
+            FULL_BABY,
+        )
+        self._member(full, users["parent2"], Role.PARENT, None)
+        self._member(
+            full, users["consultant"], Role.CONSULTANT, now + timedelta(days=ACTIVE_CONSULTANT_DAYS)
+        )
+        # Ended yesterday: the "consultant whose access ended" case (sees nothing any more).
+        self._member(full, users["ended_consultant"], Role.CONSULTANT, now - timedelta(days=1))
+        added, _, _ = add_fake_days(
+            self.db, full, p1, days, Profile.NORMAL, seed=42, now=now, whole_days_only=True
+        )
+
+        sp, sparse = ensure_app_user(
+            self.db,
+            PERSON["sparse_parent"].email,
+            PERSON["sparse_parent"].name,
+            PERSON["sparse_parent"].auth_id,
+            _months_ago(today, 4),
+            SPARSE_BABY,
+        )
+        added += self._sparse_log(sparse, sp, today)
+        self.db.flush()
+        return QASeedResult(full.id, sparse.id, added)
+
+    def _person(self, p: QAPerson) -> User:
+        """Find the person by email (or create them), with their fixed Supabase id."""
+        user = self.db.scalar(select(User).where(User.email == p.email))
+        if user is None:
+            user = User(email=p.email, display_name=p.name, account_type=p.account_type)
+            self.db.add(user)
+        user.auth_id = p.auth_id
+        self.db.flush()
+        return user
+
+    def _member(self, baby: Baby, user: User, role: Role, until: datetime | None) -> None:
+        """Add ``user`` to ``baby`` unless they are already a member (a rerun keeps the
+        first run's end date, so nothing is overwritten)."""
+        exists = self.db.scalar(
+            select(BabyMember).where(BabyMember.baby_id == baby.id, BabyMember.user_id == user.id)
+        )
+        if exists is None:
+            self.db.add(BabyMember(baby_id=baby.id, user_id=user.id, role=role, access_until=until))
+            self.db.flush()
+
+    def _sparse_log(self, baby: Baby, user: User, today: date) -> int:
+        """Three sleeps in the last week (a nap, a night, a nap), written once only."""
+        if self.db.scalar(select(SleepSession.id).where(SleepSession.baby_id == baby.id)):
+            return 0
+        tz = ZoneInfo(baby.timezone)
+
+        def at(days_ago: int, hh: int, mm: int = 0) -> datetime:
+            return datetime.combine(today - timedelta(days=days_ago), time(hh, mm), tzinfo=tz)
+
+        sleeps = [(at(6, 13), at(6, 14)), (at(4, 19, 30), at(3, 6, 30)), (at(2, 10), at(2, 11))]
+        for start, end in sleeps:
+            self.db.add(
+                SleepSession(
+                    baby_id=baby.id,
+                    start_at=start,
+                    end_at=end,
+                    source=SleepSource.MANUAL,
+                    notes=QA_NOTE,
+                    created_by_id=user.id,
+                )
+            )
+        self.db.flush()
+        recompute_all(self.db, baby)
+        return len(sleeps)
+
+
+def _months_ago(today: date, months: float) -> date:
+    """A birth date that makes the baby ``months`` old today (30.4375-day months, as in the
+    rest of the app)."""
+    return today - timedelta(days=round(months * 30.4375))

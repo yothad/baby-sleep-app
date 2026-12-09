@@ -18,7 +18,11 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 uv sync                                   # install (add --group rag / labeling for Track B)
 uv run uvicorn baby_sleep.main:app --reload --port 8000
 uv run ruff check . ; uv run ruff format --check . ; uv run mypy src
-uv run pytest                             # SQLite
+uv run pytest                             # SQLite (leaves out the browser tests)
+uv run pytest -m smoke                    # smoke: app starts, health, main pages, migrations (seconds)
+uv run pytest -m e2e                      # browser tests in tests/e2e (Chromium, fake sign-in, ~20 s)
+uv run playwright install chromium        # once, only where Chromium isn't there (cloud sessions have it)
+uv run baby-sleep qa-seed --json qa.json  # synthetic QA families (2 parents, consultants, logs); never prod
 TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
@@ -48,6 +52,8 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
 | Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py` (secrets and per-server settings stay in `config.py`) |
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
+| Browser tests, fake sign-in, live server | `tests/e2e/` (`harness.py`, `fake_supabase.js`), `tests/live_server.py` |
+| QA families (for tests and QA scripts) | `src/baby_sleep/services/qa_seed.py`, `uv run baby-sleep qa-seed` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
 | Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |
