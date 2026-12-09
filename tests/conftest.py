@@ -6,7 +6,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from datetime import time as dt_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -275,6 +275,29 @@ def today_at(hh: int, mm: int = 0) -> datetime:
 ClockAt = Callable[[datetime], None]
 
 
+class _CountsRealDatetimes(type):
+    """Metaclass of ``ShiftedDatetime``: an ordinary ``datetime`` still counts as one, so
+    the app's ``isinstance(x, datetime)`` checks (the CSV export, the upload) answer as they
+    do without ``clock_at`` (freezegun does the same)."""
+
+    def __instancecheck__(cls, obj: object) -> bool:
+        return isinstance(obj, datetime)
+
+    def __subclasscheck__(cls, sub: type) -> bool:
+        return issubclass(sub, datetime)
+
+
+class ShiftedDatetime(datetime, metaclass=_CountsRealDatetimes):
+    """``datetime`` whose ``now()`` is the real time plus ``offset`` (set by ``clock_at``)."""
+
+    offset = timedelta(0)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+        utc = datetime.now(UTC) + cls.offset
+        return utc.astimezone(tz) if tz else utc.astimezone().replace(tzinfo=None)
+
+
 @pytest.fixture
 def clock_at(monkeypatch: pytest.MonkeyPatch) -> ClockAt:
     """Moves the app's clock to a given moment; it keeps ticking from there.
@@ -287,27 +310,22 @@ def clock_at(monkeypatch: pytest.MonkeyPatch) -> ClockAt:
 
     It uses the same tool as the other clock tests (``monkeypatch`` on the module's clock,
     like ``chat_requests.utcnow`` in test_chat_requests.py), on every ``baby_sleep`` module
-    at once, so a new ``datetime.now`` in the app is covered too. The token checks keep the
-    real clock (PyJWT and ``security.time``), which is what the tests sign tokens with."""
+    at once, so a new ``datetime.now`` in the app is covered too.
+
+    What stays on the real clock:
+    * the tests' own ``datetime`` (this file and the test modules);
+    * token expiry: ``time.time()`` in ``security`` and PyJWT's own clock, which is what the
+      tests sign tokens with;
+    * ``time.monotonic()`` in ``services.rate_limit``;
+    * ``date.today()`` (in ``cli.py``);
+    * a ``baby_sleep`` module first imported after ``clock_at`` is called."""
     # Resolve every model's column types now, with the real ``datetime`` class.
     configure_mappers()
 
     def move_to(moment: datetime) -> None:
-        offset = moment - datetime.now(UTC)
-
-        class ShiftedDatetime(datetime):
-            """``datetime`` whose ``now()`` is the real time plus ``offset``."""
-
-            @classmethod
-            def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
-                utc = datetime.now(UTC) + offset
-                return utc.astimezone(tz) if tz else utc.astimezone().replace(tzinfo=None)
-
+        monkeypatch.setattr(ShiftedDatetime, "offset", moment - datetime.now(UTC))
         for name, module in list(sys.modules.items()):
-            current = getattr(module, "datetime", None)
-            # The real class, or the one an earlier call of this fixture put there.
-            ours = current is datetime or getattr(current, "__name__", "") == "ShiftedDatetime"
-            if name.startswith("baby_sleep") and ours:
+            if name.startswith("baby_sleep") and getattr(module, "datetime", None) is datetime:
                 monkeypatch.setattr(module, "datetime", ShiftedDatetime)
 
     return move_to

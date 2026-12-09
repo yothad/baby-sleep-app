@@ -38,8 +38,10 @@ PASSED_ON = (
     *("PATH", "HOME", "LANG", "TMPDIR", "TEMP", "TMP", "VIRTUAL_ENV"),
     # Windows: Python and uv look for their folders here.
     *("SYSTEMROOT", "USERPROFILE", "LOCALAPPDATA", "APPDATA"),
-    # A test run under a fake clock (libfaketime, #202): the server keeps the tests' clock
-    # and time zone, so the tokens they sign are not "from the future". Unset normally.
+    # A test run under a fake clock (libfaketime, #202): without these the server runs on
+    # the real clock while pytest signs tokens on the fake one, and every sign-in is a 401.
+    # FAKETIME_SHARED (set by libfaketime) and FAKETIME_DONT_RESET=1 keep the server's fake
+    # clock in step with pytest's instead of restarting it. All unset in a normal run and CI.
     *("TZ", "LD_PRELOAD", "FAKETIME", "FAKETIME_DONT_RESET", "FAKETIME_SHARED"),
 )
 

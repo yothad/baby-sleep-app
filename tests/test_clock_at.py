@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from baby_sleep.models import utcnow
 from baby_sleep.routers.stats import get_now
-from baby_sleep.services import auto_stop, sleep
+from baby_sleep.services import auto_stop, export, sleep, sleep_import
 from tests.conftest import ClockAt, today_at
 
 
@@ -37,3 +37,18 @@ def test_tests_keep_the_real_clock(clock_at: ClockAt) -> None:
     """Only the app moves: the test's own ``datetime`` (and token signing) stay real."""
     clock_at(datetime.now(UTC) - timedelta(days=3))
     assert abs(datetime.now(UTC) - sleep._now() - timedelta(days=3)) < timedelta(seconds=5)
+
+
+def test_ordinary_datetimes_still_count_as_datetimes(clock_at: ClockAt) -> None:
+    """Review on #205: the app's ``isinstance(x, datetime)`` checks (the CSV export, the
+    upload) see a real ``datetime`` as one while the clock is moved, and give the same
+    answer as without the fixture."""
+    cell = datetime(2026, 11, 1, 7, 0)
+    before = export._csv_cell(cell)
+    clock_at(today_at(14))
+    assert export.datetime is not datetime  # the module's clock is the moved one
+    assert isinstance(cell, export.datetime)
+    assert issubclass(datetime, export.datetime)
+    assert isinstance(export.datetime.now(UTC), export.datetime)
+    assert export._csv_cell(cell) == before == "2026-11-01 07:00"
+    assert sleep_import._cell_text(cell) == "2026-11-01 07:00"
