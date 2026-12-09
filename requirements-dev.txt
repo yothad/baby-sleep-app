@@ -18,6 +18,8 @@ filelock==4.3.3
     # via
     #   python-discovery
     #   virtualenv
+greenlet==3.5.6
+    # via playwright
 h11==0.16.0
     # via httpcore
 httpcore==1.0.9
@@ -46,9 +48,12 @@ pathspec==1.1.1
     # via mypy
 platformdirs==4.14.3
     # via virtualenv
+playwright==1.63.0
 pluggy==1.7.0
     # via pytest
 pre-commit==4.7.0
+pyee==13.0.1
+    # via playwright
 pygments==2.21.0
     # via pytest
 pytest==9.2.0
@@ -61,5 +66,6 @@ typing-extensions==4.16.0
     # via
     #   anyio
     #   mypy
+    #   pyee
 virtualenv==21.15.2
     # via pre-commit

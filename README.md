@@ -86,6 +86,9 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup
 ```powershell
 uv run pytest                # tests on SQLite
 $env:TEST_DATABASE_URL="postgresql://..."; uv run pytest   # same tests on a throwaway Postgres DB
+uv run pytest -m smoke       # smoke tests only (seconds)
+uv run playwright install chromium   # once, for the browser tests
+uv run pytest -m e2e         # browser tests: the real screens in Chromium, fake sign-in (tests/e2e)
 uv run ruff check . ; uv run ruff format .
 uv run mypy src
 uv run pre-commit install    # run ruff etc. on every git commit

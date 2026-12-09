@@ -279,7 +279,7 @@ Keep as plain functions what Python and FastAPI expect as functions: route handl
 | **Unit** | one function or class, no network, fast | `tests/`, plain pytest; sleep rules and date logic tested against hand-worked examples |
 | **API / integration** | an endpoint with a real database (SQLite, and Postgres in CI), access rules included | `tests/` with the FastAPI test client |
 | **Smoke** | the app starts, health check, main pages and endpoints answer, migrations apply on an empty database | marked `@pytest.mark.smoke`; run first, and against a deploy |
-| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42, not built yet: until then, cover flows with API tests); for every change to a flow or a screen |
+| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42; `uv run pytest -m e2e`, how it works in `tests/e2e/harness.py`); for every change to a flow or a screen |
 
 Bug fixes always start with a failing test at the lowest level that shows the bug.
 

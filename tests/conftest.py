@@ -19,6 +19,11 @@ os.environ.update(
     # No secret key: invitations never call the real Supabase from tests (#172).
     SUPABASE_SECRET_KEY="",
     APP_BASE_URL="https://app.test",
+    # Never report to Sentry or call a real LLM from tests, even with keys in a local .env
+    # (environment variables win over .env). QA on #198 saw test events sent to Sentry.
+    SENTRY_DSN="",
+    LLM_API_KEY="",
+    LLM_FALLBACK_API_KEY="",
 )
 
 import jwt  # noqa: E402

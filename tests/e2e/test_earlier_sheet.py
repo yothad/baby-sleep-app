@@ -1,0 +1,205 @@
+"""The "Fell asleep / Woke up earlier…" sheet and "Edit start time" (#17, PR #51).
+
+Ported from the scenarios listed on issue #42 (numbers in the docstrings are the checks
+there). Times are relative to now, with a minute of leeway: the sheet works in whole
+minutes, and a test may cross a minute boundary.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import Page, expect
+
+from tests.e2e.harness import App, Family, en, local_input, new_person
+
+LEEWAY = timedelta(seconds=75)
+
+
+def _when(iso: str) -> datetime:
+    return datetime.fromisoformat(iso.replace("Z", "+00:00"))
+
+
+def _status(family: Family) -> dict[str, Any]:
+    status: dict[str, Any] = family.api.get(f"/api/babies/{family.baby_id}/sleep/status")
+    return status
+
+
+def _open_sheet(page: Page) -> None:
+    link = page.locator("#earlier-btn:not(.pending)")
+    expect(link).to_be_visible()
+    link.click()
+    expect(page.locator("#when-dialog")).to_be_visible()
+
+
+def _option(page: Page, minutes: int) -> Any:
+    return page.locator(f'#when-options button[data-min="{minutes}"]')
+
+
+def test_fell_asleep_15_minutes_ago(app: App) -> None:
+    """Checks 1-3: the link is under the big button, the sheet asks the right question, and
+    "15 min ago" starts a sleep 15 minutes back."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    _open_sheet(page)
+    expect(page.locator("#when-title")).to_have_text(en("when.startTitle", baby="Test Baby"))
+    _option(page, 15).click()
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
+
+    status = _status(family)
+    assert status["is_sleeping"]
+    assert (
+        abs(_when(status["current"]["start_at"]) - (datetime.now(UTC) - timedelta(minutes=15)))
+        < LEEWAY
+    )
+
+
+def test_edit_start_of_a_running_sleep(app: App) -> None:
+    """Checks 4-6 and 9: a running sleep offers "Edit start time" (not Edit), with no "Now",
+    and a picked time moves the start while the sleep keeps running."""
+    family = app.new_family()
+    sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
+    page = app.open(family.parent)
+    page.click("#log-btn")
+    page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
+    expect(page.locator("#sleep-edit-start")).to_be_visible()
+    expect(page.locator("#sleep-edit")).to_be_hidden()
+    page.click("#sleep-edit-start")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    expect(_option(page, 0)).to_have_count(0)
+
+    target = datetime.now(UTC) - timedelta(minutes=25)
+    page.fill("#when-form input[name=at]", local_input(target))
+    page.click("#when-form button[type=submit]")
+    expect(page.locator("#when-dialog")).to_be_hidden()
+
+    status = _status(family)
+    assert status["is_sleeping"]
+    assert status["current"]["end_at"] is None
+    assert abs(_when(status["current"]["start_at"]) - target) < LEEWAY
+
+
+def test_woke_up_earlier_bounds(app: App) -> None:
+    """Checks 10-12: asleep, the sheet asks when the baby woke up; a time before the start
+    is disabled; "10 min ago" logs the wake-up 10 minutes back."""
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=20))
+    page = app.open(family.parent)
+    _open_sheet(page)
+    expect(page.locator("#when-title")).to_have_text(en("when.stopTitle", baby="Test Baby"))
+    expect(_option(page, 30)).to_be_disabled()
+    _option(page, 10).click()
+    expect(page.locator("#when-dialog")).to_be_hidden()
+
+    [saved] = family.api.sleeps(family.baby_id)
+    assert abs(_when(saved["end_at"]) - (datetime.now(UTC) - timedelta(minutes=10))) < LEEWAY
+
+
+def test_fall_asleep_not_before_the_last_wake_up(app: App) -> None:
+    """Checks 13-16: options before the last wake-up are disabled, a picked time before it
+    is explained, and Cancel starts nothing."""
+    family = app.new_family()
+    now = datetime.now(UTC)
+    family.api.add_sleep(family.baby_id, now - timedelta(minutes=70), now - timedelta(minutes=10))
+    page = app.open(family.parent)
+    _open_sheet(page)
+    expect(_option(page, 15)).to_be_disabled()
+    expect(_option(page, 5)).to_be_enabled()
+    page.fill("#when-form input[name=at]", local_input(now - timedelta(minutes=20)))
+    page.click("#when-form button[type=submit]")
+    expect(page.locator("#when-error")).to_contain_text("before the last wake-up")
+    page.click("#when-cancel")
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    assert not _status(family)["is_sleeping"]
+
+
+def test_picker_takes_only_minutes_before_now(app: App) -> None:
+    """Yotam's addition (5 Dec) and check 22: the current minute and a future time are both
+    "Pick a time before now.", an empty picker is "Pick a time.", the picker's max is one
+    minute ago, and nothing is saved."""
+    family = app.new_family()
+    page = app.open(family.parent, clock=True)
+    # Freeze the page's clock: "now" stays this instant, so the current minute can't turn
+    # into the previous one between filling the picker and pressing Save.
+    frozen = datetime.now(UTC).replace(microsecond=0) + timedelta(seconds=2)
+    page.clock.pause_at(frozen)
+    _open_sheet(page)
+    picker = page.locator("#when-form input[name=at]")
+    assert picker.get_attribute("max") == local_input(frozen - timedelta(minutes=1))
+    for when in (frozen, frozen + timedelta(minutes=20)):
+        picker.fill(local_input(when))
+        page.click("#when-form button[type=submit]")
+        expect(page.locator("#when-error")).to_have_text(en("when.err.pickPast"))
+    picker.fill("")
+    page.click("#when-form button[type=submit]")
+    expect(page.locator("#when-error")).to_have_text(en("when.err.pickTime"))
+    assert family.api.sleeps(family.baby_id) == []
+
+
+def test_hebrew_screen_is_right_to_left(app: App) -> None:
+    """Check 17: with Hebrew chosen, the main screen is right-to-left and the sheet opens."""
+    family = app.new_family()
+    page = app.open(family.parent, lang="he")
+    expect(page.locator("html")).to_have_attribute("dir", "rtl")
+    _open_sheet(page)
+
+
+def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
+    """Check 21: a consultant never gets the main screen's "Earlier…" link, and a running
+    sleep's sheet shows neither Edit nor Edit start time."""
+    family = app.new_family()
+    sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
+    consultant = app.auth.add(new_person("consultant", "consultant"))
+    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    invite = family.api.post(
+        f"/api/babies/{family.baby_id}/invitations",
+        json={"email": consultant.email, "role": "consultant", "access_until": until},
+    )
+    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+    consultant_api = app.api(consultant)
+    consultant_api.get("/api/me")
+    consultant_api.post(f"/api/invitations/{token}/accept")
+
+    page = app.open(consultant)
+    page.locator(f'.client[data-id="{family.baby_id}"]').click()
+    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#earlier-btn")).to_be_hidden()
+    page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
+    expect(page.locator("#sleep-dialog")).to_be_visible()
+    expect(page.locator("#sleep-edit")).to_be_hidden()
+    expect(page.locator("#sleep-edit-start")).to_be_hidden()
+
+
+def test_same_minute_as_the_wake_up_snaps_to_it(app: App) -> None:
+    """Check 23: picking the last wake-up's own minute starts the sleep exactly at the
+    wake-up (the picker has no seconds)."""
+    family = app.new_family()
+    # Whole milliseconds, like a time sent by a phone (a tap). A wake-up saved with the
+    # server's own clock has microseconds, which the page can't hold: see #192.
+    now = datetime.now(UTC).replace(microsecond=123000)
+    woke = family.api.add_sleep(
+        family.baby_id, now - timedelta(minutes=70), now - timedelta(minutes=10)
+    )
+    page = app.open(family.parent)
+    _open_sheet(page)
+    page.fill("#when-form input[name=at]", local_input(_when(woke["end_at"])))
+    page.click("#when-form button[type=submit]")
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    status = _status(family)
+    assert status["is_sleeping"]
+    assert _when(status["current"]["start_at"]) == _when(woke["end_at"])
+
+
+def test_short_screen_has_no_sideways_scroll(app: App) -> None:
+    """Check 24: at 360 x 568 nothing sticks out sideways, and the main screen scrolls by
+    about 15 px at most."""
+    family = app.new_family()
+    page = app.open(family.parent, height=568)
+    expect(page.locator("#earlier-btn:not(.pending)")).to_be_visible()
+    sizes = page.evaluate(
+        """() => ({ wide: document.documentElement.scrollWidth - window.innerWidth,
+                   tall: document.documentElement.scrollHeight - window.innerHeight })"""
+    )
+    assert sizes["wide"] <= 0, sizes
+    assert sizes["tall"] <= 15, sizes
