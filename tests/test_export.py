@@ -2,9 +2,11 @@
 
 import csv
 import io
+import re
 import uuid
 from datetime import datetime, time, timedelta
 
+import pytest
 from openpyxl import load_workbook
 
 from baby_sleep.models import Baby, EndReason, SleepSession
@@ -323,3 +325,126 @@ def test_export_never_writes_formulas(client, world):
     comments = list(wb["Comments"].iter_rows(values_only=True))
     assert comments[1][3].startswith("=HYPERLINK(")
     assert comments[2][1] == "=2*21"
+
+
+# ---------- a name outside Latin-1 in the file name (#61) ----------
+# HTTP headers must be Latin-1, so a Hebrew name in Content-Disposition was a 500. The header
+# now has an ASCII ``filename="…"`` for old clients and the real name, percent-encoded, in
+# ``filename*=UTF-8''…`` (RFC 6266 / RFC 5987). Synthetic names only.
+
+
+def _download_name(client, world, name: str, path: str) -> tuple[str, str]:
+    """Add a baby called ``name``, download ``path`` and return (header, file bytes)."""
+    r = client.post(
+        "/api/babies", json={"name": name, "timezone": "Asia/Jerusalem"}, headers=world.mom
+    )
+    assert r.status_code == 201, r.text
+    r = client.get(f"/api/babies/{r.json()['id']}/sleep/{path}", headers=world.mom)
+    assert r.status_code == 200, r.text
+    return r.headers["content-disposition"], r.content
+
+
+def _star_name(header: str) -> str:
+    """The decoded ``filename*=UTF-8''…`` value of a Content-Disposition header."""
+    from urllib.parse import unquote
+
+    value = header.split("filename*=UTF-8''", 1)[1].split(";", 1)[0]
+    return unquote(value, encoding="utf-8", errors="strict")
+
+
+def _plain_name(header: str) -> str:
+    """The quoted ``filename="…"`` value of a Content-Disposition header."""
+    return header.split('filename="', 1)[1].split('"', 1)[0]
+
+
+def test_export_works_for_a_hebrew_baby_name(client, world):
+    """The issue's own test: a Hebrew name no longer breaks the Excel download."""
+    r = client.post(
+        "/api/babies", json={"name": "נועה", "timezone": "Asia/Jerusalem"}, headers=world.mom
+    )
+    assert r.status_code == 201, r.text
+    baby_id = r.json()["id"]
+    r = client.get(f"/api/babies/{baby_id}/sleep/export.xlsx", headers=world.mom)
+    assert r.status_code == 200
+    assert "filename*=UTF-8''" in r.headers["content-disposition"]
+
+
+@pytest.mark.parametrize("path", ["export.xlsx", "export.csv"])
+def test_hebrew_name_keeps_an_ascii_fallback_and_the_real_name(client, world, path):
+    header, _ = _download_name(client, world, "נועה", path)
+    ext = path.rsplit(".", 1)[1]
+    assert header.startswith("attachment; ")
+    header.encode("ascii")  # the whole header is plain ASCII
+    # Nothing ASCII is left of the name: the fallback is "sleep-log-<date>.<ext>".
+    assert re.fullmatch(rf"sleep-log-\d{{4}}-\d{{2}}-\d{{2}}\.{ext}", _plain_name(header))
+    assert re.fullmatch(rf"נועה-sleep-log-\d{{4}}-\d{{2}}-\d{{2}}\.{ext}", _star_name(header))
+
+
+@pytest.mark.parametrize("path", ["export.xlsx", "export.csv"])
+def test_emoji_in_the_name(client, world, path):
+    """Emoji are dropped, like any other sign (only letters, digits, space, - and _ stay)."""
+    header, _ = _download_name(client, world, "🌙 Luna ✨", path)
+    header.encode("ascii")
+    assert _plain_name(header).startswith("Luna-sleep-log-")
+    # Nothing outside ASCII is left, so there is no second form.
+    assert "filename*" not in header
+
+
+def test_emoji_only_name_falls_back_to_baby(client, world):
+    header, _ = _download_name(client, world, "🌙✨", "export.xlsx")
+    assert _plain_name(header).startswith("baby-sleep-log-")
+
+
+@pytest.mark.parametrize(
+    ("name", "plain", "star"),
+    [
+        ("Noa נועה", "Noa-sleep-log-", "Noa-נועה-sleep-log-"),
+        ("Зоя Noa", "Noa-sleep-log-", "Зоя-Noa-sleep-log-"),
+        ("نور", "sleep-log-", "نور-sleep-log-"),
+        # Accents become the plain letter in the fallback; the real name keeps them.
+        ("Zoë", "Zoe-sleep-log-", "Zoë-sleep-log-"),
+    ],
+)
+def test_mixed_names(client, world, name, plain, star):
+    header, _ = _download_name(client, world, name, "export.xlsx")
+    header.encode("ascii")
+    assert _plain_name(header).startswith(plain)
+    assert _star_name(header).startswith(star)
+
+
+@pytest.mark.parametrize(
+    "name", ['Noa"; filename="evil.exe', "Noa\r\nSet-Cookie: x=1", "a/../b\\c", 'נועה"\r\n']
+)
+def test_no_header_injection_through_the_name(client, world, name):
+    """Quotes, line breaks and slashes never reach the header (the name keeps letters only)."""
+    header, _ = _download_name(client, world, name, "export.xlsx")
+    assert "\r" not in header and "\n" not in header
+    assert header.count('"') == 2  # only the pair around the fallback name
+    assert "/" not in header.split("filename", 1)[1] and "\\" not in header
+    # No extra parameters: "attachment; filename=…" and at most "; filename*=…".
+    assert header.count(";") == (2 if "filename*=" in header else 1)
+
+
+def test_ascii_names_are_unchanged(client, world):
+    """A plain English name gives the same header as before (no filename*)."""
+    header, _ = _download_name(client, world, "Test Baby 2", "export.csv")
+    assert re.fullmatch(
+        r'attachment; filename="Test-Baby-2-sleep-log-\d{4}-\d{2}-\d{2}\.csv"', header
+    )
+
+
+def test_content_disposition_helper():
+    """The header builder on its own, including input that never came through the name filter."""
+    from baby_sleep.routers.sleep import content_disposition
+
+    assert content_disposition("sleep-log-template.csv") == (
+        'attachment; filename="sleep-log-template.csv"'
+    )
+    h = content_disposition("נועה-sleep-log-2026-12-06.xlsx")
+    assert h == (
+        'attachment; filename="sleep-log-2026-12-06.xlsx"; '
+        "filename*=UTF-8''%D7%A0%D7%95%D7%A2%D7%94-sleep-log-2026-12-06.xlsx"
+    )
+    evil = content_disposition('a"\r\nb; c=d.xlsx')
+    assert "\r" not in evil and "\n" not in evil and evil.count('"') == 2
+    assert content_disposition("ä.csv").startswith('attachment; filename="a.csv"')
