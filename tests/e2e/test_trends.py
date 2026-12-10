@@ -3,8 +3,9 @@
 Checked against GET /stats for the same window (the numbers on screen are the API's):
 the complete-day count, the median / mean written above each chart, the toggle, the
 7 / 14 / 30-day switch, a sparse baby (no average, only the dots), and Hebrew. The live
-test server is the production variant, so no typical-range band is shown (the ranges are
-for staging until confirmed; the API tests cover both).
+test server is the production variant, which shows the typical-range bands while
+``tuning.TYPICAL_RANGES_IN_PRODUCTION`` is on (Yotam, 10 Dec); a second server checks the
+staging variant.
 """
 
 from collections.abc import Iterator
@@ -107,8 +108,12 @@ def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]
     expect(page.locator('.trend-card[data-chart="bedtime"] .trend-center')).to_have_text(
         en("card.typicalMean", days=30, value=month["centers"]["bedtime"]["mean"][:5])
     )
-    # The production app shows no typical range until it is confirmed (#33).
-    expect(page.locator(".trend-band")).to_have_count(0)
+    # The production app shows the typical range for the Full Baby's age too (Yotam, 10 Dec;
+    # values validated in #215), labelled as guidance, never as a target.
+    bands = page.locator(".trend-band")
+    expect(bands).to_have_count(2)  # sleep per day and bedtime
+    for text in bands.all_inner_texts():
+        assert "not a target" in text
     # Back to the log.
     page.click("#trends-back")
     expect(page.locator("#view-log")).to_be_visible()

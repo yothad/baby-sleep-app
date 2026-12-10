@@ -1698,9 +1698,9 @@ function weekHtml(week, cardCount) {
 
 // ---------------- trends screen (#33) ----------------
 // Charts of the last 7 / 14 / 30 sleep days from GET /stats (the same numbers as the card,
-// sleepstats), with the typical range for the baby's age from GET /stats/typical where it
-// may be shown (staging, until the values are confirmed). trends.js builds the figures;
-// the chart library (Plotly, about 1 MB) is loaded only when this screen first opens, and
+// sleepstats), with the typical range for the baby's age from GET /stats/typical (staging,
+// and production while tuning.TYPICAL_RANGES_IN_PRODUCTION is on). trends.js builds the
+// figures; the chart library (Plotly, about 1 MB) is loaded only when this screen first opens, and
 // the service worker keeps it for offline use (sw.js, VENDOR_CACHE).
 const PLOTLY_SRC = "/vendor/plotly-basic-4.3.1.min.js";
 const TRENDS_PERIODS = [7, 14, 30];

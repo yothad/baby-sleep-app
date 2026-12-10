@@ -25,7 +25,7 @@ from baby_sleep.schemas import (
 )
 from baby_sleep.services.data_quality import DataQualityService
 from baby_sleep.services.stats import StatsService
-from baby_sleep.services.typical import TypicalRanges, typical_ranges
+from baby_sleep.services.typical import typical_ranges
 from baby_sleep.tuning import TYPICAL_RANGES_IN_PRODUCTION
 
 router = APIRouter(prefix="/api/babies/{baby_id}/stats", tags=["stats"])
@@ -40,14 +40,11 @@ def get_now() -> datetime:
 Now = Annotated[datetime, Depends(get_now)]
 
 
-def typical_ranges_mode() -> TypicalRanges:
-    """Which typical ranges may be shown (#33): every band on the staging app; in
-    production none until ``tuning.TYPICAL_RANGES_IN_PRODUCTION`` is on, and then only
-    bands confirmed in the file (``needs_review`` false). A dependency so tests can switch
-    it."""
-    if get_settings().app_variant == "staging":
-        return TypicalRanges.ALL
-    return TypicalRanges.REVIEWED if TYPICAL_RANGES_IN_PRODUCTION else TypicalRanges.OFF
+def typical_ranges_shown() -> bool:
+    """Whether the typical ranges are shown (#33): always on the staging app, and in
+    production while ``tuning.TYPICAL_RANGES_IN_PRODUCTION`` is on (the off switch). A
+    dependency so tests can switch it."""
+    return get_settings().app_variant == "staging" or TYPICAL_RANGES_IN_PRODUCTION
 
 
 @router.get("")
@@ -80,7 +77,7 @@ def get_compare(db: DB, access: ReadAccess, now: Now) -> StatsCompareOut:
 
 @router.get("/typical")
 def get_typical(
-    access: ReadAccess, now: Now, mode: Annotated[TypicalRanges, Depends(typical_ranges_mode)]
+    access: ReadAccess, now: Now, shown: Annotated[bool, Depends(typical_ranges_shown)]
 ) -> StatsTypicalOut:
     """Typical ranges for the baby's age (guidelines and convention, never a target, #33)."""
-    return typical_ranges(access.baby, now, mode=mode)
+    return typical_ranges(access.baby, now, shown=shown)

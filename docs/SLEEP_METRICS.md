@@ -230,9 +230,9 @@ and dots, and the mean or the median from `centers()` as a dashed line (no line 
 than 3 complete days). Clock times are placed on the same circles as their averages
 (bedtimes from noon, wake times from midnight). The shaded "typical range for the age"
 comes from the chatbot track's `planning/data/age_bands.json` (total sleep, bedtime), for
-the baby's age in completed months; it is guidance, not one of these metrics, and is shown
-only on staging until its values are confirmed: production needs
-`tuning.TYPICAL_RANGES_IN_PRODUCTION` on and the band marked `needs_review: false` in the file.
+the baby's age in completed months; it is guidance, not one of these metrics. It is shown
+on staging and in production (off switch: `tuning.TYPICAL_RANGES_IN_PRODUCTION`), with the
+file's values as they are; the values are validated in #215.
 
 Alternatives: mean vs median for durations (median is more robust to one bad night, mean
 is what "average sleep" usually means to parents); weighting recent days more.

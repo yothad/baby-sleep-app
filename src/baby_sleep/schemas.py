@@ -659,7 +659,8 @@ class TypicalRangeOut(BaseModel):
 
     Guidelines and convention, never a target: ``total_sleep_evidence`` and
     ``schedule_evidence`` say which ("guideline", "convention", ...), and
-    ``needs_review`` stays true until Yotam has confirmed the band's values.
+    ``needs_review`` is the file's own flag (all bands are still true; validated in #215).
+    Bands are shown whatever it says, so the screen still labels them as guidance.
 
     * ``min_months`` .. ``max_months``: the band's ages in completed months (``max``
       excluded, so 6..9 is "6-8 months").
@@ -685,9 +686,9 @@ class StatsTypicalOut(BaseModel):
     """GET /api/babies/{id}/stats/typical: the typical ranges for the baby's age (#33).
 
     ``age_months``: completed months today on the baby's clock (null without a birth
-    date). ``range``: null without a birth date, when no band covers the age, or where the
-    ranges are not shown here (staging shows every band; production only bands confirmed
-    in the file, once switched on in ``tuning.py``).
+    date). ``range``: null without a birth date, when no band covers the age, or when the
+    ranges are switched off in production (``tuning.TYPICAL_RANGES_IN_PRODUCTION``; staging
+    always shows them).
     """
 
     age_months: int | None

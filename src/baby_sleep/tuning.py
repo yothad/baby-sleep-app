@@ -183,11 +183,11 @@ SUPABASE_INVITE_TIMEOUT_SECONDS = 20
 
 # ---------- trends screen (#33) ----------
 
-# Show the "typical range for the baby's age" bands on the trends screen in production too.
-# The values come from planning/data/age_bands.json (owned by the chatbot track), where every
-# band is still marked needs_review, so until Yotam confirms them they appear only on the
-# staging app (APP_VARIANT=staging). Even when True, production shows only the bands the file
-# no longer marks needs_review. The app can't tell that a confirmed band's values changed, so
-# a chatbot PR that changes them must set needs_review: true again (DEVELOPMENT.md §2).
+# Show the "typical range for the baby's age" bands on the trends screen in production (the
+# staging app always shows them). The values come from planning/data/age_bands.json, owned by
+# the chatbot track, and are shown as the file has them, although every band is still marked
+# needs_review: Yotam decided on 10 Dec (#210) to show them now; the values are validated in
+# #215. So a chatbot PR that changes the file's values changes what parents see
+# (DEVELOPMENT.md §2). This is the off switch: set it to False to hide the bands in production.
 # Safe values: True or False.
-TYPICAL_RANGES_IN_PRODUCTION = False
+TYPICAL_RANGES_IN_PRODUCTION = True
