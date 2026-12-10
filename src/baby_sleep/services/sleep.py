@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from baby_sleep.clock import server_now
 from baby_sleep.models import (
     Baby,
     Comment,
@@ -38,7 +39,8 @@ class SleepError(Exception):
 
 
 def _now() -> datetime:
-    return datetime.now(UTC)
+    """The server's clock, to whole milliseconds like a phone's time (#192)."""
+    return server_now()
 
 
 # The same messages for the same mistake on every path (start, stop, edit, reopen, undo),
