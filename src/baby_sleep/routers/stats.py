@@ -1,6 +1,7 @@
 """Dashboard stats endpoints: GET /api/babies/{baby_id}/stats?days=7|14|30,
-GET /api/babies/{baby_id}/stats/compare (this week vs last week and vs 30 days, #34), and
-GET /api/babies/{baby_id}/stats/typical (typical ranges for the baby's age, #33).
+GET /api/babies/{baby_id}/stats/compare (this week vs last week and vs 30 days, #34),
+GET /api/babies/{baby_id}/stats/typical (typical ranges for the baby's age, #33), and
+GET /api/babies/{baby_id}/stats/hints?days=7|14|30 (data-quality hints, #36).
 
 Read-only, so parents and a consultant whose access hasn't ended may see it
 (``ReadAccess``); everyone else gets 404. The numbers come from ``sleepstats``
@@ -15,7 +16,14 @@ from fastapi import APIRouter, Depends, Query
 from baby_sleep.clock import server_now
 from baby_sleep.config import get_settings
 from baby_sleep.deps import DB, ReadAccess
-from baby_sleep.schemas import StatsCompareOut, StatsDays, StatsOut, StatsTypicalOut
+from baby_sleep.schemas import (
+    StatsCompareOut,
+    StatsDays,
+    StatsHintsOut,
+    StatsOut,
+    StatsTypicalOut,
+)
+from baby_sleep.services.data_quality import DataQualityService
 from baby_sleep.services.stats import StatsService
 from baby_sleep.services.typical import TypicalRanges, typical_ranges
 from baby_sleep.tuning import TYPICAL_RANGES_IN_PRODUCTION
@@ -51,6 +59,17 @@ def get_stats(
 ) -> StatsOut:
     """Daily rows and the window summary (medians, means, complete-day counts)."""
     return StatsService(db).window(access.baby, days, now)
+
+
+@router.get("/hints")
+def get_hints(
+    db: DB,
+    access: ReadAccess,
+    now: Now,
+    days: Annotated[StatsDays, Query(description="Window length in sleep days")] = StatsDays.WEEK,
+) -> StatsHintsOut:
+    """Gentle hints about days that look incomplete and end times that are guesses (#36)."""
+    return DataQualityService(db, access.baby).hints(days, now)
 
 
 @router.get("/compare")

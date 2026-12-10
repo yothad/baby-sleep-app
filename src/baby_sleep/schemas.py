@@ -682,6 +682,49 @@ class StatsTypicalOut(BaseModel):
     range: TypicalRangeOut | None
 
 
+class HintLongAwake(BaseModel):
+    """A sleep day that probably has a sleep missing from the log (#36): its longest wake
+    window (``sleepstats`` ``wake_windows_min``, minutes) is longer than the baby's age
+    allows, by the same check as "Did you forget to log a sleep?" (#30).
+    ``usual_max_min`` is that age limit (minutes)."""
+
+    date: date
+    longest_awake_min: int = Field(ge=0)
+    usual_max_min: int = Field(ge=0)
+
+
+class HintAutoStopped(BaseModel):
+    """A sleep the automatic stop (#29) ended at its age limit, not yet confirmed by a
+    parent ("Was this right?", #30), so its end time is a guess (#36).
+
+    ``date`` and ``night`` come from ``sleepstats`` (the sleep day it belongs to, night or
+    nap). ``running``: the sleep is still open in the log but past its limit, shown as it
+    will be once the stop is saved. Times are UTC, ``minutes`` its length as stopped."""
+
+    sleep_id: uuid.UUID
+    date: date
+    night: bool
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    minutes: int = Field(ge=0)
+    running: bool
+
+
+class StatsHintsOut(BaseModel):
+    """GET /api/babies/{id}/stats/hints: gentle data-quality hints (#36), never errors.
+
+    Covers the sleep days ``first`` to ``last``: the ``days`` of the stats window (ending
+    with the last completed night, or today when there is none) plus the days since, up to
+    today. Both lists are oldest first and empty when nothing looks off.
+    """
+
+    days: StatsDays
+    first: date
+    last: date
+    long_awake: list[HintLongAwake]
+    auto_stopped: list[HintAutoStopped]
+
+
 class StatsCompareOut(BaseModel):
     """GET /api/babies/{id}/stats/compare: this week vs the previous week and vs the last
     30 days (#34), exactly as ``sleepstats.compare.compare_week`` gives it.

@@ -184,6 +184,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .dash-changes li { overflow-wrap: anywhere; }
 .dash-changes .change-up, .dash-changes .change-down { font-weight: 600; }
 .dash-changes .change-same, .dash-changes .change-none { color: var(--muted); }
+/* "Some days look incomplete" (#36): a quiet footnote, not an error (no red, no icon). */
+.dash-hints { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
+.dash-hint-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-size: .88rem; color: var(--muted); }
+.dash-hint-list li { overflow-wrap: anywhere; }
 .dash-toggle { display: inline-flex; background: var(--bg); border-radius: 999px; padding: 2px; }
 .dash-toggle button { background: none; border: 0; border-radius: 999px; padding: 5px 10px; font-size: .78rem; color: var(--muted); }
 .dash-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
