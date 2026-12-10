@@ -3,8 +3,16 @@
 // Bump on EVERY change to a file in SHELL (or anything else under static/): a page that opens
 // from the saved copy takes all its files from it (#137), which is only safe because each version
 // saves a full, matching set at install and the old set is deleted at activate.
-const CACHE = "sleep-log-v47";
-const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/locales/en.json", "/locales/he.json", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/vendor/supabase-2.117.3.js"];
+const CACHE = "sleep-log-v48";
+const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/trends.js", "/locales/en.json", "/locales/he.json", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/vendor/supabase-2.117.3.js"];
+// The trends screen's chart library (#33, about 1 MB) is not in SHELL: most visits never open
+// that screen, and SHELL is downloaded again on every version. It is saved the first time the
+// screen opens, in a cache of its own that a new version keeps, so it works offline from then
+// on and is downloaded once per library version, not once per app version. The file name
+// carries the version, so a saved copy never goes stale: a new library gets a new name (and
+// a new VENDOR_CACHE name, which drops the old copy at activate).
+const VENDOR_FILE = "/vendor/plotly-basic-4.3.1.min.js";
+const VENDOR_CACHE = "sleep-log-vendor-plotly-4.3.1";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -13,7 +21,7 @@ self.addEventListener("install", (e) => {
 self.addEventListener("activate", (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== VENDOR_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -101,7 +109,19 @@ async function openFile(request, clientId, background) {
   catch { return (await savedCopy(request, false)) ?? Response.error(); }
 }
 
+/** The chart library: the saved copy if there is one (it never changes, see VENDOR_FILE),
+ *  else the server's answer, saved for next time (in `background`, like fromServer). */
+async function openVendor(request, background) {
+  const cache = await caches.open(VENDOR_CACHE);
+  const saved = await cache.match(request);
+  if (saved) return saved;
+  const res = await fetch(request);
+  if (res.ok && res.type === "basic") background.push(cache.put(request, res.clone()).catch(() => {}));
+  return res;
+}
+
 async function respond(e, background) {
+  if (new URL(e.request.url).pathname === VENDOR_FILE) return openVendor(e.request, background);
   if (e.request.mode !== "navigate") return openFile(e.request, e.clientId, background);
   const { res, saved } = await openPage(e.request, Boolean(e.resultingClientId), background);
   if (saved && e.resultingClientId) pagesFromCache.add(e.resultingClientId);

@@ -12,7 +12,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat", "bulk", "import"];
+  "add-family", "main", "log", "chat", "bulk", "import", "trends"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
@@ -1681,6 +1681,113 @@ function weekHtml(week, cardCount) {
   return `<div class="dash-week">${title}<p class="dash-note">${complete}</p>${week.comparisons.map(comparisonHtml).join("")}</div>`;
 }
 
+// ---------------- trends screen (#33) ----------------
+// Charts of the last 7 / 14 / 30 sleep days from GET /stats (the same numbers as the card,
+// sleepstats), with the typical range for the baby's age from GET /stats/typical where it
+// may be shown (staging, until the values are confirmed). trends.js builds the figures;
+// the chart library (Plotly, about 1 MB) is loaded only when this screen first opens, and
+// the service worker keeps it for offline use (sw.js, VENDOR_CACHE).
+const PLOTLY_SRC = "/vendor/plotly-basic-4.3.1.min.js";
+const TRENDS_PERIODS = [7, 14, 30];
+// Plotly settings for a phone: no toolbar, no zoom or pan (a swipe scrolls the page), and
+// every number is also written above its chart, so nothing is only in the tap-up box.
+const PLOTLY_CONFIG = { displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false };
+const trends = { days: 7, data: null, typical: null, plotly: null, figures: null };
+let plotlyLoading = null;
+
+/** The chart library, loaded once with a <script> tag (it sets window.Plotly). A failed
+ *  load (offline before it was ever saved) is forgotten, so "Try again" loads it again. */
+function loadPlotly() {
+  if (globalThis.Plotly) return Promise.resolve(globalThis.Plotly);
+  plotlyLoading ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = PLOTLY_SRC;
+    s.onload = () => resolve(globalThis.Plotly);
+    s.onerror = () => { plotlyLoading = null; s.remove(); reject(new Error("chart library didn't load")); };
+    document.head.append(s);
+  });
+  return plotlyLoading;
+}
+
+/** A day under a chart: "Fri" for a week, "4 Dec" for longer windows; days = 0 is the full
+ *  "Fri 4 Dec" (in the box a tap shows). */
+function trendsTick(d, days) {
+  if (days === 0) return fmtSleepDay(d);
+  if (days <= 7) return fmtWeekday(d);
+  return new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function openTrends() {
+  show("trends");
+  const saved = Number(store.get("trendsDays"));
+  trends.days = TRENDS_PERIODS.includes(saved) ? saved : 7;
+  loadTrends();
+}
+
+/** Fetch the window (and the typical range), load the chart code, then draw. */
+async function loadTrends() {
+  const stale = startRequest("trends");
+  trends.data = null;
+  $("trends-charts").innerHTML = "";
+  $("trends-center").hidden = true;
+  $("trends-retry").hidden = true;
+  $("trends-note").textContent = t("common.loading");
+  markPressed("trends-days", "days", String(trends.days));
+  let data, typical, plotly, figures;
+  try {
+    [data, typical, plotly, figures] = await Promise.all([
+      api(babyPath(`/stats?days=${trends.days}`)),
+      // The typical range is extra: without it the charts still show.
+      api(babyPath("/stats/typical")).then((r) => r.range, () => null),
+      loadPlotly(),
+      import("/trends.js"),
+    ]);
+  } catch {
+    if (stale()) return;
+    $("trends-note").textContent = t("trends.loadFailed");
+    $("trends-retry").hidden = false;
+    return;
+  }
+  if (stale()) return;
+  Object.assign(trends, { data, typical, plotly, figures });
+  drawTrends();
+}
+
+/** Show which button of a toggle group is on. */
+function markPressed(groupId, attr, value) {
+  $(groupId).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset[attr] === value)));
+}
+
+/** Draw (or redraw, after the mean / median toggle) the charts from the data already loaded. */
+function drawTrends() {
+  const { data, typical, plotly, figures } = trends;
+  const center = dashCenter(); // the same choice as the main-screen card, remembered on this phone
+  const built = figures.buildTrends(data, typical, {
+    center, minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtDur, fmtHm, fmtNum, fmtTick: trendsTick,
+  });
+  const box = $("trends-charts");
+  box.innerHTML = "";
+  if (!built) {
+    $("trends-note").textContent = t("trends.noData");
+    return;
+  }
+  const notes = [t("card.complete", { n: built.complete, days: built.days })];
+  if (!built.enough) notes.push(t("card.tooFew"));
+  $("trends-note").textContent = notes.join(" · ");
+  $("trends-center").hidden = !built.enough;
+  markPressed("trends-center", "center", center);
+  for (const chart of built.charts) {
+    const card = document.createElement("section");
+    card.className = "trend-card";
+    card.dataset.chart = chart.key;
+    card.innerHTML = `<h3>${escapeHtml(chart.title)}</h3>${
+      chart.center ? `<p class="trend-center">${escapeHtml(chart.center)}</p>` : ""}${
+      chart.band ? `<p class="trend-band">${escapeHtml(chart.band)}</p>` : ""}<div class="trend-plot"></div>`;
+    box.append(card);
+    plotly.react(card.querySelector(".trend-plot"), chart.data, chart.layout, PLOTLY_CONFIG);
+  }
+}
+
 // ---------------- chat (sleep assistant) ----------------
 function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
@@ -3119,6 +3226,22 @@ $("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("not
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
+$("trends-btn").addEventListener("click", openTrends);
+$("trends-back").addEventListener("click", () => openLog());
+$("trends-retry").addEventListener("click", loadTrends);
+$("trends-days").addEventListener("click", (ev) => {
+  const days = Number(ev.target.closest("button")?.dataset.days);
+  if (!TRENDS_PERIODS.includes(days) || days === trends.days) return;
+  trends.days = days;
+  store.set("trendsDays", String(days));
+  loadTrends();
+});
+$("trends-center").addEventListener("click", (ev) => {
+  const center = ev.target.closest("button")?.dataset.center;
+  if (!center || !trends.data) return;
+  store.set("dashCenter", center);
+  drawTrends();
+});
 $("export-btn").addEventListener("click", onExport);
 $("export-csv-btn").addEventListener("click", onExportCsv);
 $("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });

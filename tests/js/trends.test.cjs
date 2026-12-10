@@ -1,0 +1,192 @@
+// The trends screen's figures (#33), run in node: src/baby_sleep/static/trends.js.
+//
+// buildTrends only places the API's numbers on charts; these tests check that it does
+// exactly that and nothing more:
+//   - every sleep day of the window gets a slot (missing days stay empty, never 0), the
+//     bars and dots are the daily rows' own values, incomplete days are faded;
+//   - the dashed line is centers[...][mean|median], switched by the toggle;
+//   - with too few complete days there is no line at all (shared dashboard rule);
+//   - the typical-range band is drawn only when GET /stats/typical gave a range;
+//   - bedtimes around midnight sit next to each other on the y axis (SLEEP_METRICS §7).
+// Run by tests/test_trends_js.py (skipped where node is missing): node --test <this file>
+
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const TRENDS_JS = pathToFileURL(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "trends.js")).href;
+
+// Formatting stand-ins: easy to read in assertions.
+const OPTS = {
+  minComplete: 3,
+  translate: (key, vars = {}) => `${key}${Object.keys(vars).length ? JSON.stringify(vars) : ""}`,
+  fmtDur: (m) => `${m}min`,
+  fmtHm: (hms) => hms.slice(0, 5),
+  fmtNum: (x) => String(x),
+  fmtTick: (d, days) => `${d.slice(5)}/${days}`,
+};
+
+/** A daily row as GET /stats gives it (only the fields the screen reads). */
+function row(date, { complete = true, bed = "19:30:00", wake = "06:30:00", night = 600, naps = 120, wakings = 2 } = {}) {
+  return { date, complete, bedtime: bed, wake_time: wake, night_sleep_min: night, nap_min_total: naps, night_wakings: wakings };
+}
+
+function centers() {
+  const mm = (mean, median) => ({ mean, median });
+  return {
+    bedtime: mm("19:40:00", "19:30:00"),
+    wake_time: mm("06:20:00", "06:30:00"),
+    night_sleep_min: mm(610, 600),
+    night_wakings: mm(1.8, 2),
+    longest_stretch_min: mm(300, 290),
+    naps_count: mm(2.5, 3),
+    nap_min_total: mm(115, 120),
+    total_sleep_min: mm(725, 720),
+  };
+}
+
+/** A 7-day window ending 7 Dec with rows on 5 of its days (3 Dec missing, 1 Dec missing). */
+function weekStats(overrides = {}) {
+  const daily = [
+    row("2026-12-02", { complete: false, naps: 30 }),
+    row("2026-12-04", { night: 640, naps: 90, wakings: 1 }),
+    row("2026-12-05", { bed: "23:50:00" }),
+    row("2026-12-06", { bed: "00:10:00", wakings: 4 }),
+    row("2026-12-07"),
+  ];
+  return {
+    days: 7,
+    summary: { days: 7, start: "2026-12-01", end: "2026-12-07", complete_days: 4, days_with_data: 5 },
+    centers: centers(),
+    daily,
+    ...overrides,
+  };
+}
+
+const TYPICAL = {
+  band_id: "m6_8", min_months: 6, max_months: 9,
+  total_sleep_min: { min: 720, max: 960 }, total_sleep_evidence: "guideline",
+  bedtime_from: "18:30:00", bedtime_to: "20:00:00",
+  naps_per_day: { min: 2, max: 3 }, schedule_evidence: "convention", needs_review: true,
+};
+
+const chart = (built, key) => built.charts.find((c) => c.key === key);
+const dashed = (c) => c.layout.shapes.filter((s) => s.type === "line");
+const bands = (c) => c.layout.shapes.filter((s) => s.type === "rect");
+
+test("helpers: window days, clock circles, tick spacing", async () => {
+  const m = await import(TRENDS_JS);
+  assert.deepEqual(m.windowDates("2026-02-27", "2026-03-02"), ["2026-02-27", "2026-02-28", "2026-03-01", "2026-03-02"]);
+  // Bedtimes from noon: 23:50 is 710, 00:10 is 730 (20 minutes later, not a day apart).
+  assert.equal(m.clockMin("23:50:00", m.BEDTIME_CUT_H), 710);
+  assert.equal(m.clockMin("00:10:00", m.BEDTIME_CUT_H), 730);
+  assert.equal(m.clockMin("06:30:00", m.MORNING_CUT_H), 390);
+  assert.equal(m.clockMin(null, 0), null);
+  assert.equal(m.minClock(730, m.BEDTIME_CUT_H), "00:10:00");
+  assert.equal(m.minClock(m.clockMin("19:05:00", 12), 12), "19:05:00");
+  const days30 = m.windowDates("2026-11-08", "2026-12-07");
+  const ticks = m.tickDates(days30);
+  assert.equal(ticks.at(-1), "2026-12-07"); // the newest day always has its label
+  assert.equal(ticks.length, 6); // every 5th day
+  assert.equal(m.tickDates(days30.slice(-7)).length, 7);
+  assert.equal(m.tickDates(days30.slice(-14)).length, 7);
+});
+
+test("no completed night: nothing to draw", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  const empty = { days: 7, summary: null, centers: null, daily: [] };
+  assert.equal(buildTrends(empty, TYPICAL, { ...OPTS, center: "median" }), null);
+});
+
+test("bars and dots are the daily rows' values, one slot per sleep day", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  const built = buildTrends(weekStats(), null, { ...OPTS, center: "median" });
+  assert.deepEqual(built.charts.map((c) => c.key), ["sleep", "bedtime", "wake", "wakings"]);
+  assert.equal(built.complete, 4);
+  assert.equal(built.enough, true);
+
+  const sleep = chart(built, "sleep");
+  const [night, naps] = sleep.data;
+  assert.equal(night.x.length, 7);
+  assert.equal(sleep.layout.barmode, "stack");
+  // 1 Dec and 3 Dec have no row: empty, never a zero bar.
+  assert.deepEqual(night.y, [null, 600, null, 640, 600, 600, 600]);
+  assert.deepEqual(naps.y, [null, 30, null, 90, 120, 120, 120]);
+  // The incomplete day (2 Dec) and the missing ones are faded.
+  assert.deepEqual(night.marker.opacity, [0.4, 0.4, 0.4, 1, 1, 1, 1]);
+
+  const bed = chart(built, "bedtime").data[0];
+  assert.deepEqual(bed.y, [null, 450, null, 450, 710, 730, 450]); // minutes after noon
+  const wakings = chart(built, "wakings").data[0];
+  assert.deepEqual(wakings.y, [null, 2, null, 1, 2, 4, 2]);
+  // Tap-up boxes carry the formatted values too.
+  assert.deepEqual(night.customdata[3], ["12-04/0", "640min"]);
+  assert.deepEqual(bed.customdata[5], ["12-06/0", "00:10"]);
+});
+
+test("the dashed line is the API's median or mean, switched by the toggle", async () => {
+  const { buildTrends, clockMin } = await import(TRENDS_JS);
+  const med = buildTrends(weekStats(), null, { ...OPTS, center: "median" });
+  const mean = buildTrends(weekStats(), null, { ...OPTS, center: "mean" });
+  assert.equal(dashed(chart(med, "sleep"))[0].y0, 720);
+  assert.equal(dashed(chart(mean, "sleep"))[0].y0, 725);
+  assert.equal(dashed(chart(med, "bedtime"))[0].y0, clockMin("19:30:00", 12));
+  assert.equal(dashed(chart(mean, "bedtime"))[0].y0, clockMin("19:40:00", 12));
+  assert.equal(dashed(chart(med, "wake"))[0].y0, clockMin("06:30:00", 0));
+  assert.equal(dashed(chart(mean, "wakings"))[0].y0, 1.8);
+  // The same number is written above the chart, so it isn't only on the line.
+  assert.match(chart(med, "sleep").center, /^card\.typicalMedian/);
+  assert.match(chart(med, "sleep").center, /720min/);
+  assert.match(chart(mean, "wakings").center, /^card\.typicalMean.*1\.8/);
+  assert.match(chart(mean, "bedtime").center, /19:40/);
+});
+
+test("too few complete days: no line and no average, only the dots", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  const stats = weekStats({ summary: { ...weekStats().summary, complete_days: 2 } });
+  const built = buildTrends(stats, TYPICAL, { ...OPTS, center: "median" });
+  assert.equal(built.enough, false);
+  for (const c of built.charts) {
+    assert.equal(dashed(c).length, 0, c.key);
+    assert.equal(c.center, "", c.key);
+  }
+  assert.deepEqual(chart(built, "sleep").data[0].y.filter((v) => v != null).length, 5);
+});
+
+test("the typical range is drawn only when the API gave one", async () => {
+  const { buildTrends, clockMin } = await import(TRENDS_JS);
+  const without = buildTrends(weekStats(), null, { ...OPTS, center: "median" });
+  for (const c of without.charts) {
+    assert.equal(bands(c).length, 0, c.key);
+    assert.equal(c.band, "", c.key);
+  }
+  const withRange = buildTrends(weekStats(), TYPICAL, { ...OPTS, center: "median" });
+  const sleepBand = bands(chart(withRange, "sleep"))[0];
+  assert.deepEqual([sleepBand.y0, sleepBand.y1], [720, 960]);
+  assert.equal(sleepBand.layer, "below");
+  const bedBand = bands(chart(withRange, "bedtime"))[0];
+  assert.deepEqual([bedBand.y0, bedBand.y1], [clockMin("18:30:00", 12), clockMin("20:00:00", 12)]);
+  // No band where the age bands have no value: wake-up time and wakings.
+  assert.equal(bands(chart(withRange, "wake")).length, 0);
+  assert.equal(bands(chart(withRange, "wakings")).length, 0);
+  // Labelled with the age and the kind of source, never as a target.
+  const label = chart(withRange, "sleep").band;
+  assert.match(label, /^trends\.band/);
+  assert.match(label, /trends\.age\{\\"from\\":6,\\"to\\":8\}/);
+  assert.match(label, /trends\.evidence\.guideline/);
+  assert.match(chart(withRange, "bedtime").band, /trends\.evidence\.convention/);
+  // The axis reaches the top of the band, so the band is never cut off.
+  assert.ok(chart(withRange, "sleep").layout.yaxis.range[1] >= 960);
+});
+
+test("phone settings: no zoom or pan, a fixed height", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  for (const c of buildTrends(weekStats(), TYPICAL, { ...OPTS, center: "median" }).charts) {
+    assert.equal(c.layout.dragmode, false, c.key);
+    assert.equal(c.layout.xaxis.fixedrange, true, c.key);
+    assert.equal(c.layout.yaxis.fixedrange, true, c.key);
+    assert.equal(c.layout.height, 180, c.key);
+  }
+});

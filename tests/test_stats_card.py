@@ -145,6 +145,11 @@ def _expected_centers(rows: list[DailyStats]) -> dict[str, Any]:
         },
         "naps_count": {"mean": mean1(naps), "median": median1(naps)},
         "nap_min_total": {"mean": mean(nap_total), "median": median(nap_total)},
+        # Night + naps, for the trends screen's sleep-per-day chart (#33).
+        "total_sleep_min": {
+            "mean": mean(ints("total_sleep_min")),
+            "median": median(ints("total_sleep_min")),
+        },
     }
 
 
@@ -178,6 +183,7 @@ def test_centers_agree_with_the_summary(client, world, db_session_factory, scena
     assert c["longest_stretch_min"]["median"] == s["longest_stretch_median_min"]
     assert c["naps_count"]["mean"] == s["naps_mean"]
     assert c["nap_min_total"]["mean"] == s["nap_total_mean_min"]
+    assert c["total_sleep_min"]["mean"] == s["total_sleep_mean_min"]  # #33
 
 
 def test_centers_null_without_a_summary(client, world):

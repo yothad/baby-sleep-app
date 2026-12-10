@@ -179,3 +179,12 @@ MISSING_NIGHT_RECENT_NIGHTS_DAYS = 3
 # sent" for emails that would have gone; too high keeps the inviter on a busy button.
 SUPABASE_INVITE_CONNECT_TIMEOUT_SECONDS = 5
 SUPABASE_INVITE_TIMEOUT_SECONDS = 20
+
+# ---------- trends screen (#33) ----------
+
+# Show the "typical range for the baby's age" bands on the trends screen in production too.
+# The values come from planning/data/age_bands.json, where every band is still marked
+# needs_review, so until Yotam confirms them they appear only on the staging app
+# (APP_VARIANT=staging). Set to True once the values are confirmed.
+# Safe values: True or False.
+TYPICAL_RANGES_IN_PRODUCTION = False

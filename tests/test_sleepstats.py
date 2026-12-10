@@ -522,6 +522,21 @@ def test_centers_mean_and_median_hand_worked() -> None:
     assert (c.nap_total_mean_min, c.nap_total_median_min) == (110, 120)
 
 
+def test_centers_total_sleep_mean_and_median_hand_worked() -> None:
+    """Total sleep (night + naps) for the trends screen (#33), complete days only:
+    720, 660, 780 -> mean 720, median 720; with a fourth day of 700 -> mean 715
+    (2860/4), median 710 (middle of 700 and 720). The incomplete day is ignored."""
+    rows = [_row(d, "19:00", "06:00", 600, 1, 300, 2, 120) for d in (1, 2, 3, 4, 5)]
+    for r, total in zip(rows, (720, 660, 780, 700), strict=False):
+        r.total_sleep_min = total
+    rows[4].complete, rows[4].total_sleep_min = False, 60
+    three = centers(rows[:3])
+    assert (three.total_sleep_mean_min, three.total_sleep_median_min) == (720, 720)
+    c = centers(rows)
+    assert (c.total_sleep_mean_min, c.total_sleep_median_min) == (715, 710)
+    assert centers([rows[4]]).total_sleep_median_min is None
+
+
 def test_centers_mean_bedtime_wraps_around_midnight() -> None:
     """23:50 and 00:10 average to midnight, not noon."""
     rows = [

@@ -424,3 +424,16 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .import-row p { margin: 0; overflow-wrap: anywhere; }
 .bulk-status.new { color: #9be3b0; }
 .bulk-status.problem { color: #ff8b8f; }
+
+/* ---------- trends screen (#33) ---------- */
+.trends-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin: 4px 0 8px; }
+.trends-note { margin: 0 0 8px; }
+.trends-charts { display: grid; gap: 12px; }
+.trend-card { background: var(--surface); border-radius: var(--radius); padding: 12px 12px 6px; display: grid; gap: 2px; min-width: 0; }
+.trend-card h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+.trend-center, .trend-band { margin: 0; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.trend-center { color: var(--text); }
+.trend-center::before { content: ""; display: inline-block; width: 14px; margin-inline-end: 6px; vertical-align: middle; border-top: 2px dashed var(--text); }
+.trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgba(154, 148, 179, .35); border-radius: 2px; }
+/* The chart itself always reads left to right (oldest day on the left), also in Hebrew. */
+.trend-plot { direction: ltr; min-height: 180px; width: 100%; }
