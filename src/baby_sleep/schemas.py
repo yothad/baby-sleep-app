@@ -609,6 +609,8 @@ class StatsCentersOut(BaseModel):
     longest_stretch_min: MeanMedian[int]
     naps_count: MeanMedian[float]
     nap_min_total: MeanMedian[int]
+    # Night + naps, for the trends screen's sleep-per-day chart (#33).
+    total_sleep_min: MeanMedian[int]
 
 
 class StatsTodayOut(BaseModel):
@@ -643,6 +645,54 @@ class StatsOut(BaseModel):
     centers: StatsCentersOut | None
     daily: list[StatsDayOut]
     today: StatsTodayOut
+
+
+class MinMaxOut[T](BaseModel):
+    """A range from ``min`` to ``max`` (both included)."""
+
+    min: T
+    max: T
+
+
+class TypicalRangeOut(BaseModel):
+    """The typical ranges for one age band, from ``planning/data/age_bands.json`` (#33).
+
+    Guidelines and convention, never a target: ``total_sleep_evidence`` and
+    ``schedule_evidence`` say which ("guideline", "convention", ...), and
+    ``needs_review`` is the file's own flag (all bands are still true; validated in #215).
+    Bands are shown whatever it says, so the screen still labels them as guidance.
+
+    * ``min_months`` .. ``max_months``: the band's ages in completed months (``max``
+      excluded, so 6..9 is "6-8 months").
+    * ``total_sleep_min``: night + naps per day, in minutes.
+    * ``bedtime_from`` .. ``bedtime_to``: local clock times.
+    * ``naps_per_day``: naps per day.
+    """
+
+    band_id: str
+    min_months: int
+    max_months: int
+    total_sleep_min: MinMaxOut[int]
+    total_sleep_evidence: str
+    bedtime_from: time
+    bedtime_to: time
+    # Whole numbers stay whole (2, not 2.0); a band could still give 1.5.
+    naps_per_day: MinMaxOut[int | float]
+    schedule_evidence: str
+    needs_review: bool
+
+
+class StatsTypicalOut(BaseModel):
+    """GET /api/babies/{id}/stats/typical: the typical ranges for the baby's age (#33).
+
+    ``age_months``: completed months today on the baby's clock (null without a birth
+    date). ``range``: null without a birth date, when no band covers the age, or when the
+    ranges are switched off in production (``tuning.TYPICAL_RANGES_IN_PRODUCTION``; staging
+    always shows them).
+    """
+
+    age_months: int | None
+    range: TypicalRangeOut | None
 
 
 class HintLongAwake(BaseModel):
