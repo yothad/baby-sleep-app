@@ -467,8 +467,10 @@ def test_wake_up_at_the_automatic_stop_time_is_asked_about_too(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
 ) -> None:
     """The late WAKE UP popup's "At the automatic stop time" (#157) ends the sleep at the
-    app's guess, so it gets "Was this right?" like a stop by the app (Yotam on PR #179)."""
-    r = client.post(f"{_base(world)}/stop", json={"at": STOPPED_AT.isoformat()}, headers=world.dad)
+    app's guess, so it gets "Was this right?" like a stop by the app (Yotam on PR #179). The
+    popup says so explicitly with ``at_limit`` (#189)."""
+    body = {"at": STOPPED_AT.isoformat(), "at_limit": True}
+    r = client.post(f"{_base(world)}/stop", json=body, headers=world.dad)
     assert r.status_code == 200 and r.json()["end_reason"] == "auto_limit", r.text
     p = _review(client, world, world.mom)
     assert p is not None and p["gap_key"] == stopped_nap and p["can_still_asleep"] is True
@@ -642,6 +644,42 @@ def test_still_asleep_reopens_and_stops_again_later(
     r = client.post(f"{base}/stop", headers=world.mom)
     assert r.status_code == 200 and r.json()["end_reason"] == "button"
     assert _row(db_session_factory, stopped_nap).reviewed_at is None
+
+
+def test_a_typed_wake_up_at_the_stop_time_is_not_asked_about(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
+) -> None:
+    """QA on PR #179: a wake-up time typed in "Woke up earlier…" that happens to equal the
+    automatic stop time is a time the parent chose, so no "Was this right?" (#189)."""
+    r = client.post(f"{_base(world)}/stop", json={"at": STOPPED_AT.isoformat()}, headers=world.dad)
+    assert r.status_code == 200 and r.json()["end_reason"] == "button", r.text
+    assert _review(client, world, world.mom) is None
+    assert _row(db_session_factory, stopped_nap).end_reason == EndReason.BUTTON
+
+
+def test_still_asleep_then_wake_up_at_the_new_stop_time_asks_again(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    stopped_nap: str,
+) -> None:
+    """Review of PR #179 (#189): a sleep reopened with "Still asleep" has its automatic stop
+    counted from the answer. A late WAKE UP whose popup picks that time is the app's guess
+    again: ``auto_limit``, and "Was this right?" asks about the new end. (Matching it against
+    the old, already-passed stop would save ``button`` with no question.)"""
+    _review(client, world, world.mom)  # stopped at 13:00, asked at 13:30
+    answered = STOPPED_AT + 30 * M
+    assert _answer(client, world, stopped_nap, "still_asleep", world.mom) == 204
+    new_stop = answered + STILL_ASLEEP_EXTRA_MIN * M
+    body = {"at": new_stop.isoformat(), "at_limit": True}
+    r = client.post(f"{_base(world)}/stop", json=body, headers=world.dad)
+    assert r.status_code == 200, r.text
+    assert r.json()["end_reason"] == "auto_limit"
+    row = _row(db_session_factory, stopped_nap)
+    assert (row.end_at, row.reviewed_at) == (new_stop, None)
+    p = _review(client, world, world.mom)
+    assert p is not None and p["gap_key"] == stopped_nap
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
 @pytest.mark.parametrize(("late", "allowed"), [(0, True), (1, False)])

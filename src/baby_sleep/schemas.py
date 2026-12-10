@@ -246,7 +246,19 @@ class SleepTags(BaseModel):
 
 
 class SleepStop(SleepTags):
+    """WAKE UP. ``at``: when the baby woke (now if left out). ``at_limit``: sent only by the
+    late WAKE UP popup's "At the automatic stop time" (#157, #189), which sends the sleep's
+    automatic stop time as ``at``. That end is the app's guess, so it is saved as an automatic
+    stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit."""
+
     at: AwareDatetime | None = None
+    at_limit: bool = False
+
+    @model_validator(mode="after")
+    def _limit_needs_a_time(self) -> Self:
+        if self.at_limit and self.at is None:
+            raise ValueError("at_limit needs at (the automatic stop time)")
+        return self
 
 
 class SleepManualCreate(SleepTags):
