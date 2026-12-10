@@ -36,7 +36,7 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 2. Write a test first. Run every check before saying something works.
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
-5. English only for now: every UI string goes in `static/locales/en.json` (Hebrew falls back to English); don't break existing Hebrew/RTL. Check at 360 px.
+5. English and Hebrew together: every new UI string goes in both `static/locales/en.json` and `static/locales/he.json` (Yotam, 10 Dec); don't break Hebrew/RTL. Check at 360 px in both languages.
 6. Migrations: add only, one head, never edit a merged one.
 7. No paid services or paid API calls.
 8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.

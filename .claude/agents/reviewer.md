@@ -27,7 +27,7 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
    - Shared files touched → the chatbot check passed (run it yourself: DEVELOPMENT.md §2).
    - Shared files explained.
    - New dependencies listed with a reason, free and open source; no paid services.
-6. **UI:** strings are in `locales/en.json` (none hard-coded), existing Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
+6. **UI:** strings are in `locales/en.json` and `locales/he.json` (none hard-coded), Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
 7. **Readability and structure** (DEVELOPMENT.md §6):
    - Could the owner (a data scientist) follow this in six months? Docstrings, why-comments, type hints.
    - No duplicated code: search for similar logic elsewhere; anything repeated belongs in one shared place.
