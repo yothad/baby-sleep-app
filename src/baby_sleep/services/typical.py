@@ -14,8 +14,9 @@ Every band is still marked ``needs_review``. The caller picks the mode (``Typica
 every band on staging; in production nothing until Yotam turns on
 ``tuning.TYPICAL_RANGES_IN_PRODUCTION``, and then only bands the file no longer marks
 ``needs_review``. That second condition matters because the file belongs to the chatbot
-track: an edit there (new values, a new band) would otherwise reach parents without an
-app-track review. With it, each band must be confirmed in the file before it shows.
+track: a band still marked ``needs_review`` (a new one, or one a chatbot PR changed and
+marked for review again) never reaches parents. The app can't tell that a confirmed band's
+values changed, so such a PR must set ``needs_review: true`` again (DEVELOPMENT.md §2).
 """
 
 import enum

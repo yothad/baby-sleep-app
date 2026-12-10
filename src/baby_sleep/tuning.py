@@ -186,6 +186,7 @@ SUPABASE_INVITE_TIMEOUT_SECONDS = 20
 # The values come from planning/data/age_bands.json (owned by the chatbot track), where every
 # band is still marked needs_review, so until Yotam confirms them they appear only on the
 # staging app (APP_VARIANT=staging). Even when True, production shows only the bands the file
-# no longer marks needs_review: a band changed later must be confirmed again before parents
-# see it. Safe values: True or False.
+# no longer marks needs_review. The app can't tell that a confirmed band's values changed, so
+# a chatbot PR that changes them must set needs_review: true again (DEVELOPMENT.md §2).
+# Safe values: True or False.
 TYPICAL_RANGES_IN_PRODUCTION = False

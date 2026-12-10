@@ -7,8 +7,10 @@ owns it), through ``planning.rules.band_for``, for the baby's age in completed m
 still says ``needs_review``, so the ranges are shown only on staging until Yotam confirms
 them. In production two things must both be true (review round 1 on #210): the switch
 ``tuning.TYPICAL_RANGES_IN_PRODUCTION`` is on, *and* the baby's band is no longer marked
-``needs_review`` in the file, so a band edited on the chatbot track never reaches parents
-until it is confirmed again. Elsewhere ``range`` is null.
+``needs_review`` in the file. A band still marked ``needs_review`` (a new one, or one whose
+values a chatbot PR changed and marked for review again, as DEVELOPMENT.md §2 asks) stays
+hidden; the app can't detect an edit to a confirmed band on its own. Elsewhere ``range`` is
+null.
 
 The expected values are read from ``band_for`` in the test, so a reviewed band in the
 JSON file doesn't break these tests; one test pins the 7-month band by hand.

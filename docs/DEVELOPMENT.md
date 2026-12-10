@@ -63,7 +63,7 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 
 | File | Read by | What a change does |
 |---|---|---|
-| `planning/data/age_bands.json` (and the `AgeBand` contract in `planning/contracts.py`) | the trends screen's typical ranges (`services/typical.py`, #33) | changes the shaded ranges. Staging shows every band; production shows a band only when `tuning.TYPICAL_RANGES_IN_PRODUCTION` is on **and** the band has `needs_review: false`, so a changed band stays hidden in production until it is confirmed again |
+| `planning/data/age_bands.json` (and the `AgeBand` contract in `planning/contracts.py`) | the trends screen's typical ranges (`services/typical.py`, #33) | changes the shaded ranges. Staging shows every band; production shows a band only when `tuning.TYPICAL_RANGES_IN_PRODUCTION` is on **and** the band has `needs_review: false`. A new band added with `needs_review: true` stays hidden, but an edit to a confirmed band's values shows at once, so **a chatbot PR that changes a confirmed band's values must set `needs_review: true` again** (until Yotam confirms the new values) |
 
 Agents only read these files. A chatbot PR that changes one runs the app tests (`uv run pytest`, which includes `tests/test_stats_typical.py`) and says so in the PR.
 
