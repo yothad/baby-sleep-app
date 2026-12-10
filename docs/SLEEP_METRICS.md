@@ -175,8 +175,10 @@ known) and this day's night exist. **Window averages use complete days only**, a
 prompt says how many (e.g. `7d: 6/7 complete days`).
 
 * Why: a day with no logged night would show "0 h night sleep" and pull averages down.
-* Not detected: a day where the parents simply forgot to log a nap. Possible later
-  heuristic: flag days whose total awake time is implausible for the age band.
+* Not detected here: a day where the parents simply forgot to log a nap. The dashboard's
+  data-quality hints (#36) point at such days without changing any number: a day's longest
+  `wake_windows_min` against `prompts.awake_too_long`, by the baby's age on that day
+  (`services/data_quality.py`).
 
 ## 6. When a night is "over"
 
