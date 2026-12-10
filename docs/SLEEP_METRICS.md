@@ -128,6 +128,8 @@ definition here changes.
 **After an automatic stop (#30).** The next time a parent opens the app it asks "Was this
 right?" (`services/prompts.py`). So does a late WAKE UP where the parent picked "At the
 automatic stop time": that end is the app's guess too, so it is saved as an automatic stop.
+The popup says so explicitly (`at_limit`, #189), and the server checks the time sent against the
+limit; any other WAKE UP, even one that lands within a second of the limit, is a button stop.
 "Still asleep" reopens the sleep; its automatic stop then
 counts from that answer: `STILL_ASLEEP_EXTRA_MIN` (2 h) after it, or the usual time if later.
 It is offered only within `STILL_ASLEEP_WINDOW_MIN` (2 h) of the stop; later, the parent sets

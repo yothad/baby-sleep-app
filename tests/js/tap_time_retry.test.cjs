@@ -160,7 +160,9 @@ function fakeServer(clock, ApiError) {
       const end = at ?? now;
       if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
       s.end_at = end;
-      s.end_reason = "button";
+      // The popup's "At the automatic stop time" says so explicitly (#189); the server still
+      // checks the time against the limit.
+      s.end_reason = body?.at_limit && at && Date.parse(at) === Date.parse(s.auto_stop_at) ? "auto_limit" : "button";
       return out(s);
     }
     if (method === "PATCH") { // the edit (update_session), here only a new end time
@@ -1013,8 +1015,11 @@ test("overdue WAKE UP, \"At the automatic stop time\": the limit is the tap's ti
   await s.fireRetry();
   await press; await s.tick();
   // The retry got "not sleeping" and found the newest sleep ending at exactly the limit.
-  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(LIMIT) }, { at: iso(LIMIT) }]);
+  // Both say it is the popup's choice (#189), so the server saves it as an automatic stop.
+  const sent = { at: iso(LIMIT), at_limit: true };
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [sent, sent]);
   assert.equal(Date.parse(nap.end_at), LIMIT);
+  assert.equal(nap.end_reason, "auto_limit");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
   assert.equal(s.lastToast(), "main.wokeLogged");
   assert.ok(!s.toasts.some((x) => x.msg === "Baby is not sleeping"));
@@ -1106,6 +1111,15 @@ test("the sheet's Cancel (or a baby switch) keeps the automatic end", async () =
     assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
     assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
   }
+});
+
+test("a WAKE UP within the limit, or \"End it now\", never sends the popup's at_limit (#189)", async () => {
+  const s = sandbox();
+  s.server.sleeps["baby-a"].push({ id: "nap", baby_id: "baby-a", start_at: iso(NAP_START), end_at: null, auto_stop_at: iso(T0 + 3600e3) });
+  await s.app.refreshStatus();
+  await s.app.onBigButton(); await s.tick();
+  assert.deepEqual(s.posts("/stop").map((r) => plain(r.body)), [{ at: iso(T0) }]);
+  assert.equal(s.server.sleeps["baby-a"][0].end_reason, "button");
 });
 
 test("overdue WAKE UP, \"At the automatic stop time\" after the app stopped it there: logged, no question", async () => {
