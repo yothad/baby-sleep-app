@@ -89,28 +89,31 @@ class DataQualityService:
         # Midnight before ``first``: no sleep of sleep day ``first`` starts earlier (its
         # earliest is an early-morning nap from 04:00); older ones are dropped by label.
         since = datetime.combine(first, time(0), tzinfo=self.tz).astimezone(UTC)
+        # Every sleep from ``since`` on, not only the stops: a label depends on the sleeps
+        # around it (an early-morning nap needs the night before it, rule 4a; a late catnap
+        # the sleep after it, rule 3; SLEEP_METRICS §2), and ``sleep_labels`` only adds
+        # context before the oldest and after the newest row it is given (review of #212).
         rows = list(
             self.db.scalars(
                 select(SleepSession)
-                .where(
-                    SleepSession.baby_id == self.baby.id,
-                    SleepSession.end_reason == EndReason.AUTO_LIMIT,
-                    SleepSession.reviewed_at.is_(None),
-                    SleepSession.start_at >= since,
-                )
+                .where(SleepSession.baby_id == self.baby.id, SleepSession.start_at >= since)
                 .order_by(SleepSession.start_at)
             )
         )
+        # The open sleep as the parents will see it once its stop is saved (nothing saved).
         running = get_open_session(self.db, self.baby.id)
         if running is not None:
-            shown = shown_as_auto_stopped(self.db, self.baby, [running], now)[0]
-            if shown.end_reason == EndReason.AUTO_LIMIT:
-                rows.append(shown)
+            rows = shown_as_auto_stopped(self.db, self.baby, rows, now)
         labels = sleep_labels(self.db, self.baby, rows, now=now)
         out: list[HintAutoStopped] = []
         for s in rows:
             label = labels[s.id]
-            if s.end_at is None or not first <= label.sleep_day <= last:
+            if (
+                s.end_reason != EndReason.AUTO_LIMIT
+                or s.reviewed_at is not None
+                or s.end_at is None
+                or not first <= label.sleep_day <= last
+            ):
                 continue
             out.append(
                 HintAutoStopped(

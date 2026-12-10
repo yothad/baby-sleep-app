@@ -45,6 +45,7 @@ def test_parent_sees_a_day_that_looks_incomplete(app: App) -> None:
     expect(hints.locator("li")).to_have_count(1)
     expect(hints.locator("li")).to_contain_text("9h 30m")
     expect(hints.locator("li")).to_contain_text("7h 30m")
+    expect(hints.locator(".dash-note")).to_have_text(en("hints.footer"))
     # A hint, not an error: no error styling, and the rest of the card is still there.
     expect(page.locator("#dash-main .dash-note").first).to_be_visible()
     # Fits a 360 px phone: nothing wider than the screen.
@@ -86,4 +87,9 @@ def test_consultant_sees_hints_including_a_sleep_past_its_limit(app: App) -> Non
     expect(hints).to_be_visible()
     expect(hints.locator("li")).to_have_count(2)
     expect(hints.locator("li").nth(0)).to_contain_text("9h 30m")
+    # Worded as stopped, as the consultant's log shows it (#176), and with no "fix it in the
+    # log" advice: a consultant can't edit.
     expect(hints.locator("li").nth(1)).to_contain_text("3h 30m")
+    expect(hints.locator("li").nth(1)).to_contain_text("stopped automatically")
+    expect(hints.locator("li").nth(1)).not_to_contain_text("Tap it in the log")
+    expect(hints.locator(".dash-note")).to_have_count(0)

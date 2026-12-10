@@ -250,6 +250,39 @@ def test_unconfirmed_auto_stops_in_the_window(client, world, db_session_factory)
     assert hint["running"] is False
 
 
+def test_each_stop_is_labelled_with_the_sleeps_around_it(client, world, db_session_factory):
+    """Three unconfirmed stops; the middle one is a nap at 05:30 after a night that ended at
+    04:00. 90 minutes awake since 04:00 makes it a nap of that day (SLEEP_METRICS §2, rule
+    4a), which needs the night before it as context, not only the other stops (review of
+    #212: it came back as the night before)."""
+    early = _at(_ago(3), 5, 30)
+    older, newer = _at(_ago(6), 15, 30), _at(_ago(1), 15, 30)
+    _make_baby(
+        world,
+        db_session_factory,
+        extra=[
+            (older, older + timedelta(minutes=30), EndReason.AUTO_LIMIT, None),
+            (early, early + timedelta(hours=3), EndReason.AUTO_LIMIT, None),
+            (newer, newer + timedelta(minutes=30), EndReason.AUTO_LIMIT, None),
+        ],
+    )
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        night = db.query(SleepSession).filter(SleepSession.start_at == _at(_ago(4), 19, 30)).one()
+        night.end_at = _at(_ago(3), 4)
+        db.flush()
+        recompute_all(db, baby)
+        db.commit()
+    _pin(client)
+    hints = _get(client, world).json()["auto_stopped"]
+    assert [(h["date"], h["night"], h["minutes"]) for h in hints] == [
+        (_ago(6).isoformat(), False, 30),
+        (_ago(3).isoformat(), False, 180),
+        (_ago(1).isoformat(), False, 30),
+    ]
+
+
 def test_auto_stopped_night_is_labelled_night(client, world, db_session_factory):
     """A night stopped at the 09:00 cap: its sleep day is the evening it started."""
     _make_baby(world, db_session_factory)

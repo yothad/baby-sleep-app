@@ -1583,7 +1583,7 @@ function fillDashboard(el, data, week, hints) {
   // The card already says "n of 7 days complete" for the same 7 days; the week block
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
-  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints);
+  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: state.baby?.name ?? "" });
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
@@ -1695,25 +1695,33 @@ function weekHtml(week, cardCount) {
 // the age (the "Did you forget to log a sleep?" check, #30) and which sleeps the automatic
 // stop ended (#29) with nobody confirming the time yet. This code only words them, gently:
 // they are hints at the bottom of the card, never errors.
+// An open sleep past its limit comes as stopped (``running``), and is worded as stopped:
+// that is how the log shows it to a consultant (#176) and how a parent's next read saves it.
 
-/** The hints block's HTML, or "" when there is nothing to say (or the hints didn't load). */
-function hintsHtml(hints) {
-  if (!hints) return "";
-  const items = [
-    ...hints.long_awake.map((h) => ({ date: h.date, text: t("hints.longAwake", { day: fmtSleepDay(h.date), dur: fmtDur(h.longest_awake_min), usual: fmtDur(h.usual_max_min) }) })),
-    ...hints.auto_stopped.map((h) => {
-      const vars = { day: fmtSleepDay(h.date), dur: fmtDur(h.minutes) };
-      const key = h.running
-        ? (h.night ? "hints.runningNight" : "hints.runningNap")
-        : (h.night ? "hints.autoNight" : "hints.autoNap");
-      return { date: h.date, text: t(key, vars) };
-    }),
-  ];
-  if (!items.length) return "";
-  // Oldest day first, as the log reads; a stable sort keeps a day's own order.
-  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const list = items.map((i) => `<li>${escapeHtml(i.text)}</li>`).join("");
-  return `<div class="dash-hints"><h4>${t("hints.title")}</h4><ul class="dash-hint-list">${list}</ul><p class="dash-note">${t("hints.footer")}</p></div>`;
+/** The hints block's HTML, or "" when there is nothing to say (or the hints didn't load).
+ * ``canEdit``: a parent, who is told how to fix things in the log; a consultant can't edit,
+ * so they get the facts only. ``baby``: the baby's name, for "set when {baby} woke up". */
+function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
+  // Extra on the card: a malformed answer must never take the rest of the card with it.
+  try {
+    if (!hints) return "";
+    const fix = canEdit ? ` ${t("hints.autoFix", { baby })}` : "";
+    const items = [
+      ...hints.long_awake.map((h) => ({ date: h.date, text: t("hints.longAwake", { day: fmtSleepDay(h.date), dur: fmtDur(h.longest_awake_min), usual: fmtDur(h.usual_max_min) }) })),
+      ...hints.auto_stopped.map((h) => ({
+        date: h.date,
+        text: t(h.night ? "hints.autoNight" : "hints.autoNap", { day: fmtSleepDay(h.date), dur: fmtDur(h.minutes) }) + fix,
+      })),
+    ];
+    if (!items.length) return "";
+    // Oldest day first, as the log reads; a stable sort keeps a day's own order.
+    items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const list = items.map((i) => `<li>${escapeHtml(i.text)}</li>`).join("");
+    const footer = canEdit ? `<p class="dash-note">${t("hints.footer")}</p>` : "";
+    return `<div class="dash-hints"><h4>${t("hints.title")}</h4><ul class="dash-hint-list">${list}</ul>${footer}</div>`;
+  } catch {
+    return "";
+  }
 }
 
 // ---------------- chat (sleep assistant) ----------------
