@@ -1,6 +1,7 @@
 """The ``clock_at`` test fixture (#202): it moves every clock the app reads, and keeps it
 ticking, so tests that log sleeps "hours ago" can run at a fixed time of day."""
 
+import time
 from datetime import UTC, datetime, timedelta
 
 from baby_sleep.models import utcnow
@@ -18,8 +19,11 @@ def test_every_app_clock_reads_the_moment(clock_at: ClockAt) -> None:
 
 def test_the_clock_keeps_ticking_and_can_move_again(clock_at: ClockAt) -> None:
     clock_at(today_at(14))
-    first, second = sleep._now(), sleep._now()
-    assert second > first
+    first = sleep._now()
+    # The app's clock has whole milliseconds (#192): two reads in the same millisecond
+    # are equal, so wait a little between them.
+    time.sleep(0.005)
+    assert sleep._now() > first
     clock_at(today_at(6, 55))
     assert abs(sleep._now() - today_at(6, 55)) < timedelta(seconds=5)
 

@@ -7,11 +7,12 @@ Read-only, so parents and a consultant whose access hasn't ended may see it
 through ``services.stats``; nothing is computed here.
 """
 
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
+from baby_sleep.clock import server_now
 from baby_sleep.deps import DB, ReadAccess
 from baby_sleep.schemas import StatsCompareOut, StatsDays, StatsHintsOut, StatsOut
 from baby_sleep.services.data_quality import DataQualityService
@@ -21,8 +22,9 @@ router = APIRouter(prefix="/api/babies/{baby_id}/stats", tags=["stats"])
 
 
 def get_now() -> datetime:
-    """The current time (UTC). A dependency so tests can pin the clock."""
-    return datetime.now(UTC)
+    """The current time (UTC), to whole milliseconds (``server_now``, #192). A dependency so
+    tests can pin the clock. The prompts use it too, so "Still asleep" saves this time."""
+    return server_now()
 
 
 Now = Annotated[datetime, Depends(get_now)]
