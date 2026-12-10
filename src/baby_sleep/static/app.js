@@ -1563,31 +1563,33 @@ async function renderDashboard(el) {
   // Only the newest render for the baby still selected may touch the card (#88): each
   // card element is its own kind, so the main screen's and the log's don't cancel out.
   const stale = startRequest(el);
-  let data, week;
+  let data, week, hints;
   try {
-    // The week comparison (#34) is optional: if only it fails, the card still shows.
-    [data, week] = await Promise.all([
+    // The week comparison (#34) and the data-quality hints (#36) are optional: if only
+    // they fail, the card still shows.
+    [data, week, hints] = await Promise.all([
       api(babyPath(`/stats?days=${DASH_DAYS}`)),
       api(babyPath("/stats/compare")).then((r) => r.week, () => null),
+      api(babyPath(`/stats/hints?days=${DASH_DAYS}`)).catch(() => null),
     ]);
   } catch {
     if (!stale()) el.hidden = true; // the card is extra: never block the screen on it
     return;
   }
   if (stale()) return;
-  fillDashboard(el, data, week);
+  fillDashboard(el, data, week, hints);
 }
-function fillDashboard(el, data, week) {
+function fillDashboard(el, data, week, hints) {
   // The card already says "n of 7 days complete" for the same 7 days; the week block
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
-  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "");
+  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints);
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
   el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
     store.set("dashCenter", b.dataset.center);
-    fillDashboard(el, data, week);
+    fillDashboard(el, data, week, hints);
   }));
 }
 
@@ -1686,6 +1688,32 @@ function weekHtml(week, cardCount) {
     return `<div class="dash-week">${title}<p class="dash-note">${note}</p></div>`;
   }
   return `<div class="dash-week">${title}<p class="dash-note">${complete}</p>${week.comparisons.map(comparisonHtml).join("")}</div>`;
+}
+
+// ---------------- "some days look incomplete" (#36) ----------------
+// GET /stats/hints decides everything: which days had an implausibly long time awake for
+// the age (the "Did you forget to log a sleep?" check, #30) and which sleeps the automatic
+// stop ended (#29) with nobody confirming the time yet. This code only words them, gently:
+// they are hints at the bottom of the card, never errors.
+
+/** The hints block's HTML, or "" when there is nothing to say (or the hints didn't load). */
+function hintsHtml(hints) {
+  if (!hints) return "";
+  const items = [
+    ...hints.long_awake.map((h) => ({ date: h.date, text: t("hints.longAwake", { day: fmtSleepDay(h.date), dur: fmtDur(h.longest_awake_min), usual: fmtDur(h.usual_max_min) }) })),
+    ...hints.auto_stopped.map((h) => {
+      const vars = { day: fmtSleepDay(h.date), dur: fmtDur(h.minutes) };
+      const key = h.running
+        ? (h.night ? "hints.runningNight" : "hints.runningNap")
+        : (h.night ? "hints.autoNight" : "hints.autoNap");
+      return { date: h.date, text: t(key, vars) };
+    }),
+  ];
+  if (!items.length) return "";
+  // Oldest day first, as the log reads; a stable sort keeps a day's own order.
+  items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const list = items.map((i) => `<li>${escapeHtml(i.text)}</li>`).join("");
+  return `<div class="dash-hints"><h4>${t("hints.title")}</h4><ul class="dash-hint-list">${list}</ul><p class="dash-note">${t("hints.footer")}</p></div>`;
 }
 
 // ---------------- chat (sleep assistant) ----------------
