@@ -18,7 +18,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - routers stay thin, logic goes in `services/`;
    - access goes through `read_access` / `write_access`;
    - API models live in `schemas.py`;
-   - UI strings go in `static/locales/en.json` (English only for now; never hard-coded).
+   - UI strings go in both `static/locales/en.json` and `static/locales/he.json`, Hebrew alongside English (never hard-coded).
 6. **Check everything:**
    - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src`;
    - `uv run pytest`, plus Postgres if you touched queries or migrations;
