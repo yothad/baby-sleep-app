@@ -7,7 +7,10 @@
 //     (the consultant's log shows it stopped, #176);
 //   - a parent is told how to fix a stop and gets the footer; a consultant (can't edit) not;
 //   - hints from both lists are in day order, oldest first;
-//   - a malformed answer gives no block instead of throwing (the card must still show).
+//   - a malformed answer gives no block instead of throwing (the card must still show);
+//   - #199: an open sleep past its limit (``running``) is shown stopped but not saved yet, so
+//     a consultant's card says it isn't counted in the numbers; a parent never gets the note
+//     (their own read saves the stop).
 // Run by tests/test_dashboard_hints_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -37,8 +40,10 @@ function constLine(name) {
 
 const CODE = [
   constLine("fmtSleepDay"),
-  ...["escapeHtml", "fmtDur", "hintsHtml"].map(topLevel),
+  ...["escapeHtml", "fmtDur", "hintsHtml", "unsavedStop", "unsavedStopHtml"].map(topLevel),
   "globalThis.hintsHtml = hintsHtml;",
+  "globalThis.unsavedStop = unsavedStop;",
+  "globalThis.unsavedStopHtml = unsavedStopHtml;",
 ].join("\n");
 
 /** t() over the real en.json, filling {placeholders} like i18n.js. */
@@ -52,6 +57,13 @@ function load() {
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
   return ctx.hintsHtml;
+}
+/** The note's two helpers (#199), from the same app.js code. */
+function loadNote() {
+  const ctx = { t, locale: () => "en-GB", Date, Math, String, document: undefined };
+  vm.createContext(ctx);
+  vm.runInContext(CODE, ctx);
+  return { unsavedStop: ctx.unsavedStop, unsavedStopHtml: ctx.unsavedStopHtml };
 }
 const items = (html) => [...html.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
 const none = { long_awake: [], auto_stopped: [] };
@@ -109,4 +121,31 @@ test("a malformed answer gives no block instead of throwing", () => {
   assert.equal(hintsHtml({ long_awake: null }, PARENT), "");
   assert.equal(hintsHtml({}, PARENT), "");
   assert.equal(hintsHtml("oops", PARENT), "");
+});
+
+// ---------- #199: "isn't counted in these numbers yet" ----------
+
+test("a consultant gets the note for a stop shown but not saved yet, worded nap or night", () => {
+  const { unsavedStop, unsavedStopHtml } = loadNote();
+  const nap = stop({ date: "2026-12-03", minutes: 180, running: true });
+  const hints = { ...none, auto_stopped: [stop({ date: "2026-12-01", minutes: 180 }), nap] };
+  assert.equal(unsavedStop(hints), hints.auto_stopped[1]);
+  const html = unsavedStopHtml(unsavedStop(hints));
+  assert.match(html, /class="dash-note dash-unsaved"/);
+  assert.ok(html.includes(EN["card.unsavedNap"]), html);
+  const night = unsavedStop({ ...none, auto_stopped: [stop({ date: "2026-12-03", night: true, running: true })] });
+  assert.ok(unsavedStopHtml(night).includes(EN["card.unsavedNight"]));
+  assert.notEqual(EN["card.unsavedNap"], EN["card.unsavedNight"]);
+});
+
+test("no note for a parent, for saved stops only, or when the hints didn't load", () => {
+  const { unsavedStop, unsavedStopHtml } = loadNote();
+  const running = { ...none, auto_stopped: [stop({ date: "2026-12-03", running: true })] };
+  assert.equal(unsavedStop(running, { parent: true }), null);
+  assert.equal(unsavedStop({ ...none, auto_stopped: [stop({ date: "2026-12-03" })] }), null);
+  assert.equal(unsavedStop(none), null);
+  assert.equal(unsavedStop(null), null);
+  assert.equal(unsavedStop({}), null);
+  assert.equal(unsavedStop("oops"), null);
+  assert.equal(unsavedStopHtml(null), "");
 });

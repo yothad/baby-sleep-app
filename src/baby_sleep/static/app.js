@@ -1589,7 +1589,8 @@ function fillDashboard(el, data, week, hints) {
   // The card already says "n of 7 days complete" for the same 7 days; the week block
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
-  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: state.baby?.name ?? "" });
+  const unsaved = unsavedStop(hints, { parent: isParent() });
+  const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: state.baby?.name ?? "" });
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
@@ -1603,8 +1604,10 @@ function dashStat(label, value, typical) {
   return `<div class="dash-stat"><dt>${label}</dt><dd>${value}${typical ? `<span class="typical">${typical}</span>` : ""}</dd></div>`;
 }
 
-/** The card's HTML, or "" when there's nothing to show (then the card is hidden). */
-function dashboardHtml(data) {
+/** The card's HTML, or "" when there's nothing to show (then the card is hidden).
+ *  ``unsaved``: an automatic stop shown but not saved yet (``unsavedStop``, #199), which
+ *  these numbers leave out; the card then says so under them. */
+function dashboardHtml(data, unsaved = null) {
   const { summary: sum, centers, today } = data;
   const { today: calToday, yesterday } = calendarDays();
   const center = dashCenter();
@@ -1635,7 +1638,9 @@ function dashboardHtml(data) {
       </dl>`);
     const notes = [t("card.complete", { n: sum.complete_days, days: sum.days })];
     if (!showTypical) notes.push(t("card.tooFew"));
-    if (today.night_pending) notes.push(t("card.pending"));
+    // A night stopped automatically but not saved yet is over in the log the consultant
+    // reads (#176): the note below says why the card doesn't have it, not "once it's over".
+    if (today.night_pending && !unsaved?.night) notes.push(t("card.pending"));
     parts.push(`<p class="dash-note">${notes.join(" · ")}</p>`);
   }
 
@@ -1652,7 +1657,27 @@ function dashboardHtml(data) {
     }
     parts.push(`<div class="dash-today"><h4>${title}</h4><dl class="dash-grid">${stats.join("")}</dl></div>`);
   }
+  if (parts.length) parts.push(unsavedStopHtml(unsaved));
   return parts.join("");
+}
+
+// ---------------- a stop shown but not saved yet (#199) ----------------
+// A consultant's read never saves anything, so a forgotten sleep past its automatic stop
+// shows stopped in their log (#176) while the card's numbers, from the saved stats, leave it
+// out until a parent opens the app. GET /stats/hints already has that stop, marked
+// ``running`` (shown, not saved): the card reuses it to say so (Yotam's option 3), in line
+// with the hints block (#36). A parent's own read saves the stop first, so they never get it.
+
+/** The automatic stop that is shown but not saved yet, from GET /stats/hints, or null: for
+ *  a parent (``parent``), when there is none, or when the hints didn't load. */
+function unsavedStop(hints, { parent = false } = {}) {
+  if (parent || !Array.isArray(hints?.auto_stopped)) return null;
+  return hints.auto_stopped.find((h) => h?.running) ?? null;
+}
+/** The card's note for ``stop`` (``unsavedStop``), or "" without one. */
+function unsavedStopHtml(stop) {
+  if (!stop) return "";
+  return `<p class="dash-note dash-unsaved">${t(stop.night ? "card.unsavedNight" : "card.unsavedNap")}</p>`;
 }
 
 // ---------------- this week vs last week, in plain words (#34) ----------------

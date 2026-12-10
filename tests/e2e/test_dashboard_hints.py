@@ -7,13 +7,16 @@ questions (#30) opens over the card: the missing-night question looks at the las
 nights only, and "Did you forget…?" at the last 24 hours.
 """
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, Family, days_ago_at, en, new_person
+from tests.e2e.harness import STATIC, Api, App, Family, Person, days_ago_at, en, new_person
+
+_HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 
 
 def _log_days(family: Family, *, nap_missing_on: int) -> None:
@@ -28,9 +31,33 @@ def _log_days(family: Family, *, nap_missing_on: int) -> None:
             family.api.add_sleep(family.baby_id, days_ago_at(n, 13), days_ago_at(n, 14, 30))
 
 
-def _hints(family: Family) -> dict[str, Any]:
-    body: dict[str, Any] = family.api.get(f"/api/babies/{family.baby_id}/stats/hints")
+def _hints(family: Family, api: Api | None = None) -> dict[str, Any]:
+    """``GET /stats/hints``, as the family's parent or as ``api``'s person."""
+    body: dict[str, Any] = (api or family.api).get(f"/api/babies/{family.baby_id}/stats/hints")
     return body
+
+
+def _add_consultant(app: App, family: Family) -> Person:
+    """A consultant invited by the family's parent, with access for the next 30 days."""
+    consultant = app.auth.add(new_person("consultant", "consultant"))
+    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    invite = family.api.post(
+        f"/api/babies/{family.baby_id}/invitations",
+        json={"email": consultant.email, "role": "consultant", "access_until": until},
+    )
+    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+    api = app.api(consultant)
+    api.get("/api/me")
+    api.post(f"/api/invitations/{token}/accept")
+    return consultant
+
+
+def _open_as_consultant(app: App, consultant: Person, family: Family, lang: str = "en") -> Page:
+    """The consultant's view of the baby: the log, with the stats card above it (#32)."""
+    page = app.open(consultant, lang=lang)
+    page.locator(f'.client[data-id="{family.baby_id}"]').click()
+    expect(page.locator("#view-log")).to_be_visible()
+    return page
 
 
 def test_parent_sees_a_day_that_looks_incomplete(app: App) -> None:
@@ -69,20 +96,8 @@ def test_consultant_sees_hints_including_a_sleep_past_its_limit(app: App) -> Non
     _log_days(family, nap_missing_on=6)
     family.api.add_sleep(family.baby_id, days_ago_at(4, 10))  # started, never ended
 
-    consultant = app.auth.add(new_person("consultant", "consultant"))
-    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
-    invite = family.api.post(
-        f"/api/babies/{family.baby_id}/invitations",
-        json={"email": consultant.email, "role": "consultant", "access_until": until},
-    )
-    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
-    api = app.api(consultant)
-    api.get("/api/me")
-    api.post(f"/api/invitations/{token}/accept")
-
-    page = app.open(consultant)
-    page.locator(f'.client[data-id="{family.baby_id}"]').click()
-    expect(page.locator("#view-log")).to_be_visible()
+    consultant = _add_consultant(app, family)
+    page = _open_as_consultant(app, consultant, family)
     hints = page.locator("#dash-log .dash-hints")
     expect(hints).to_be_visible()
     expect(hints.locator("li")).to_have_count(2)
@@ -93,3 +108,44 @@ def test_consultant_sees_hints_including_a_sleep_past_its_limit(app: App) -> Non
     expect(hints.locator("li").nth(1)).to_contain_text("stopped automatically")
     expect(hints.locator("li").nth(1)).not_to_contain_text("Tap it in the log")
     expect(hints.locator(".dash-note")).to_have_count(0)
+
+
+def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App) -> None:
+    """#199, option 3: the consultant's log shows a forgotten nap stopped automatically
+    (#176), but the stats card above it is built from the saved stats, which leave it out
+    until a parent opens the app. So the card says so. A parent never sees the note: their
+    own read saves the stop. Once it is saved, the note is gone for the consultant too."""
+    family = app.new_family("Note Baby")
+    _log_days(family, nap_missing_on=0)
+    family.api.add_sleep(family.baby_id, days_ago_at(4, 10))  # started, never ended
+    consultant = _add_consultant(app, family)
+
+    page = _open_as_consultant(app, consultant, family)
+    note = page.locator("#dash-log .dash-unsaved")
+    expect(note).to_have_text(en("card.unsavedNap"))
+    # Under the card's numbers, and the log below agrees that the nap was stopped.
+    expect(page.locator("#dash-log .dash-stat").first).to_be_visible()
+    expect(page.locator("#log-list")).to_contain_text(en("log.autoStopped"))
+    width = page.evaluate("document.documentElement.scrollWidth")
+    assert width <= 360, width
+    # Hebrew too, right to left, still within the phone's width.
+    he = _open_as_consultant(app, consultant, family, lang="he")
+    expect(he.locator("#dash-log .dash-unsaved")).to_have_text(_HE["card.unsavedNap"])
+    width = he.evaluate("document.documentElement.scrollWidth")
+    assert width <= 360, width
+    # Nothing was saved by the consultant's reads: the stop is still only shown. (Asked as
+    # the consultant: a parent's read would save it.)
+    assert _hints(family, app.api(consultant))["auto_stopped"][-1]["running"] is True
+
+    # A parent opens the app: the stop is saved first, so their card never has the note.
+    parent = app.open(family.parent)
+    expect(parent.locator("#dash-main .dash-stat").first).to_be_visible()
+    expect(parent.locator("#dash-main .dash-hints")).to_be_visible()
+    expect(parent.locator(".dash-unsaved")).to_have_count(0)
+
+    # The consultant's next look counts the nap, and the note is gone.
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    page.locator(f'.client[data-id="{family.baby_id}"]').click()
+    expect(page.locator("#dash-log .dash-hints")).to_be_visible()
+    expect(page.locator("#dash-log .dash-unsaved")).to_have_count(0)
