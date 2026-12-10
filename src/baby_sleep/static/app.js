@@ -943,8 +943,10 @@ async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = st
 }
 /** POST /sleep/stop (isSleeping) or /sleep/start for ``babyId``, with ``at`` if given; returns
  *  the saved sleep. */
-function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null }) {
-  const body = at ? { at } : undefined;
+function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false }) {
+  // atLimit: the late WAKE UP popup's "At the automatic stop time" (#189), with ``at`` = the
+  // limit. The server then saves that end as an automatic stop ("Was this right?" follows).
+  const body = at ? (atLimit ? { at, at_limit: true } : { at }) : undefined;
   return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
 }
 /** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
@@ -1045,6 +1047,9 @@ async function onBigButton() {
   // the end (fixAutoStop below).
   const pressedAt = tappedAt, sleepId = isSleeping ? state.status.current?.id : null;
   const limit = isSleeping ? state.status.auto_stop_at : null;
+  // Only "At the automatic stop time" says so to the server (#189): an exact signal, so a
+  // WAKE UP that merely lands within a second of the limit stays a button stop.
+  let atLimit = false;
   if (limit && tappedAt >= Date.parse(limit)) {
     const choice = await askOverdue(state.status.current.start_at, limit, tappedAt);
     // Another baby, another screen or signed out meanwhile (cancelTap): that screen draws itself.
@@ -1053,8 +1058,9 @@ async function onBigButton() {
     if (!choice) { if (state.status) renderStatus(); else showStatusFailed(); return; }
     if (choice === "limit") at = new Date(limit).toISOString();
     tappedAt = Date.now(); // the retry's age limit counts from the answer, not the question
+    atLimit = choice === "limit";
   }
-  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, cancelled: false, timer: null, wake: null };
+  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, atLimit, cancelled: false, timer: null, wake: null };
   state.tap = tap;
   let result;
   try { result = await saveTap(tap); }
@@ -1216,7 +1222,7 @@ function tapPause(tap, ms) {
  *  would need the server's clock, which the app doesn't know. */
 async function sendTap(tap) {
   const opts = { babyId: tap.babyId, timeoutMs: TAP_TIMEOUT_MS };
-  try { return await postStartOrStop(tap.isSleeping, tap.at, opts); }
+  try { return await postStartOrStop(tap.isSleeping, tap.at, { ...opts, atLimit: tap.atLimit }); }
   catch (e) {
     if (!(tap.at && e instanceof ApiError && e.status === 409 && FUTURE_REFUSALS.includes(e.message))) throw e;
     if (tap.cancelled) throw e;
@@ -1353,6 +1359,9 @@ function whenProblem(ms) {
   if (ms > Date.now()) return t("when.err.future");
   if (when.earliest === null) return null;
   if (when.strict ? ms <= when.earliest : ms < when.earliest) {
+    // "Was this right?" about an earlier day names the start's day too (#196).
+    const startDay = when.mode === "review" ? state.prompt?.started_on : null;
+    if (startDay) return t("when.err.beforeStartOnDay", { day: fmtSleepDay(startDay), time: fmtTime(when.earliest) });
     const key = ["stop", "fixEnd", "review"].includes(when.mode) ? "when.err.beforeStart" : "when.err.beforeLastWake";
     return t(key, { time: fmtTime(when.earliest) });
   }
@@ -1451,15 +1460,19 @@ async function checkPrompt() {
   else openGapPrompt(p);
 }
 
-/** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" in the "Earlier…"
+/** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" ("… nap on Mon 7 Dec
+ *  at 14:30 …" for an earlier day, #196) in the "Earlier…"
  *  sheet: the picker holds the automatic end; "That's right" and "Still asleep" (only when the
  *  server says the sleep can be reopened) are the quick buttons. */
 function openReview(p) {
   const sleep = p.sleep;
   when.mode = "review"; when.sleep = sleep; when.busy = false; when.pressedAt = null;
   when.earliest = Date.parse(sleep.start_at); when.strict = true;
-  $("when-title").textContent = t(p.night ? "prompt.review.night" : "prompt.review.nap",
-    { baby: state.baby.name, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
+  // A stop on an earlier day names its day (#196): beside a running sleep, "at 13:00" alone
+  // reads as today. The server decides when (stopped_on, by the sleep-day rules).
+  const key = `prompt.review.${p.night ? "night" : "nap"}${p.stopped_on ? "OnDay" : ""}`;
+  const day = p.stopped_on ? { day: fmtSleepDay(p.stopped_on) } : {};
+  $("when-title").textContent = t(key, { baby: state.baby.name, ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("prompt.notNow");
   $("when-error").textContent = "";
@@ -1556,31 +1569,33 @@ async function renderDashboard(el) {
   // Only the newest render for the baby still selected may touch the card (#88): each
   // card element is its own kind, so the main screen's and the log's don't cancel out.
   const stale = startRequest(el);
-  let data, week;
+  let data, week, hints;
   try {
-    // The week comparison (#34) is optional: if only it fails, the card still shows.
-    [data, week] = await Promise.all([
+    // The week comparison (#34) and the data-quality hints (#36) are optional: if only
+    // they fail, the card still shows.
+    [data, week, hints] = await Promise.all([
       api(babyPath(`/stats?days=${DASH_DAYS}`)),
       api(babyPath("/stats/compare")).then((r) => r.week, () => null),
+      api(babyPath(`/stats/hints?days=${DASH_DAYS}`)).catch(() => null),
     ]);
   } catch {
     if (!stale()) el.hidden = true; // the card is extra: never block the screen on it
     return;
   }
   if (stale()) return;
-  fillDashboard(el, data, week);
+  fillDashboard(el, data, week, hints);
 }
-function fillDashboard(el, data, week) {
+function fillDashboard(el, data, week, hints) {
   // The card already says "n of 7 days complete" for the same 7 days; the week block
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
-  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "");
+  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: state.baby?.name ?? "" });
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
   el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
     store.set("dashCenter", b.dataset.center);
-    fillDashboard(el, data, week);
+    fillDashboard(el, data, week, hints);
   }));
 }
 
@@ -1679,6 +1694,40 @@ function weekHtml(week, cardCount) {
     return `<div class="dash-week">${title}<p class="dash-note">${note}</p></div>`;
   }
   return `<div class="dash-week">${title}<p class="dash-note">${complete}</p>${week.comparisons.map(comparisonHtml).join("")}</div>`;
+}
+
+// ---------------- "some days look incomplete" (#36) ----------------
+// GET /stats/hints decides everything: which days had an implausibly long time awake for
+// the age (the "Did you forget to log a sleep?" check, #30) and which sleeps the automatic
+// stop ended (#29) with nobody confirming the time yet. This code only words them, gently:
+// they are hints at the bottom of the card, never errors.
+// An open sleep past its limit comes as stopped (``running``), and is worded as stopped:
+// that is how the log shows it to a consultant (#176) and how a parent's next read saves it.
+
+/** The hints block's HTML, or "" when there is nothing to say (or the hints didn't load).
+ * ``canEdit``: a parent, who is told how to fix things in the log; a consultant can't edit,
+ * so they get the facts only. ``baby``: the baby's name, for "set when {baby} woke up". */
+function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
+  // Extra on the card: a malformed answer must never take the rest of the card with it.
+  try {
+    if (!hints) return "";
+    const fix = canEdit ? ` ${t("hints.autoFix", { baby })}` : "";
+    const items = [
+      ...hints.long_awake.map((h) => ({ date: h.date, text: t("hints.longAwake", { day: fmtSleepDay(h.date), dur: fmtDur(h.longest_awake_min), usual: fmtDur(h.usual_max_min) }) })),
+      ...hints.auto_stopped.map((h) => ({
+        date: h.date,
+        text: t(h.night ? "hints.autoNight" : "hints.autoNap", { day: fmtSleepDay(h.date), dur: fmtDur(h.minutes) }) + fix,
+      })),
+    ];
+    if (!items.length) return "";
+    // Oldest day first, as the log reads; a stable sort keeps a day's own order.
+    items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const list = items.map((i) => `<li>${escapeHtml(i.text)}</li>`).join("");
+    const footer = canEdit ? `<p class="dash-note">${t("hints.footer")}</p>` : "";
+    return `<div class="dash-hints"><h4>${t("hints.title")}</h4><ul class="dash-hint-list">${list}</ul>${footer}</div>`;
+  } catch {
+    return "";
+  }
 }
 
 // ---------------- chat (sleep assistant) ----------------

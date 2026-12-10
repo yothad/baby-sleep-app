@@ -246,7 +246,19 @@ class SleepTags(BaseModel):
 
 
 class SleepStop(SleepTags):
+    """WAKE UP. ``at``: when the baby woke (now if left out). ``at_limit``: sent only by the
+    late WAKE UP popup's "At the automatic stop time" (#157, #189), which sends the sleep's
+    automatic stop time as ``at``. That end is the app's guess, so it is saved as an automatic
+    stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit."""
+
     at: AwareDatetime | None = None
+    at_limit: bool = False
+
+    @model_validator(mode="after")
+    def _limit_needs_a_time(self) -> Self:
+        if self.at_limit and self.at is None:
+            raise ValueError("at_limit needs at (the automatic stop time)")
+        return self
 
 
 class SleepManualCreate(SleepTags):
@@ -462,7 +474,10 @@ class SleepPromptOut(BaseModel):
 
     * ``review_auto_stop`` ("Was this right?"): ``sleep`` (the automatically stopped sleep),
       ``night`` (night or nap, from sleepstats) and ``can_still_asleep`` (whether "Still
-      asleep" can reopen it: only the newest sleep, with nothing running).
+      asleep" can reopen it: only the newest sleep, with nothing running), and
+      ``stopped_on`` / ``started_on``: the baby's local date of the stop / the start, given
+      only when the question should name the day (not today's date nor the current sleep
+      day, #196), so "at 13:00" beside a running sleep doesn't read as today.
     * ``missing_night``: ``night_date``, the sleep day whose night has no sleep logged (or
       only from 04:00 on).
     * ``forgot_sleep``: ``awake_since`` (UTC), when the last logged sleep ended.
@@ -478,6 +493,8 @@ class SleepPromptOut(BaseModel):
     sleep: SleepOut | None = None
     night: bool | None = None
     can_still_asleep: bool = False
+    stopped_on: date | None = None
+    started_on: date | None = None
     night_date: date | None = None
     awake_since: datetime | None = None
     suggested_start: datetime | None = None
@@ -626,6 +643,49 @@ class StatsOut(BaseModel):
     centers: StatsCentersOut | None
     daily: list[StatsDayOut]
     today: StatsTodayOut
+
+
+class HintLongAwake(BaseModel):
+    """A sleep day that probably has a sleep missing from the log (#36): its longest wake
+    window (``sleepstats`` ``wake_windows_min``, minutes) is longer than the baby's age
+    allows, by the same check as "Did you forget to log a sleep?" (#30).
+    ``usual_max_min`` is that age limit (minutes)."""
+
+    date: date
+    longest_awake_min: int = Field(ge=0)
+    usual_max_min: int = Field(ge=0)
+
+
+class HintAutoStopped(BaseModel):
+    """A sleep the automatic stop (#29) ended at its age limit, not yet confirmed by a
+    parent ("Was this right?", #30), so its end time is a guess (#36).
+
+    ``date`` and ``night`` come from ``sleepstats`` (the sleep day it belongs to, night or
+    nap). ``running``: the sleep is still open in the log but past its limit, shown as it
+    will be once the stop is saved. Times are UTC, ``minutes`` its length as stopped."""
+
+    sleep_id: uuid.UUID
+    date: date
+    night: bool
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    minutes: int = Field(ge=0)
+    running: bool
+
+
+class StatsHintsOut(BaseModel):
+    """GET /api/babies/{id}/stats/hints: gentle data-quality hints (#36), never errors.
+
+    Covers the sleep days ``first`` to ``last``: the ``days`` of the stats window (ending
+    with the last completed night, or today when there is none) plus the days since, up to
+    today. Both lists are oldest first and empty when nothing looks off.
+    """
+
+    days: StatsDays
+    first: date
+    last: date
+    long_awake: list[HintLongAwake]
+    auto_stopped: list[HintAutoStopped]
 
 
 class StatsCompareOut(BaseModel):

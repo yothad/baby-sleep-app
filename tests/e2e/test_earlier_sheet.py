@@ -186,23 +186,32 @@ def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
 
 
 def test_same_minute_as_the_wake_up_snaps_to_it(app: App) -> None:
-    """Check 23: picking the last wake-up's own minute starts the sleep exactly at the
-    wake-up (the picker has no seconds)."""
+    """Check 23 and #192: picking the last wake-up's own minute starts the sleep exactly at
+    the wake-up (the picker has no seconds), also when that wake-up was "Woke up earlier…
+    → Now", saved with the server's own clock (it once kept microseconds the page can't
+    hold, so the start came 0.3 ms before the wake-up and was refused as an overlap)."""
     family = app.new_family()
-    # Whole milliseconds, like a time sent by a phone (a tap). A wake-up saved with the
-    # server's own clock has microseconds, which the page can't hold: see #192.
-    now = datetime.now(UTC).replace(microsecond=123000)
-    woke = family.api.add_sleep(
-        family.baby_id, now - timedelta(minutes=70), now - timedelta(minutes=10)
-    )
-    page = app.open(family.parent)
+    family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=30))
+    page = app.open(family.parent, clock=True)
     _open_sheet(page)
-    page.fill("#when-form input[name=at]", local_input(_when(woke["end_at"])))
+    expect(page.locator("#when-title")).to_have_text(en("when.stopTitle", baby="Test Baby"))
+    _option(page, 0).click()  # "Now": the server's clock
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    expect(page.locator("#big-btn")).not_to_have_class("big-btn sleeping")
+    woke = _when(_status(family)["last_woke_at"])
+
+    # A minute later on the phone, so the wake-up's own minute can be picked (the current
+    # minute can't: "Pick a time before now"). The time sent is the wake-up itself, which
+    # the server's clock has already passed.
+    page.clock.set_system_time(woke + timedelta(minutes=1))
+    _open_sheet(page)
+    expect(page.locator("#when-title")).to_have_text(en("when.startTitle", baby="Test Baby"))
+    page.fill("#when-form input[name=at]", local_input(woke))
     page.click("#when-form button[type=submit]")
     expect(page.locator("#when-dialog")).to_be_hidden()
     status = _status(family)
     assert status["is_sleeping"]
-    assert _when(status["current"]["start_at"]) == _when(woke["end_at"])
+    assert _when(status["current"]["start_at"]) == woke
 
 
 def test_short_screen_has_no_sideways_scroll(app: App) -> None:

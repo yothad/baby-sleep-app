@@ -87,6 +87,7 @@ def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ign
         f"{b}/members",
         f"{b}/comments",
         f"{b}/sleep/export.csv",
+        f"{b}/stats/hints",  # the dashboard's "some days look incomplete" (#36)
     ):
         r = client.get(path, headers=h)
         assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"

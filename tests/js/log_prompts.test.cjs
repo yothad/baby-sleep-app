@@ -169,6 +169,34 @@ test("a wake-up before the start is refused before sending", async () => {
   assert.equal(s.posts().length, 0);
 });
 
+// #196: a stop on an earlier day comes with its day (the server decides, by the sleep-day
+// rules, and sends the local dates); a stop today keeps the plain question.
+const EARLIER_DAY = { ...STOPPED, can_still_asleep: false, stopped_on: "2026-12-05", started_on: "2026-12-05" };
+
+test("'Was this right?' about a stop on an earlier day names that day", async () => {
+  const s = sandbox({ prompt: EARLIER_DAY });
+  await s.app.checkPrompt();
+  assert.match(s.$("when-title").textContent, /^prompt\.review\.napOnDay .*"day":"Sat 5 Dec".*"time":"\d\d:\d\d"/);
+  const night = sandbox({ prompt: { ...EARLIER_DAY, night: true } });
+  await night.app.checkPrompt();
+  assert.match(night.$("when-title").textContent, /^prompt\.review\.nightOnDay .*"day":"Sat 5 Dec"/);
+});
+
+test("'Was this right?' about a stop today names no day", async () => {
+  const s = sandbox({ prompt: { ...STOPPED, stopped_on: null, started_on: null } });
+  await s.app.checkPrompt();
+  assert.doesNotMatch(s.$("when-title").textContent, /OnDay|"day"/);
+});
+
+test("the 'before the start' error names the start's day when the server gives one", async () => {
+  const s = sandbox({ prompt: EARLIER_DAY });
+  await s.app.checkPrompt();
+  s.forms["when-form"].at.value = s.local(NOW - 6 * 60 * MIN);
+  s.app.onWhenSubmit({ preventDefault() {} });
+  assert.match(s.$("when-error").textContent, /^when\.err\.beforeStartOnDay .*"day":"Sat 5 Dec".*"time":"\d\d:\d\d"/);
+  assert.equal(s.posts().length, 0);
+});
+
 test("'Still asleep' sends its answer; 'already answered' on the other phone just closes", async () => {
   let s = sandbox({ prompt: STOPPED });
   await s.app.checkPrompt();

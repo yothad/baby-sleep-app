@@ -120,11 +120,12 @@ STILL_ASLEEP_EXTRA_MIN = 2 * 60
 # instead. Minutes. Safe range: about 30 to 240. Longer allows longer mistaken sleeps.
 STILL_ASLEEP_WINDOW_MIN = 2 * 60
 
-# A WAKE UP whose time is this close to the sleep's automatic stop time is the late WAKE UP
-# popup's "At the automatic stop time" (#157): saved as an automatic stop (auto_limit), so it
-# gets "Was this right?" too (Yotam on PR #179). The app sends that time to the millisecond
-# and the server may hold microseconds, hence not an exact match. Seconds. Keep it small
-# (1-5): a wider match would label a time the parent really gave as a guess.
+# The late WAKE UP popup's "At the automatic stop time" (#157) sends at_limit (#189) with the
+# sleep's automatic stop time; the server saves it as an automatic stop (auto_limit), so it
+# gets "Was this right?" too (Yotam on PR #179), if the time sent is still this close to the
+# limit. The app sends that time to the millisecond and a sleep saved before #192 may hold
+# microseconds, hence not an exact match. Seconds. Keep it small (1-5): the limit only moves
+# if the start was edited while the popup was open, and then the time sent is a plain one.
 AT_AUTO_STOP_TOLERANCE_S = 1
 
 # "Was this right?" is asked about automatic stops of the last this many days only (counted

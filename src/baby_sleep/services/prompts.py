@@ -59,7 +59,7 @@ from baby_sleep.services.sleep import (
     sleep_labels,
     update_session,
 )
-from baby_sleep.sleepstats.daily import night_window
+from baby_sleep.sleepstats.daily import night_window, sleep_day_of
 from baby_sleep.sleepstats.rules import RULES
 from baby_sleep.tuning import (
     FORGOT_SLEEP_AWAKE_LIMITS,
@@ -109,6 +109,17 @@ def forgot_sleep_limit(months: int | None) -> timedelta:
     return timedelta(minutes=age_band_row(FORGOT_SLEEP_AWAKE_LIMITS, months)[1])
 
 
+def awake_too_long(awake: timedelta, months: int | None) -> bool:
+    """The "implausible awake time" check: whether a baby ``months`` old (completed months;
+    None = no birth date) awake for ``awake`` probably had a sleep that wasn't logged.
+
+    Longer than the age band's limit (``forgot_sleep_limit``), but not longer than
+    ``FORGOT_SLEEP_MAX_GAP_MIN``: beyond that nobody was logging, it's not a forgotten tap.
+    One rule for "Did you forget to log a sleep?" (#30) and the dashboard's data-quality
+    hints (#36), so the two never disagree about what is too long."""
+    return forgot_sleep_limit(months) < awake <= timedelta(minutes=FORGOT_SLEEP_MAX_GAP_MIN)
+
+
 class PromptService:
     """Finds the question to ask about one baby's log, and records the answers."""
 
@@ -154,7 +165,25 @@ class PromptService:
             sleep=SleepOut.model_validate(sleep),
             night=label.night,
             can_still_asleep=can_reopen,
+            stopped_on=self._earlier_day(sleep.end_at, now),
+            started_on=self._earlier_day(sleep.start_at, now),
         )
+
+    def _earlier_day(self, at: datetime | None, now: datetime) -> date | None:
+        """The baby's local date of ``at`` when the question should name it, else None (#196).
+
+        Beside a sleep running now, "We stopped Mia's nap at 13:00" reads as today's nap.
+        The day is left out only when ``at`` is plainly recent: on today's date (06:30 this
+        morning) or in the current sleep day (13:00 yesterday, asked at 02:00 tonight, is
+        still the same day by the 07:00 cut, docs/SLEEP_METRICS.md §1). ``at`` is None only
+        for an open sleep, which this question never asks about (typed so for the model).
+        """
+        if at is None:
+            return None
+        local, local_now = at.astimezone(self.tz), now.astimezone(self.tz)
+        if local.date() == local_now.date() or sleep_day_of(local) == sleep_day_of(local_now):
+            return None
+        return local.date()
 
     def missing_night(self, now: datetime) -> SleepPromptOut | None:
         """Question 2, in the morning only: last night has no night sleep logged."""
@@ -249,10 +278,10 @@ class PromptService:
         last = self._current_gap()
         if last is None or last.end_at is None:
             return None
-        awake = now - last.end_at
-        limit = forgot_sleep_limit(age_in_months(self.baby, now))
-        if not (limit < awake <= timedelta(minutes=FORGOT_SLEEP_MAX_GAP_MIN)):
+        months = age_in_months(self.baby, now)
+        if not awake_too_long(now - last.end_at, months):
             return None
+        limit = forgot_sleep_limit(months)
         if self._dismissed(PromptKind.FORGOT_SLEEP, str(last.id)):
             return None
         # Prefill: half the limit after the wake-up (about a usual wake window, since the

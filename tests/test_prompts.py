@@ -156,6 +156,51 @@ def test_review_names_a_night(db: Session) -> None:
     assert p is not None and p.night is True and p.can_still_asleep is True
 
 
+def test_review_names_the_day_of_a_stop_on_an_earlier_day(db: Session) -> None:
+    """#196: beside a sleep running now, "at 13:00" reads as today; a stop two days ago
+    comes with its day (and so does the sleep's start, for the "before the start" error)."""
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    _sleep(db, baby, at(D + timedelta(days=2), 8), None)  # asleep now
+    p = PromptService(db, baby).review(at(D + timedelta(days=2), 8, 40))
+    assert p is not None and (p.stopped_on, p.started_on) == (D, D)
+
+
+def test_review_names_no_day_for_a_stop_today(db: Session) -> None:
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D, 16))
+    assert p is not None and (p.stopped_on, p.started_on) == (None, None)
+
+
+def test_review_day_follows_the_sleep_day_after_midnight(db: Session) -> None:
+    """At 02:00 it is still the sleep day of the afternoon before (07:00 cut,
+    SLEEP_METRICS §1): "at 13:00" can only be that afternoon, so no day."""
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=1), 2))
+    assert p is not None and (p.stopped_on, p.started_on) == (None, None)
+
+
+def test_review_of_last_night_names_only_the_evening_start(db: Session) -> None:
+    """A night stopped at 06:30 this morning, asked at 08:00: the stop is today's date (no
+    day), its 19:00 start was on yesterday's date and sleep day (named)."""
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 19), at(D + timedelta(days=1), 6, 30), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=1), 8))
+    assert p is not None and (p.stopped_on, p.started_on) == (None, D)
+
+
+def test_review_day_is_the_babys_local_date(db: Session) -> None:
+    """A stop at 01:30 local time is on the previous UTC date; the day named is local."""
+    baby = _baby(db)
+    start, end = at(D, 22, 30), at(D + timedelta(days=1), 1, 30)
+    assert end.date() == D  # 23:30 UTC the day before
+    _sleep(db, baby, start, end, EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=3), 12))
+    assert p is not None and (p.stopped_on, p.started_on) == (D + timedelta(days=1), D)
+
+
 # The morning after night D: D+1.
 MORNING = D + timedelta(days=1)
 
@@ -422,8 +467,10 @@ def test_wake_up_at_the_automatic_stop_time_is_asked_about_too(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
 ) -> None:
     """The late WAKE UP popup's "At the automatic stop time" (#157) ends the sleep at the
-    app's guess, so it gets "Was this right?" like a stop by the app (Yotam on PR #179)."""
-    r = client.post(f"{_base(world)}/stop", json={"at": STOPPED_AT.isoformat()}, headers=world.dad)
+    app's guess, so it gets "Was this right?" like a stop by the app (Yotam on PR #179). The
+    popup says so explicitly with ``at_limit`` (#189)."""
+    body = {"at": STOPPED_AT.isoformat(), "at_limit": True}
+    r = client.post(f"{_base(world)}/stop", json=body, headers=world.dad)
     assert r.status_code == 200 and r.json()["end_reason"] == "auto_limit", r.text
     p = _review(client, world, world.mom)
     assert p is not None and p["gap_key"] == stopped_nap and p["can_still_asleep"] is True
@@ -597,6 +644,42 @@ def test_still_asleep_reopens_and_stops_again_later(
     r = client.post(f"{base}/stop", headers=world.mom)
     assert r.status_code == 200 and r.json()["end_reason"] == "button"
     assert _row(db_session_factory, stopped_nap).reviewed_at is None
+
+
+def test_a_typed_wake_up_at_the_stop_time_is_not_asked_about(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
+) -> None:
+    """QA on PR #179: a wake-up time typed in "Woke up earlier…" that happens to equal the
+    automatic stop time is a time the parent chose, so no "Was this right?" (#189)."""
+    r = client.post(f"{_base(world)}/stop", json={"at": STOPPED_AT.isoformat()}, headers=world.dad)
+    assert r.status_code == 200 and r.json()["end_reason"] == "button", r.text
+    assert _review(client, world, world.mom) is None
+    assert _row(db_session_factory, stopped_nap).end_reason == EndReason.BUTTON
+
+
+def test_still_asleep_then_wake_up_at_the_new_stop_time_asks_again(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    stopped_nap: str,
+) -> None:
+    """Review of PR #179 (#189): a sleep reopened with "Still asleep" has its automatic stop
+    counted from the answer. A late WAKE UP whose popup picks that time is the app's guess
+    again: ``auto_limit``, and "Was this right?" asks about the new end. (Matching it against
+    the old, already-passed stop would save ``button`` with no question.)"""
+    _review(client, world, world.mom)  # stopped at 13:00, asked at 13:30
+    answered = STOPPED_AT + 30 * M
+    assert _answer(client, world, stopped_nap, "still_asleep", world.mom) == 204
+    new_stop = answered + STILL_ASLEEP_EXTRA_MIN * M
+    body = {"at": new_stop.isoformat(), "at_limit": True}
+    r = client.post(f"{_base(world)}/stop", json=body, headers=world.dad)
+    assert r.status_code == 200, r.text
+    assert r.json()["end_reason"] == "auto_limit"
+    row = _row(db_session_factory, stopped_nap)
+    assert (row.end_at, row.reviewed_at) == (new_stop, None)
+    p = _review(client, world, world.mom)
+    assert p is not None and p["gap_key"] == stopped_nap
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
 @pytest.mark.parametrize(("late", "allowed"), [(0, True), (1, False)])
