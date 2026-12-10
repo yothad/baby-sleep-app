@@ -9,6 +9,7 @@
 //     (no 3 s wait per file, and never old HTML with new JS). The server's late answers still
 //     update the saved copy for next time.
 // Only good answers (2xx, same origin) are saved. /api/ and non-GET requests are left alone.
+// The trends screen's chart library (#33) has a cache of its own, kept across versions.
 // Run by tests/test_loading_notice.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -93,7 +94,7 @@ function sandbox({ saved = {} } = {}) {
   const timeOut = () => { for (const x of timers) if (!x.cleared) { x.cleared = true; x.fn(); } };
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
   const savedNow = (url) => cacheStore.get(cacheName)?.get(keyOf(url));
-  return { ctx, send, reply, fail, timeOut, settle, savedNow, fetched, timers, cacheStore, cacheName, kept };
+  return { ctx, send, reply, fail, timeOut, settle, savedNow, fetched, timers, cacheStore, cacheName, kept, listeners };
 }
 
 const OLD = { "/": answer("old page"), "/app.js": answer("old app.js"), "/i18n.js": answer("old i18n.js") };
@@ -281,4 +282,49 @@ test("the worker is kept alive until a late answer is saved", async () => {
   await s.settle();
   assert.equal(done, true);
   assert.equal(s.savedNow("/").body, "new page");
+});
+
+// ---- the trends screen's chart library (#33): its own cache, kept across app versions ----
+const PLOTLY = "/vendor/plotly-basic-4.3.1.min.js";
+
+test("the chart library is saved on first use and then read from its own cache", async () => {
+  const s = sandbox({ saved: OLD });
+  const vendorCache = vm.runInContext("VENDOR_CACHE", s.ctx);
+  assert.notEqual(vendorCache, s.cacheName);
+  const first = s.send(PLOTLY, FROM_PAGE);
+  await s.settle();
+  const lib = answer("plotly");
+  s.reply(PLOTLY, lib);
+  assert.equal(await first, lib);
+  await Promise.all(s.kept);
+  assert.equal(s.cacheStore.get(vendorCache).get(PLOTLY).body, "plotly");
+  assert.equal(s.savedNow(PLOTLY), undefined, "not in the app version's cache");
+  // Next time: the saved copy, without asking the server (offline works).
+  const fetchedBefore = s.fetched.length;
+  assert.equal((await s.send(PLOTLY, FROM_PAGE)).body, "plotly");
+  assert.equal(s.fetched.length, fetchedBefore);
+});
+
+test("an error answer for the chart library is passed on but never saved", async () => {
+  const s = sandbox();
+  const res = s.send(PLOTLY, FROM_PAGE);
+  await s.settle();
+  s.reply(PLOTLY, answer("bad gateway", { status: 502 }));
+  assert.equal((await res).status, 502);
+  await Promise.all(s.kept);
+  const vendorCache = vm.runInContext("VENDOR_CACHE", s.ctx);
+  assert.equal(s.cacheStore.get(vendorCache)?.get(PLOTLY), undefined);
+});
+
+test("a new app version keeps the chart library's cache and drops old app caches", async () => {
+  const s = sandbox({ saved: OLD });
+  const vendorCache = vm.runInContext("VENDOR_CACHE", s.ctx);
+  await s.ctx.caches.open("sleep-log-v1");
+  await s.ctx.caches.open(vendorCache);
+  await s.ctx.caches.open("sleep-log-vendor-plotly-0.0.1");
+  const kept = [];
+  s.listeners.activate({ waitUntil: (p) => kept.push(p) });
+  await Promise.all(kept);
+  const names = [...s.cacheStore.keys()].sort();
+  assert.deepEqual(names, [s.cacheName, vendorCache].sort());
 });

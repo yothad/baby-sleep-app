@@ -268,6 +268,7 @@
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
       <div class="log-actions">
+        <button class="chip" id="trends-btn" data-i18n="log.trends">📊 Trends</button>
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
         <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
@@ -277,6 +278,31 @@
     <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
     <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
+  </section>
+
+  <!-- ===== Trends (#33): charts of the last 7 / 14 / 30 sleep days, from GET /stats.
+       Filled by loadTrends() and drawTrends(); the chart library loads only when this screen opens. ===== -->
+  <section id="view-trends" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="trends-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="trends.title">Trends</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <div class="trends-controls">
+      <div class="dash-toggle" id="trends-days" role="group" data-i18n-aria="trends.daysAria" aria-label="Period">
+        <button type="button" data-days="7" data-i18n="trends.days7">7 days</button>
+        <button type="button" data-days="14" data-i18n="trends.days14">14 days</button>
+        <button type="button" data-days="30" data-i18n="trends.days30">30 days</button>
+      </div>
+      <div class="dash-toggle" id="trends-center" role="group" data-i18n-aria="card.toggleAria" aria-label="Show the median or the mean" hidden>
+        <button type="button" data-center="median" data-i18n="card.median">Median</button>
+        <button type="button" data-center="mean" data-i18n="card.mean">Mean</button>
+      </div>
+    </div>
+    <p class="dash-note trends-note" id="trends-note" role="status" aria-live="polite"></p>
+    <p class="dash-note trends-note" id="trends-faded" data-i18n="trends.faded" hidden>Faded: incomplete days, not in the average</p>
+    <button type="button" class="btn-ghost" id="trends-retry" data-i18n="offline.retry" hidden>Try again</button>
+    <div id="trends-charts" class="trends-charts"></div>
   </section>
 
   <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->

@@ -138,7 +138,8 @@ def summarize(rows: list[DailyStats], end: date, days: int) -> WindowSummary:
 
 
 class WindowCenters(Contract):
-    """Mean and median of the main-screen card's numbers over complete days (#32).
+    """Mean and median of the main-screen card's numbers over complete days (#32), and
+    of total sleep for the trends screen (#33).
 
     Clock times are local, on the circles of SLEEP_METRICS §7; durations are whole
     minutes; wakings and naps per day have one decimal. None when there are no complete
@@ -159,6 +160,10 @@ class WindowCenters(Contract):
     naps_median: float | None = None
     nap_total_mean_min: int | None = None
     nap_total_median_min: int | None = None
+    # Night + naps (``total_sleep_min``), for the trends screen's sleep-per-day chart
+    # (#33). The mean is the summary's ``total_sleep_mean_min``.
+    total_sleep_mean_min: int | None = None
+    total_sleep_median_min: int | None = None
 
 
 def centers(rows: list[DailyStats]) -> WindowCenters:
@@ -196,6 +201,8 @@ def centers(rows: list[DailyStats]) -> WindowCenters:
         naps_median=median1(naps),
         nap_total_mean_min=_mean(nap_total),
         nap_total_median_min=_median(nap_total),
+        total_sleep_mean_min=_mean(vals("total_sleep_min")),
+        total_sleep_median_min=_median(vals("total_sleep_min")),
     )
 
 

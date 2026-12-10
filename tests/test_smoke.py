@@ -37,6 +37,9 @@ SHELL = (
     "/locales/he.json",
     "/manifest.webmanifest",
     "/sw.js",
+    # The trends screen (#33): its code and the chart library it loads when it opens.
+    "/trends.js",
+    "/vendor/plotly-basic-4.3.1.min.js",
 )
 
 
@@ -84,6 +87,8 @@ def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ign
         f"{b}/sleep",
         f"{b}/sleep/prompt",
         f"{b}/stats",
+        f"{b}/stats?days=30",
+        f"{b}/stats/typical",
         f"{b}/members",
         f"{b}/comments",
         f"{b}/sleep/export.csv",

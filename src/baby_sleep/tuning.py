@@ -180,3 +180,14 @@ MISSING_NIGHT_RECENT_NIGHTS_DAYS = 3
 # sent" for emails that would have gone; too high keeps the inviter on a busy button.
 SUPABASE_INVITE_CONNECT_TIMEOUT_SECONDS = 5
 SUPABASE_INVITE_TIMEOUT_SECONDS = 20
+
+# ---------- trends screen (#33) ----------
+
+# Show the "typical range for the baby's age" bands on the trends screen in production (the
+# staging app always shows them). The values come from planning/data/age_bands.json, owned by
+# the chatbot track, and are shown as the file has them, although every band is still marked
+# needs_review: Yotam decided on 10 Dec (#210) to show them now; the values are validated in
+# #215. So a chatbot PR that changes the file's values changes what parents see
+# (DEVELOPMENT.md §2). This is the off switch: set it to False to hide the bands in production.
+# Safe values: True or False.
+TYPICAL_RANGES_IN_PRODUCTION = True
