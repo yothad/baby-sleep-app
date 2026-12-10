@@ -135,6 +135,22 @@ def test_same_email_from_a_new_supabase_account_is_relinked(
     assert client.get("/api/me", headers=auth_headers(first, "p@x.com")).status_code == 200
 
 
+def test_relink_warning_names_the_user_id_not_the_email(
+    db_session_factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Re-linking still leaves a warning, but logs carry no personal data (#133): the
+    warning names our user id, never the email address."""
+    first, second = uuid.uuid4(), uuid.uuid4()
+    with db_session_factory() as db:
+        user = deps._find_or_create_user(db, _claims(first, "relink.parent@x.com"))
+        with caplog.at_level("WARNING", logger="baby_sleep.auth"):
+            deps._find_or_create_user(db, _claims(second, "relink.parent@x.com"))
+        [record] = [r for r in caplog.records if r.name == "baby_sleep.auth"]
+        message = record.getMessage()
+        assert str(user.id) in message
+        assert "relink.parent" not in message and "@" not in message
+
+
 def test_two_first_requests_at_once_end_with_one_user(
     db_session_factory: sessionmaker[Session],
 ) -> None:
