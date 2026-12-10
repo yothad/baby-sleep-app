@@ -161,10 +161,12 @@ def stop_sleep(
     user: User,
     at: datetime | None = None,
     tags: TagChanges | None = None,
+    at_limit: bool = False,
 ) -> SleepSession:
     """WAKE UP: end the open sleep at ``at`` (or now), ``end_reason = button``, setting any
-    tags sent (#21). At the sleep's automatic stop time (the late WAKE UP popup's choice,
-    #157) it is ``auto_limit`` instead, so the end gets "Was this right?" (#30).
+    tags sent (#21). When the late WAKE UP popup's "At the automatic stop time" (#157) says
+    so with ``at_limit`` and ``at`` is that time, it is ``auto_limit`` instead, so the end
+    gets "Was this right?" (#30, #189).
 
     It never replaces an automatic stop (#29, Yotam on PR #157): when the app already
     stopped the sleep, this is "not sleeping" like any other WAKE UP with nothing open, and
@@ -180,7 +182,9 @@ def stop_sleep(
         raise SleepError(WAKE_BEFORE_START)
     session.end_at = end
     session.end_reason = (
-        EndReason.AUTO_LIMIT if _at_auto_stop(db, baby, session, at) else EndReason.BUTTON
+        EndReason.AUTO_LIMIT
+        if at_limit and _at_auto_stop(db, baby, session, at)
+        else EndReason.BUTTON
     )
     session.ended_by_id = user.id
     session.reviewed_at = None  # a "Still asleep" time (#30) means nothing once it has ended
@@ -193,10 +197,16 @@ def stop_sleep(
 
 
 def _at_auto_stop(db: Session, baby: Baby, session: SleepSession, at: datetime | None) -> bool:
-    """Whether a WAKE UP's time is the sleep's automatic stop time: the late WAKE UP popup's
-    "At the automatic stop time" (#157). That end is the app's guess, not a time anyone saw,
+    """Whether the time the late WAKE UP popup's "At the automatic stop time" (#157) sent is
+    still the sleep's automatic stop time. That end is the app's guess, not a time anyone saw,
     so it is saved as ``auto_limit`` and gets "Was this right?" (#30, Yotam on PR #179).
-    A tap without a time ("End it now") never is."""
+
+    Only asked when the popup said so (``at_limit``, #189): matching the time alone also
+    caught a live WAKE UP tapped within a second of the limit, or a typed wake-up equal to it.
+    It is still checked, because the limit may have moved while the popup was open (the other
+    parent edited the start): the time sent is then a plain one. Must run before
+    ``reviewed_at`` is cleared, so a sleep reopened with "Still asleep" is matched against its
+    new limit (counted from the answer), not the old one."""
     if at is None:
         return False
     # Imported here: auto_stop builds on this module.

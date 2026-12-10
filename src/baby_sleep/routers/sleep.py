@@ -107,7 +107,14 @@ def start(db: DB, access: WriteAccess, body: SleepStart | None = None) -> SleepO
 def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut:
     body = body or SleepStop()
     try:
-        s = svc.stop_sleep(db, access.baby, access.user, at=body.at, tags=body.tag_changes())
+        s = svc.stop_sleep(
+            db,
+            access.baby,
+            access.user,
+            at=body.at,
+            tags=body.tag_changes(),
+            at_limit=body.at_limit,
+        )
     except svc.SleepError as e:
         raise _conflict(e) from e
     return _out_with_comments(db, s)

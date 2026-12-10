@@ -3,7 +3,7 @@
 // Bump on EVERY change to a file in SHELL (or anything else under static/): a page that opens
 // from the saved copy takes all its files from it (#137), which is only safe because each version
 // saves a full, matching set at install and the old set is deleted at activate.
-const CACHE = "sleep-log-v48";
+const CACHE = "sleep-log-v49";
 const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/locales/en.json", "/locales/he.json", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/vendor/supabase-2.117.3.js"];
 
 self.addEventListener("install", (e) => {

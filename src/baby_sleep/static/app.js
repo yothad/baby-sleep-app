@@ -943,8 +943,10 @@ async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = st
 }
 /** POST /sleep/stop (isSleeping) or /sleep/start for ``babyId``, with ``at`` if given; returns
  *  the saved sleep. */
-function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null }) {
-  const body = at ? { at } : undefined;
+function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false }) {
+  // atLimit: the late WAKE UP popup's "At the automatic stop time" (#189), with ``at`` = the
+  // limit. The server then saves that end as an automatic stop ("Was this right?" follows).
+  const body = at ? (atLimit ? { at, at_limit: true } : { at }) : undefined;
   return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
 }
 /** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
@@ -1045,6 +1047,9 @@ async function onBigButton() {
   // the end (fixAutoStop below).
   const pressedAt = tappedAt, sleepId = isSleeping ? state.status.current?.id : null;
   const limit = isSleeping ? state.status.auto_stop_at : null;
+  // Only "At the automatic stop time" says so to the server (#189): an exact signal, so a
+  // WAKE UP that merely lands within a second of the limit stays a button stop.
+  let atLimit = false;
   if (limit && tappedAt >= Date.parse(limit)) {
     const choice = await askOverdue(state.status.current.start_at, limit, tappedAt);
     // Another baby, another screen or signed out meanwhile (cancelTap): that screen draws itself.
@@ -1053,8 +1058,9 @@ async function onBigButton() {
     if (!choice) { if (state.status) renderStatus(); else showStatusFailed(); return; }
     if (choice === "limit") at = new Date(limit).toISOString();
     tappedAt = Date.now(); // the retry's age limit counts from the answer, not the question
+    atLimit = choice === "limit";
   }
-  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, cancelled: false, timer: null, wake: null };
+  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, atLimit, cancelled: false, timer: null, wake: null };
   state.tap = tap;
   let result;
   try { result = await saveTap(tap); }
@@ -1216,7 +1222,7 @@ function tapPause(tap, ms) {
  *  would need the server's clock, which the app doesn't know. */
 async function sendTap(tap) {
   const opts = { babyId: tap.babyId, timeoutMs: TAP_TIMEOUT_MS };
-  try { return await postStartOrStop(tap.isSleeping, tap.at, opts); }
+  try { return await postStartOrStop(tap.isSleeping, tap.at, { ...opts, atLimit: tap.atLimit }); }
   catch (e) {
     if (!(tap.at && e instanceof ApiError && e.status === 409 && FUTURE_REFUSALS.includes(e.message))) throw e;
     if (tap.cancelled) throw e;

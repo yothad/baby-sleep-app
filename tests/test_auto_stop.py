@@ -681,8 +681,14 @@ def test_conditional_update_skips_a_sleep_stopped_meanwhile(
 # ---------- WAKE UP on an overdue sleep ----------
 
 
-def _stop(client: TestClient, world: World, when: datetime | None) -> dict[str, object]:
-    body = {"at": when.isoformat()} if when else None
+def _stop(
+    client: TestClient, world: World, when: datetime | None, *, at_limit: bool = False
+) -> dict[str, object]:
+    """WAKE UP from dad's phone. ``at_limit``: sent the way the late WAKE UP popup's "At the
+    automatic stop time" sends it (#189), with ``at_limit: true``."""
+    body: dict[str, object] | None = {"at": when.isoformat()} if when else None
+    if at_limit:
+        body = {**(body or {}), "at_limit": True}
     r = client.post(f"{_base(world)}/stop", json=body, headers=world.dad)
     return {"code": r.status_code, **r.json()}
 
@@ -704,10 +710,10 @@ def test_wake_up_at_the_usual_limit_then_its_retry(
     (#30, Yotam on PR #179). Its retry is refused (not sleeping) and the newest sleep ends at
     exactly that time, which the app takes as its own tap."""
     limit = at(DAY, 13)
-    first = _stop(client, world, limit)
+    first = _stop(client, world, limit, at_limit=True)
     assert first["code"] == 200 and first["end_reason"] == "auto_limit"
     assert datetime.fromisoformat(str(first["end_at"])) == limit
-    retry = _stop(client, world, limit)
+    retry = _stop(client, world, limit, at_limit=True)
     assert retry == {"code": 409, "detail": "Baby is not sleeping"}
     [newest, _] = _newest(client, world)
     assert newest["id"] == overdue_nap
@@ -733,8 +739,29 @@ def test_wake_up_at_the_usual_limit_then_its_retry(
 def test_only_a_wake_up_at_the_automatic_stop_time_counts_as_one(
     client: TestClient, world: World, overdue_nap: str, offset: timedelta, reason: str
 ) -> None:
-    """A WAKE UP a second or more away from the limit is a time the parent gave: button."""
-    assert _stop(client, world, at(DAY, 13) + offset)["end_reason"] == reason
+    """The popup's choice is still checked against the limit on the server (#189): a time a
+    second or more away from it is not the automatic stop time, so it is a plain button stop
+    (e.g. the other parent edited the start while the popup was open)."""
+    assert _stop(client, world, at(DAY, 13) + offset, at_limit=True)["end_reason"] == reason
+
+
+@pytest.mark.parametrize("offset", [timedelta(0), timedelta(milliseconds=400), -M])
+def test_a_wake_up_without_the_popups_signal_is_a_button_stop(
+    client: TestClient, world: World, overdue_nap: str, offset: timedelta
+) -> None:
+    """Only the popup's explicit ``at_limit`` makes an ``auto_limit`` end (#189). A live
+    WAKE UP tapped within a second of the limit, or a wake-up time typed in "Woke up
+    earlier…" that equals it, is a time the parent gave: button, and no "Was this right?"."""
+    assert _stop(client, world, at(DAY, 13) + offset)["end_reason"] == "button"
+
+
+def test_the_popups_signal_needs_a_time(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], overdue_nap: str
+) -> None:
+    """``at_limit`` without ``at`` makes no sense (the popup always sends the limit): 422, and
+    the sleep keeps running."""
+    assert _stop(client, world, None, at_limit=True)["code"] == 422
+    assert _row(db_session_factory, overdue_nap).end_at is None
 
 
 def test_a_plain_wake_up_now_is_still_a_button_stop(
