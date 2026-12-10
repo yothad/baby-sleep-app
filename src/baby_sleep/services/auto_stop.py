@@ -41,6 +41,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import inspect, update
 from sqlalchemy.orm import Session
 
+from baby_sleep.clock import server_now
 from baby_sleep.models import Baby, EndReason, SleepSession
 from baby_sleep.services.sleep import get_open_session, sleep_labels
 from baby_sleep.sleepstats.daily import sleep_day_of
@@ -173,7 +174,7 @@ def shown_as_auto_stopped(
     (not even by a later flush or commit) and the loaded sleep itself stays open. Every
     other row, and an open sleep still within its limit, comes back as it is.
     """
-    now = now or datetime.now(UTC)
+    now = now or server_now()
     shown: list[SleepSession] = []
     for row in rows:
         end = auto_stop_at(db, baby, row) if row.end_at is None else None
@@ -208,7 +209,7 @@ def close_overdue(db: Session, baby: Baby, now: datetime | None = None) -> Sleep
     The stats rows of the days the sleep touched are rebuilt once, in the same
     transaction, as after a WAKE UP (SLEEP_METRICS §8).
     """
-    now = now or datetime.now(UTC)
+    now = now or server_now()
     current = get_open_session(db, baby.id)
     if current is None or now < auto_stop_at(db, baby, current):
         return None
