@@ -156,6 +156,51 @@ def test_review_names_a_night(db: Session) -> None:
     assert p is not None and p.night is True and p.can_still_asleep is True
 
 
+def test_review_names_the_day_of_a_stop_on_an_earlier_day(db: Session) -> None:
+    """#196: beside a sleep running now, "at 13:00" reads as today; a stop two days ago
+    comes with its day (and so does the sleep's start, for the "before the start" error)."""
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    _sleep(db, baby, at(D + timedelta(days=2), 8), None)  # asleep now
+    p = PromptService(db, baby).review(at(D + timedelta(days=2), 8, 40))
+    assert p is not None and (p.stopped_on, p.started_on) == (D, D)
+
+
+def test_review_names_no_day_for_a_stop_today(db: Session) -> None:
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D, 16))
+    assert p is not None and (p.stopped_on, p.started_on) == (None, None)
+
+
+def test_review_day_follows_the_sleep_day_after_midnight(db: Session) -> None:
+    """At 02:00 it is still the sleep day of the afternoon before (07:00 cut,
+    SLEEP_METRICS §1): "at 13:00" can only be that afternoon, so no day."""
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=1), 2))
+    assert p is not None and (p.stopped_on, p.started_on) == (None, None)
+
+
+def test_review_of_last_night_names_only_the_evening_start(db: Session) -> None:
+    """A night stopped at 06:30 this morning, asked at 08:00: the stop is today's date (no
+    day), its 19:00 start was on yesterday's date and sleep day (named)."""
+    baby = _baby(db)
+    _sleep(db, baby, at(D, 19), at(D + timedelta(days=1), 6, 30), EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=1), 8))
+    assert p is not None and (p.stopped_on, p.started_on) == (None, D)
+
+
+def test_review_day_is_the_babys_local_date(db: Session) -> None:
+    """A stop at 01:30 local time is on the previous UTC date; the day named is local."""
+    baby = _baby(db)
+    start, end = at(D, 22, 30), at(D + timedelta(days=1), 1, 30)
+    assert end.date() == D  # 23:30 UTC the day before
+    _sleep(db, baby, start, end, EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=3), 12))
+    assert p is not None and (p.stopped_on, p.started_on) == (D + timedelta(days=1), D)
+
+
 # The morning after night D: D+1.
 MORNING = D + timedelta(days=1)
 

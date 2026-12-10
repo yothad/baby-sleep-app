@@ -462,7 +462,10 @@ class SleepPromptOut(BaseModel):
 
     * ``review_auto_stop`` ("Was this right?"): ``sleep`` (the automatically stopped sleep),
       ``night`` (night or nap, from sleepstats) and ``can_still_asleep`` (whether "Still
-      asleep" can reopen it: only the newest sleep, with nothing running).
+      asleep" can reopen it: only the newest sleep, with nothing running), and
+      ``stopped_on`` / ``started_on``: the baby's local date of the stop / the start, given
+      only when the question should name the day (not today's date nor the current sleep
+      day, #196), so "at 13:00" beside a running sleep doesn't read as today.
     * ``missing_night``: ``night_date``, the sleep day whose night has no sleep logged (or
       only from 04:00 on).
     * ``forgot_sleep``: ``awake_since`` (UTC), when the last logged sleep ended.
@@ -478,6 +481,8 @@ class SleepPromptOut(BaseModel):
     sleep: SleepOut | None = None
     night: bool | None = None
     can_still_asleep: bool = False
+    stopped_on: date | None = None
+    started_on: date | None = None
     night_date: date | None = None
     awake_since: datetime | None = None
     suggested_start: datetime | None = None
