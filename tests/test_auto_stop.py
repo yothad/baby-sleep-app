@@ -745,6 +745,21 @@ def test_only_a_wake_up_at_the_automatic_stop_time_counts_as_one(
     assert _stop(client, world, at(DAY, 13) + offset, at_limit=True)["end_reason"] == reason
 
 
+def test_the_popups_old_limit_after_the_start_was_edited_is_a_button_stop(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], overdue_nap: str
+) -> None:
+    """Review of #214: the popup is open with the limit 13:00 when the other parent moves the
+    start to 10:30 (limit now 13:30). The popup's tap then sends a time that is no longer the
+    automatic stop time: a plain button stop at that time, not a 409 (the tap would be lost)."""
+    edit = {"start_at": at(DAY, 10, 30).isoformat()}
+    r = client.patch(f"{_base(world)}/{overdue_nap}", json=edit, headers=world.mom)
+    assert r.status_code == 200, r.text
+    stopped = _stop(client, world, at(DAY, 13), at_limit=True)
+    assert stopped["code"] == 200 and stopped["end_reason"] == "button"
+    assert _row(db_session_factory, overdue_nap).end_at == at(DAY, 13)
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
 @pytest.mark.parametrize("offset", [timedelta(0), timedelta(milliseconds=400), -M])
 def test_a_wake_up_without_the_popups_signal_is_a_button_stop(
     client: TestClient, world: World, overdue_nap: str, offset: timedelta
