@@ -89,7 +89,7 @@ test("helpers: window days, clock circles, tick spacing", async () => {
   const days30 = m.windowDates("2026-11-08", "2026-12-07");
   const ticks = m.tickDates(days30);
   assert.equal(ticks.at(-1), "2026-12-07"); // the newest day always has its label
-  assert.equal(ticks.length, 6); // every 5th day
+  assert.equal(ticks.length, 5); // one a week
   assert.equal(m.tickDates(days30.slice(-7)).length, 7);
   assert.equal(m.tickDates(days30.slice(-14)).length, 7);
 });
@@ -217,4 +217,11 @@ test("faded is true only when a logged day is incomplete", async () => {
   allComplete.daily = allComplete.daily.map((r) => ({ ...r, complete: true }));
   // Days with nothing logged (1 and 3 Dec) draw nothing, so they don't count.
   assert.equal(buildTrends(allComplete, null, { ...OPTS, center: "median" }).faded, false);
+});
+
+test("day labels stay level (not tilted)", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  for (const c of buildTrends(weekStats(), null, { ...OPTS, center: "median" }).charts) {
+    assert.equal(c.layout.xaxis.tickangle, 0, c.key);
+  }
 });

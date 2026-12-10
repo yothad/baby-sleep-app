@@ -51,10 +51,11 @@ export function minClock(min, cutH) {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}:00`;
 }
 
-/** Which days get a label under the x axis: every day for a week, then every 2nd or 5th
- *  day, always ending with the newest day (the one parents look for). */
+/** Which days get a label under the x axis: every day for a week, every 2nd day for two
+ *  weeks, and one a week for 30 days (five "8 Dec" labels fit at 360 px; six touched),
+ *  always ending with the newest day (the one parents look for). */
 export function tickDates(dates) {
-  const step = dates.length <= 7 ? 1 : dates.length <= 14 ? 2 : 5;
+  const step = dates.length <= 7 ? 1 : dates.length <= 14 ? 2 : 7;
   return dates.filter((_, i) => (dates.length - 1 - i) % step === 0);
 }
 
@@ -111,6 +112,9 @@ export function buildTrends(stats, typical, opts) {
     ticktext: ticks.map((d) => fmtTick(d, summary.days)),
     fixedrange: true, // no zoom or pan: a swipe scrolls the page
     tickfont: { size: 10 },
+    // Always level: Plotly tilts labels it thinks are crowded, which at 360 px happened on
+    // the 30-day charts even though six short dates fit.
+    tickangle: 0,
     showgrid: false,
     linecolor: COLORS.grid,
   };
