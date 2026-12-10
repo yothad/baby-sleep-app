@@ -59,7 +59,7 @@ from baby_sleep.services.sleep import (
     sleep_labels,
     update_session,
 )
-from baby_sleep.sleepstats.daily import night_window
+from baby_sleep.sleepstats.daily import night_window, sleep_day_of
 from baby_sleep.sleepstats.rules import RULES
 from baby_sleep.tuning import (
     FORGOT_SLEEP_AWAKE_LIMITS,
@@ -154,7 +154,25 @@ class PromptService:
             sleep=SleepOut.model_validate(sleep),
             night=label.night,
             can_still_asleep=can_reopen,
+            stopped_on=self._earlier_day(sleep.end_at, now),
+            started_on=self._earlier_day(sleep.start_at, now),
         )
+
+    def _earlier_day(self, at: datetime | None, now: datetime) -> date | None:
+        """The baby's local date of ``at`` when the question should name it, else None (#196).
+
+        Beside a sleep running now, "We stopped Mia's nap at 13:00" reads as today's nap.
+        The day is left out only when ``at`` is plainly recent: on today's date (06:30 this
+        morning) or in the current sleep day (13:00 yesterday, asked at 02:00 tonight, is
+        still the same day by the 07:00 cut, docs/SLEEP_METRICS.md §1). ``at`` is None only
+        for an open sleep, which this question never asks about (typed so for the model).
+        """
+        if at is None:
+            return None
+        local, local_now = at.astimezone(self.tz), now.astimezone(self.tz)
+        if local.date() == local_now.date() or sleep_day_of(local) == sleep_day_of(local_now):
+            return None
+        return local.date()
 
     def missing_night(self, now: datetime) -> SleepPromptOut | None:
         """Question 2, in the morning only: last night has no night sleep logged."""

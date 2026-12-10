@@ -1353,6 +1353,9 @@ function whenProblem(ms) {
   if (ms > Date.now()) return t("when.err.future");
   if (when.earliest === null) return null;
   if (when.strict ? ms <= when.earliest : ms < when.earliest) {
+    // "Was this right?" about an earlier day names the start's day too (#196).
+    const startDay = when.mode === "review" ? state.prompt?.started_on : null;
+    if (startDay) return t("when.err.beforeStartOnDay", { day: fmtSleepDay(startDay), time: fmtTime(when.earliest) });
     const key = ["stop", "fixEnd", "review"].includes(when.mode) ? "when.err.beforeStart" : "when.err.beforeLastWake";
     return t(key, { time: fmtTime(when.earliest) });
   }
@@ -1451,15 +1454,19 @@ async function checkPrompt() {
   else openGapPrompt(p);
 }
 
-/** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" in the "Earlier…"
+/** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" ("… nap on Mon 7 Dec
+ *  at 14:30 …" for an earlier day, #196) in the "Earlier…"
  *  sheet: the picker holds the automatic end; "That's right" and "Still asleep" (only when the
  *  server says the sleep can be reopened) are the quick buttons. */
 function openReview(p) {
   const sleep = p.sleep;
   when.mode = "review"; when.sleep = sleep; when.busy = false; when.pressedAt = null;
   when.earliest = Date.parse(sleep.start_at); when.strict = true;
-  $("when-title").textContent = t(p.night ? "prompt.review.night" : "prompt.review.nap",
-    { baby: state.baby.name, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
+  // A stop on an earlier day names its day (#196): beside a running sleep, "at 13:00" alone
+  // reads as today. The server decides when (stopped_on, by the sleep-day rules).
+  const key = `prompt.review.${p.night ? "night" : "nap"}${p.stopped_on ? "OnDay" : ""}`;
+  const day = p.stopped_on ? { day: fmtSleepDay(p.stopped_on) } : {};
+  $("when-title").textContent = t(key, { baby: state.baby.name, ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("prompt.notNow");
   $("when-error").textContent = "";
