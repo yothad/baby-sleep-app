@@ -4,10 +4,11 @@
   sleep's local start date, and nap vs night by the sleepstats rules, at their boundaries.
 * **Night clock cap:** a sleep judged as night also stops at 09:00 local of the morning that
   ends its sleep day, whichever comes first (DST nights, a resettle forgotten at 05:30).
-* **Lazy close:** ``GET /sleep/status`` and ``GET /sleep`` end an overdue open sleep at
-  ``start + limit`` with ``end_reason = auto_limit`` and rebuild the stats once, for a
-  parent only (a consultant never changes the log), also with two readers at once. A
-  parent's new sleep (SLEEP, add by hand, add several) closes it first too.
+* **Lazy close:** ``GET /sleep/status``, ``GET /sleep`` and the Excel / CSV exports (#208)
+  end an overdue open sleep at ``start + limit`` with ``end_reason = auto_limit`` and
+  rebuild the stats once, for a parent only (a consultant never changes the log), also with
+  two readers at once. A parent's new sleep (SLEEP, add by hand, add several) closes it
+  first too.
 * **What a consultant sees** (#176): an overdue sleep shown ending at its automatic stop
   (log, day totals, status, exports), as the parents will see it, with nothing saved.
 * **WAKE UP on an overdue sleep:** "end it now" or "at the automatic stop time", safe to retry
@@ -531,6 +532,38 @@ def test_a_consultants_export_shows_the_automatic_stop(
     client.get(f"{base}/status", headers=world.dad)
     after = client.get(f"{base}/export.xlsx", headers=world.consultant).content
     assert _sleep_sheet_last_row(after) == last
+
+
+@pytest.mark.parametrize("path", ["/export.xlsx", "/export.csv"])
+def test_a_parents_export_stops_an_overdue_sleep_first(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+    path: str,
+) -> None:
+    """#208: a parent's download is a parent's read like the log and the status (#29): it
+    saves the automatic stop first, so the file shows the sleep stopped, "automatic", with
+    its stats, the same file as the consultant's at the same moment."""
+    base = _base(world)
+    consultants = client.get(f"{base}{path}", headers=world.consultant)
+    assert _row(db_session_factory, overdue_nap).end_at is None  # the consultant saved nothing
+    parents = client.get(f"{base}{path}", headers=world.mom)
+    assert parents.status_code == 200, parents.text
+    row = _row(db_session_factory, overdue_nap)
+    assert row.end_at == at(DAY, 13) and row.end_reason == EndReason.AUTO_LIMIT
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+    if path.endswith(".csv"):
+        last = parents.text.splitlines()[-1].split(",")
+        assert last[3] == at(DAY, 13).astimezone(TZ).strftime("%Y-%m-%d %H:%M")
+        assert last[-1] == "automatic"
+        assert parents.text == consultants.text
+    else:
+        assert _sleep_sheet_last_row(parents.content) == _sleep_sheet_last_row(consultants.content)
+        for sheet in ("Sleep log", "Daily totals"):
+            mine = list(load_workbook(io.BytesIO(parents.content))[sheet].values)
+            theirs = list(load_workbook(io.BytesIO(consultants.content))[sheet].values)
+            assert mine == theirs, sheet
 
 
 def test_shown_as_auto_stopped_is_a_copy_never_saved(db: Session) -> None:

@@ -121,9 +121,10 @@ Nap or night comes from these same rules, judging the open sleep as if still run
 night limit (rule 9): a sleep started 07:00-17:00 is a nap (rule 5); from 17:00 it is the night
 (rule 3, it would last past 19:30), as in the window, except an early-morning nap (rule 4a).
 So a real 17:30 bedtime is never cut at a nap limit. A consultant's read never closes a sleep
-(a consultant never changes the log), and neither do `/stats`, the export or the chat context:
-they see the sleep as open, as before, until a parent's read or new sleep ends it. No
-definition here changes.
+(a consultant never changes the log), and neither do `/stats` or the chat context: they see
+the sleep as open, as before, until a parent's read or new sleep ends it. A parent's Excel or
+CSV download is a parent's read and ends it first (#208); a consultant's shows it ending at its
+automatic stop, unsaved (#176). No definition here changes.
 
 **After an automatic stop (#30).** The next time a parent opens the app it asks "Was this
 right?" (`services/prompts.py`). So does a late WAKE UP where the parent picked "At the

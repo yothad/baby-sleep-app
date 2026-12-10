@@ -220,7 +220,9 @@ def _export_name(baby: Baby, extension: str) -> str:
 @router.get("/export.xlsx", response_class=Response)
 def export_excel(db: DB, access: ReadAccess) -> Response:
     """The whole log as an Excel file (parents, and consultants while their access lasts).
-    A consultant's file shows an overdue sleep ending at its automatic stop (#176)."""
+    A parent's download stops an overdue sleep first, like their other reads (#29, #208);
+    a consultant's file shows it ending at its automatic stop, unsaved (#176)."""
+    _close_overdue_for_parent(db, access)
     data = export.build_workbook(db, access.baby, auto_stop_shown=access.role != Role.PARENT)
     return _download(data, XLSX_TYPE, _export_name(access.baby, "xlsx"))
 
@@ -228,7 +230,8 @@ def export_excel(db: DB, access: ReadAccess) -> Response:
 @router.get("/export.csv", response_class=Response)
 def export_csv(db: DB, access: ReadAccess) -> Response:
     """The "Sleep log" sheet as a CSV file (#38): the same columns and rows as the Excel file.
-    Parents, and consultants while their access lasts; for a consultant as in the Excel file."""
+    Parents, and consultants while their access lasts; an overdue sleep as in the Excel file."""
+    _close_overdue_for_parent(db, access)
     data = export.build_csv(db, access.baby, auto_stop_shown=access.role != Role.PARENT)
     return _download(data, CSV_TYPE, _export_name(access.baby, "csv"))
 
