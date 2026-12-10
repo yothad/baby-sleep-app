@@ -1737,6 +1737,7 @@ async function loadTrends() {
   trends.data = null;
   $("trends-charts").innerHTML = "";
   $("trends-center").hidden = true;
+  $("trends-faded").hidden = true;
   $("trends-retry").hidden = true;
   $("trends-note").textContent = t("common.loading");
   markPressed("trends-days", "days", String(trends.days));
@@ -1747,17 +1748,27 @@ async function loadTrends() {
       // The typical range is extra: without it the charts still show.
       api(babyPath("/stats/typical")).then((r) => r.range, () => null),
       loadPlotly(),
+      // A failed dynamic import stays failed in the browser until the page reloads, so
+      // "Try again" can't recover this one part. It is unlikely: trends.js is in the
+      // service worker's app shell, saved with the other app files at install.
       import("/trends.js"),
     ]);
   } catch {
-    if (stale()) return;
-    $("trends-note").textContent = t("trends.loadFailed");
-    $("trends-retry").hidden = false;
+    if (!stale()) showTrendsFailed();
     return;
   }
   if (stale()) return;
   Object.assign(trends, { data, typical, plotly, figures });
   drawTrends();
+}
+
+/** "Couldn't load the charts" with Try again, instead of the charts. */
+function showTrendsFailed() {
+  $("trends-charts").innerHTML = "";
+  $("trends-center").hidden = true;
+  $("trends-faded").hidden = true;
+  $("trends-note").textContent = t("trends.loadFailed");
+  $("trends-retry").hidden = false;
 }
 
 /** Show which button of a toggle group is on. */
@@ -1782,16 +1793,23 @@ function drawTrends() {
   if (!built.enough) notes.push(t("card.tooFew"));
   $("trends-note").textContent = notes.join(" · ");
   $("trends-center").hidden = !built.enough;
+  $("trends-faded").hidden = !built.faded;
   markPressed("trends-center", "center", center);
-  for (const chart of built.charts) {
-    const card = document.createElement("section");
-    card.className = "trend-card";
-    card.dataset.chart = chart.key;
-    card.innerHTML = `<h3>${escapeHtml(chart.title)}</h3>${
-      chart.center ? `<p class="trend-center">${escapeHtml(chart.center)}</p>` : ""}${
-      chart.band ? `<p class="trend-band">${escapeHtml(chart.band)}</p>` : ""}<div class="trend-plot"></div>`;
-    box.append(card);
-    plotly.react(card.querySelector(".trend-plot"), chart.data, chart.layout, PLOTLY_CONFIG);
+  try {
+    for (const chart of built.charts) {
+      const card = document.createElement("section");
+      card.className = "trend-card";
+      card.dataset.chart = chart.key;
+      card.innerHTML = `<h3>${escapeHtml(chart.title)}</h3>${
+        chart.center ? `<p class="trend-center">${escapeHtml(chart.center)}</p>` : ""}${
+        chart.band ? `<p class="trend-band">${escapeHtml(chart.band)}</p>` : ""}<div class="trend-plot"></div>`;
+      box.append(card);
+      plotly.react(card.querySelector(".trend-plot"), chart.data, chart.layout, PLOTLY_CONFIG);
+    }
+  } catch {
+    // The library loaded but couldn't draw (a damaged saved copy, an old phone browser):
+    // offer Try again rather than leaving half-drawn charts.
+    showTrendsFailed();
   }
 }
 

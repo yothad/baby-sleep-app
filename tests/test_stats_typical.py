@@ -5,7 +5,10 @@ The values come from ``planning/data/age_bands.json`` (read-only here: the chatb
 owns it), through ``planning.rules.band_for``, for the baby's age in completed months
 (``services.auto_stop.age_in_months``, the same age the automatic stop uses). Every band
 still says ``needs_review``, so the ranges are shown only on staging until Yotam confirms
-them (``tuning.TYPICAL_RANGES_IN_PRODUCTION``); elsewhere ``range`` is null.
+them. In production two things must both be true (review round 1 on #210): the switch
+``tuning.TYPICAL_RANGES_IN_PRODUCTION`` is on, *and* the baby's band is no longer marked
+``needs_review`` in the file, so a band edited on the chatbot track never reaches parents
+until it is confirmed again. Elsewhere ``range`` is null.
 
 The expected values are read from ``band_for`` in the test, so a reviewed band in the
 JSON file doesn't break these tests; one test pins the 7-month band by hand.
@@ -22,9 +25,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from baby_sleep.chateval.scenarios import TZ
 from baby_sleep.models import Baby, BabyMember
 from baby_sleep.planning.rules import band_for
-from baby_sleep.routers.stats import get_now, typical_ranges_shown
+from baby_sleep.routers.stats import get_now, typical_ranges_mode
+from baby_sleep.services import typical
 from baby_sleep.services.family import birth_date_to_dt
-from baby_sleep.services.typical import typical_ranges
+from baby_sleep.services.typical import TypicalRanges, typical_ranges
 from tests.conftest import World
 
 # Mid-month, so "the same day N months earlier" exists in every month (no 30 Feb).
@@ -34,12 +38,12 @@ TODAY = CLOCK.astimezone(TZ).date()
 
 @pytest.fixture
 def staging(client: TestClient) -> Iterator[None]:
-    """The API as on staging: ranges shown. The clock pinned to ``CLOCK``."""
+    """The API as on staging: every band shown. The clock pinned to ``CLOCK``."""
     overrides = client.app.dependency_overrides  # type: ignore[attr-defined]
     overrides[get_now] = lambda: CLOCK
-    overrides[typical_ranges_shown] = lambda: True
+    overrides[typical_ranges_mode] = lambda: TypicalRanges.ALL
     yield
-    overrides.pop(typical_ranges_shown, None)
+    overrides.pop(typical_ranges_mode, None)
 
 
 def _set_birth(factory: sessionmaker[Session], world: World, birth: date | None) -> None:
@@ -122,16 +126,55 @@ def test_hidden_outside_staging_until_reviewed(client, world, db_session_factory
 
 
 @pytest.mark.parametrize(
-    ("variant", "in_production", "shown"),
-    [("staging", False, True), ("production", False, False), ("production", True, True)],
+    ("variant", "in_production", "mode"),
+    [
+        ("staging", False, TypicalRanges.ALL),
+        ("staging", True, TypicalRanges.ALL),
+        ("production", False, TypicalRanges.OFF),
+        ("production", True, TypicalRanges.REVIEWED),
+    ],
 )
-def test_shown_on_staging_or_once_confirmed(monkeypatch, variant, in_production, shown):
+def test_mode_by_app_and_switch(monkeypatch, variant, in_production, mode):
+    """Staging shows every band; production only with the switch on, and then only
+    reviewed bands."""
     from baby_sleep.config import Settings
     from baby_sleep.routers import stats
 
     monkeypatch.setattr(stats, "get_settings", lambda: Settings(app_variant=variant))
     monkeypatch.setattr(stats, "TYPICAL_RANGES_IN_PRODUCTION", in_production)
-    assert stats.typical_ranges_shown() is shown
+    assert stats.typical_ranges_mode() is mode
+
+
+def _seven_months() -> Baby:
+    birth = birth_date_to_dt(_months_before(TODAY, 7))
+    return Baby(name="x", timezone=str(TZ), birth_date=birth)
+
+
+def test_production_with_the_switch_on_hides_a_band_still_needing_review():
+    """The switch alone isn't enough: the file still marks the band needs_review."""
+    assert band_for(7).needs_review, "update this test once the 6-8 month band is reviewed"
+    out = typical_ranges(_seven_months(), CLOCK, mode=TypicalRanges.REVIEWED)
+    assert out.age_months == 7 and out.range is None
+    assert typical_ranges(_seven_months(), CLOCK, mode=TypicalRanges.ALL).range is not None
+
+
+def test_production_with_the_switch_on_shows_a_reviewed_band(monkeypatch):
+    """A band confirmed in the file (needs_review false) is shown in production."""
+    reviewed = band_for(7).model_copy(update={"needs_review": False})
+    monkeypatch.setattr(typical, "band_for", lambda months: reviewed)
+    out = typical_ranges(_seven_months(), CLOCK, mode=TypicalRanges.REVIEWED)
+    assert out.range is not None
+    assert out.range.band_id == "m6_8" and out.range.needs_review is False
+    assert typical_ranges(_seven_months(), CLOCK, mode=TypicalRanges.OFF).range is None
+
+
+def test_numbers_are_whole_in_the_json(client, world, db_session_factory, staging):
+    """720, not 720.0 (QA note D): minutes and naps are whole numbers."""
+    _set_birth(db_session_factory, world, _months_before(TODAY, 7))
+    r = client.get(f"/api/babies/{world.baby_id}/stats/typical", headers=world.mom)
+    text = r.text.replace(" ", "")
+    assert '"total_sleep_min":{"min":720,"max":960}' in text
+    assert '"naps_per_day":{"min":2,"max":3}' in text
 
 
 def test_service_uses_the_babys_local_date():
@@ -139,7 +182,7 @@ def test_service_uses_the_babys_local_date():
     4 months old there, not 3."""
     baby = Baby(name="x", timezone=str(TZ), birth_date=birth_date_to_dt(date(2026, 7, 30)))
     late = datetime(2026, 11, 29, 23, 30, tzinfo=UTC)
-    out = typical_ranges(baby, late, shown=True)
+    out = typical_ranges(baby, late, mode=TypicalRanges.ALL)
     assert out.age_months == 4
     assert out.range is not None and out.range.band_id == "m4_5"
 

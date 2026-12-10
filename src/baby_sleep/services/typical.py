@@ -10,11 +10,15 @@ automatic stop counts it (``auto_stop.age_in_months``), so a baby born on 10 Mar
 months old from 10 Jul. The bands' edges are whole months, so completed months pick the
 same band as a fractional age would.
 
-Every band is still marked ``needs_review``. The caller decides whether the ranges may be
-shown (``shown``): on staging, or in production once Yotam has confirmed the values
-(``tuning.TYPICAL_RANGES_IN_PRODUCTION``).
+Every band is still marked ``needs_review``. The caller picks the mode (``TypicalRanges``):
+every band on staging; in production nothing until Yotam turns on
+``tuning.TYPICAL_RANGES_IN_PRODUCTION``, and then only bands the file no longer marks
+``needs_review``. That second condition matters because the file belongs to the chatbot
+track: an edit there (new values, a new band) would otherwise reach parents without an
+app-track review. With it, each band must be confirmed in the file before it shows.
 """
 
+import enum
 from datetime import datetime
 
 from baby_sleep.models import Baby
@@ -22,6 +26,20 @@ from baby_sleep.planning.contracts import AgeBand
 from baby_sleep.planning.rules import band_for
 from baby_sleep.schemas import MinMaxOut, StatsTypicalOut, TypicalRangeOut
 from baby_sleep.services.auto_stop import age_in_months
+
+
+class TypicalRanges(enum.StrEnum):
+    """Which age bands may be shown: none, every band (staging), or only bands whose
+    values have been confirmed in the file (production, once switched on)."""
+
+    OFF = "off"
+    ALL = "all"
+    REVIEWED = "reviewed"
+
+
+def _whole(x: float) -> int | float:
+    """2.0 -> 2, so whole numbers read as whole numbers in the API (QA note D)."""
+    return int(x) if float(x).is_integer() else x
 
 
 def range_out(band: AgeBand) -> TypicalRangeOut:
@@ -36,24 +54,28 @@ def range_out(band: AgeBand) -> TypicalRangeOut:
         total_sleep_evidence=band.total_sleep_evidence.value,
         bedtime_from=band.bedtime_range[0],
         bedtime_to=band.bedtime_range[1],
-        naps_per_day=MinMaxOut(min=band.naps_per_day.min, max=band.naps_per_day.max),
+        naps_per_day=MinMaxOut(
+            min=_whole(band.naps_per_day.min), max=_whole(band.naps_per_day.max)
+        ),
         schedule_evidence=band.schedule_evidence.value,
         needs_review=band.needs_review,
     )
 
 
-def typical_ranges(baby: Baby, now: datetime, *, shown: bool) -> StatsTypicalOut:
+def typical_ranges(baby: Baby, now: datetime, *, mode: TypicalRanges) -> StatsTypicalOut:
     """The typical ranges for ``baby``'s age as of ``now`` (UTC).
 
-    ``range`` is None when ``shown`` is False, when the baby has no birth date, or when no
-    band covers the age (older than the oldest band): showing the nearest band's values
-    for an age it wasn't written for would mislead.
+    ``range`` is None when ``mode`` is OFF, when the baby has no birth date, when no band
+    covers the age (older than the oldest band: the nearest band's values, written for
+    another age, would mislead), or in REVIEWED mode when the band still needs review.
     """
     months = age_in_months(baby, now)
-    if months is None or not shown:
+    if months is None or mode is TypicalRanges.OFF:
         return StatsTypicalOut(age_months=months, range=None)
     try:
         band = band_for(months)
     except ValueError:  # no band covers this age
+        return StatsTypicalOut(age_months=months, range=None)
+    if mode is TypicalRanges.REVIEWED and band.needs_review:
         return StatsTypicalOut(age_months=months, range=None)
     return StatsTypicalOut(age_months=months, range=range_out(band))

@@ -418,5 +418,6 @@
   "trends.evidence.rct": "research",
   "trends.evidence.observational": "research",
   "trends.evidence.convention": "convention",
-  "trends.evidence.limited": "limited evidence"
+  "trends.evidence.limited": "limited evidence",
+  "trends.faded": "Faded: incomplete days, not in the average"
 }

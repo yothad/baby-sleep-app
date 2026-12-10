@@ -281,7 +281,7 @@
   </section>
 
   <!-- ===== Trends (#33): charts of the last 7 / 14 / 30 sleep days, from GET /stats.
-       Filled by renderTrends(); the chart library loads only when this screen opens. ===== -->
+       Filled by loadTrends() and drawTrends(); the chart library loads only when this screen opens. ===== -->
   <section id="view-trends" class="view" hidden>
     <header class="topbar">
       <button class="link" id="trends-back" data-i18n="nav.back">‹ Back</button>
@@ -300,6 +300,7 @@
       </div>
     </div>
     <p class="dash-note trends-note" id="trends-note" role="status" aria-live="polite"></p>
+    <p class="dash-note trends-note" id="trends-faded" data-i18n="trends.faded" hidden>Faded: incomplete days, not in the average</p>
     <button type="button" class="btn-ghost" id="trends-retry" data-i18n="offline.retry" hidden>Try again</button>
     <div id="trends-charts" class="trends-charts"></div>
   </section>

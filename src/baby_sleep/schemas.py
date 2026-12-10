@@ -635,11 +635,11 @@ class StatsOut(BaseModel):
     today: StatsTodayOut
 
 
-class MinMaxOut(BaseModel):
+class MinMaxOut[T](BaseModel):
     """A range from ``min`` to ``max`` (both included)."""
 
-    min: float
-    max: float
+    min: T
+    max: T
 
 
 class TypicalRangeOut(BaseModel):
@@ -659,11 +659,12 @@ class TypicalRangeOut(BaseModel):
     band_id: str
     min_months: int
     max_months: int
-    total_sleep_min: MinMaxOut
+    total_sleep_min: MinMaxOut[int]
     total_sleep_evidence: str
     bedtime_from: time
     bedtime_to: time
-    naps_per_day: MinMaxOut
+    # Whole numbers stay whole (2, not 2.0); a band could still give 1.5.
+    naps_per_day: MinMaxOut[int | float]
     schedule_evidence: str
     needs_review: bool
 
@@ -673,7 +674,8 @@ class StatsTypicalOut(BaseModel):
 
     ``age_months``: completed months today on the baby's clock (null without a birth
     date). ``range``: null without a birth date, when no band covers the age, or where the
-    ranges are not shown yet (only on staging until the values are confirmed).
+    ranges are not shown here (staging shows every band; production only bands confirmed
+    in the file, once switched on in ``tuning.py``).
     """
 
     age_months: int | None

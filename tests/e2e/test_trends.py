@@ -7,12 +7,15 @@ test server is the production variant, so no typical-range band is shown (the ra
 for staging until confirmed; the API tests cover both).
 """
 
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
-from playwright.sync_api import Page, expect
+import pytest
+from playwright.sync_api import Browser, Page, expect
 
-from tests.e2e.harness import App, days_ago_at, en
+from tests.e2e.harness import TZ, App, FakeAuth, days_ago_at, en, new_person
+from tests.live_server import LiveServer
 
 CONSULTANT = "qa.consultant@example.com"
 
@@ -33,6 +36,17 @@ def _open_trends_as_consultant(app: App, baby_id: str, lang: str = "en") -> Page
 def _fmt_num(x: float) -> str:
     """fmtNum in app.js, in English: up to one decimal, no trailing ".0"."""
     return f"{x:.1f}".rstrip("0").rstrip(".")
+
+
+def _fmt_dur(minutes: int) -> str:
+    """fmtDur in app.js, in English: "14h 05m", or "45m" under an hour."""
+    h, m = divmod(minutes, 60)
+    return en("dur.hm", h=h, m=f"{m:02d}") if h else en("dur.m", m=m)
+
+
+def _total_text(kind: str, days: int, minutes: int) -> str:
+    """The sleep chart's line text: "7-day median 14h 12m in total"."""
+    return en(kind, days=days, value=en("trends.totalValue", dur=_fmt_dur(minutes)))
 
 
 def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]) -> None:
@@ -62,6 +76,9 @@ def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]
     assert center_text("wakings") == en(
         "card.typicalMedian", days=7, value=_fmt_num(c["night_wakings"]["median"])
     )
+    assert center_text("sleep") == _total_text(
+        "card.typicalMedian", 7, c["total_sleep_min"]["median"]
+    )
     # The mean, without fetching again.
     page.click('#trends-center [data-center="mean"]')
     expect(page.locator('.trend-card[data-chart="bedtime"] .trend-center')).to_have_text(
@@ -71,6 +88,7 @@ def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]
         "card.typicalMean", days=7, value=_fmt_num(c["night_wakings"]["mean"])
     )
     assert center_text("wake") == en("card.typicalMean", days=7, value=c["wake_time"]["mean"][:5])
+    assert center_text("sleep") == _total_text("card.typicalMean", 7, c["total_sleep_min"]["mean"])
 
     # One bar per sleep day of the window, from the API's rows.
     bars = page.evaluate(
@@ -129,3 +147,70 @@ def test_trends_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
     # The charts themselves read left to right, oldest day on the left.
     direction = page.eval_on_selector(".trend-plot", "el => getComputedStyle(el).direction")
     assert direction == "ltr"
+
+
+def test_chart_library_fails_then_try_again_works(app: App, qa_seed: dict[str, Any]) -> None:
+    """The chart library can't be fetched (offline before it was ever saved, or a server
+    error): "Couldn't load the charts" with Try again, which loads it on a second go."""
+    page = app.open(app.auth.people[CONSULTANT])
+    plotly = "**/vendor/plotly-basic-4.3.1.min.js"
+    page.route(plotly, lambda route: route.abort())
+    page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    page.click("#trends-btn")
+    expect(page.locator("#trends-note")).to_have_text(en("trends.loadFailed"))
+    expect(page.locator("#trends-retry")).to_be_visible()
+    expect(page.locator(".trend-card")).to_have_count(0)
+    page.unroute(plotly)
+    page.click("#trends-retry")
+    expect(page.locator(".trend-card")).to_have_count(4)
+    expect(page.locator(".trend-card .main-svg").first).to_be_visible()
+    expect(page.locator("#trends-retry")).to_be_hidden()
+
+
+# ---------- the staging app: typical ranges shown ----------
+
+
+@pytest.fixture(scope="module")
+def staging_app_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LiveServer]:
+    """A second live server that runs as the staging app (APP_VARIANT=staging)."""
+    with LiveServer(tmp_path_factory.mktemp("e2e-staging"), {"APP_VARIANT": "staging"}) as s:
+        yield s
+
+
+def test_staging_shows_the_typical_range_as_not_a_target(
+    browser: Browser, staging_app_server: LiveServer
+) -> None:
+    auth = FakeAuth()
+    app = App(browser, staging_app_server.url, auth)
+    try:
+        parent = auth.add(new_person("staging"))
+        api = app.api(parent)
+        api.get("/api/me")
+        birth = (days_ago_at(0, 12) - timedelta(days=7 * 30 + 10)).date().isoformat()
+        baby = api.post(
+            "/api/babies", json={"name": "Staging Baby", "timezone": str(TZ), "birth_date": birth}
+        )
+        # Nights 4-6 days ago: older than the main screen's "No night sleep logged" question
+        # looks back (3 nights, services/prompts.py), so no question covers the Log button.
+        for d in (6, 5, 4):
+            bed = days_ago_at(d, 19, 30)
+            api.add_sleep(baby["id"], bed, bed + timedelta(hours=11))
+        assert api.get(f"/api/babies/{baby['id']}/stats/typical")["range"] is not None
+
+        page = app.open(parent)
+        page.click("#log-btn")
+        page.click("#trends-btn")
+        expect(page.locator(".trend-card .main-svg").first).to_be_visible()
+        bands = page.locator(".trend-band")
+        expect(bands).to_have_count(2)  # sleep per day and bedtime; none for wake-up, wakings
+        for text in bands.all_inner_texts():
+            assert "not a target" in text
+        expect(page.locator('.trend-card[data-chart="sleep"] .trend-band')).to_contain_text(
+            "(guidelines)"
+        )
+        expect(page.locator('.trend-card[data-chart="bedtime"] .trend-band')).to_contain_text(
+            "(convention)"
+        )
+        assert not app.page_errors, app.page_errors
+    finally:
+        app.close()

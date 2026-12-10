@@ -59,6 +59,14 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 | **Chatbot: what the user sees** | the chat screen in `static/` (layout, buttons, loading/error states, text strings) | fix freely, like app code |
 | **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, open a question issue (§5) and move on |
 
+**Chatbot data read by the app.** These files belong to the chatbot track, but app screens read them, so a change there also changes what parents see:
+
+| File | Read by | What a change does |
+|---|---|---|
+| `planning/data/age_bands.json` (and the `AgeBand` contract in `planning/contracts.py`) | the trends screen's typical ranges (`services/typical.py`, #33) | changes the shaded ranges. Staging shows every band; production shows a band only when `tuning.TYPICAL_RANGES_IN_PRODUCTION` is on **and** the band has `needs_review: false`, so a changed band stays hidden in production until it is confirmed again |
+
+Agents only read these files. A chatbot PR that changes one runs the app tests (`uv run pytest`, which includes `tests/test_stats_typical.py`) and says so in the PR.
+
 **`sleepstats/`** may be changed by agents. The dashboards and the chatbot both read it, so a change there must: update `docs/SLEEP_METRICS.md` if a definition changed, note in the PR that `recompute-stats` is needed after merging, and pass the chatbot check.
 
 **Flag for Yotam's OK.** Changes in these areas are built, but they're highlighted so Yotam approves them knowingly before merging:

@@ -82,9 +82,10 @@ function span(values, pad, fallback) {
  *                fmtTick("YYYY-MM-DD", days) labels a day under the x axis of a
  *                `days`-day window; days = 0 asks for the full label (in the tap-up box).
  * @returns null when there is no completed night yet; otherwise
- *          { complete, days, enough, charts: [{ key, title, center, band, data, layout }] }.
+ *          { complete, days, enough, faded, charts: [{ key, title, center, band, data, layout }] }.
  *          `enough`: at least `minComplete` complete days, so a mean / median is shown;
  *          below that the screen says "n of N days complete" instead (shared dashboard rule).
+ *          `faded`: some logged day is incomplete, so it is drawn faded.
  */
 export function buildTrends(stats, typical, opts) {
   const { summary, centers, daily } = stats;
@@ -115,7 +116,9 @@ export function buildTrends(stats, typical, opts) {
   };
   const baseLayout = (yaxis, extra = {}) => ({
     height: 180,
-    margin: { l: 46, r: 8, t: 6, b: 26 },
+    // The right margin leaves room for the newest day's label ("8 Dec"), centred under
+    // the last bar, so it doesn't touch the card's edge (QA note C).
+    margin: { l: 46, r: 18, t: 6, b: 26 },
     paper_bgcolor: "rgba(0,0,0,0)",
     plot_bgcolor: "rgba(0,0,0,0)",
     font: { color: COLORS.axis, size: 11, family: "system-ui, -apple-system, Segoe UI, Roboto, sans-serif" },
@@ -156,7 +159,7 @@ export function buildTrends(stats, typical, opts) {
     const tickvals = niceTicks(0, top, [60, 120, 180, 240]);
     const layout = baseLayout(
       { range: [0, top], tickvals, ticktext: tickvals.map((v) => t("trends.hours", { h: v / 60 })) },
-      { barmode: "stack", showlegend: true, legend: { orientation: "h", traceorder: "normal", x: 0, y: 1.02, yanchor: "bottom", font: { size: 11 } }, margin: { l: 46, r: 8, t: 26, b: 26 } },
+      { barmode: "stack", showlegend: true, legend: { orientation: "h", traceorder: "normal", x: 0, y: 1.02, yanchor: "bottom", font: { size: 11 } }, margin: { l: 46, r: 18, t: 26, b: 26 } },
     );
     if (band) layout.shapes.push(bandRect(band[0], band[1]));
     if (total != null) layout.shapes.push(centerLine(total));
@@ -221,14 +224,26 @@ export function buildTrends(stats, typical, opts) {
       title: t("trends.wakingsTitle"),
       center: c == null ? "" : centerLabel(fmtNum(c)),
       band: "",
-      data: [{
-        type: "bar", x: dates, y, marker: { color: COLORS.night, opacity },
-        customdata: y.map((v, i) => [fmtTick(dates[i], 0), v == null ? "–" : fmtNum(v)]),
-        hovertemplate: "%{customdata[0]}: %{customdata[1]}<extra></extra>",
-      }],
+      data: [
+        {
+          type: "bar", x: dates, y, marker: { color: COLORS.night, opacity },
+          customdata: y.map((v, i) => [fmtTick(dates[i], 0), v == null ? "–" : fmtNum(v)]),
+          hovertemplate: "%{customdata[0]}: %{customdata[1]}<extra></extra>",
+        },
+        // A night with no wakings has a bar of height 0, which looks like a day with no
+        // night logged. Write a "0" on those nights so the two look different (QA note C).
+        {
+          type: "scatter", mode: "text", x: dates, y: y.map((v) => (v === 0 ? 0 : null)),
+          text: y.map((v) => (v === 0 ? fmtNum(0) : "")), textposition: "top center",
+          textfont: { color: COLORS.axis, size: 11 }, hoverinfo: "skip", cliponaxis: false,
+        },
+      ],
       layout,
     });
   }
 
-  return { complete: summary.complete_days, days: summary.days, enough, charts };
+  // True when some logged day is drawn faded (incomplete), so the screen can say what the
+  // fading means instead of leaving it to colour alone. Days with nothing logged draw nothing.
+  const faded = rows.some((r) => r && !r.complete);
+  return { complete: summary.complete_days, days: summary.days, enough, faded, charts };
 }

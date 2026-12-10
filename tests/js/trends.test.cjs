@@ -190,3 +190,31 @@ test("phone settings: no zoom or pan, a fixed height", async () => {
     assert.equal(c.layout.height, 180, c.key);
   }
 });
+
+test("a night with no wakings is labelled 0, a missing day is not (QA note C)", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  const stats = weekStats();
+  stats.daily[3] = { ...stats.daily[3], night_wakings: 0 }; // 6 Dec
+  const [bars, zeros] = chart(buildTrends(stats, null, { ...OPTS, center: "median" }), "wakings").data;
+  assert.deepEqual(bars.y, [null, 2, null, 1, 2, 0, 2]);
+  assert.equal(zeros.mode, "text");
+  assert.deepEqual(zeros.y, [null, null, null, null, null, 0, null]);
+  assert.deepEqual(zeros.text, ["", "", "", "", "", "0", ""]);
+  assert.equal(zeros.hoverinfo, "skip");
+});
+
+test("the newest day's label has room on the right", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  for (const c of buildTrends(weekStats(), null, { ...OPTS, center: "median" }).charts) {
+    assert.ok(c.layout.margin.r >= 18, c.key);
+  }
+});
+
+test("faded is true only when a logged day is incomplete", async () => {
+  const { buildTrends } = await import(TRENDS_JS);
+  assert.equal(buildTrends(weekStats(), null, { ...OPTS, center: "median" }).faded, true);
+  const allComplete = weekStats();
+  allComplete.daily = allComplete.daily.map((r) => ({ ...r, complete: true }));
+  // Days with nothing logged (1 and 3 Dec) draw nothing, so they don't count.
+  assert.equal(buildTrends(allComplete, null, { ...OPTS, center: "median" }).faded, false);
+});
