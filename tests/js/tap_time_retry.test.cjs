@@ -71,13 +71,13 @@ const CODE = [
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
-    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
+    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen"].map((n) => topLevel(n)),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("overdue-')),
   // The "Earlier…" sheet's Save and Cancel, which the "stopped automatically" question reuses.
-  ...APP_JS.split("\n").filter((line) => line.startsWith('$("when-form")') || line.startsWith('$("when-cancel")')),
+  ...APP_JS.split("\n").filter((line) => ['$("when-form")', '$("when-cancel")', '$("when-close")'].some((p) => line.startsWith(p))),
   "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when };",
 ].join("\n");
 
@@ -1111,6 +1111,57 @@ test("the sheet's Cancel (or a baby switch) keeps the automatic end", async () =
     assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
     assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
   }
+});
+
+test("the sheet has a ✕ that keeps the automatic end, like Cancel (#159)", async () => {
+  const { s, nap } = await endNowOnAutoStopped();
+  assert.equal(s.$("when-close").hidden, false, "the ✕ is shown on this sheet");
+  s.$("when-close").click();
+  await s.tick();
+  assert.equal(s.$("when-dialog").open, false);
+  assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
+  assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+});
+
+test("both WAKE UP tries failed, then the sheet opens: \"trying again…\" is taken away (#159)", async () => {
+  const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
+  const { press } = await tapAndAsk(s);
+  s.faults.push({ match: "/sleep/stop", kind: "503" }, { match: "/sleep/stop", kind: "503" });
+  s.$("overdue-now").click();
+  await s.tick();
+  assert.equal(s.lastToast(), "main.tapRetrying");
+  s.clock.phone += 3000; s.clock.server += 3000;
+  await s.fireRetry();
+  await s.fireCheck(); // the last look: the server answers, the tap isn't there
+  await press; await s.tick();
+  assert.equal(s.app.when.mode, "fixEnd");
+  assert.equal(s.$("when-dialog").open, true, "the sheet asks when the baby woke");
+  assert.equal(s.$("toast").hidden, true, "no \"trying again…\" left behind the sheet");
+  assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
+});
+
+test("the sheet's Save offers the where/how chips for that wake-up, like a WAKE UP just logged (#159)", async () => {
+  const { s, nap } = await endNowOnAutoStopped();
+  const offered = [];
+  s.ctx.offerSleepTags = (sleep) => offered.push(sleep);
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  await s.tick();
+  assert.equal(nap.end_reason, "manual");
+  assert.equal(offered.length, 1);
+  assert.deepEqual([offered[0].id, offered[0].baby_id, offered[0].end_at], ["nap", "baby-a", iso(T0)]);
+});
+
+test("the sheet's Save answered after a baby switch: no chips for the new baby (#159)", async () => {
+  const { s } = await endNowOnAutoStopped();
+  const offered = [];
+  s.ctx.offerSleepTags = (sleep) => offered.push(sleep);
+  s.faults.push({ match: "/sleep/nap", kind: "hold" });
+  s.ctx.onWhenSubmit({ preventDefault() {} });
+  await s.tick();
+  s.app.selectBaby("baby-b");
+  s.held.shift().release();
+  await s.tick();
+  assert.ok(!offered.some(Boolean), "no chips card for baby A's sleep on baby B's screen");
 });
 
 test("a WAKE UP within the limit, or \"End it now\", never sends the popup's at_limit (#189)", async () => {

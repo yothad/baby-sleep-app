@@ -1262,7 +1262,12 @@ function cancelTap() {
   tap.wake?.();
   state.tap = null;
   // "Trying again…" would stay up to ~30 s over the next screen, though nothing will be tried
-  // (QA on #122). Any other toast (e.g. the Undo, which hideUndo handles) stays.
+  // (QA on #122).
+  hideTapRetrying();
+}
+/** Take "Couldn't save — trying again…" away once nothing more will be tried. Any other toast
+ *  (e.g. the Undo, which hideUndo handles) stays. */
+function hideTapRetrying() {
   const box = $("toast");
   if (!box.hidden && box.textContent === t("main.tapRetrying")) { clearTimeout(toast._t); box.hidden = true; }
 }
@@ -1311,6 +1316,7 @@ async function openWhen(sleepToEdit = null) {
   }
 
   $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-close").hidden = true;
   $("when-pick-label").textContent = t("when.pickTime");
   $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
@@ -1347,6 +1353,10 @@ function fixAutoStop(sleep, pressedAt) {
   $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
   $("when-options").innerHTML = "";
+  $("when-close").hidden = false; // only this question has the ✕ (#159)
+  // Both WAKE UP tries may have failed first: their "trying again…" would stay up to ~30 s
+  // behind the sheet, though nothing more is tried (#159).
+  hideTapRetrying();
   const f = $("when-form");
   f.at.value = toBabyInput(pressedAt);
   f.at.max = toBabyInput(Math.max(pressedAt, Date.now()));
@@ -1412,12 +1422,13 @@ async function saveWhen(at) {
   if (when.busy) return; // a double tap must not log twice
   when.busy = true;
   $("when-error").textContent = "";
+  let fixed = null; // the sleep whose end "stopped automatically" fixed (#159)
   try {
     if (when.mode === "editStart") {
       await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { start_at: at } });
       toast(t("when.startUpdated"));
     } else if (when.mode === "fixEnd") {
-      await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
+      fixed = await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
       toast(t("when.endUpdated"));
     } else {
       await logStartOrStop(when.mode === "stop", at);
@@ -1425,6 +1436,9 @@ async function saveWhen(at) {
   } catch (e) { $("when-error").textContent = e.message; return; }
   finally { when.busy = false; }
   $("when-dialog").close();
+  // That wake-up gets the where/how chips, as a WAKE UP just logged does (#21, #159); not
+  // after a baby switch while saving: the card would show on the other baby's screen.
+  if (fixed && state.baby?.id === fixed.baby_id && !$("view-main").hidden) offerSleepTags(fixed);
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
 // ---------------- questions about the log (#30) ----------------
@@ -1475,6 +1489,7 @@ function openReview(p) {
   $("when-title").textContent = t(key, { baby: state.baby.name, ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("prompt.notNow");
+  $("when-close").hidden = true;
   $("when-error").textContent = "";
   const answers = [["right", "prompt.review.right"]].concat(p.can_still_asleep ? [["still_asleep", "prompt.review.stillAsleep"]] : []);
   $("when-options").innerHTML = answers.map(([a, key]) => `<button type="button" class="btn-option" data-answer="${a}">${t(key)}</button>`).join("");
@@ -3281,6 +3296,7 @@ $("big-btn").addEventListener("click", onBigButton);
 $("earlier-btn").addEventListener("click", () => openWhen());
 $("when-form").addEventListener("submit", onWhenSubmit);
 $("when-cancel").addEventListener("click", () => $("when-dialog").close());
+$("when-close").addEventListener("click", () => $("when-dialog").close());
 $("overdue-now").addEventListener("click", () => answerOverdue("now"));
 $("overdue-limit").addEventListener("click", () => answerOverdue("limit"));
 $("overdue-cancel").addEventListener("click", () => answerOverdue(null));

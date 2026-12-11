@@ -213,6 +213,14 @@ def close_overdue(db: Session, baby: Baby, now: datetime | None = None) -> Sleep
     current = get_open_session(db, baby.id)
     if current is None or now < auto_stop_at(db, baby, current):
         return None
+    return _close_seen_overdue(db, baby, current, now)
+
+
+def _close_seen_overdue(
+    db: Session, baby: Baby, current: SleepSession, now: datetime
+) -> SleepSession | None:
+    """Steps 2 and 3 of ``close_overdue``, for a caller whose plain read has already seen
+    ``current`` overdue at ``now``."""
     fresh = _lock_open(db, current.id)
     end = auto_stop_at(db, baby, fresh) if fresh is not None and fresh.end_at is None else None
     if fresh is None or end is None or now < end:
@@ -238,3 +246,38 @@ def close_overdue(db: Session, baby: Baby, now: datetime | None = None) -> Sleep
     db.commit()
     db.refresh(fresh)
     return fresh
+
+
+@dataclass(frozen=True)
+class OpenSleepNow:
+    """The baby's open sleep as ``GET /sleep/status`` reports it (see ``open_sleep_now``)."""
+
+    running: SleepSession | None  # still open, within its limit
+    stops_at: datetime | None  # ``running``'s automatic stop time
+    shown_stopped_at: datetime | None  # for a consultant: an overdue sleep, shown ended here
+
+
+def open_sleep_now(
+    db: Session, baby: Baby, *, may_stop: bool, now: datetime | None = None
+) -> OpenSleepNow:
+    """The open sleep and its automatic stop time for the status read, working that time out
+    once (#159): it labels the sleeps around it with the sleepstats rules.
+
+    An overdue sleep is stopped first when ``may_stop`` (a parent's read, #29), and checked
+    again under the row lock there, as in ``close_overdue``. For a consultant
+    (``may_stop`` False) nothing is saved: the sleep is reported as ended at its automatic
+    stop (``shown_stopped_at``), as the parents will see it (#176).
+    """
+    now = now or server_now()
+    current = get_open_session(db, baby.id)
+    end = auto_stop_at(db, baby, current) if current is not None else None
+    if current is None or end is None or now < end:
+        return OpenSleepNow(running=current, stops_at=end, shown_stopped_at=None)
+    if not may_stop:
+        return OpenSleepNow(running=None, stops_at=None, shown_stopped_at=end)
+    _close_seen_overdue(db, baby, current, now)
+    # Stopped, here or by the other parent's read. Rarely still open: its start was edited
+    # meanwhile, so it has a new stop time.
+    current = get_open_session(db, baby.id)
+    end = auto_stop_at(db, baby, current) if current is not None else None
+    return OpenSleepNow(running=current, stops_at=end, shown_stopped_at=None)

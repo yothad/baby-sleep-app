@@ -50,7 +50,7 @@ from baby_sleep.services.auto_stop import (
     limits_for_age,
     night_clock_cap,
 )
-from baby_sleep.services.sleep import NOT_SLEEPING, SleepError, stop_sleep
+from baby_sleep.services.sleep import NOT_SLEEPING, SleepError, stop_sleep, update_session
 from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NO_AGE
 from tests.conftest import World, assert_stats_match_recompute
 
@@ -402,6 +402,44 @@ def test_status_gives_the_limit_of_a_sleep_still_within_it(
     assert datetime.fromisoformat(status["auto_stop_at"]) == expected
     # The 9-month-old's nap limit, or the night limit / the 09:00 cap, whichever is first.
     assert expected - start == 3 * H or timedelta(0) < expected - start <= 13 * H
+
+
+@pytest.mark.parametrize(
+    ("who", "overdue", "times"),
+    [
+        ("mom", False, 1),
+        ("consultant", False, 1),
+        ("consultant", True, 1),
+        # Overdue for a parent: once to see it, once more under the row lock before the stop
+        # (the start may have just been edited), never a third time after it.
+        ("mom", True, 2),
+    ],
+)
+def test_status_works_out_the_stop_time_once(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    who: str,
+    overdue: bool,
+    times: int,
+) -> None:
+    """#159, item 8: ``GET /status`` works out ``auto_stop_at`` (a sleepstats labelling of
+    the sleeps around it) once, and gives the same answer as before."""
+    _set_birth(db_session_factory, world, 9)
+    start = at(DAY, 10) if overdue else (datetime.now(UTC) - H).replace(microsecond=0)
+    _start(client, world, start)
+    calls: list[int] = []
+    real = auto_stop.auto_stop_at
+    monkeypatch.setattr(auto_stop, "auto_stop_at", lambda *a: (calls.append(1), real(*a))[1])
+    status = client.get(f"{_base(world)}/status", headers=getattr(world, who)).json()
+    assert len(calls) == times
+    assert status["is_sleeping"] is not overdue
+    if overdue:
+        assert status["auto_stop_at"] is None
+        assert datetime.fromisoformat(status["last_woke_at"]) == at(DAY, 13)
+    else:
+        assert datetime.fromisoformat(status["auto_stop_at"]) > datetime.now(UTC)
 
 
 def _stats_rows(factory: sessionmaker[Session], world: World) -> list[tuple[object, ...]]:
@@ -957,6 +995,96 @@ def test_fixing_an_automatic_stop_is_the_normal_edit_with_its_checks(
     row = _row(db_session_factory, overdue_nap)
     assert (row.end_at, row.end_reason) == (at(DAY, 12, 40), EndReason.MANUAL)
     assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def _stop_it_from_the_other_phone(factory: sessionmaker[Session], world: World) -> None:
+    """The other parent's read stops the overdue nap at its limit (13:00) and commits."""
+    with factory() as other:
+        baby = other.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        assert close_overdue(other, baby) is not None
+
+
+def test_an_edit_racing_an_automatic_stop_is_a_clean_409(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#159, item 4: mom's edit of the open nap's start has loaded the sleep (still open)
+    when dad's phone stops it automatically at 13:00. Her new start, 13:30, is after that
+    end. The edit reads the row again under its lock, so it sees the end and says so (409),
+    instead of writing only the start and hitting the end > start CHECK (a 500 before)."""
+    from baby_sleep.routers import sleep as sleep_router
+
+    real_get_owned = sleep_router._get_owned
+
+    def loaded_then_stopped(db: Session, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
+        loaded = real_get_owned(db, baby_id, sleep_id)
+        assert loaded.end_at is None  # the edit's copy: still open
+        _stop_it_from_the_other_phone(db_session_factory, world)
+        return loaded
+
+    monkeypatch.setattr(sleep_router, "_get_owned", loaded_then_stopped)
+    r = client.patch(
+        f"{_base(world)}/{overdue_nap}",
+        json={"start_at": at(DAY, 13, 30).isoformat()},
+        headers=world.mom,
+    )
+    assert (r.status_code, r.json()["detail"]) == (409, "end_at must be after start_at")
+    row = _row(db_session_factory, overdue_nap)
+    assert (row.start_at, row.end_at, row.end_reason) == (
+        at(DAY, 10),
+        at(DAY, 13),
+        EndReason.AUTO_LIMIT,
+    )
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_an_edit_waiting_on_an_automatic_stop_is_a_clean_409(
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+) -> None:
+    """The same race with real row locks (#159, item 4): the automatic stop holds the lock
+    when the edit arrives. The edit waits for it, then sees the automatic end and refuses
+    (SleepError, a 409), and the automatic stop stays. Without the edit's own lock, its
+    UPDATE would also wait, then write the new start under the automatic end and fail the
+    CHECK. Postgres only (TEST_DATABASE_URL): SQLite runs one writer at a time."""
+    if db_session_factory.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("needs Postgres row locks (TEST_DATABASE_URL)")
+    outcome: list[object] = []
+
+    def edit_start() -> None:
+        try:
+            with db_session_factory() as s:
+                row = s.get(SleepSession, uuid.UUID(overdue_nap))
+                assert row is not None and row.end_at is None
+                update_session(s, row, at(DAY, 13, 30), None, None)
+                outcome.append("saved")
+        except SleepError as e:
+            outcome.append(str(e))
+        except BaseException as e:  # reported below, not lost in the thread
+            outcome.append(e)
+
+    with db_session_factory() as auto:
+        fresh = auto_stop._lock_open(auto, uuid.UUID(overdue_nap))  # the automatic stop's lock
+        assert fresh is not None and fresh.end_at is None
+        moms_edit = threading.Thread(target=edit_start)
+        moms_edit.start()
+        moms_edit.join(timeout=1)
+        assert moms_edit.is_alive(), f"the edit should wait for the lock, got {outcome}"
+        fresh.end_at, fresh.end_reason, fresh.ended_by_id = at(DAY, 13), EndReason.AUTO_LIMIT, None
+        auto.commit()  # the automatic stop lands and lets go of the lock
+    moms_edit.join(timeout=30)
+    assert outcome == ["end_at must be after start_at"]
+    row = _row(db_session_factory, overdue_nap)
+    assert (row.start_at, row.end_at, row.end_reason) == (
+        at(DAY, 10),
+        at(DAY, 13),
+        EndReason.AUTO_LIMIT,
+    )
 
 
 def test_wake_up_after_an_automatic_stop_needs_it_to_be_the_latest_sleep(
