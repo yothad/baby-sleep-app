@@ -41,7 +41,8 @@ function constLine(name) {
 }
 
 const CODE = [
-  "function hideUnread() {} // the unread-comments badge (#20) has its own test",
+  // The unread-comments badge (#20) has its own test; here only whether a switch hides it.
+  "function hideUnread() { state.unreadHidden = (state.unreadHidden || 0) + 1; }",
   "let logLoading = null;",
   constLine("latestRequest"),
   constLine("STATUS_RETRY_MS"),
@@ -348,4 +349,11 @@ test("Show older never spins on a finished load left in logLoading (#96 item 2)"
     new Promise((r) => setTimeout(() => r("stuck"), 1000)),
   ]);
   assert.equal(result, "returned");
+});
+
+test("a switch hides the previous baby's unread-comments badge (#20)", async () => {
+  const s = await onBabyA();
+  const before = s.ctx.state.unreadHidden || 0;
+  switchToB(s);
+  assert.equal(s.ctx.state.unreadHidden, before + 1);
 });

@@ -263,3 +263,198 @@ def test_one_marker_per_member_and_thread_in_the_database(
         with db_session_factory() as db, pytest.raises(IntegrityError):
             db.add(CommentRead(member_id=member, sleep_session_id=thread, seen_at=now))
             db.commit()
+
+
+def _set_consultant_until(
+    factory: sessionmaker[Session], member_id: str, until: datetime | None
+) -> None:
+    with factory() as db:
+        m = db.get(BabyMember, uuid.UUID(member_id))
+        assert m is not None
+        m.access_until = until
+        db.commit()
+
+
+def test_an_active_consultant_with_an_end_date_counts(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Every real consultant has an end date (family.py refuses one without): until then,
+    their comments are new for the parents."""
+    _set_consultant_until(
+        db_session_factory, world.consultant_member_id, datetime.now(UTC) + timedelta(days=30)
+    )
+    _comment(client, world, world.consultant, "Was she fed?", _sleep(client, world))
+    [thread] = _unread(client, world, world.mom)["threads"]
+    assert thread["authors"] == [{"name": "consultant", "role": "consultant"}]
+
+
+def test_opening_a_thread_again_after_a_new_comment_clears_it(
+    client: TestClient, world: World
+) -> None:
+    """The second open moves the existing marker (the update path), it doesn't add one."""
+    for sid in (_sleep(client, world), None):
+        _comment(client, world, world.consultant, "first", sid)
+        _seen(client, world, world.mom, sid)
+        _comment(client, world, world.consultant, "second", sid)
+        assert _unread(client, world, world.mom)["count"] == 1
+        _seen(client, world, world.mom, sid)
+        assert _unread(client, world, world.mom)["count"] == 0
+
+
+def _consultant_also_in_other_baby(
+    factory: sessionmaker[Session], world: World, until: datetime | None
+) -> None:
+    """The world's consultant also follows the stranger's family (a consultant's usual case)."""
+    with factory() as db:
+        here = db.get(BabyMember, uuid.UUID(world.consultant_member_id))
+        assert here is not None
+        db.add(
+            BabyMember(
+                baby_id=uuid.UUID(world.other_baby_id),
+                user_id=here.user_id,
+                role=Role.CONSULTANT,
+                access_until=until,
+            )
+        )
+        db.commit()
+
+
+def test_a_consultant_in_several_families_is_judged_by_this_familys_access(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Active in both families: their comment here counts once, as this family's consultant.
+    Ended here but active elsewhere: their old comment here triggers nothing."""
+    future = datetime.now(UTC) + timedelta(days=30)
+    _set_consultant_until(db_session_factory, world.consultant_member_id, future)
+    _consultant_also_in_other_baby(db_session_factory, world, future)
+    _comment(client, world, world.consultant, "Was she fed?", _sleep(client, world))
+    mom = _unread(client, world, world.mom)
+    assert mom["count"] == 1
+    assert mom["threads"][0]["authors"] == [{"name": "consultant", "role": "consultant"}]
+
+    _end_consultant(db_session_factory, world)  # ended here only
+    assert _unread(client, world, world.mom)["count"] == 0
+
+
+def test_seen_up_to_the_newest_comment_shown(client: TestClient, world: World) -> None:
+    """A comment that arrives after the phone loaded the thread stays unread; a time in the
+    future is cut to the server's now."""
+    sid = _sleep(client, world)
+    url = _url(world)
+    _comment(client, world, world.consultant, "shown", sid)
+    [shown] = client.get(url, params={"sleep_session_id": sid}, headers=world.mom).json()
+    _comment(client, world, world.consultant, "arrived meanwhile", sid)
+    body = {"sleep_session_id": sid, "up_to": shown["created_at"]}
+    assert client.post(_url(world, "/seen"), json=body, headers=world.mom).status_code == 204
+    [thread] = _unread(client, world, world.mom)["threads"]
+    assert thread["count"] == 1
+
+    later = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    body = {"sleep_session_id": sid, "up_to": later}
+    assert client.post(_url(world, "/seen"), json=body, headers=world.mom).status_code == 204
+    assert _unread(client, world, world.mom)["count"] == 0
+    _comment(client, world, world.consultant, "after", sid)
+    assert _unread(client, world, world.mom)["count"] == 1  # the future time wasn't stored
+
+    naive = {"sleep_session_id": sid, "up_to": "2026-10-01T10:00:00"}
+    assert client.post(_url(world, "/seen"), json=naive, headers=world.mom).status_code == 422
+
+
+def test_a_marker_never_moves_back(client: TestClient, world: World) -> None:
+    """An older ``up_to`` (a slow phone's late call) doesn't make read comments new again."""
+    _comment(client, world, world.consultant, "one")
+    [c] = client.get(_url(world), params={"general": True}, headers=world.mom).json()
+    _seen(client, world, world.mom)
+    old = {"up_to": "2020-01-01T00:00:00+00:00"}
+    assert client.post(_url(world, "/seen"), json=old, headers=world.mom).status_code == 204
+    assert _unread(client, world, world.mom)["count"] == 0
+    assert c["body"] == "one"
+
+
+def test_two_phones_opening_the_same_thread_at_once(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The other phone's request made the marker between this one's lookup and its insert:
+    the unique index refuses the insert, and the existing marker is moved instead."""
+    from baby_sleep.services.unread_comments import UnreadComments
+
+    _comment(client, world, world.consultant, "first")
+    _seen(client, world, world.mom)  # the marker the other phone made
+    _comment(client, world, world.consultant, "second")
+    real = UnreadComments._update_marker
+    calls: list[bool] = []
+
+    def missed_once(self: UnreadComments, sid: uuid.UUID | None, now: datetime) -> bool:
+        if not calls:
+            calls.append(False)
+            return False  # as if the lookup ran before the other phone's insert
+        calls.append(True)
+        return real(self, sid, now)
+
+    monkeypatch.setattr(UnreadComments, "_update_marker", missed_once)
+    _seen(client, world, world.mom)
+    assert calls == [False, True]
+    assert _unread(client, world, world.mom)["count"] == 0
+    with db_session_factory() as db:
+        assert db.query(CommentRead).count() == 1
+
+
+def test_a_consultant_let_back_in_starts_afresh(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """An ended consultant whose access a parent extends again (or who accepts a new
+    invitation) isn't shown everything written while they were away as new, like a new
+    member. Their own old unread comments stay new for the parents (never read)."""
+    future = datetime.now(UTC) + timedelta(days=30)
+    _comment(client, world, world.consultant, "before the end")
+    _end_consultant(db_session_factory, world)
+    _comment(client, world, world.mom, "written while they were away")
+    r = client.patch(
+        f"/api/babies/{world.baby_id}/members/{world.consultant_member_id}",
+        json={"access_until": future.isoformat()},
+        headers=world.mom,
+    )
+    assert r.status_code == 200, r.text
+    assert _unread(client, world, world.consultant)["count"] == 0
+    assert _unread(client, world, world.mom)["count"] == 1  # the consultant's, never read
+    _comment(client, world, world.dad, "after they came back")
+    assert _unread(client, world, world.consultant)["count"] == 1
+
+
+def test_extending_an_active_consultant_keeps_their_unread(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Only a return after an end starts afresh: a new end date for an active consultant
+    changes nothing they haven't read."""
+    _set_consultant_until(
+        db_session_factory, world.consultant_member_id, datetime.now(UTC) + timedelta(days=3)
+    )
+    _comment(client, world, world.mom, "a question")
+    later = (datetime.now(UTC) + timedelta(days=60)).isoformat()
+    r = client.patch(
+        f"/api/babies/{world.baby_id}/members/{world.consultant_member_id}",
+        json={"access_until": later},
+        headers=world.mom,
+    )
+    assert r.status_code == 200, r.text
+    assert _unread(client, world, world.consultant)["count"] == 1
+
+
+def test_a_consultant_invited_again_after_the_end_starts_afresh(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The other way back (family.accept_invitation): a new invitation, accepted."""
+    from tests.test_family import accept, invite
+
+    _end_consultant(db_session_factory, world)
+    _comment(client, world, world.mom, "written while they were away")
+    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    r = invite(
+        client, world.mom, world.baby_id, "consultant@x.com", "consultant", access_until=until
+    )
+    assert r.status_code == 201, r.text
+    assert accept(client, world.consultant, r.json()["link"]).status_code == 200
+    assert _unread(client, world, world.consultant)["count"] == 0

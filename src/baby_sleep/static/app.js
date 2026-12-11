@@ -2492,7 +2492,7 @@ async function loadThread(el, params) {
     <div class="who"><span>${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p>${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
-  markThreadSeen(params); // the comments are on screen now: read (#20)
+  markThreadSeen(params, rows[rows.length - 1].created_at); // on screen now: read (#20)
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
     const id = b.closest(".bubble").dataset.id;
     try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); await loadThread(el, params); }
@@ -2554,10 +2554,11 @@ function hideUnread() {
   state.unread = null;
   for (const id of UNREAD_BADGES) { $(id).hidden = true; $(id).innerHTML = ""; }
 }
-/** A thread's comments are on screen: everything in it is read now, then the badges update.
- *  ``params``: loadThread's ({ sleep_session_id } or { general: true }). */
-async function markThreadSeen(params) {
-  const body = params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {};
+/** A thread's comments are on screen: read up to the newest one shown (``upTo``, its
+ *  created_at as the server sent it), so a comment that arrives meanwhile stays new. Then the
+ *  badges update. ``params``: loadThread's ({ sleep_session_id } or { general: true }). */
+async function markThreadSeen(params, upTo) {
+  const body = { ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}), up_to: upTo };
   try { await api(babyPath("/comments/seen"), { method: "POST", body }); } catch { return; } // marked next time it opens
   refreshUnread();
 }

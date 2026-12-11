@@ -212,11 +212,14 @@ class CommentOut(BaseModel):
 
 class CommentsSeen(BaseModel):
     """Body of POST /comments/seen (#20): the thread just opened. No sleep = the general
-    notes."""
+    notes. ``up_to``: the ``created_at`` of the newest comment shown, so a comment that
+    arrives between loading the thread and this call stays unread; the server never stores
+    a time later than its own now. Without it: everything up to now."""
 
     model_config = ConfigDict(extra="forbid")
 
     sleep_session_id: uuid.UUID | None = None
+    up_to: AwareDatetime | None = None
 
 
 class UnreadAuthor(BaseModel):

@@ -10,9 +10,11 @@ what is new for them. The rule, for one member of one baby:
 * A thread is one sleep's comments, or the general notes (``sleep_session_id`` NULL).
 * Never one's own comments.
 * Never the comments of a consultant whose access has ended: their old comments don't
-  trigger anything (the issue's "done when"). A consultant who is still active, a parent,
-  and a comment whose author's account is gone ("Former member") all count.
-* ``comments_seen_at`` starts when the member joins and moves with "Mark all as read".
+  trigger anything (the issue's "done when"); the rule is ``BabyMember.has_access_sql``,
+  the SQL twin of ``has_access``. A consultant who is still active, a parent, and a comment
+  whose author's account is gone ("Former member") all count.
+* ``comments_seen_at`` starts when the member joins, starts again when an ended consultant
+  is let back in (``BabyMember.start_comments_afresh``), and moves with "Mark all as read".
 
 Access is checked by the router (``read_access``): a consultant whose access has ended
 reaches none of this.
@@ -29,7 +31,6 @@ from baby_sleep.models import (
     BabyMember,
     Comment,
     CommentRead,
-    Role,
     SleepSession,
     User,
     utcnow,
@@ -78,13 +79,9 @@ class UnreadComments:
                 or_(Comment.author_id.is_(None), Comment.author_id != self.member.user_id),
                 Comment.created_at > self.member.comments_seen_at,
                 or_(read.seen_at.is_(None), Comment.created_at > read.seen_at),
-                # Not by a consultant whose access has ended (BabyMember.has_access, in SQL).
-                or_(
-                    author.role.is_(None),
-                    author.role != Role.CONSULTANT,
-                    author.access_until.is_(None),
-                    author.access_until > now,
-                ),
+                # Not by a consultant whose access has ended. No membership (a former
+                # member, a deleted account) still counts.
+                or_(author.id.is_(None), BabyMember.has_access_sql(author, now)),
             )
             .order_by(Comment.created_at.desc())
         ).all()
@@ -107,10 +104,14 @@ class UnreadComments:
                 thread.authors.append(who)
         return UnreadCommentsOut(count=len(rows), threads=list(threads.values()))
 
-    def mark_thread_seen(self, sleep_session_id: uuid.UUID | None) -> None:
+    def mark_thread_seen(
+        self, sleep_session_id: uuid.UUID | None, up_to: datetime | None = None
+    ) -> None:
         """The member opened this thread (None = the general notes): everything in it up to
-        now is read. The caller checks the sleep belongs to the member's baby."""
-        now = utcnow()
+        ``up_to`` (the newest comment the phone showed) is read, never later than now; up to
+        now without it. A marker never moves back (``_update_marker``). The caller checks
+        the sleep belongs to the member's baby."""
+        now = utcnow() if up_to is None else min(up_to, utcnow())
         if self._update_marker(sleep_session_id, now):
             return
         self.db.add(

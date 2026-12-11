@@ -174,16 +174,20 @@ test("a failed refresh keeps the badge; a late answer for another baby is droppe
 });
 
 test("opening a thread with comments marks it read, then refreshes the badges", async () => {
-  const { app, el, calls } = sandbox({ thread: [{ id: "c1", is_mine: false, author_name: "Dana", author_role: "consultant", created_at: "2026-12-04T18:00:00Z", body: "Fed?" }] });
+  const { app, el, calls } = sandbox({ thread: [
+    { id: "c0", is_mine: true, author_name: "Avi", author_role: "parent", created_at: "2026-12-04T17:00:00.123456Z", body: "Nap at 13:00" },
+    { id: "c1", is_mine: false, author_name: "Dana", author_role: "consultant", created_at: "2026-12-04T18:00:00Z", body: "Fed?" },
+  ] });
   await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(plain(calls.filter((c) => c[0] === "POST")), [["POST", "/api/babies/baby-1/comments/seen", { sleep_session_id: SLEEP }]]);
+  // Read up to the newest comment shown, not the server's "now" (a comment arriving meanwhile stays new).
+  assert.deepEqual(plain(calls.filter((c) => c[0] === "POST")), [["POST", "/api/babies/baby-1/comments/seen", { sleep_session_id: SLEEP, up_to: "2026-12-04T18:00:00Z" }]]);
   assert.ok(calls.some((c) => c[1] === "/api/babies/baby-1/comments/unread"), "badges refreshed");
 
   calls.length = 0;
   await app.loadThread(el("notes-thread"), { general: true });
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(plain(calls.filter((c) => c[0] === "POST")), [["POST", "/api/babies/baby-1/comments/seen", {}]]);
+  assert.deepEqual(plain(calls.filter((c) => c[0] === "POST")), [["POST", "/api/babies/baby-1/comments/seen", { up_to: "2026-12-04T18:00:00Z" }]]);
 });
 
 test("an empty thread, or one that failed to load, marks nothing", async () => {

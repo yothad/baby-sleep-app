@@ -533,6 +533,8 @@ def test_unread_comments_backfill_and_round_trip(db_url: str) -> None:
             "uq_comment_reads_member_general": ["member_id"],
             "uq_comment_reads_member_sleep": ["member_id", "sleep_session_id"],
         }
+        plain = {str(i["name"]) for i in inspect(engine).get_indexes("comment_reads")}
+        assert "ix_comment_reads_member_id" in plain, plain
         if engine.dialect.name == "postgresql":
             with engine.connect() as c:
                 rls = c.execute(

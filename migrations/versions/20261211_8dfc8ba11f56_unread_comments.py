@@ -71,6 +71,10 @@ def upgrade() -> None:
                                 ondelete='CASCADE'),
         sa.PrimaryKeyConstraint('id', name=op.f('pk_comment_reads')),
     )
+    # By member alone too: the unique indexes below are partial, so they don't serve the
+    # unread query's join or the cascade from baby_members.
+    op.create_index(op.f('ix_comment_reads_member_id'), 'comment_reads', ['member_id'],
+                    unique=False)
     op.create_index(op.f('ix_comment_reads_sleep_session_id'), 'comment_reads',
                     ['sleep_session_id'], unique=False)
     op.create_index('uq_comment_reads_member_general', 'comment_reads', ['member_id'],

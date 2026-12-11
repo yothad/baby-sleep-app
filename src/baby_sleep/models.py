@@ -47,10 +47,12 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     false,
+    or_,
     text,
 )
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.types import TypeDecorator
 
 # Stable constraint names => clean, predictable Alembic migrations.
@@ -259,9 +261,27 @@ class BabyMember(TimestampMixin, Base):
     user: Mapped[User] = relationship(back_populates="memberships", foreign_keys=[user_id])
 
     def has_access(self, now: datetime | None = None) -> bool:
+        """Parents always; a consultant until ``access_until``. The same rule in SQL is
+        ``has_access_sql``: change both together."""
         if self.role != Role.CONSULTANT or self.access_until is None:
             return True
         return (now or utcnow()) < self.access_until
+
+    @staticmethod
+    def has_access_sql(member: "type[BabyMember]", now: datetime) -> ColumnElement[bool]:
+        """``has_access`` as a SQL condition on ``member`` (this model or an alias of it), for
+        queries that check many members at once (unread comments, #20)."""
+        return or_(
+            member.role != Role.CONSULTANT,
+            member.access_until.is_(None),
+            member.access_until > now,
+        )
+
+    def start_comments_afresh(self) -> None:
+        """Count every comment so far as read for this member (#20): on joining (the column's
+        default) and when an ended consultant's access starts again, so they aren't shown
+        everything written while they were away as "new"."""
+        self.comments_seen_at = utcnow()
 
 
 class SleepSession(TimestampMixin, Base):
@@ -450,7 +470,11 @@ class CommentRead(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    member_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("baby_members.id", ondelete="CASCADE"))
+    # Indexed on its own: both unique indexes are partial, so they don't serve a lookup (or
+    # the cascade from baby_members) by member alone.
+    member_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("baby_members.id", ondelete="CASCADE"), index=True
+    )
     sleep_session_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("sleep_sessions.id", ondelete="CASCADE"), index=True
     )
