@@ -20,6 +20,7 @@ from pydantic import (
     model_validator,
 )
 
+from baby_sleep import tuning
 from baby_sleep.models import (
     AccountType,
     EndReason,
@@ -45,15 +46,56 @@ def require_tz(dt: datetime) -> datetime:
     """
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError(NAIVE_TIME)
-    return dt.astimezone(UTC)
+    try:
+        return dt.astimezone(UTC)
+    except OverflowError:
+        # e.g. 0001-01-01T00:30:00+02:00, which is before year 1 in UTC (#156). Pydantic turns
+        # a ValueError into a 422; an OverflowError would be a 500.
+        raise ValueError("datetime is out of range") from None
 
 
 AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
 
+TOO_EARLY = f"a sleep time must be in the year {tuning.EARLIEST_SLEEP_YEAR} or later"
+
+
+def not_too_early(dt: datetime) -> datetime:
+    """Refuse a sleep time before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+
+    Reads the year as sent, before any conversion to UTC, so it also works for a time without
+    an offset (``SleepBulkRow``) and never overflows near year 1.
+    """
+    if dt.year < tuning.EARLIEST_SLEEP_YEAR:
+        raise ValueError(TOO_EARLY)
+    return dt
+
+
+# The start or end of a sleep: with an offset, stored as UTC, and not before the earliest
+# year. The year check runs first, so a year-1 time is refused before ``require_tz`` converts it.
+SleepTime = Annotated[datetime, AfterValidator(not_too_early), AfterValidator(require_tz)]
+
+HAS_NUL = "must not contain the NUL character (\\u0000)"
+
+
+def reject_nul(text: str) -> str:
+    """Refuse text containing NUL (U+0000) with a 422 (#144).
+
+    Postgres text columns can't store NUL, so saving it was a 500 in production, while SQLite
+    saved it. No keyboard types NUL; only a hand-made request sends it.
+    """
+    if "\x00" in text:
+        raise ValueError(HAS_NUL)
+    return text
+
+
+# Every free-text field a client sends uses this type (or adds ``reject_nul``), so NUL is
+# refused in one place; tests/test_crafted_input.py checks that no request field misses it.
+Text = Annotated[str, AfterValidator(reject_nul)]
+
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
 # ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
-TimezoneName = Annotated[str, AfterValidator(canonical_timezone)]
+TimezoneName = Annotated[str, AfterValidator(reject_nul), AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -90,7 +132,7 @@ class MeOut(BaseModel):
 
 
 class MeUpdate(BaseModel):
-    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    display_name: Text | None = Field(default=None, min_length=1, max_length=100)
     account_type: AccountType | None = None
 
 
@@ -107,7 +149,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 
 
 class BabyCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: Text = Field(min_length=1, max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
@@ -195,7 +237,7 @@ class MembersOut(BaseModel):
 
 
 class CommentCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=4000)
+    body: Text = Field(min_length=1, max_length=4000)
     sleep_session_id: uuid.UUID | None = None
 
 
@@ -216,8 +258,8 @@ class CommentOut(BaseModel):
 class SleepStart(BaseModel):
     """Body for the big red button. ``at`` defaults to now (server time)."""
 
-    at: AwareDatetime | None = None
-    notes: str | None = Field(default=None, max_length=2000)
+    at: SleepTime | None = None
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepTags(BaseModel):
@@ -251,7 +293,7 @@ class SleepStop(SleepTags):
     automatic stop time as ``at``. That end is the app's guess, so it is saved as an automatic
     stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit."""
 
-    at: AwareDatetime | None = None
+    at: SleepTime | None = None
     at_limit: bool = False
 
     @model_validator(mode="after")
@@ -262,9 +304,9 @@ class SleepStop(SleepTags):
 
 
 class SleepManualCreate(SleepTags):
-    start_at: AwareDatetime
-    end_at: AwareDatetime
-    notes: str | None = Field(default=None, max_length=2000)
+    start_at: SleepTime
+    end_at: SleepTime
+    notes: Text | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
@@ -276,9 +318,9 @@ class SleepManualCreate(SleepTags):
 
 
 class SleepUpdate(SleepTags):
-    start_at: AwareDatetime | None = None
-    end_at: AwareDatetime | None = None
-    notes: str | None = Field(default=None, max_length=2000)
+    start_at: SleepTime | None = None
+    end_at: SleepTime | None = None
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepOut(ORMModel):
@@ -333,9 +375,11 @@ class SleepBulkRow(SleepTags):
 
     model_config = ConfigDict(extra="forbid")
 
-    start_at: datetime
-    end_at: datetime
-    notes: str | None = Field(default=None, max_length=2000)
+    # The year is still checked here (#156): a time from year 1 overflows when the service
+    # converts it to UTC.
+    start_at: Annotated[datetime, AfterValidator(not_too_early)]
+    end_at: Annotated[datetime, AfterValidator(not_too_early)]
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepBulkCreate(BaseModel):
@@ -520,7 +564,7 @@ class ReviewAnswer(BaseModel):
 
     sleep_id: uuid.UUID
     answer: Literal["right", "woke_at", "still_asleep"]
-    woke_at: AwareDatetime | None = None
+    woke_at: SleepTime | None = None
 
     @model_validator(mode="after")
     def _woke_at_only_with_its_answer(self) -> Self:
@@ -538,7 +582,7 @@ class GapAnswer(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    gap_key: str = Field(min_length=1, max_length=64)
+    gap_key: Text = Field(min_length=1, max_length=64)
     answer: Literal["add", "no"]
     sleep: SleepManualCreate | None = None
 
@@ -784,7 +828,13 @@ class ChatAsk(BaseModel):
     # the LLM is asked (#106, #119). str.strip(), not Pydantic's strip_whitespace: they
     # disagree on some characters (e.g. "\x1f"), and the chatbot and the request-id hash use
     # str.strip().
-    message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
+    # NUL is refused last, so a question of only NUL keeps the "invisible" message (#119).
+    message: Annotated[
+        str,
+        StringConstraints(max_length=2000),
+        AfterValidator(_stripped_text),
+        AfterValidator(reject_nul),
+    ]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
     # (version 4) UUID; optional so older app versions keep working.
