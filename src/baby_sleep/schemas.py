@@ -345,10 +345,15 @@ class SleepLogOut(SleepOut):
 
     ``sleep_day`` and ``night`` come from ``sleepstats.label_sleeps``, so the log groups
     sleeps into the same sleep days as the dashboard and the chatbot (SLEEP_METRICS §1).
+    ``can_reopen`` tells the sleep sheet whether to offer "Still asleep: reopen" (#175).
     """
 
     sleep_day: date  # local date of the sleep day; a 02:30 sleep belongs to the day before
     night: bool  # True = part of that day's night, False = a nap
+    # Whether "Still asleep: reopen" would be accepted for this sleep now (#175): the reopen
+    # endpoint's own rule (``services.sleep.reopen_refusal``), so the app never copies it.
+    # True on at most one row, the newest, and only for a parent.
+    can_reopen: bool = False
 
 
 # ---------- add several sleeps at once (#38) ----------

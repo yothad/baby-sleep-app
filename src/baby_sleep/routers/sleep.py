@@ -181,6 +181,7 @@ def list_log(
     rows = _as_shown(db, access, rows)
     counts = svc.comment_counts(db, [r.id for r in rows])
     labels = svc.sleep_labels(db, access.baby, rows)
+    reopenable = _reopenable(db, access, rows)
     return [
         SleepLogOut.model_validate(
             {
@@ -188,10 +189,24 @@ def list_log(
                 "comment_count": counts.get(r.id, 0),
                 "sleep_day": labels[r.id].sleep_day,
                 "night": labels[r.id].night,
+                "can_reopen": r.id == reopenable,
             }
         )
         for r in rows
     ]
+
+
+def _reopenable(db: DB, access: BabyAccess, rows: list[SleepSession]) -> uuid.UUID | None:
+    """The id of the log row "Still asleep: reopen" may be offered on, or None (#175).
+
+    Only the first row can qualify: the log is newest first, so every other row has a later
+    sleep. It is checked with ``reopen_refusal``, the reopen endpoint's own rule, so the app
+    shows the button exactly when the reopen would be accepted. Parents only, like the
+    endpoint (a consultant never writes)."""
+    if access.role != Role.PARENT or not rows:
+        return None
+    newest = rows[0]
+    return newest.id if svc.reopen_refusal(db, access.baby, newest) is None else None
 
 
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
