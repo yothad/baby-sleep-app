@@ -6,8 +6,11 @@ the log, not even through a read: only a parent's read closes an overdue sleep (
 consultant is shown it as the parents will see it, ending at its automatic stop (#176).
 """
 
+import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
@@ -198,13 +201,43 @@ XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 CSV_TYPE = "text/csv; charset=utf-8"
 
 
+def _ascii_file_name(filename: str) -> str:
+    """``filename`` with only ASCII letters, digits, ``.``, ``-`` and ``_`` left: "Zoë-…" gives
+    "Zoe-…" (accents dropped), "נועה-sleep-log-….xlsx" gives "sleep-log-….xlsx" (the dashes
+    left by the removed letters are tidied up). Anything else, quotes and line breaks
+    included, is removed, so the result is always safe inside ``filename="…"``."""
+    # NFKD splits "ë" into "e" + a combining mark, which the filter below then drops.
+    plain = unicodedata.normalize("NFKD", filename)
+    plain = re.sub(r"[^A-Za-z0-9._-]", "", plain)
+    plain = re.sub(r"-{2,}", "-", plain).lstrip("-._")
+    return plain or "download"
+
+
+def content_disposition(filename: str) -> str:
+    """The ``Content-Disposition`` header that saves the file as ``filename`` (#61).
+
+    HTTP headers must be Latin-1, so a Hebrew (or Arabic, Cyrillic, emoji) name can't go in
+    ``filename="…"`` as it is: Starlette fails with a 500. RFC 6266 / RFC 5987: an ASCII
+    ``filename="…"`` for old clients, plus ``filename*=UTF-8''<percent-encoded name>``, which
+    browsers and the phone app (``downloadName()`` in app.js) prefer. ``filename*`` is only
+    added when the name isn't plain ASCII, so English names keep the header they had.
+    """
+    fallback = _ascii_file_name(filename)
+    header = f'attachment; filename="{fallback}"'
+    if fallback != filename:
+        # quote(safe="") percent-encodes everything except letters, digits and "_.-~", all
+        # allowed bare in RFC 5987, so quotes, ";" and line breaks can't break the header.
+        header += f"; filename*=UTF-8''{quote(filename, safe='')}"
+    return header
+
+
 def _download(content: bytes, media_type: str, filename: str) -> Response:
     """A file the browser saves, never kept in a cache (it holds the family's log)."""
     return Response(
         content=content,
         media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": content_disposition(filename),
             "Cache-Control": "no-store",
         },
     )
@@ -212,7 +245,8 @@ def _download(content: bytes, media_type: str, filename: str) -> Response:
 
 def _export_name(baby: Baby, extension: str) -> str:
     """ "Gili-sleep-log-2026-12-07.xlsx": the baby's name (letters, digits, - and _ only, for
-    every phone's file system) and today on the baby's clock."""
+    every phone's file system) and today on the baby's clock. Letters of any script stay
+    ("נועה-sleep-log-….xlsx"); ``content_disposition`` makes the header safe for them (#61)."""
     safe = "".join(ch for ch in baby.name if ch.isalnum() or ch in " -_").strip() or "baby"
     today = datetime.now(UTC).astimezone(ZoneInfo(baby.timezone)).date().isoformat()
     return f"{safe.replace(' ', '-')}-sleep-log-{today}.{extension}"
