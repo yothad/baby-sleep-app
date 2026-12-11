@@ -58,7 +58,8 @@ def _out_with_comments(db: DB, s: SleepSession) -> SleepOut:
 
 def _close_overdue_for_parent(db: DB, access: BabyAccess) -> None:
     """Stop the baby's sleep if it is open past its limit (#29), when a parent is asking.
-    A consultant never changes the log (Yotam on PR #157): for them it stays running."""
+    A consultant never changes the log (Yotam on PR #157): it stays open in the database,
+    and they are shown it stopped (``_as_shown``, #176)."""
     if access.role == Role.PARENT:
         auto_stop.close_overdue(db, access.baby)
 
