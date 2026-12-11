@@ -211,6 +211,10 @@ class _Line:
     end_text: str
     start: datetime | None = None
     end: datetime | None = None
+    # An Excel time with half a second or more (11:00:59.7) also read cut to the second
+    # (11:00:59), when that differs from ``start`` / ``end`` (``_cut_reading``, #207).
+    start_cut: datetime | None = None
+    end_cut: datetime | None = None
     still_asleep: bool = False  # "Woke up" says "still asleep"
     notes: str | None = None
     where: FellAsleepWhere | None = None
@@ -248,9 +252,31 @@ def _second_reading(aware: datetime) -> datetime | None:
     return second if second.utcoffset() != aware.utcoffset() else None
 
 
-def _readings(aware: datetime) -> list[datetime]:
-    second = _second_reading(aware)
-    return [aware] if second is None else [aware, second]
+def _readings(aware: datetime, cut: datetime | None = None) -> list[datetime]:
+    """Every way a time of the file can be read, the usual one first: ``aware`` and, for a
+    time the clocks go through twice, its second reading; then the same for ``cut``, the time
+    cut to the second (``_cut_reading``), when there is one."""
+    out = []
+    for t in (aware, cut):
+        if t is not None:
+            second = _second_reading(t)
+            out += [t] if second is None else [t, second]
+    return out
+
+
+def _cut_reading(value: object, tz: ZoneInfo, rounded: datetime | None) -> datetime | None:
+    """An Excel time with half a second or more past the second, cut to the second instead
+    of rounded, or None when the two are the same (or the cell isn't a time).
+
+    ``_read_time`` rounds an Excel time to the second. For a button sleep the export wrote
+    with its seconds, that can move it into the next minute (11:00:59.7 -> 11:01:00), so the
+    line no longer matches the logged sleep (to the minute, ``sleep_bulk.minute_key``) and
+    overlaps it instead (#207). Cut, it is 11:00:59: the minute the app and Excel show. The
+    duplicate check tries both readings; a line that matches nothing keeps the rounded one.
+    """
+    if rounded is None or not isinstance(value, datetime) or value.microsecond < 500_000:
+        return None
+    return _on_baby_clock(value.replace(tzinfo=None, microsecond=0), tz)
 
 
 def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime | None:
@@ -336,10 +362,12 @@ def _read_lines(table: Table, tz: ZoneInfo) -> list[_Line]:
         start_v, end_v = cell(row, "fell asleep"), cell(row, "woke up")
         line = _Line(n, _cell_text(start_v), _cell_text(end_v))
         line.start = _read_time(start_v, tz, line, "start_at")
+        line.start_cut = _cut_reading(start_v, tz, line.start)
         if _text(end_v).casefold() == STILL_ASLEEP:
             line.still_asleep = True
         else:
             line.end = _read_time(end_v, tz, line, "end_at")
+            line.end_cut = _cut_reading(end_v, tz, line.end)
         notes = _text(cell(row, "notes"))
         if len(notes) > NOTES_MAX:
             line.problems.append(("notes", "note_too_long", NOTE_TOO_LONG))
@@ -375,7 +403,8 @@ def _match_running(db: Session, baby_id: uuid.UUID, line: _Line) -> uuid.UUID | 
     running = get_open_session(db, baby_id)
     if running is not None and line.start is not None:
         logged = sleep_bulk.to_the_minute(running.start_at)
-        for start in _readings(line.start):  # either reading of a repeated hour
+        # either reading of a repeated hour, rounded or cut to the second
+        for start in _readings(line.start, line.start_cut):
             if logged == sleep_bulk.to_the_minute(start):
                 line.start = start.astimezone(UTC)
                 return running.id
@@ -384,11 +413,16 @@ def _match_running(db: Session, baby_id: uuid.UUID, line: _Line) -> uuid.UUID | 
 
 
 def _prefer_logged_readings(db: Session, baby_id: uuid.UUID, lines: list[_Line]) -> None:
-    """For lines with a time in the hour the clocks go through twice (the night they move
-    back): if reading that time the second way makes the line a sleep already in the log, to
-    the minute, it is read that way. So an exported file uploaded back, with a sleep in the
-    second 01:xx, is a duplicate, not an overlap with itself (Yotam's decision on #182).
-    Otherwise the line keeps the first reading. One query for all such lines.
+    """For lines with a time that can be read more than one way: if another reading makes
+    the line a sleep already in the log, to the minute, it is read that way. Otherwise the
+    line keeps the first reading. One query for all such lines. The other readings are:
+
+    * a time in the hour the clocks go through twice (the night they move back): the second
+      01:xx. So an exported file uploaded back, with a sleep in the second 01:xx, is a
+      duplicate, not an overlap with itself (Yotam's decision on #182);
+    * an Excel time with half a second or more: cut to the second instead of rounded
+      (``_cut_reading``), so a button sleep that woke at 11:00:59.7 is still the 11:00 one
+      (#207).
 
     A chosen time is stored as a UTC instant: two times on one ZoneInfo compare as wall
     clocks, whichever reading they are, so 01:50 (first) to 01:10 (second) would look like a
@@ -397,14 +431,17 @@ def _prefer_logged_readings(db: Session, baby_id: uuid.UUID, lines: list[_Line])
     for line in lines:
         if line.start is None or line.end is None or line.still_asleep:
             continue
-        starts, ends = _readings(line.start), _readings(line.end)
+        starts = _readings(line.start, line.start_cut)
+        ends = _readings(line.end, line.end_cut)
         if len(starts) > 1 or len(ends) > 1:
             both.append((line, starts, ends))
     if not both:
         return
     # One query per stretch of such lines (a file a year long has two autumn nights: the
     # sleeps between them aren't needed).
-    windows = sorted((s[0].astimezone(UTC), e[-1].astimezone(UTC)) for _, s, e in both)
+    windows = sorted(
+        (min(t.astimezone(UTC) for t in s), max(t.astimezone(UTC) for t in e)) for _, s, e in both
+    )
     merged: list[list[datetime]] = []
     for lo, hi in windows:
         if merged and lo <= merged[-1][1] + timedelta(days=1):

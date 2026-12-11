@@ -40,7 +40,7 @@ from baby_sleep.models import Baby, BabyMember, EndReason, SleepSession, SleepSo
 from baby_sleep.schemas import BULK_MAX_ROWS
 from baby_sleep.services import sleep_bulk, sleep_import
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
-from tests.conftest import World, assert_stats_match_recompute
+from tests.conftest import ClockAt, World, assert_stats_match_recompute, today_at
 from tests.test_export import one_sleep_of_each_ending
 
 IL = ZoneInfo("Asia/Jerusalem")  # the synthetic baby's time zone (the default)
@@ -939,6 +939,112 @@ def test_excel_times_a_hair_early_are_rounded_to_the_second(
     assert _upload(client, world, data, name="x.xlsx").status_code == 201
     saved = _sleeps(db_session_factory, world.baby_id)[0]
     assert saved.start_at == DAY.replace(hour=20).astimezone(UTC)
+
+
+# #207: a button sleep can wake up (or start) 59.5 s or more past the minute. The Excel export
+# writes that time with its seconds and milliseconds; read back, rounding it to the second
+# made it the next minute (11:00:59.7 -> 11:01), so the line overlapped the sleep it is.
+NEAR_A_MINUTE = [
+    pytest.param(timedelta(seconds=10), timedelta(seconds=59, milliseconds=700), id="end-59.7"),
+    pytest.param(timedelta(seconds=59, milliseconds=800), timedelta(seconds=5), id="start-59.8"),
+    pytest.param(
+        timedelta(seconds=59, milliseconds=500), timedelta(seconds=59, milliseconds=999), id="both"
+    ),
+]
+
+
+@pytest.mark.parametrize(("start_s", "end_s"), NEAR_A_MINUTE)
+@pytest.mark.parametrize(("path", "name"), [("export.xlsx", "log.xlsx"), ("export.csv", "log.csv")])
+def test_an_export_with_seconds_near_a_whole_minute_uploads_back_as_duplicates(
+    client: TestClient, world: World, start_s: timedelta, end_s: timedelta, path: str, name: str
+) -> None:
+    """#207: the sleep 10:00:xx -> 11:00:59.7 exported to Excel (with its seconds) or CSV
+    (whole minutes) is, read back, still that sleep to the minute: a duplicate."""
+    start = DAY + timedelta(hours=10) + start_s
+    end = DAY + timedelta(hours=11) + end_s
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={"start_at": start.isoformat(), "end_at": end.isoformat()},
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/{path}", headers=world.mom)
+    rows = _upload(client, world, exported.content, dry_run=True, name=name).json()["rows"]
+    assert [x["status"] for x in rows] == ["duplicate"], rows
+
+
+def test_a_csv_with_seconds_near_a_whole_minute_uploads_back_as_a_duplicate(
+    client: TestClient, world: World
+) -> None:
+    """#207, the CSV side: a hand-made CSV that keeps the seconds (11:00:59.700) is read cut
+    to the second, so it is the logged sleep 10:00:10 -> 11:00:59.7 to the minute."""
+    start = DAY + timedelta(hours=10, seconds=10)
+    end = DAY + timedelta(hours=11, seconds=59, milliseconds=700)
+    client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={"start_at": start.isoformat(), "end_at": end.isoformat()},
+        headers=world.mom,
+    )
+    text = "%Y-%m-%d %H:%M:%S.%f"
+    data = _csv([[start.strftime(text), end.strftime(text), ""]])
+    rows = _upload(client, world, data, dry_run=True).json()["rows"]
+    assert [x["status"] for x in rows] == ["duplicate"], rows
+
+
+def test_an_excel_export_with_seconds_near_a_minute_and_a_new_line_saves_the_new_line(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#207: the upload is all or nothing, so one such line used to block the whole file
+    (422 ``overlaps_existing``). Now the logged sleep is skipped and the new line saved."""
+    end = DAY + timedelta(hours=11, seconds=59, milliseconds=700)
+    client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={"start_at": (DAY + timedelta(hours=10)).isoformat(), "end_at": end.isoformat()},
+        headers=world.mom,
+    )
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx", headers=world.mom)
+    wb = load_workbook(io.BytesIO(exported.content))
+    ws = wb["Sleep log"]
+    new_start = (DAY + timedelta(hours=14)).replace(tzinfo=None)
+    ws.append([None, None, new_start, new_start + timedelta(hours=1)])
+    assert ws.cell(1, 3).value == "Fell asleep" and ws.cell(1, 4).value == "Woke up"
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = _upload(client, world, buf.getvalue(), name="log.xlsx")
+    assert r.status_code == 201, r.text
+    assert (r.json()["added"], r.json()["skipped"]) == (1, 1)
+    assert _count(db_session_factory, world.baby_id) == 2
+
+
+def test_a_new_excel_time_past_half_a_second_is_still_rounded_to_the_second(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The fix only adds a second reading for the duplicate check: a new sleep at 20:00:59.7
+    (not in the log) is saved as before, rounded to the second (20:01:00)."""
+    start = (DAY + timedelta(hours=20, seconds=59, milliseconds=700)).replace(tzinfo=None)
+    data = _xlsx([[start, start + timedelta(hours=1)]])
+    assert _upload(client, world, data, name="x.xlsx").status_code == 201
+    saved = _sleeps(db_session_factory, world.baby_id)[0]
+    assert saved.start_at == DAY.replace(hour=20, minute=1).astimezone(UTC)
+
+
+@pytest.mark.parametrize(("path", "name"), [("export.xlsx", "log.xlsx"), ("export.csv", "log.csv")])
+def test_a_running_sleep_started_59_7_seconds_past_the_minute_uploads_back(
+    client: TestClient, world: World, clock_at: ClockAt, path: str, name: str
+) -> None:
+    """#218: the running sleep (big button, so with seconds) started at 13:00:59.7 is, read
+    back from the export, still that sleep: a duplicate, not "fill in the wake-up time"."""
+    clock_at(today_at(14))
+    started = today_at(13) + timedelta(seconds=59, milliseconds=700)
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep/start",
+        json={"at": started.isoformat()},
+        headers=world.mom,
+    )
+    assert r.status_code in (200, 201), r.text
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/{path}", headers=world.mom)
+    rows = _upload(client, world, exported.content, dry_run=True, name=name).json()["rows"]
+    assert [x["status"] for x in rows] == ["duplicate"], rows
 
 
 def test_the_long_flag_counts_real_minutes_across_the_spring_change(
