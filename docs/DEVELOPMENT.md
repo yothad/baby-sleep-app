@@ -222,10 +222,28 @@ Never anything labelled `needs-triage` or `needs-decision`.
 
 - **Agents merge into `dev` when nothing needs Yotam (Yotam, 5 Dec).** A PR that passed QA, got `Review: approve`, has green CI and a passing chatbot check, and has **no "Needs your OK"** items is squash-merged into `dev` by the loop (with the PR title as the commit message), and lands on staging. It shows up in the cycle report with short notes (what changed, how it was tested, the reviewer's unapplied suggestions and follow-ups, what to try on staging) and in the next release PR, which Yotam merges into `main`.
 - **At most 2 PRs waiting for Yotam** (with "Needs your OK", or `review-unresolved`). When 2 are waiting, the loop doesn't start another task that would need Yotam's OK, but it keeps building tasks that don't, and merging them. Code is never built ahead without a PR: a cloud session's copy is wiped when it ends.
-- **CI runs on ready PRs, not drafts.** To stay inside the free GitHub Actions minutes, `.github/workflows/ci.yml` skips draft PRs and changes that touch only docs (`docs/`, `design/`, `.claude/`, top-level `.md`), and runs the tests in parallel (`pytest -n auto`). While a PR is a draft, the agents' own local checks are the gate; marking it ready starts CI, and the loop merges only after that run is green. Anyone can still start CI on any branch by hand (Actions → CI → Run workflow).
-- **Always on the latest `dev`.** Agents merge into `dev` during a cycle, so before any update to a PR (new commits, answering a review, re-testing, merging), the branch is first brought up to date with the latest `dev` (rebase, or merge `dev` in if a rebase is messy), the checks rerun, and only then is the PR updated or merged. A PR whose branch is behind `dev` is never merged.
-- **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved`, puts the reviewer's open points at the top of the PR, and marks it ready for Yotam anyway. Yotam decides: merge, ask for specific changes, or close.
+- **CI runs on ready PRs, not drafts** (see "When the tests run" below). While a PR is a draft, the agents' own local checks are the gate; marking it ready starts CI, and the loop merges only after that run is green. PRs waiting for Yotam stay drafts. Anyone can still start CI on any branch by hand (Actions → CI → Run workflow).
+- **Up to date with `dev` once, right before the merge.** A PR whose branch is behind `dev` is never merged. But a branch isn't updated after every merge into `dev`, because every push to a ready PR costs a CI run: the loop brings it up to date once, right before marking it ready, reruns the local checks, waits for CI, and merges. PRs are merged one at a time. A draft is updated earlier only when it needs something just merged, or conflicts with it.
+- **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved` and `ready-for-yotam`, and puts the reviewer's open points at the top of the PR (it stays a draft). Yotam decides: merge, ask for specific changes, or close.
 - **Nothing lives only in a session.** Issues, questions, plans and code are always on GitHub, so any later session (or Yotam) can pick up where the last one stopped.
+
+### When the tests run
+
+The repo is private, so GitHub Actions has 2,000 free minutes a month, and paying for more breaks rule 8. So tests run in the agents' cloud sessions (free) as much as possible, and GitHub runs them about once per PR.
+
+**In the agents' sessions:** the developer runs the tests of what it changes while building, and everything before handing over (ruff, mypy, `uv run pytest -n auto` on SQLite, `-m e2e` when a screen or flow changed, Postgres when it touched queries or migrations). QA and the reviewer rerun them. Right before a PR is marked ready, the loop brings it up to date with `dev` and runs them all once more.
+
+**On GitHub** (`.github/workflows/ci.yml`, `docker.yml`):
+
+| Event | What runs | About |
+|---|---|---|
+| Draft PR, any push | nothing | 0 min |
+| PR marked ready, and pushes after that | lint, mypy, **Postgres** tests, migrations, requirements sync; e2e; Docker build only if its input files changed | 4–6 min |
+| Push to `dev` (a merge) | **smoke tests only**: the PR's own run already tested this exact code; the run exists so Render's `checksPass` deploy has a check to wait for | ~1 min |
+| Push to `main` (a release) | everything: SQLite **and** Postgres, e2e, Docker build | ~8 min |
+| Docs-only change (`docs/`, `design/`, `.claude/`, top-level `.md`, templates) | nothing | 0 min |
+
+SQLite isn't repeated on PRs: the agents ran it, and production runs Postgres. CI doesn't use the Supabase staging database: the tests create and wipe their own databases, while staging holds Yotam's demo data and Supabase MCP is read-only (docs/MCP.md). CI's own throwaway Postgres is the same engine.
 
 ### When it runs and where the report goes
 

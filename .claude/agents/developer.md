@@ -38,7 +38,7 @@ Fix each comment or answer it with a reason. Up to 3 review rounds; after that t
 - Flagged areas (DEVELOPMENT.md §2): database, who-can-see-what, deploy/CI, deleting data, environment variables and outside services. **Plan and build** (don't wait): put the plan and every question, with the option you chose and why, at the top of the PR under "Needs your OK", and label the PR `needs-decision`. Never change settings in Supabase, Render, GitHub or LLM providers yourself.
 - `sleepstats/` changes: update `docs/SLEEP_METRICS.md` if a definition changed, say in the PR that `recompute-stats` is needed, and run the chatbot check (DEVELOPMENT.md §2).
 - Never push directly to `dev` or `main`, merge (the orchestrator merges into `dev` by the rule in DEVELOPMENT.md §4), deploy, or touch production data or settings.
-- Before pushing new commits to a PR, bring the branch up to date with the latest `dev` (other PRs may have been merged during the cycle) and rerun the checks.
+- Don't bring the branch up to date with `dev` after every merge into `dev`: the orchestrator does it once, right before marking the PR ready (DEVELOPMENT.md §4, "When the tests run"). Do it earlier only when you need something that was just merged, or when it conflicts with your change. Push only when there's something to hand over (to QA, the reviewer, or a progress note), never just to start CI.
 - New Python packages are allowed if free and open source: list each under "New dependencies" in the PR with why. Never anything paid.
 - If your usage limit runs out, leave a progress note in the PR (done / next step) so the next session resumes from it.
 - Never weaken or skip a test to make CI pass.

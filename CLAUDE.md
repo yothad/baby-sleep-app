@@ -32,7 +32,7 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 ```
 
 ## Rules that matter most
-1. Branch from `dev` and open PRs into `dev`. The agent loop may squash-merge a PR into `dev` only when QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and there's no "Needs your OK" (DEVELOPMENT.md §4). Always bring the branch up to date with the latest `dev` before updating or merging a PR. Never push directly to `dev` or `main`, never merge into `main`, never deploy, never touch production data or settings.
+1. Branch from `dev` and open PRs into `dev`. The agent loop may squash-merge a PR into `dev` only when QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and there's no "Needs your OK" (DEVELOPMENT.md §4). Bring the branch up to date with the latest `dev` right before marking it ready and merging, not after every merge into `dev` (each push to a ready PR costs a CI run; DEVELOPMENT.md §4, "When the tests run"). Never push directly to `dev` or `main`, never merge into `main`, never deploy, never touch production data or settings.
 2. Write a test first. Run every check before saying something works.
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
