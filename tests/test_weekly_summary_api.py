@@ -23,9 +23,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.chateval.scenarios import LAST_NIGHT, NOW, TZ
-from baby_sleep.models import BabyMember, Comment, SleepSession, User
+from baby_sleep.models import (
+    Baby,
+    BabyMember,
+    Comment,
+    SleepDailyStats,
+    SleepSession,
+    SleepSource,
+    User,
+)
 from baby_sleep.routers.stats import get_now
-from baby_sleep.sleepstats.store import load_daily
+from baby_sleep.sleepstats.store import load_daily, recompute_all
 from baby_sleep.sleepstats.windows import summarize
 from tests.conftest import World
 from tests.test_stats_api import _load_scenario
@@ -117,7 +125,13 @@ def test_sparse_week_says_how_many_days_are_complete(
 def test_empty_baby_has_no_weeks(client, world, frozen_now):
     r = _get(client, world)
     assert r.status_code == 200
-    assert r.json() == {"this_week": None, "previous_week": None, "changes": None, "comments": []}
+    assert r.json() == {
+        "this_week": None,
+        "previous_week": None,
+        "changes": None,
+        "comments": [],
+        "more_comments": 0,
+    }
 
 
 # ---------- the week's comments ----------
@@ -188,6 +202,82 @@ def test_comments_of_the_week_only(client, world, db_session_factory, scenarios,
     assert by["note last"]["author_name"] == "mom"
 
 
+def _early_sleep_world(db_session_factory: sessionmaker[Session], world: World, night_end: time):
+    """Gili with three sleeps: the night before the week (19:00 to ``night_end`` on the
+    week's first day), a sleep 05:10-05:50 on the first day, and the week's last night (so
+    the week ends with LAST_NIGHT). Returns the 05:10 sleep's id."""
+    baby_id = uuid.UUID(world.baby_id)
+    first = WEEK_START
+    with db_session_factory() as db:
+        baby = db.get(Baby, baby_id)
+        assert baby is not None
+        baby.timezone = str(TZ)
+        early = SleepSession(
+            source=SleepSource.MANUAL,
+            baby_id=baby_id,
+            start_at=_local(first, 5, 10),
+            end_at=_local(first, 5, 50),
+        )
+        db.add_all(
+            [
+                SleepSession(
+                    source=SleepSource.MANUAL,
+                    baby_id=baby_id,
+                    start_at=_local(first - timedelta(days=1), 19),
+                    end_at=datetime.combine(first, night_end, tzinfo=TZ).astimezone(UTC),
+                ),
+                early,
+                SleepSession(
+                    source=SleepSource.MANUAL,
+                    baby_id=baby_id,
+                    start_at=_local(LAST_NIGHT, 19),
+                    end_at=_local(LAST_NIGHT + timedelta(days=1), 6, 30),
+                ),
+            ]
+        )
+        db.flush()
+        recompute_all(db, baby)
+        mom = db.scalars(select(User).where(User.email == "mom@x.com")).one()
+        _add_comment(db, baby_id, mom, "early sleep", NOW - timedelta(minutes=5), early.id)
+        db.commit()
+        return early.id
+
+
+def test_early_morning_nap_on_the_first_day_is_in_the_week(
+    client, world, db_session_factory, frozen_now
+):
+    """Awake from 03:30, asleep 05:10-05:50: 100 min awake, so an early-morning nap of the
+    week's first day (SLEEP_METRICS §2 rule 4a), although it starts before 07:00."""
+    _early_sleep_world(db_session_factory, world, time(3, 30))
+    comments = _get(client, world).json()["comments"]
+    assert [(c["body"], c["sleep_day"], c["night"]) for c in comments] == [
+        ("early sleep", WEEK_START.isoformat(), False)
+    ]
+
+
+def test_back_to_sleep_before_the_week_is_not_in_it(client, world, db_session_factory, frozen_now):
+    """Awake from 04:40, asleep again at 05:10: only 30 min awake, so it is still the night
+    before the week (rule 4), and its comment isn't one of the week's."""
+    _early_sleep_world(db_session_factory, world, time(4, 40))
+    assert _get(client, world).json()["comments"] == []
+
+
+def test_only_the_newest_comments_and_how_many_more(
+    client, world, db_session_factory, scenarios, frozen_now, monkeypatch
+):
+    monkeypatch.setattr("baby_sleep.services.weekly_summary.WEEKLY_COMMENTS_MAX", 3)
+    _load_scenario("normal14", scenarios, world, db_session_factory)
+    baby_id = uuid.UUID(world.baby_id)
+    with db_session_factory() as db:
+        mom = db.scalars(select(User).where(User.email == "mom@x.com")).one()
+        for i in range(5):
+            _add_comment(db, baby_id, mom, f"note {i}", _local(WEEK_START + timedelta(days=i), 9))
+        db.commit()
+    body = _get(client, world).json()
+    assert [c["body"] for c in body["comments"]] == ["note 2", "note 3", "note 4"]
+    assert body["more_comments"] == 2
+
+
 def test_other_babys_comments_are_not_mixed_in(
     client, world, db_session_factory, scenarios, frozen_now
 ):
@@ -232,16 +322,26 @@ def test_reading_writes_nothing(client, world, db_session_factory, scenarios, fr
     """A read-only page: the baby's sleeps and comments are unchanged after it."""
     _load_scenario("normal14", scenarios, world, db_session_factory)
     with db_session_factory() as db:
+        mom = db.scalars(select(User).where(User.email == "mom@x.com")).one()
+        _add_comment(db, uuid.UUID(world.baby_id), mom, "a note", _local(LAST_NIGHT, 9))
+        db.commit()
+    with db_session_factory() as db:
         before = _snapshot(db, uuid.UUID(world.baby_id))
     assert _get(client, world, "consultant").status_code == 200
     with db_session_factory() as db:
         assert _snapshot(db, uuid.UUID(world.baby_id)) == before
 
 
-def _snapshot(db: Session, baby_id: uuid.UUID) -> list[tuple[Any, ...]]:
-    rows = db.execute(
-        select(SleepSession.id, SleepSession.start_at, SleepSession.end_at).where(
-            SleepSession.baby_id == baby_id
-        )
-    ).all()
-    return sorted(tuple(r) for r in rows)
+def _snapshot(db: Session, baby_id: uuid.UUID) -> list[list[tuple[Any, ...]]]:
+    """Every sleep, comment and daily stats row of the baby, as plain values."""
+    tables = (
+        (SleepSession, SleepSession.baby_id),
+        (Comment, Comment.baby_id),
+        (SleepDailyStats, SleepDailyStats.baby_id),
+    )
+    out = []
+    for model, col in tables:
+        cols = list(model.__table__.columns)
+        rows = db.execute(select(*cols).where(col == baby_id)).all()
+        out.append(sorted(tuple(map(str, r)) for r in rows))
+    return out

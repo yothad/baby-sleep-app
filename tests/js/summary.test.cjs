@@ -7,7 +7,9 @@
 //   - a week with too few complete days shows "–", never a misleading average, and its
 //     "n of 7" count instead;
 //   - "Send by email" goes to current members only (not an ended consultant, not oneself);
-//   - the mailto: link stays under the length mail apps accept, shortened by whole lines.
+//   - the mailto: link stays under MAILTO_MAX: comments go first, then the "vs last week"
+//     lines, and the table (every row, days complete, the sparse note) is never cut, also
+//     in Hebrew, where every letter takes 6 characters of the encoded link.
 // Run by tests/test_weekly_summary_js.py (skipped where node is missing).
 
 "use strict";
@@ -112,6 +114,23 @@ test("email goes to current members, not an ended consultant or the sender", asy
   assert.deepEqual(recipients(null), []);
 });
 
+const fs = require("node:fs");
+const LOCALES = path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "locales");
+const HE = JSON.parse(fs.readFileSync(path.join(LOCALES, "he.json"), "utf-8"));
+/** t() with the real Hebrew strings, as the page uses them. */
+const heT = (key, vars = {}) => HE[key].replace(/\{(\w+)\}/g, (_, k) => String(vars[k]));
+const HE_OPTS = { ...OPTS, translate: heT, fmtDur: (m) => `${Math.floor(m / 60)} ש׳ ${m % 60} ד׳` };
+
+function heParts(mod, d, { changes = [], comments = [], notes = [] } = {}) {
+  const table = mod.summaryRows(d, HE_OPTS);
+  return mod.summaryParts(table, {
+    title: "גילי: סיכום שבועי", range: "השבוע יום ה׳, 3 בדצמ׳ – יום ד׳, 9 בדצמ׳, בהשוואה ליום ה׳, 26 בנוב׳ – יום ד׳, 2 בדצמ׳",
+    translate: heT, changes, comments, notes,
+  });
+}
+const bodyOf = (href) => decodeURIComponent(href.split("body=")[1]).split("\r\n");
+const TO = ["parent.two@example.com", "consultant@example.com"];
+
 test("the text has every row, the changes and the comments", async () => {
   const { summaryRows, summaryText } = await import(SUMMARY_JS);
   const table = summaryRows(data(), OPTS);
@@ -131,21 +150,82 @@ test("the text has every row, the changes and the comments", async () => {
 
 test("mailto link: recipients, subject and body, CRLF line ends", async () => {
   const { mailtoHref } = await import(SUMMARY_JS);
-  const href = mailtoHref({ to: ["a@example.com", "b+x@example.com"], subject: "Gili & week", body: "one\ntwo", shortened: "S" });
+  const parts = { table: ["one", "two"], sections: [] };
+  const href = mailtoHref({ to: ["a@example.com", "b+x@example.com"], subject: "Gili & week", parts, shortened: "S" });
   assert.equal(href, "mailto:a@example.com,b%2Bx@example.com?subject=Gili%20%26%20week&body=one%0D%0Atwo");
-  // Hebrew is percent-encoded too, and decodes back unchanged.
-  const he = mailtoHref({ to: [], subject: "סיכום", body: "שבוע", shortened: "S" });
+  const he = mailtoHref({ to: [], subject: "סיכום", parts: { table: ["שבוע"], sections: [] }, shortened: "S" });
   assert.equal(decodeURIComponent(he.split("body=")[1]), "שבוע");
 });
 
-test("a long summary is shortened by whole lines to fit a mailto link", async () => {
-  const { mailtoHref, MAILTO_MAX } = await import(SUMMARY_JS);
-  const body = Array.from({ length: 200 }, (_, i) => `line ${i} ${"x".repeat(20)}`).join("\n");
-  const href = mailtoHref({ to: ["a@example.com"], subject: "s", body, shortened: "(shortened)" });
-  assert.ok(href.length <= MAILTO_MAX, href.length);
-  const lines = decodeURIComponent(href.split("body=")[1]).split("\r\n");
-  assert.equal(lines.at(-1), "(shortened)");
-  assert.equal(lines[0], `line 0 ${"x".repeat(20)}`);
-  // Every kept line is whole.
-  for (const l of lines.slice(0, -2)) assert.match(l, /^line \d+ x{20}$/);
+test("Hebrew: the whole summary fits, with the changes and comments", async () => {
+  const mod = await import(SUMMARY_JS);
+  const changes = ["שעת השכבה מאוחרת ב־16 ד׳", "התעוררות מאוחרת ב־18 ד׳", "שינת לילה בערך אותו דבר",
+    "יקיצות בערך אותו דבר", "שינת יום בערך אותו דבר", "סך השינה בערך אותו דבר"];
+  const comments = ["יום ה׳, 3 בדצמ׳ · תנומה · דנה (הורה): נרדמה מהר הערב, בלי בכי.",
+    "יום ד׳, 9 בדצמ׳ · לילה · יועצת (יועץ/ת): כדאי להקדים את התנומה האחרונה ברבע שעה."];
+  const parts = heParts(mod, data(), { changes, comments });
+  const href = mod.mailtoHref({ to: TO, subject: "גילי: סיכום שינה", parts, shortened: HE["weekly.shortened"] });
+  assert.ok(href.length <= mod.MAILTO_MAX, href.length);
+  assert.deepEqual(bodyOf(href), mod.joinParts(parts).split("\n"));
+  assert.ok(!bodyOf(href).includes(HE["weekly.shortened"]));
+});
+
+test("Hebrew sparse week: every row, days complete and the note survive", async () => {
+  const mod = await import(SUMMARY_JS);
+  const d = data();
+  d.this_week.complete_days = 2;
+  const sparse = heT("weekly.sparse", { min: 3 });
+  const parts = heParts(mod, d, { notes: [sparse] });
+  const lines = bodyOf(mod.mailtoHref({ to: TO, subject: "s", parts, shortened: "S" }));
+  for (const key of ["card.bedtime", "card.wokeUp", "card.nightSleep", "card.wakings", "weekly.naps", "card.longest", "weekly.complete"]) {
+    assert.ok(lines.some((l) => l.startsWith(`${HE[key]}:`)), key);
+  }
+  assert.ok(lines.includes(heT("weekly.textLine", { label: HE["weekly.complete"], current: "2 מתוך 7", previous: "5 מתוך 7" })));
+  assert.ok(lines.includes(sparse));
+});
+
+test("too long: comments go first, then the changes; the table is never cut", async () => {
+  const mod = await import(SUMMARY_JS);
+  const comments = Array.from({ length: 40 }, (_, i) => `יום ה׳ · תנומה · דנה (הורה): הערה מספר ${i} ${"מילה ".repeat(15)}`);
+  const changes = ["שעת השכבה מאוחרת ב־16 ד׳", "התעוררות מאוחרת ב־18 ד׳"];
+  const parts = heParts(mod, data(), { changes, comments });
+  const href = mod.mailtoHref({ to: TO, subject: "s", parts, shortened: "(קוצר)" });
+  assert.ok(href.length <= mod.MAILTO_MAX, href.length);
+  const lines = bodyOf(href);
+  for (const l of parts.table) assert.ok(lines.includes(l), l);
+  for (const c of changes) assert.ok(lines.includes(`- ${c}`), c);
+  assert.equal(lines.at(-1), "(קוצר)");
+  const kept = comments.filter((c) => lines.includes(c));
+  assert.ok(kept.length > 0 && kept.length < comments.length);
+  assert.deepEqual(kept, comments.slice(0, kept.length), "the first comments are kept, in order");
+
+  // A cap so small that only the table fits: no comment, no change, no empty heading.
+  const tableOnly = mod.joinParts({ table: parts.table, sections: [] });
+  const max = mod.mailtoHref({ to: TO, subject: "s", parts: { table: parts.table, sections: [] }, shortened: "(קוצר)" }).length
+    + encodeURIComponent("\r\n\r\n(קוצר)").length;
+  const small = bodyOf(mod.mailtoHref({ to: TO, subject: "s", parts, shortened: "(קוצר)" }, max));
+  assert.deepEqual(small, [...tableOnly.split("\n"), "", "(קוצר)"]);
+  assert.ok(!small.includes(HE["weekly.comments"]) && !small.includes(HE["week.vs.previous_week"]));
+});
+
+test("one long comment is cut with … and the later ones stay", async () => {
+  const mod = await import(SUMMARY_JS);
+  const table = mod.summaryRows(data(), OPTS);
+  const long = `Sat 5 Dec · note · Dana (parent): ${"word ".repeat(400)}`;
+  const short = "Tue 8 Dec · nap · Consultant (consultant): move the last nap earlier";
+  const parts = mod.summaryParts(table, { title: "T", range: "R", translate: OPTS.translate, changes: [], comments: [long, short], notes: [] });
+  const max = mod.mailtoHref({ to: [], subject: "s", parts, shortened: "S" }, 1e9).length - 100;
+  const lines = bodyOf(mod.mailtoHref({ to: [], subject: "s", parts, shortened: "S" }, max));
+  assert.ok(lines.includes(short));
+  const cutLine = lines.find((l) => l.startsWith("Sat 5 Dec"));
+  assert.ok(cutLine.length <= mod.EMAIL_COMMENT_MAX && cutLine.length > mod.EMAIL_COMMENT_MAX - 10, cutLine.length);
+  assert.ok(cutLine.endsWith("…"));
+});
+
+test("recipients and subject alone over the cap: the table is still whole", async () => {
+  const mod = await import(SUMMARY_JS);
+  const parts = heParts(mod, data(), { comments: ["a comment"], changes: ["a change"] });
+  const many = Array.from({ length: 400 }, (_, i) => `member${i}@example.com`);
+  const lines = bodyOf(mod.mailtoHref({ to: many, subject: "s", parts, shortened: "S" }));
+  assert.deepEqual(lines, [...parts.table, "", "S"]);
 });

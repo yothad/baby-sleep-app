@@ -7,7 +7,10 @@ current members only), a sparse baby (no averages), Hebrew, print media (only th
 is printed), and that a consultant whose access ended can't read it.
 """
 
+import json
+import re
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -16,6 +19,18 @@ from playwright.sync_api import Page, expect
 from tests.e2e.harness import App, days_ago_at, en
 
 CONSULTANT = "qa.consultant@example.com"
+_HE = json.loads(
+    (Path(__file__).resolve().parents[2] / "src/baby_sleep/static/locales/he.json").read_text(
+        "utf-8"
+    )
+)
+
+
+def he(key: str, **values: object) -> str:
+    """The Hebrew UI string ``key`` with its ``{placeholders}`` filled."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), _HE[key])
+
+
 ENDED = "qa.consultant.ended@example.com"
 
 
@@ -130,6 +145,20 @@ def test_summary_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
     expect(page.locator("#weekly-email")).to_have_text("✉ שליחה במייל")
     # Nothing wider than the phone at 360 px.
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
+    # The Hebrew email has the whole table, "vs last week" and the comments heading: each
+    # Hebrew letter takes 6 characters of the encoded link, which once cut it after 4 rows.
+    href = page.locator("#weekly-email").get_attribute("href") or ""
+    assert len(href) <= 8000
+    body = unquote(urlsplit(href).query.split("body=", 1)[1]).split("\r\n")
+    rows = page.locator("#weekly-rows tr")
+    assert rows.count() == 7
+    for i in range(7):
+        label = rows.nth(i).locator("th").inner_text()
+        cur, prev = rows.nth(i).locator("td").all_inner_texts()
+        assert he("weekly.textLine", label=label, current=cur, previous=prev) in body, label
+    assert he("week.vs.previous_week") in body
+    assert he("weekly.comments") in body
+    assert he("weekly.shortened") not in body
     assert not app.page_errors, app.page_errors
 
 
@@ -150,6 +179,8 @@ def test_sparse_week_shows_no_averages(app: App) -> None:
     assert _row(page, "bedtime") == ["–", "–"]
     assert _row(page, "complete")[0] == en("weekly.completeValue", n=s7["complete_days"], days=7)
     expect(page.locator("#weekly-sparse")).to_have_text(en("weekly.sparse", min=3))
+    # As on the main-screen card: this week is too thin to compare (not "Last week: …").
+    expect(page.locator("#weekly-changes .dash-note")).to_have_text(en("week.tooFewAlone"))
     expect(page.locator("#weekly-comments")).to_have_text(en("weekly.noComments"))
 
 

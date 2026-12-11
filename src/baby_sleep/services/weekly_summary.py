@@ -27,6 +27,7 @@ from baby_sleep.sleepstats.daily import sleep_day_of
 from baby_sleep.sleepstats.rules import RULES
 from baby_sleep.sleepstats.store import find_last_night, load_daily
 from baby_sleep.sleepstats.windows import WindowSummary, summarize
+from baby_sleep.tuning import WEEKLY_COMMENTS_MAX
 
 
 def _summary_out(w: WindowSummary) -> StatsSummaryOut:
@@ -47,7 +48,9 @@ class WeeklySummaryService:
         UTC) and the week before; empty until there is a completed night."""
         end = find_last_night(self.db, self.baby, now)
         if end is None:
-            return WeeklySummaryOut(this_week=None, previous_week=None, changes=None, comments=[])
+            return WeeklySummaryOut(
+                this_week=None, previous_week=None, changes=None, comments=[], more_comments=0
+            )
         # The 30 days /stats/compare loads, so its comparison is rebuilt from the same rows.
         rows = load_daily(self.db, self.baby.id, end - timedelta(days=MONTH - 1), end)
         this_week = summarize(rows, end, WEEK)
@@ -55,11 +58,15 @@ class WeeklySummaryService:
         vs_last = next(
             c for c in compare_week(rows, end).comparisons if c.against == "previous_week"
         )
+        comments = self.comments(this_week.start, this_week.end, now)
+        # The newest WEEKLY_COMMENTS_MAX only (still oldest first); the page says how many more.
+        shown = comments[-WEEKLY_COMMENTS_MAX:] if WEEKLY_COMMENTS_MAX else []
         return WeeklySummaryOut(
             this_week=_summary_out(this_week),
             previous_week=_summary_out(previous),
             changes=vs_last,
-            comments=self.comments(this_week.start, this_week.end, now),
+            comments=shown,
+            more_comments=len(comments) - len(shown),
         )
 
     def _local(self, d: date, t: time) -> datetime:

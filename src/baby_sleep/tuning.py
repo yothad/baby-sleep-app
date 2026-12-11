@@ -191,3 +191,10 @@ SUPABASE_INVITE_TIMEOUT_SECONDS = 20
 # (DEVELOPMENT.md §2). This is the off switch: set it to False to hide the bands in production.
 # Safe values: True or False.
 TYPICAL_RANGES_IN_PRODUCTION = True
+
+# ---------- weekly summary (#23) ----------
+
+# The most comments the weekly summary shows: the newest ones of the week, with "…and n more
+# in the log" for the rest, so the page still prints on about one A4 page and the email stays
+# a reasonable size. Unit: comments. Safe range: 20 to 100.
+WEEKLY_COMMENTS_MAX = 50

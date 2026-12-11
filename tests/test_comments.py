@@ -1,5 +1,9 @@
 """Comments by parents and the consultant."""
 
+import uuid
+
+from baby_sleep.models import Comment
+
 
 def _sleep(client, world) -> str:
     body = {"start_at": "2026-10-01T10:00:00+00:00", "end_at": "2026-10-01T11:00:00+00:00"}
@@ -67,3 +71,23 @@ def test_deleting_sleep_deletes_its_comments(client, world, db_session_factory):
     client.post(url, json={"body": "x", "sleep_session_id": sid}, headers=world.mom)
     client.delete(f"/api/babies/{world.baby_id}/sleep/{sid}", headers=world.mom)
     assert client.get(url, headers=world.mom).json() == []
+
+
+def test_author_whose_account_is_gone_shows_as_former_member(client, world, db_session_factory):
+    """``comment_out`` (shared by this screen and the weekly summary, #23): a comment whose
+    author's account was deleted (``author_id`` set to NULL) keeps its text, by "Former
+    member", with no role."""
+    url = f"/api/babies/{world.baby_id}/comments"
+    cid = client.post(url, json={"body": "old note"}, headers=world.dad).json()["id"]
+    with db_session_factory() as db:
+        c = db.get(Comment, uuid.UUID(cid))
+        assert c is not None
+        c.author_id = None
+        db.commit()
+    [c] = client.get(url, headers=world.mom).json()
+    assert (c["body"], c["author_name"], c["author_role"], c["is_mine"]) == (
+        "old note",
+        "Former member",
+        None,
+        False,
+    )

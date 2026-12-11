@@ -1907,6 +1907,16 @@ function commentHtml(c) {
   return `<li><span class="weekly-comment-meta">${meta}</span><span class="weekly-comment-body" dir="auto">${escapeHtml(c.body)}</span></li>`;
 }
 
+/** "vs last week" on the page: the card's own lines (comparisonHtml, #34). When this week
+ *  has too few complete days to compare, one line says so, as on the card (weekHtml), rather
+ *  than "Last week: 7 of 7 days complete · not enough to compare yet". */
+function weeklyChangesHtml(thisWeek, c) {
+  if (thisWeek.complete_days < c.min_complete_days) {
+    return `<h5>${t(`week.vs.${c.against}`)}</h5><p class="dash-note">${t("week.tooFewAlone")}</p>`;
+  }
+  return comparisonHtml(c);
+}
+
 /** The "vs last week" lines as plain text, read from the HTML the card uses (#34), so the
  *  email says exactly what the page shows. */
 function changeLines(html) {
@@ -1942,27 +1952,30 @@ function drawWeekly() {
   $("weekly-sparse").textContent = notes.join(" ");
   $("weekly-sparse").hidden = !notes.length;
 
-  const changesHtml = data.changes ? comparisonHtml(data.changes) : "";
+  const changesHtml = data.changes ? weeklyChangesHtml(data.this_week, data.changes) : "";
   $("weekly-changes").innerHTML = changesHtml;
   $("weekly-changes").hidden = !changesHtml;
 
   const comments = data.comments.map(weeklyComment);
+  // Only the newest comments come (WEEKLY_COMMENTS_MAX on the server); say how many more.
+  const moreLine = data.more_comments ? tn("weekly.moreComments", data.more_comments, { n: data.more_comments }) : "";
   $("weekly-comments").innerHTML = comments.length
-    ? comments.map(commentHtml).join("")
+    ? comments.map(commentHtml).join("") + (moreLine ? `<li class="dash-note">${escapeHtml(moreLine)}</li>` : "")
     : `<li class="dash-note">${escapeHtml(t("weekly.noComments"))}</li>`;
   $("weekly-footer").textContent = t("weekly.footer", { date: fmtDate(new Date().toISOString()) });
 
-  // The same text for the email and the share sheet.
-  const body = figures.summaryText(table, {
+  // The same text for the email and the share sheet; the email may be shortened (comments
+  // first, never the table), the share sheet always gets it whole.
+  const parts = figures.summaryParts(table, {
     title, range, notes, translate: (key, vars) => t(key, vars),
     changes: changesHtml ? changeLines(changesHtml) : [],
-    comments: comments.map(commentLine),
+    comments: [...comments.map(commentLine), ...(moreLine ? [moreLine] : [])],
   });
   const subject = t("weekly.subject", { baby, range: weekRange(data.this_week) });
   $("weekly-email").href = figures.mailtoHref({
-    to: figures.recipients(members?.members), subject, body, shortened: t("weekly.shortened"),
+    to: figures.recipients(members?.members), subject, parts, shortened: t("weekly.shortened"),
   });
-  weekly.share = { title: subject, text: body };
+  weekly.share = { title: subject, text: figures.joinParts(parts) };
   // The share sheet (Web Share API) where the phone has one: any mail or chat app, no
   // recipients filled in.
   $("weekly-share").hidden = typeof navigator.share !== "function";

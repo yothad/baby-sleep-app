@@ -18,9 +18,19 @@ const ROWS = [
   ["longest", "card.longest", "duration", "longest_stretch_median_min"],
 ];
 
-/** The longest mailto: link we make. Some mail apps and browsers cut links near 2,000
- *  characters, so a longer summary is shortened (the full text is on the page). */
-export const MAILTO_MAX = 1900;
+/** The longest mailto: link we aim for, in characters of the encoded link.
+ *
+ *  The link is encoded, so a Hebrew letter takes 6 characters ("%D7%A9"): the Hebrew table
+ *  alone is about 3,000. The old ~2,000 limit came from old desktop browsers; the phone mail
+ *  apps this button opens (Android intents, iOS Mail, Gmail) take links far longer. 8,000
+ *  stays under the 8 KB request line many web servers accept, for a desktop browser that
+ *  hands mailto: to a webmail site. Up to it, nothing is cut; past it, comments go first,
+ *  then the "vs last week" lines, and the table is never cut (shortenedBody). */
+export const MAILTO_MAX = 8000;
+
+/** A comment longer than this is cut with "…" in the email (the page shows it whole), so
+ *  one long note can't push the later ones out. */
+export const EMAIL_COMMENT_MAX = 300;
 
 /** "–": no value, or too few complete days for an average. */
 export const NONE = "–";
@@ -76,15 +86,17 @@ export function recipients(members) {
 }
 
 /**
- * The summary as plain text, for the email body and the share sheet.
+ * The summary as plain-text parts, for the email body and the share sheet.
  *
- * @param data   GET /stats/weekly.
  * @param table  summaryRows(data, ...), not null.
  * @param parts  { title, range, changes: [line], comments: [line], notes: [line], translate }
  *               `changes` are the "vs last week" lines as the page shows them (#34);
  *               `comments` are already formatted "Fri 4 Dec · Dana (parent): text".
+ * @returns { table: [line], sections: [{ heading, lines, trim? }] }: the table part (title,
+ *          range, every row, days complete and the sparse note) is never shortened; the
+ *          sections are, in the order they can be given up: comments first, then changes.
  */
-export function summaryText(table, parts) {
+export function summaryParts(table, parts) {
   const { title, range, changes, comments, notes, translate: t } = parts;
   const lines = [title, range, ""];
   for (const r of table.rows) {
@@ -93,11 +105,51 @@ export function summaryText(table, parts) {
   lines.push(t("weekly.textLine", {
     label: t("weekly.complete"), current: table.complete.current, previous: table.complete.previous,
   }));
-  if (notes.length) lines.push(...notes);
-  if (changes.length) lines.push("", t("week.vs.previous_week"), ...changes.map((c) => `- ${c}`));
-  lines.push("", t("weekly.comments"));
-  lines.push(...(comments.length ? comments : [t("weekly.noComments")]));
-  return lines.join("\n");
+  lines.push(...notes);
+  const sections = [];
+  if (changes.length) sections.push({ heading: t("week.vs.previous_week"), lines: changes.map((c) => `- ${c}`) });
+  sections.push(comments.length
+    ? { heading: t("weekly.comments"), lines: comments, trim: true }
+    : { heading: t("weekly.comments"), lines: [t("weekly.noComments")] });
+  return { table: lines, sections };
+}
+
+/** The parts as one text: the table, then each section after a blank line. */
+export function joinParts({ table, sections }) {
+  return [...table, ...sections.flatMap((s) => ["", s.heading, ...s.lines])].join("\n");
+}
+
+/** The full summary as plain text (the share sheet). */
+export function summaryText(table, parts) {
+  return joinParts(summaryParts(table, parts));
+}
+
+/** `text` cut to `max` characters with "…", at most. */
+function cut(text, max) {
+  return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * The email body: the whole summary if `fits(body)`, else shortened. Long comments are cut
+ * first (EMAIL_COMMENT_MAX); then lines are given up from the end of the last section
+ * (the comments), then from the one before (the "vs last week" lines); a section with no
+ * line left loses its heading too. The table is never cut, even if it doesn't fit alone:
+ * then the body is the table and `shortened`, and the person can use Share or the page.
+ * `shortened` is added whenever something was left out.
+ */
+export function shortenedBody(parts, fits, shortened) {
+  const full = joinParts(parts);
+  if (fits(full)) return full;
+  const sections = parts.sections.map((s) => ({
+    ...s, lines: s.trim ? s.lines.map((l) => cut(l, EMAIL_COMMENT_MAX)) : [...s.lines],
+  }));
+  const body = () => `${joinParts({ table: parts.table, sections })}\n\n${shortened}`;
+  while (sections.length && !fits(body())) {
+    const last = sections[sections.length - 1];
+    last.lines.pop();
+    if (!last.lines.length) sections.pop();
+  }
+  return body();
 }
 
 /** Email addresses for the "to" part of a mailto: link (the "@" left as it is, which every
@@ -108,17 +160,13 @@ function encodeTo(to) {
 
 /**
  * A mailto: link that opens the phone's own mail app with the summary filled in: nothing is
- * sent by our server (no mail service, #172). Lines end with CRLF (RFC 6068). When the
- * link would pass `max` characters, whole lines are dropped from the end of the body and
- * `shortened` is added, so the link still opens.
+ * sent by our server (no mail service, #172). Lines end with CRLF (RFC 6068). `parts` are
+ * summaryParts(...); past `max` characters they are shortened by shortenedBody. The link is
+ * at most `max` long unless the recipients, the subject and the table alone are longer:
+ * the table is kept whole even then.
  */
-export function mailtoHref({ to, subject, body, shortened }, max = MAILTO_MAX) {
+export function mailtoHref({ to, subject, parts, shortened }, max = MAILTO_MAX) {
   const head = `mailto:${encodeTo(to)}?subject=${encodeURIComponent(subject)}&body=`;
-  const enc = (lines) => encodeURIComponent(lines.join("\r\n"));
-  let lines = body.split("\n");
-  if ((head + enc(lines)).length <= max) return head + enc(lines);
-  while (lines.length && (head + enc([...lines, "", shortened])).length > max) {
-    lines = lines.slice(0, -1);
-  }
-  return head + enc([...lines, "", shortened]);
+  const enc = (text) => encodeURIComponent(text.replace(/\n/g, "\r\n"));
+  return head + enc(shortenedBody(parts, (text) => (head + enc(text)).length <= max, shortened));
 }

@@ -454,5 +454,7 @@
   "weekly.textLine": "{label}: {current} (previous week: {previous})",
   "weekly.shortened": "(Shortened to fit an email link: the full summary is in the app.)",
   "weekly.noData": "No completed night logged yet. The summary appears after the first full night.",
-  "weekly.loadFailed": "Couldn't load the summary. Check the connection and try again."
+  "weekly.loadFailed": "Couldn't load the summary. Check the connection and try again.",
+  "weekly.moreComments": "…and {n} more comments in the log",
+  "weekly.moreComments.one": "…and one more comment in the log"
 }

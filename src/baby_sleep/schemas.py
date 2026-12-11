@@ -774,7 +774,8 @@ class WeeklySummaryOut(BaseModel):
     * ``previous_week``: ``summarize()`` over the 7 sleep days before it.
     * ``changes``: ``GET /stats/compare``'s "vs last week" comparison, unchanged, for the
       plain-words lines (#34).
-    * ``comments``: the comments of this week's sleep days, oldest first.
+    * ``comments``: the comments of this week's sleep days, oldest first: the newest
+      ``tuning.WEEKLY_COMMENTS_MAX`` of them; ``more_comments`` counts the ones left out.
 
     All null (and no comments) until the baby has a completed night.
     """
@@ -783,6 +784,7 @@ class WeeklySummaryOut(BaseModel):
     previous_week: StatsSummaryOut | None
     changes: Comparison | None
     comments: list[WeeklyCommentOut]
+    more_comments: int = Field(ge=0)
 
 
 # ---------- chat ----------

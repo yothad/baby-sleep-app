@@ -454,5 +454,7 @@
   "weekly.textLine": "{label}: {current} (שבוע קודם: {previous})",
   "weekly.shortened": "(קוצר כדי להיכנס לקישור מייל: הסיכום המלא נמצא באפליקציה.)",
   "weekly.noData": "עדיין לא נרשם לילה שלם. הסיכום יופיע אחרי הלילה המלא הראשון.",
-  "weekly.loadFailed": "לא הצלחנו לטעון את הסיכום. בדקו את החיבור ונסו שוב."
+  "weekly.loadFailed": "לא הצלחנו לטעון את הסיכום. בדקו את החיבור ונסו שוב.",
+  "weekly.moreComments": "…ועוד {n} הערות ביומן",
+  "weekly.moreComments.one": "…ועוד הערה אחת ביומן"
 }
