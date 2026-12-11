@@ -274,8 +274,8 @@ function forgetFailedRefresh() {
  * whole call: getting a fresh access token from Supabase, the request, and the refresh and
  * resend after a 401 (review on #122), so the button can't stay disabled for minutes.
  * `signal` is that limit, passed on to the resend after a 401 (callers use `timeoutMs`). */
-async function apiFetch(path, { method = "GET", body, retry = true, auth = true, timeoutMs = null, signal = null } = {}) {
-  if (timeoutMs) return withTimeLimit(timeoutMs, (limit) => apiFetch(path, { method, body, retry, auth, signal: limit }));
+async function apiFetch(path, { method = "GET", body, retry = true, auth = true, timeoutMs = null, signal = null, onlyIf = null } = {}) {
+  if (timeoutMs) return withTimeLimit(timeoutMs, (limit) => apiFetch(path, { method, body, retry, auth, signal: limit, onlyIf }));
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
   const accessToken = auth ? await beforeDeadline(token(), signal) : null;
@@ -289,10 +289,14 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   // to fetch") means nothing to a parent (issue #48).
   catch { throw noAnswer(signal); }
   if (res.status === 401 && accessToken) {
+    // ``onlyIf``: the request belongs to one person (a tap waiting on the phone, #26). If
+    // someone else has signed in meanwhile, refreshing would refresh *their* session and
+    // resend with it, and signing out would sign them out: count it as unanswered instead.
+    if (onlyIf && !onlyIf()) throw noAnswer(signal);
     if (retry) {
       // Our server refused the access token: get a new one and send the request once more.
       const { data, error } = await beforeDeadline(state.sb.auth.refreshSession(), signal);
-      if (data.session) return apiFetch(path, { method, body, retry: false, auth, signal });
+      if (data.session) return apiFetch(path, { method, body, retry: false, auth, signal, onlyIf });
       // No network or Supabase down: keep the session; the caller shows "try again" (#28).
       const failure = refreshFailure(error);
       if (failure) throw failure;
@@ -949,11 +953,11 @@ async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = st
 }
 /** POST /sleep/stop (isSleeping) or /sleep/start for ``babyId``, with ``at`` if given; returns
  *  the saved sleep. */
-function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false }) {
+function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false, onlyIf = null }) {
   // atLimit: the late WAKE UP popup's "At the automatic stop time" (#189), with ``at`` = the
   // limit. The server then saves that end as an automatic stop ("Was this right?" follows).
   const body = at ? (atLimit ? { at, at_limit: true } : { at }) : undefined;
-  return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
+  return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs, onlyIf });
 }
 /** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
  *  big-button WAKE UP that ended a seconds-long sleep (#76). */
@@ -1370,7 +1374,9 @@ async function syncTaps() {
   let result;
   try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS, ownTap); }
   finally { sync.running = false; }
-  if (state.me?.id !== userId) return; // signed out meanwhile: nothing of theirs to show
+  // Signed out meanwhile: nothing of theirs to show. Someone else signed in: their own
+  // waiting taps couldn't start while this sync ran, so plan a try for them (QA on #231).
+  if (state.me?.id !== userId) { if (state.me) scheduleSync(); return; }
   renderSyncStatus();
   if (result.waiting) scheduleSync(); else sync.delayMs = 0;
   if (!result.sent.length && !result.dropped.length) return;
@@ -1384,7 +1390,8 @@ async function syncTaps() {
  *  having landed already (an earlier try whose answer was lost) counts as sent: no duplicate.
  *  Never resent without its time: hours later, the server's "now" would be wrong. */
 async function sendQueued(item) {
-  try { return await postStartOrStop(item.isSleeping, item.at, { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit }); }
+  const onlyIf = () => ownTap(item); // and never with someone else's session (apiFetch's 401)
+  try { return await postStartOrStop(item.isSleeping, item.at, { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit, onlyIf }); }
   catch (e) {
     // Not for the check either once someone else has signed in: syncQueue then keeps it.
     if (!mayHaveLanded(item, e) || !ownTap(item)) throw e;

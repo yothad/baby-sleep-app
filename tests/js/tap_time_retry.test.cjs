@@ -1649,9 +1649,11 @@ test("queue: one sync at a time, and one timer at a time", async () => {
   const s = await queueOnMain();
   await tapWhileUnreachable(s);
   s.faults.push({ match: "/sleep/start", kind: "hold" });
+  const starts = s.posts("/start").length;
   const first = s.app.syncTaps(); await s.tick();
   await s.app.syncTaps(); await s.tick(); // e.g. the online event during the first
   assert.equal(s.held.length, 1, "the second call sent nothing");
+  assert.equal(s.posts("/start").length, starts + 1, "one POST for the two calls (review on #231)");
   s.held.shift().release();
   await first; await s.tick();
   assert.equal(s.server.sleeps["baby-a"].length, 1);
@@ -1675,4 +1677,52 @@ test("queue: signing out stops the sync timer and starts the backoff afresh", as
   assert.equal(timer.cleared, true);
   assert.equal(s.app.sync.timer, null);
   assert.equal(s.app.sync.delayMs, 0);
+});
+
+test("queue: another person with their own waiting tap signs in during a sync: theirs is tried next (QA on #231)", async () => {
+  const s = await queueOnMain();
+  // u2's SLEEP for baby B waits from an earlier session on this phone.
+  s.app.tapQueue.add({ userId: "u2", babyId: "baby-b", isSleeping: false, at: iso(T0 - 6e4) });
+  await tapWhileUnreachable(s); // u1's SLEEP for baby A
+  s.faults.push({ match: "/sleep/start", kind: "hold" });
+  const syncing = s.app.syncTaps(); await s.tick();
+  s.ctx.state.me = { id: "u2", babies: BABIES };
+  await s.app.syncTaps(); await s.tick(); // u2's app opens: a sync is still running
+  s.held.shift().release();
+  await syncing; await s.tick();
+  const timer = s.timers.find((h) => !h.cleared && !h.fired && h.fn === s.app.syncTaps);
+  assert.ok(timer, "a try is planned for u2");
+  timer.fired = true; await timer.fn(); await s.tick();
+  assert.equal(s.server.sleeps["baby-b"].length, 1, "u2's SLEEP sent");
+  assert.deepEqual(s.app.tapQueue.forUser("u2"), []);
+});
+
+test("queue: a waiting tap's request never answers a 401 for someone else (no refresh, no sign-out; review on #231)", async () => {
+  const s = sandbox();
+  fetchWorld(s);
+  let refreshed = false, signedOut = false, n = 0;
+  s.ctx.state.sb.auth.refreshSession = async () => { refreshed = true; return { data: { session: { access_token: "token-b" } }, error: null }; };
+  s.ctx.state.sb.auth.signOut = async () => { signedOut = true; };
+  s.ctx.fetch = async () => { n++; return { status: 401, ok: false }; };
+  await assert.rejects(s.app.apiFetch("/api/x", { method: "POST", body: {}, onlyIf: () => false }), (e) => e.status === 0);
+  assert.equal(n, 1, "not resent");
+  assert.equal(refreshed, false, "the other person's session is not refreshed");
+  assert.equal(signedOut, false, "nobody is signed out");
+  // Still the same person: the usual refresh and resend.
+  s.ctx.fetch = async () => (n++ === 1 ? { status: 401, ok: false } : { status: 200, ok: true });
+  await s.app.apiFetch("/api/x", { method: "POST", body: {}, onlyIf: () => true });
+  assert.equal(refreshed, true);
+});
+
+test("queue: a waiting tap is sent with a check that its person is still the one signed in", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  const checks = [];
+  const api = s.ctx.api;
+  s.ctx.api = (url, opts = {}) => { if (url.endsWith("/sleep/start")) checks.push(opts.onlyIf); return api(url, opts); };
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0](), true);
+  s.ctx.state.me = { id: "u2", babies: BABIES };
+  assert.equal(checks[0](), false);
 });
