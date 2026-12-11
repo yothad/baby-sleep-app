@@ -500,6 +500,43 @@ def test_a_consultant_sees_a_sleep_within_its_limit_as_running(
     assert client.get(_base(world), headers=world.mom).json() == log
 
 
+def _saved_nap_minutes(factory: sessionmaker[Session], world: World) -> int:
+    """The naps of sleep day DAY in the saved ``sleep_daily_stats``, which ``GET /stats``
+    (the stats card) reads."""
+    with factory() as s:
+        minutes = s.scalar(
+            select(SleepDailyStats.nap_min_total).where(
+                SleepDailyStats.baby_id == uuid.UUID(world.baby_id), SleepDailyStats.date == DAY
+            )
+        )
+    return minutes or 0
+
+
+def test_a_consultants_card_can_tell_the_overdue_sleep_is_not_counted_yet(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+) -> None:
+    """#199, option 3: the stats card (``GET /stats``, from the saved ``sleep_daily_stats``)
+    leaves out an overdue sleep that only a consultant has seen, while the log shows it
+    stopped. The card tells them from ``GET /stats/hints``, which it loads already: the stop
+    comes there with ``running: true`` (shown, not saved), until a parent's read saves it.
+    Then it is counted in the card's numbers and no longer ``running``, so the note goes."""
+    hints_path = f"/api/babies/{world.baby_id}/stats/hints"
+    before = _saved_nap_minutes(db_session_factory, world)
+    [hint] = client.get(hints_path, headers=world.consultant).json()["auto_stopped"]
+    assert hint["sleep_id"] == overdue_nap and hint["running"] is True
+    assert hint["night"] is False and hint["date"] == DAY.isoformat()
+    assert datetime.fromisoformat(hint["end_at"]) == at(DAY, 13)
+    assert _row(db_session_factory, overdue_nap).end_at is None  # the consultant saved nothing
+
+    client.get(_base(world), headers=world.dad)  # a parent opens the app: the stop is saved
+    [hint] = client.get(hints_path, headers=world.consultant).json()["auto_stopped"]
+    assert hint["sleep_id"] == overdue_nap and hint["running"] is False
+    assert _saved_nap_minutes(db_session_factory, world) == before + 180
+
+
 def _sleep_sheet_last_row(content: bytes) -> tuple[object, ...]:
     wb = load_workbook(io.BytesIO(content))
     return list(wb["Sleep log"].iter_rows(values_only=True))[-1]

@@ -5,7 +5,7 @@
 ## Work queue
 
 ### Do first
-~~#61 Excel export fails (500) for a baby with a Hebrew name (P1)~~ (done) · ~~#208 a parent's export shows an overdue sleep as "still asleep" (P1)~~ (done) · #199 consultant's stats card: note that an automatically stopped sleep isn't counted yet (P1; option 3, decided 10 Dec)
+~~#61 Excel export fails (500) for a baby with a Hebrew name (P1)~~ (done) · ~~#208 a parent's export shows an overdue sleep as "still asleep" (P1)~~ (done) · ~~#199 consultant's stats card: note that an automatically stopped sleep isn't counted yet (P1; option 3, decided 10 Dec)~~ (done)
 
 ### P1: next
 **Bugs**, in order: ~~#10 night = fixed 19:00–07:00 window~~ · ~~#28 installed app logs people out~~ · ~~#48 chat: failed send shows a raw error (retry, else "Please try again later")~~ · ~~#49 360 px: buttons wrap, Family sheet cut off~~ (done) · ~~#172 invitation emails fail on Render and the app still says "sent"~~ (done, v0.2.1) · ~~#180 demo window / flaky test~~ (done, v0.2.1) · ~~#178 invite tokens in the server access log~~ (done) · ~~#133 a parent's email written into a warning log~~ (done) · ~~#61 Hebrew-name Excel export (500)~~ (done) · ~~#208 parent's export and an overdue sleep~~ (done)

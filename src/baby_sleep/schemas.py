@@ -712,7 +712,9 @@ class HintAutoStopped(BaseModel):
 
     ``date`` and ``night`` come from ``sleepstats`` (the sleep day it belongs to, night or
     nap). ``running``: the sleep is still open in the log but past its limit, shown as it
-    will be once the stop is saved. Times are UTC, ``minutes`` its length as stopped."""
+    will be once the stop is saved; the consultant's stats card uses it to say that its
+    numbers (the saved stats) don't count that sleep yet (#199). Times are UTC, ``minutes``
+    its length as stopped."""
 
     sleep_id: uuid.UUID
     date: date
