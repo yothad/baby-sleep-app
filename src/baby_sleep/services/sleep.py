@@ -58,6 +58,9 @@ NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
 HAS_CONTENT = "This sleep has a note or comments"
 TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
 STILL_OPEN = "Only a finished sleep can be undone"
+# An edit made while the sleep looked open, after it ended meanwhile (an automatic stop from
+# the other phone, or their WAKE UP, #159). The app matches it (SLEEP_ENDED_MEANWHILE in app.js).
+SLEEP_ENDED_MEANWHILE = "This sleep has already ended"
 PAST_AUTO_STOP = "This sleep is past its automatic stop time; edit its end time instead"
 
 
@@ -256,7 +259,23 @@ def update_session(
     """Change a sleep's times, note and/or tags; anything not sent stays as it is.
 
     ``tags`` holds only the where/how tags the request sent: None there clears a tag (#21).
+
+    The row is read again under a row lock first (as in ``reopen_session``), so every check
+    runs on what is saved now. Otherwise an edit of an open sleep's start could race an
+    automatic stop from the other phone (#159): the edit would write only the new start,
+    and a start after the automatic end failed the end > start CHECK with a 500. Now an
+    edit of a sleep that was open when it was loaded, has ended since, and sends no end of
+    its own is refused with ``SLEEP_ENDED_MEANWHILE`` (409): the parent was looking at a
+    running sleep, so the app says it has ended and shows the status again.
     """
+    # Before the re-read: populate_existing refreshes this same object in place.
+    was_open = session.end_at is None
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    session = fresh
+    if was_open and session.end_at is not None and end is None:
+        raise SleepError(SLEEP_ENDED_MEANWHILE)
     # Only the times sent in this request are checked, so editing the notes of an older
     # entry still works even if it was saved with a future time before this rule.
     _reject_future(start, START_IN_FUTURE)
@@ -325,6 +344,50 @@ def has_later_sleep(db: Session, session: SleepSession) -> bool:
     return later is not None
 
 
+def reopen_refusal(
+    db: Session,
+    baby: Baby | None,
+    session: SleepSession,
+    still_asleep_at: datetime | None = None,
+) -> str | None:
+    """Why ``session`` can't be reopened now (the 409 message), or None if it can.
+
+    The one rule for "Still asleep: reopen" (#18): ``reopen_session`` refuses with this
+    message, and the log marks each row with ``can_reopen`` from it (#175), so the app offers
+    the button exactly when the server would accept it and never copies the rule. Refused:
+    * the sleep is open, or another one is (only one may be open);
+    * a later sleep exists (reopening this one would overlap it);
+    * its automatic stop time has passed (QA and review on #29): reopened, the next read would
+      end it again at once and replace a typed or WAKE UP end with the limit, so the parent
+      edits the end instead. A wake-up tapped by mistake a few minutes ago is still allowed.
+
+    ``still_asleep_at``: the "Still asleep" answer's time (#30); the automatic stop then counts
+    from it, as ``reopen_session`` stores it. None (the log's button) is a plain reopen: the
+    usual limit applies, whatever ``reviewed_at`` the sleep has now. Reads only, changes nothing.
+    """
+    if session.end_at is None or get_open_session(db, session.baby_id) is not None:
+        return ALREADY_SLEEPING
+    if has_later_sleep(db, session):
+        return NOT_MOST_RECENT_REOPEN
+    if baby is None:
+        return None
+    # Imported here: auto_stop builds on this module.
+    from baby_sleep.services.auto_stop import auto_stop_at
+
+    # Judged as the sleep would be once reopened: a copy with the reviewed_at the reopen
+    # saves, never added to the database session, so the sleep itself is untouched.
+    as_reopened = SleepSession(
+        id=session.id,
+        baby_id=session.baby_id,
+        start_at=session.start_at,
+        reviewed_at=still_asleep_at,
+    )
+    # The answer's own time for "Still asleep", so the request uses one clock.
+    if (still_asleep_at or _now()) >= auto_stop_at(db, baby, as_reopened):
+        return PAST_AUTO_STOP
+    return None
+
+
 def reopen_session(
     db: Session, session: SleepSession, still_asleep_at: datetime | None = None
 ) -> SleepSession:
@@ -347,20 +410,11 @@ def reopen_session(
     if fresh is None:
         raise SleepError("Sleep entry not found")
     session = fresh
-    if session.end_at is None or get_open_session(db, session.baby_id) is not None:
-        raise SleepError(ALREADY_SLEEPING)
-    if has_later_sleep(db, session):
-        raise SleepError(NOT_MOST_RECENT_REOPEN)
     baby = db.get(Baby, session.baby_id)
-    # Reopened past its automatic stop time, the next read would end it again at once (and
-    # replace a typed or WAKE UP end with the limit): refuse, and let the parent edit the end
-    # instead (QA and review on #29). Imported here: auto_stop builds on this module.
-    from baby_sleep.services.auto_stop import auto_stop_at
-
+    refusal = reopen_refusal(db, baby, session, still_asleep_at=still_asleep_at)
+    if refusal is not None:
+        raise SleepError(refusal)
     session.reviewed_at = still_asleep_at
-    # The answer's own time for "Still asleep", so the request uses one clock.
-    if baby is not None and (still_asleep_at or _now()) >= auto_stop_at(db, baby, session):
-        raise SleepError(PAST_AUTO_STOP)
     old = (session.start_at, session.end_at)
     session.end_at = None
     session.end_reason = None  # open again: it hasn't ended (#29)

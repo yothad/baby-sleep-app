@@ -123,6 +123,8 @@ function sandbox() {
     // The real one shows its toast inside the call, before saveWhen() closes the sheet.
     logStartOrStop: async (isStop) => ctx.app.toast(isStop ? "main.wokeLogged" : "main.sleepStarted"),
     refreshStatus: () => {}, openLog: async () => {},
+    // A fixed end offers the where/how chips (#159): another baby here, so no card.
+    state: { baby: { id: "baby-b" } }, offerSleepTags: () => {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
   };

@@ -436,7 +436,11 @@
   <!-- ===== "Earlier…": fell asleep / woke up X minutes ago, or fix the start of an ongoing sleep (#17) ===== -->
   <dialog id="when-dialog" class="sheet">
     <form id="when-form" method="dialog" novalidate>
-      <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
+      <!-- The ✕ is only on the "stopped automatically" question (#159); Cancel and Back close it too. -->
+      <div class="sheet-head">
+        <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
+        <button type="button" class="nudge-close" id="when-close" data-i18n-aria="common.close" aria-label="Close" hidden>✕</button>
+      </div>
       <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
       <label><span id="when-pick-label" data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
       <p class="error" id="when-error" role="alert"></p>

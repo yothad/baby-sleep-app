@@ -1021,6 +1021,9 @@ const FUTURE_REFUSALS = ["Start time cannot be in the future", "Wake-up time can
 // (a stop then comes before their new start; a start overlaps the sleep they ended).
 const ALREADY_SLEEPING = "Baby is already sleeping", NOT_SLEEPING = "Baby is not sleeping";
 const WAKE_BEFORE_START = "Wake-up time must be after the sleep start", OVERLAPS = "Overlaps an existing sleep entry";
+// An edit of a sleep's start refused because the sleep has ended meanwhile (an automatic stop
+// or the other parent's WAKE UP, #159): services/sleep.py's SLEEP_ENDED_MEANWHILE.
+const SLEEP_ENDED_MEANWHILE = "This sleep has already ended";
 
 async function onBigButton() {
   const btn = $("big-btn");
@@ -1262,7 +1265,12 @@ function cancelTap() {
   tap.wake?.();
   state.tap = null;
   // "Trying again…" would stay up to ~30 s over the next screen, though nothing will be tried
-  // (QA on #122). Any other toast (e.g. the Undo, which hideUndo handles) stays.
+  // (QA on #122).
+  hideTapRetrying();
+}
+/** Take "Couldn't save — trying again…" away once nothing more will be tried. Any other toast
+ *  (e.g. the Undo, which hideUndo handles) stays. */
+function hideTapRetrying() {
   const box = $("toast");
   if (!box.hidden && box.textContent === t("main.tapRetrying")) { clearTimeout(toast._t); box.hidden = true; }
 }
@@ -1311,6 +1319,7 @@ async function openWhen(sleepToEdit = null) {
   }
 
   $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-close").hidden = true;
   $("when-pick-label").textContent = t("when.pickTime");
   $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
@@ -1347,6 +1356,10 @@ function fixAutoStop(sleep, pressedAt) {
   $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
   $("when-options").innerHTML = "";
+  $("when-close").hidden = false; // only this question has the ✕ (#159)
+  // Both WAKE UP tries may have failed first: their "trying again…" would stay up to ~30 s
+  // behind the sheet, though nothing more is tried (#159).
+  hideTapRetrying();
   const f = $("when-form");
   f.at.value = toBabyInput(pressedAt);
   f.at.max = toBabyInput(Math.max(pressedAt, Date.now()));
@@ -1407,24 +1420,53 @@ function onWhenSubmit(ev) {
   saveWhen(new Date(ms).toISOString());
 }
 
+/** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
+ *  that sleep has ended since (#159): an automatic stop or the other parent's WAKE UP. The
+ *  server says so when it happened during the edit itself; when this phone was simply out of
+ *  date, it gives the usual 409 ("end_at must be after start_at", an overlap), so the status
+ *  is read to tell. False when that read fails: the server's message then shows, as before. */
+async function endedMeanwhile(sleep, e) {
+  if (!(e instanceof ApiError && e.status === 409)) return false;
+  if (e.message === SLEEP_ENDED_MEANWHILE) return true;
+  try {
+    const st = await api(`/api/babies/${sleep.baby_id}/sleep/status`);
+    return st?.current?.id !== sleep.id;
+  } catch { return false; }
+}
 /** Send the chosen time (ISO, or null for "now"); show the server's message if it refuses. */
 async function saveWhen(at) {
   if (when.busy) return; // a double tap must not log twice
+  const sleep = when.sleep;
   when.busy = true;
   $("when-error").textContent = "";
+  let fixed = null; // the sleep whose end "stopped automatically" fixed (#159)
   try {
     if (when.mode === "editStart") {
       await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { start_at: at } });
       toast(t("when.startUpdated"));
     } else if (when.mode === "fixEnd") {
-      await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
+      fixed = await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
       toast(t("when.endUpdated"));
     } else {
       await logStartOrStop(when.mode === "stop", at);
     }
-  } catch (e) { $("when-error").textContent = e.message; return; }
+  } catch (e) {
+    if (when.mode === "editStart" && await endedMeanwhile(when.sleep, e)) {
+      // The sheet is about a sleep that is no longer running: every retry would be refused
+      // again. Close it, say so in plain words, and show what the server has now (#159).
+      if (!$("when-dialog").open || when.sleep?.id !== sleep.id) return; // closed meanwhile
+      $("when-dialog").close();
+      toast(t("when.endedMeanwhile"));
+      $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
+      return;
+    }
+    $("when-error").textContent = e.message; return;
+  }
   finally { when.busy = false; }
   $("when-dialog").close();
+  // That wake-up gets the where/how chips, as a WAKE UP just logged does (#21, #159); not
+  // after a baby switch while saving: the card would show on the other baby's screen.
+  if (fixed && state.baby?.id === fixed.baby_id && !$("view-main").hidden) offerSleepTags(fixed);
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
 // ---------------- questions about the log (#30) ----------------
@@ -1475,6 +1517,7 @@ function openReview(p) {
   $("when-title").textContent = t(key, { baby: state.baby.name, ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("prompt.notNow");
+  $("when-close").hidden = true;
   $("when-error").textContent = "";
   const answers = [["right", "prompt.review.right"]].concat(p.can_still_asleep ? [["still_asleep", "prompt.review.stillAsleep"]] : []);
   $("when-options").innerHTML = answers.map(([a, key]) => `<button type="button" class="btn-option" data-answer="${a}">${t(key)}</button>`).join("");
@@ -2566,12 +2609,11 @@ async function openSleep(entry) {
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
-  // "Still asleep: reopen" only on the most recent sleep, when it has ended (#18); the log is
-  // newest first, so that's the first row. Not on a sleep the app stopped automatically: it is
-  // past its stop time, so a reopen would be ended again at once (#29); the parent edits the
-  // end instead. The server checks all of it again (409, its message shown below the sheet).
-  $("sleep-reopen").hidden = !isParent() || ongoing || state.log?.rows?.[0]?.id !== entry.id
-    || entry.end_reason === "auto_limit";
+  // "Still asleep: reopen" (#18) only where the server says it would accept it: the log row's
+  // can_reopen, worked out by the reopen endpoint's own rule (#175). That is the most recent
+  // sleep, ended, with nothing running, before its automatic stop time (#29); later the parent
+  // edits the end instead. A row without the flag (an older cached log) gets no button.
+  $("sleep-reopen").hidden = !isParent() || ongoing || entry.can_reopen !== true;
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
   $("sleep-dialog").showModal();
@@ -2612,7 +2654,16 @@ async function onReopenSleep() {
   busy(btn, true);
   $("sleep-error").textContent = "";
   try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
-  catch (e) { $("sleep-error").textContent = e.message; return; }
+  catch (e) {
+    // 409: the screen is out of date (the stop time has passed, or a newer sleep was logged
+    // meanwhile). Every such refusal means the same to the parent, so one translated message
+    // rather than the server's English (#175, #112), and the button goes. The sheet stays
+    // open for Edit. Anything else (offline) keeps its own message and the button.
+    const refused = e?.status === 409;
+    $("sleep-error").textContent = refused ? t("sleep.reopenRefused") : e.message;
+    if (refused) btn.hidden = true;
+    return;
+  }
   finally { busy(btn, false); }
   $("sleep-dialog").close();
   toast(t("sleep.reopened"));
@@ -3429,6 +3480,7 @@ $("big-btn").addEventListener("click", onBigButton);
 $("earlier-btn").addEventListener("click", () => openWhen());
 $("when-form").addEventListener("submit", onWhenSubmit);
 $("when-cancel").addEventListener("click", () => $("when-dialog").close());
+$("when-close").addEventListener("click", () => $("when-dialog").close());
 $("overdue-now").addEventListener("click", () => answerOverdue("now"));
 $("overdue-limit").addEventListener("click", () => answerOverdue("limit"));
 $("overdue-cancel").addEventListener("click", () => answerOverdue(null));

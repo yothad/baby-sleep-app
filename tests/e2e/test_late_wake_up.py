@@ -4,7 +4,10 @@ The phone loaded the status while the sleep was still within its limit; the limi
 passes and the parent taps WAKE UP. The app asks "End it now, or at the automatic stop
 time?". Only "At the automatic stop time" sends ``at_limit``, so only that end is saved as
 an automatic stop and gets "Was this right?" (Yotam on PR #179). "End it now" is a time the
-parent gave: a button stop, no question. The server-side edges are in ``test_auto_stop.py``
+parent gave: a button stop, no question. When the other phone has already stopped the sleep,
+"End it now" opens "This sleep was stopped automatically… When did the baby wake up?", with a
+✕ that keeps the automatic end and a Save that offers the where/how chips (#159). The
+server-side edges are in ``test_auto_stop.py``
 and the app's requests in ``tests/js/tap_time_retry.test.cjs``; here: the real screens.
 """
 
@@ -12,7 +15,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, Family, new_person
 from tests.e2e.test_earlier_sheet import _status, _when
@@ -76,3 +79,52 @@ def test_late_wake_up_popup(app: App, choice: str, reason: str) -> None:
     else:
         expect(page.locator("#when-dialog")).to_be_hidden()
         assert review is None
+
+
+def _overdue_on_screen(app: App) -> tuple[Family, Page]:
+    """A nap whose limit passed while the page was open, without the page reading again."""
+    family = _midday_family(app)
+    start = (datetime.now(UTC) - NAP_LIMIT + AHEAD).replace(microsecond=0)
+    family.api.add_sleep(family.baby_id, start)
+    limit = _when(_status(family)["auto_stop_at"])
+    page = app.open(family.parent)
+    expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
+    time.sleep(max(0.0, (limit - datetime.now(UTC)).total_seconds()) + 0.5)
+    return family, page
+
+
+@pytest.mark.parametrize("answer", ["close", "save"])
+def test_late_wake_up_after_the_other_phone_stopped_it(app: App, answer: str) -> None:
+    family, page = _overdue_on_screen(app)
+    _status(family)  # the other parent's phone reads: the nap is stopped at its limit
+    page.click("#big-btn")
+    page.click("#overdue-now")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    expect(page.locator("#when-title")).to_contain_text("stopped automatically")
+    expect(page.locator("#when-close")).to_be_visible()
+    if answer == "close":
+        page.click("#when-close")
+        expect(page.locator("#when-dialog")).to_be_hidden()
+        [sleep] = family.api.sleeps(family.baby_id)
+        assert sleep["end_reason"] == "auto_limit"
+        expect(page.locator("#tags-card")).to_be_hidden()
+    else:
+        page.click("#when-form button[type=submit]")
+        expect(page.locator("#when-dialog")).to_be_hidden()
+        expect(page.locator("#tags-card")).to_be_visible()
+        page.locator("#tags-chips .tag-chip").first.click()
+        expect(page.locator("#tags-chips .tag-chip").first).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        # The chip's save is its own request: wait for it to land.
+        for _ in range(50):
+            [sleep] = family.api.sleeps(family.baby_id)
+            if sleep["fell_asleep_where"] or sleep["fell_asleep_how"]:
+                break
+            time.sleep(0.1)
+        assert sleep["end_reason"] == "manual"
+        assert sleep["fell_asleep_where"] or sleep["fell_asleep_how"], "the chip was saved"
+    # The "Earlier…" sheet itself has no ✕: Cancel only, as before.
+    page.click("#earlier-btn")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    expect(page.locator("#when-close")).to_be_hidden()

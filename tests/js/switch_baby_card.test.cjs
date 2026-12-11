@@ -49,7 +49,7 @@ const CODE = [
   constLine("daysBefore"),
   ...["startRequest", "selectBaby", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
-    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "renderDashboard", "loadOlder",
+    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "loadOlder",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop"].map(topLevel), // cancelTap also closes the #29 questions
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
