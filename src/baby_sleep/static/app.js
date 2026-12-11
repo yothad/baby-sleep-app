@@ -307,7 +307,11 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
     const d = (await res.json().catch(() => ({}))).detail;
-    const e = new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
+    // Each problem as text: the app's own translation for a code it knows (a time before 2000,
+    // #156), else the server's English text. Each text once: a start and an end refused for
+    // the same reason say it once.
+    const text = (x) => (x.type === "too_early" ? t("when.err.tooEarly") : String(x.msg || "").replace(/^Value error, /, ""));
+    const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
     throw e;
@@ -2625,6 +2629,8 @@ const BULK_PROBLEM_KEYS = {
   bad_tag: "import.err.badTag",
   note_too_long: "import.err.noteTooLong",
   still_asleep: "import.err.stillAsleep",
+  // From the API too (manual add, edit, "Add several"): a time before 2000 (#156).
+  too_early: "when.err.tooEarly",
 };
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
@@ -2678,11 +2684,12 @@ function bulkProblemText(problem, sent, rows) {
 /** The texts shown under a row. An overlap names the other row by its number now; one whose
  *  other row was removed is dropped (there is nothing left on the screen to overlap). */
 function bulkProblemLines(row) {
-  return row.problems.flatMap((p) => {
+  const lines = row.problems.flatMap((p) => {
     if (!p.other) return [p.text];
     const n = bulk.rows.indexOf(p.other);
     return n < 0 ? [] : [t(p.key, { n: n + 1 })];
   });
+  return [...new Set(lines)]; // each text once: a start and an end before 2000 say it once (#156)
 }
 /** What a row's times are, to tell whether the parent changed them after a warning. */
 function bulkTimesKey(row) {
