@@ -334,6 +334,7 @@
   "deleteSleep.noteAndComments": "לשינה הזו יש הערה ו-{n} תגובות. גם הן יימחקו.",
   "deleteSleep.noteAndComments.one": "לשינה הזו יש הערה ותגובה אחת. גם הן יימחקו.",
   "sleep.reopen": "עדיין ישנים: לפתוח מחדש",
+  "sleep.reopenRefused": "אי אפשר לפתוח מחדש את השינה הזו עכשיו. כדי לשנות את שעת הסיום, יש להקיש על עריכה.",
   "sleep.reopened": "נפתח מחדש: עדיין ישנים",
   "when.startTitle": "מתי {baby} נרדם/ה?",
   "when.stopTitle": "מתי {baby} התעורר/ה?",

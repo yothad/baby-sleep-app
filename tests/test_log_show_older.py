@@ -183,9 +183,17 @@ def test_a_gap_longer_than_30_days_still_reaches_the_oldest_sleeps(client, world
     assert [len(s) for s in screens] == [1, 2]
 
 
+def _without_reopen(screens: list[list[dict]]) -> list[list[dict]]:
+    """The screens without each row's ``can_reopen``, which depends on the reader's role."""
+    return [[{k: v for k, v in r.items() if k != "can_reopen"} for r in s] for s in screens]
+
+
 def test_consultant_walks_the_same_pages_and_outsiders_get_404(client, world) -> None:
     _add_days(client, world, 40)
-    assert _walk(client, world, "consultant") == _walk(client, world)
+    consultant, parent = _walk(client, world, "consultant"), _walk(client, world)
+    # The same rows, except "Still asleep: reopen", which only a parent may use (#175).
+    assert not any(r["can_reopen"] for screen in consultant for r in screen)
+    assert _without_reopen(consultant) == _without_reopen(parent)
     r = client.get(
         f"/api/babies/{world.baby_id}/sleep",
         params={"until": datetime.now(UTC).isoformat(), "limit": 1},
