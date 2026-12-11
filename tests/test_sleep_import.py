@@ -684,6 +684,33 @@ def test_an_export_with_sleeps_in_the_repeated_hour_uploads_back_as_duplicates(
     assert _count(db_session_factory, baby) == 3
 
 
+def test_an_excel_time_near_a_minute_in_the_second_repeated_hour_uploads_back(
+    client: TestClient, world: World
+) -> None:
+    """#207 inside the repeated hour: a sleep 00:40 -> the second 01:30:59.7 (25 Oct 2026,
+    Jerusalem) is exported to Excel as 01:30:59.7. Only the cut time (01:30:59) read the
+    second way is the logged sleep, so both kinds of other reading must be tried together."""
+    _log(client, world, world.baby_id, "2026-10-25T00:40:00+03:00", "2026-10-25T01:30:59.700+02:00")
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx", headers=world.mom)
+    rows = _upload(client, world, exported.content, dry_run=True, name="log.xlsx").json()["rows"]
+    assert [x["status"] for x in rows] == ["duplicate"], rows
+
+
+def test_an_excel_time_rounded_into_the_spring_gap_is_read_cut(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#207 on the spring night (Jerusalem, 27 Mar 2026, 02:00 -> 03:00): a wake-up at
+    01:59:59.7 rounds to 02:00:00, a time that doesn't exist. Cut, it is 01:59:59, so the
+    exported line is the logged sleep (a duplicate), not a "clock gap" that blocks the file."""
+    _log(client, world, world.baby_id, "2026-03-27T01:00:00+02:00", "2026-03-27T01:59:59.700+02:00")
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx", headers=world.mom)
+    rows = _upload(client, world, exported.content, dry_run=True, name="log.xlsx").json()["rows"]
+    assert [x["status"] for x in rows] == ["duplicate"], rows
+    r = _upload(client, world, exported.content, name="log.xlsx")
+    assert r.status_code == 201 and r.json()["added"] == 0, r.text
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
 def test_a_sleep_waking_at_an_earlier_wall_time_in_the_repeated_hour_uploads_back(
     client: TestClient, world: World
 ) -> None:
@@ -976,8 +1003,9 @@ def test_an_export_with_seconds_near_a_whole_minute_uploads_back_as_duplicates(
 def test_a_csv_with_seconds_near_a_whole_minute_uploads_back_as_a_duplicate(
     client: TestClient, world: World
 ) -> None:
-    """#207, the CSV side: a hand-made CSV that keeps the seconds (11:00:59.700) is read cut
-    to the second, so it is the logged sleep 10:00:10 -> 11:00:59.7 to the minute."""
+    """#207, the CSV side, guarding behaviour that was already right (this PR doesn't change
+    it): a hand-made CSV that keeps the seconds (11:00:59.700) is read cut to the second, so
+    it is the logged sleep 10:00:10 -> 11:00:59.7 to the minute."""
     start = DAY + timedelta(hours=10, seconds=10)
     end = DAY + timedelta(hours=11, seconds=59, milliseconds=700)
     client.post(

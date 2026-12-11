@@ -276,7 +276,9 @@ def _cut_reading(value: object, tz: ZoneInfo, rounded: datetime | None) -> datet
     """
     if rounded is None or not isinstance(value, datetime) or value.microsecond < 500_000:
         return None
-    return _on_baby_clock(value.replace(tzinfo=None, microsecond=0), tz)
+    cut = _on_baby_clock(value.replace(tzinfo=None, microsecond=0), tz)
+    # None also when ``_read_time`` already took the cut time (rounded into the spring gap).
+    return None if cut == rounded else cut
 
 
 def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime | None:
@@ -284,6 +286,11 @@ def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime 
     if isinstance(value, datetime):  # a real date cell in Excel: a wall-clock time
         # Excel keeps times as fractions of a day, so 20:00 can come back a hair early.
         wall = (value + timedelta(microseconds=500_000)).replace(tzinfo=None, microsecond=0)
+        cut = value.replace(tzinfo=None, microsecond=0)
+        if _on_baby_clock(wall, tz) is None and _on_baby_clock(cut, tz) is not None:
+            # 01:59:59.7 on the spring night rounds into the hour the clocks skip (02:00);
+            # cut, it is a real time, the one the app shows (#207).
+            wall = cut
     else:
         text = _text(value)
         if not text:
