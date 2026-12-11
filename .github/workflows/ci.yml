@@ -1,10 +1,37 @@
-# Runs on every push and pull request. Render is set to deploy only when this passes.
+# Runs on pull requests that are ready for review and on every push to main and dev.
+# Render deploys main (production) and dev (staging) only when this passes.
+#
+# Kept cheap on purpose: the repo is private, so every minute counts against the free
+# GitHub Actions allowance (2,000 minutes a month), and the nightly agent cycle opens
+# many PRs. So:
+#   - draft PRs don't run CI (the agents run every check locally while drafting); it runs
+#     when a PR is marked ready for review, and on every push after that;
+#   - changes that touch only docs and notes don't run CI (paths-ignore below);
+#   - the tests run in parallel on the runner's cores (pytest-xdist, `-n auto`);
+#   - the Docker build is in docker.yml, and runs on PRs only when its inputs change.
 name: CI
 
 on:
   push:
     branches: [main, dev]   # Render deploys main (production) and dev (staging) after this passes
+    paths-ignore: # changes only to these files skip CI
+      - "docs/**"
+      - "design/**"
+      - "*.md"              # README, CLAUDE.md at the top level (not src/, knowledge/)
+      - ".claude/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
   pull_request:
+    # ready_for_review: a draft that is marked ready gets its first run then.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: # the same list as above
+      - "docs/**"
+      - "design/**"
+      - "*.md"              # README, CLAUDE.md at the top level (not src/, knowledge/)
+      - ".claude/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+  workflow_dispatch: # "Run workflow" by hand, e.g. to check a draft or a docs-only branch
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -12,6 +39,8 @@ concurrency:
 
 jobs:
   test:
+    # Skip draft PRs (see the top of this file). Pushes and manual runs always run.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -46,13 +75,15 @@ jobs:
       - name: Type check (mypy)
         run: uv run mypy src
 
+      # -n auto: one worker per CPU core (pytest-xdist). Each worker gets its own SQLite
+      # files, and on Postgres its own database (tests/conftest.py, pytest_configure).
       - name: Tests on SQLite
-        run: uv run pytest
+        run: uv run pytest -n auto
 
       - name: Tests on Postgres
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test_db
-        run: uv run pytest
+        run: uv run pytest -n auto
 
       - name: Migrations apply cleanly on Postgres and match the models
         env:
@@ -73,6 +104,7 @@ jobs:
   # migrations, then driven in Chromium with the fake sign-in (tests/e2e). Runs next to
   # `test` (which already runs the smoke tests), so CI takes no longer. About a minute.
   e2e:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -114,11 +146,3 @@ jobs:
           path: test-results/e2e/
           retention-days: 7
           if-no-files-found: ignore
-
-  docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - name: Docker image builds
-        run: docker build -t baby-sleep:ci .

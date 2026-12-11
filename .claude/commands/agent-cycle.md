@@ -18,7 +18,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
    3. `developer` builds it and opens a draft PR (label `agent`).
    4. `qa` re-tests the PR, then `reviewer` reviews it. Changes requested → back to the developer, up to 3 rounds.
    5. **Before merging or marking ready:** bring the branch up to date with the latest `dev` and rerun the checks (and QA's re-test if `dev` changed in the same area).
-      - **QA passed, `Review: approve`, CI green, chatbot check OK, and no "Needs your OK":** squash-merge into `dev` yourself (REST: `PUT /repos/yothad/baby-sleep-app/pulls/{n}/merge` with `merge_method=squash` and the PR title as `commit_title`), delete the branch, and note it for the report.
+      - **QA passed, `Review: approve`, chatbot check OK, and no "Needs your OK":** mark it ready for review, which starts CI (draft PRs run no CI, to save GitHub Actions minutes). Wait for that run to finish. Only a run started after the PR was marked ready counts: the "skipped" runs from its draft days are not green. If it fails, fix it like any other review point. When it is green (or no CI started because the PR changes only docs, `.claude/` or top-level `.md` files), squash-merge into `dev` yourself (REST: `PUT /repos/yothad/baby-sleep-app/pulls/{n}/merge` with `merge_method=squash` and the PR title as `commit_title`), delete the branch, and note it for the report.
       - **Has "Needs your OK":** mark it ready for review, labels `ready-for-yotam` and `needs-decision`. Don't merge.
       - **Not approved after round 3:** labels `review-unresolved` and `ready-for-yotam`, open points at the top of the PR. Don't merge.
    6. Repeat from 5.1.
