@@ -456,5 +456,6 @@
   "weekly.noData": "No completed night logged yet. The summary appears after the first full night.",
   "weekly.loadFailed": "Couldn't load the summary. Check the connection and try again.",
   "weekly.moreComments": "…and {n} more comments in the log",
-  "weekly.moreComments.one": "…and one more comment in the log"
+  "weekly.moreComments.one": "…and one more comment in the log",
+  "weekly.tooLongForLink": "The summary is too long for an email link here: open it in the Sleep Log app and use \"Print or save as PDF\" to attach it."
 }

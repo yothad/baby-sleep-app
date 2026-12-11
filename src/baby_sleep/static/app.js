@@ -1972,9 +1972,20 @@ function drawWeekly() {
     comments: [...comments.map(commentLine), ...(moreLine ? [moreLine] : [])],
   });
   const subject = t("weekly.subject", { baby, range: weekRange(data.this_week) });
-  $("weekly-email").href = figures.mailtoHref({
-    to: figures.recipients(members?.members), subject, parts, shortened: t("weekly.shortened"),
-  });
+  const to = figures.recipients(members?.members);
+  try {
+    // Phones take long mailto: links; a desktop (Windows above all) may ignore one over
+    // about 2,000 characters, so there the cap is lower, with a one-line fallback body.
+    const phone = figures.isPhone(navigator, (q) => window.matchMedia?.(q));
+    $("weekly-email").href = figures.mailtoHref(
+      { to, subject, parts, shortened: t("weekly.shortened"), tooLong: phone ? null : t("weekly.tooLongForLink") },
+      phone ? figures.MAILTO_MAX_PHONE : figures.MAILTO_MAX_DESKTOP,
+    );
+  } catch {
+    // The email link is extra: whatever goes wrong building it, the page still shows, and
+    // the button opens an email to the same people with the subject only.
+    $("weekly-email").href = `mailto:${to.map((a) => encodeURIComponent(a).replace(/%40/g, "@")).join(",")}?subject=${encodeURIComponent(subject)}`;
+  }
   weekly.share = { title: subject, text: figures.joinParts(parts) };
   // The share sheet (Web Share API) where the phone has one: any mail or chat app, no
   // recipients filled in.

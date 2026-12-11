@@ -7,9 +7,12 @@
 //   - a week with too few complete days shows "–", never a misleading average, and its
 //     "n of 7" count instead;
 //   - "Send by email" goes to current members only (not an ended consultant, not oneself);
-//   - the mailto: link stays under MAILTO_MAX: comments go first, then the "vs last week"
-//     lines, and the table (every row, days complete, the sparse note) is never cut, also
-//     in Hebrew, where every letter takes 6 characters of the encoded link.
+//   - the mailto: link stays under its cap (8,000 on a phone, 1,800 elsewhere): comments go
+//     first (the oldest), then the "vs last week" lines, and the table (every row, days
+//     complete, the sparse note) is never cut, also in Hebrew, where every letter takes 6
+//     characters of the encoded link; on a desktop where not even the table fits, the body
+//     is one line pointing to Print / save as PDF;
+//   - a long comment is cut by code points, so an emoji is never split.
 // Run by tests/test_weekly_summary_js.py (skipped where node is missing).
 
 "use strict";
@@ -165,7 +168,7 @@ test("Hebrew: the whole summary fits, with the changes and comments", async () =
     "יום ד׳, 9 בדצמ׳ · לילה · יועצת (יועץ/ת): כדאי להקדים את התנומה האחרונה ברבע שעה."];
   const parts = heParts(mod, data(), { changes, comments });
   const href = mod.mailtoHref({ to: TO, subject: "גילי: סיכום שינה", parts, shortened: HE["weekly.shortened"] });
-  assert.ok(href.length <= mod.MAILTO_MAX, href.length);
+  assert.ok(href.length <= mod.MAILTO_MAX_PHONE, href.length);
   assert.deepEqual(bodyOf(href), mod.joinParts(parts).split("\n"));
   assert.ok(!bodyOf(href).includes(HE["weekly.shortened"]));
 });
@@ -190,14 +193,14 @@ test("too long: comments go first, then the changes; the table is never cut", as
   const changes = ["שעת השכבה מאוחרת ב־16 ד׳", "התעוררות מאוחרת ב־18 ד׳"];
   const parts = heParts(mod, data(), { changes, comments });
   const href = mod.mailtoHref({ to: TO, subject: "s", parts, shortened: "(קוצר)" });
-  assert.ok(href.length <= mod.MAILTO_MAX, href.length);
+  assert.ok(href.length <= mod.MAILTO_MAX_PHONE, href.length);
   const lines = bodyOf(href);
   for (const l of parts.table) assert.ok(lines.includes(l), l);
   for (const c of changes) assert.ok(lines.includes(`- ${c}`), c);
   assert.equal(lines.at(-1), "(קוצר)");
   const kept = comments.filter((c) => lines.includes(c));
   assert.ok(kept.length > 0 && kept.length < comments.length);
-  assert.deepEqual(kept, comments.slice(0, kept.length), "the first comments are kept, in order");
+  assert.deepEqual(kept, comments.slice(-kept.length), "the newest comments are kept, in order");
 
   // A cap so small that only the table fits: no comment, no change, no empty heading.
   const tableOnly = mod.joinParts({ table: parts.table, sections: [] });
@@ -228,4 +231,48 @@ test("recipients and subject alone over the cap: the table is still whole", asyn
   const many = Array.from({ length: 400 }, (_, i) => `member${i}@example.com`);
   const lines = bodyOf(mod.mailtoHref({ to: many, subject: "s", parts, shortened: "S" }));
   assert.deepEqual(lines, [...parts.table, "", "S"]);
+});
+
+test("a comment is cut by code points: an emoji at the cut stays whole", async () => {
+  const mod = await import(SUMMARY_JS);
+  const text = `${"x".repeat(298)}😀😀 tail`;
+  const short = mod.cut(text, 300);
+  assert.equal(short, `${"x".repeat(298)}😀…`);
+  assert.doesNotThrow(() => encodeURIComponent(short));
+  // Through the whole email, as when the body is being shortened.
+  const table = mod.summaryRows(data(), OPTS);
+  const comments = [`Sat 5 Dec · note · Dana (parent): ${"x".repeat(264)}😀😀 tail`, ...Array.from({ length: 30 }, (_, i) => `c${i} ${"y".repeat(200)}`)];
+  const parts = mod.summaryParts(table, { title: "T", range: "R", translate: OPTS.translate, changes: [], comments, notes: [] });
+  assert.doesNotThrow(() => mod.mailtoHref({ to: [], subject: "s", parts, shortened: "S" }, 4000));
+});
+
+test("desktop: the lower cap, and one line when not even the table fits", async () => {
+  const mod = await import(SUMMARY_JS);
+  const tooLong = HE["weekly.tooLongForLink"];
+  // Hebrew: the table alone is past 1,800, so the email opens with the one-line body.
+  const heParts1 = heParts(mod, data(), { comments: ["הערה"], changes: ["שינוי"] });
+  const href = mod.mailtoHref({ to: TO, subject: "גילי: סיכום שינה", parts: heParts1, shortened: "S", tooLong }, mod.MAILTO_MAX_DESKTOP);
+  assert.ok(href.length <= mod.MAILTO_MAX_DESKTOP, href.length);
+  assert.ok(href.startsWith(`mailto:${TO.join(",")}?subject=`));
+  assert.deepEqual(bodyOf(href), [tooLong]);
+  // English: the table fits, so it is kept and only comments are given up, under 1,800.
+  const table = mod.summaryRows(data(), OPTS);
+  const comments = Array.from({ length: 20 }, (_, i) => `c${i} ${"y".repeat(100)}`);
+  const parts = mod.summaryParts(table, { title: "T", range: "R", translate: OPTS.translate, changes: ["a change"], comments, notes: [] });
+  const en = mod.mailtoHref({ to: TO, subject: "s", parts, shortened: "S", tooLong: "TOO LONG" }, mod.MAILTO_MAX_DESKTOP);
+  assert.ok(en.length <= mod.MAILTO_MAX_DESKTOP, en.length);
+  const lines = bodyOf(en);
+  for (const l of parts.table) assert.ok(lines.includes(l), l);
+  assert.ok(!lines.includes("TOO LONG"));
+  assert.equal(lines.at(-1), "S");
+});
+
+test("phone or not: the browser's own flag, or a finger as the main pointer", async () => {
+  const { isPhone } = await import(SUMMARY_JS);
+  const media = (coarse) => (q) => ({ matches: q === "(pointer: coarse)" && coarse });
+  assert.equal(isPhone({ userAgentData: { mobile: true } }, media(false)), true);
+  assert.equal(isPhone({ userAgentData: { mobile: false } }, media(false)), false);
+  assert.equal(isPhone({}, media(true)), true); // iOS Safari: no userAgentData
+  assert.equal(isPhone({}, media(false)), false);
+  assert.equal(isPhone({}, undefined), false);
 });

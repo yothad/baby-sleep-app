@@ -18,15 +18,23 @@ const ROWS = [
   ["longest", "card.longest", "duration", "longest_stretch_median_min"],
 ];
 
-/** The longest mailto: link we aim for, in characters of the encoded link.
+/** The longest mailto: link we make, in characters of the encoded link, on a phone and
+ *  elsewhere (Needs your OK on #227, option b).
  *
  *  The link is encoded, so a Hebrew letter takes 6 characters ("%D7%A9"): the Hebrew table
- *  alone is about 3,000. The old ~2,000 limit came from old desktop browsers; the phone mail
- *  apps this button opens (Android intents, iOS Mail, Gmail) take links far longer. 8,000
- *  stays under the 8 KB request line many web servers accept, for a desktop browser that
- *  hands mailto: to a webmail site. Up to it, nothing is cut; past it, comments go first,
- *  then the "vs last week" lines, and the table is never cut (shortenedBody). */
-export const MAILTO_MAX = 8000;
+ *  alone is about 3,000.
+ *  - Phones: the mail apps this button opens (iOS Mail, Gmail and others through Android
+ *    intents) take links far longer than 8,000; 8,000 also stays under the 8 KB request
+ *    line many web servers accept, should the link go to a webmail site.
+ *  - Elsewhere (desktop): on Windows, a mailto: link over about 2,048 characters is widely
+ *    reported to do nothing at all when clicked (Outlook, the Mail app; Microsoft gives
+ *    2,083 as the URL limit and less for protocol handlers), and Outlook may cut the body
+ *    near 1,800. So 1,800, and when not even the table fits, the email opens with a one-line
+ *    body pointing to Print / save as PDF, so the button always opens something.
+ *  Up to the cap nothing is cut; past it, comments go first (the oldest), then the "vs last
+ *  week" lines (shortenedBody). */
+export const MAILTO_MAX_PHONE = 8000;
+export const MAILTO_MAX_DESKTOP = 1800;
 
 /** A comment longer than this is cut with "…" in the email (the page shows it whole), so
  *  one long note can't push the later ones out. */
@@ -92,7 +100,7 @@ export function recipients(members) {
  * @param parts  { title, range, changes: [line], comments: [line], notes: [line], translate }
  *               `changes` are the "vs last week" lines as the page shows them (#34);
  *               `comments` are already formatted "Fri 4 Dec · Dana (parent): text".
- * @returns { table: [line], sections: [{ heading, lines, trim? }] }: the table part (title,
+ * @returns { table: [line], sections: [{ heading, lines, trim?, dropOldest? }] }: the table part (title,
  *          range, every row, days complete and the sparse note) is never shortened; the
  *          sections are, in the order they can be given up: comments first, then changes.
  */
@@ -109,7 +117,7 @@ export function summaryParts(table, parts) {
   const sections = [];
   if (changes.length) sections.push({ heading: t("week.vs.previous_week"), lines: changes.map((c) => `- ${c}`) });
   sections.push(comments.length
-    ? { heading: t("weekly.comments"), lines: comments, trim: true }
+    ? { heading: t("weekly.comments"), lines: comments, trim: true, dropOldest: true }
     : { heading: t("weekly.comments"), lines: [t("weekly.noComments")] });
   return { table: lines, sections };
 }
@@ -124,16 +132,19 @@ export function summaryText(table, parts) {
   return joinParts(summaryParts(table, parts));
 }
 
-/** `text` cut to `max` characters with "…", at most. */
-function cut(text, max) {
-  return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+/** `text` cut to `max` characters with "…", at most. Counted in code points (Array.from),
+ *  so an emoji is never split in half: half a surrogate pair makes encodeURIComponent throw. */
+export function cut(text, max) {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
 /**
  * The email body: the whole summary if `fits(body)`, else shortened. Long comments are cut
- * first (EMAIL_COMMENT_MAX); then lines are given up from the end of the last section
- * (the comments), then from the one before (the "vs last week" lines); a section with no
- * line left loses its heading too. The table is never cut, even if it doesn't fit alone:
+ * first (EMAIL_COMMENT_MAX); then lines are given up from the last section (the comments,
+ * the oldest first, so the email keeps the newest ones as the page does), then from the end
+ * of the one before (the "vs last week" lines); a section with no line left loses its
+ * heading too. The table is never cut, even if it doesn't fit alone:
  * then the body is the table and `shortened`, and the person can use Share or the page.
  * `shortened` is added whenever something was left out.
  */
@@ -146,7 +157,8 @@ export function shortenedBody(parts, fits, shortened) {
   const body = () => `${joinParts({ table: parts.table, sections })}\n\n${shortened}`;
   while (sections.length && !fits(body())) {
     const last = sections[sections.length - 1];
-    last.lines.pop();
+    if (last.dropOldest) last.lines.shift();
+    else last.lines.pop();
     if (!last.lines.length) sections.pop();
   }
   return body();
@@ -159,14 +171,26 @@ function encodeTo(to) {
 }
 
 /**
- * A mailto: link that opens the phone's own mail app with the summary filled in: nothing is
- * sent by our server (no mail service, #172). Lines end with CRLF (RFC 6068). `parts` are
- * summaryParts(...); past `max` characters they are shortened by shortenedBody. The link is
- * at most `max` long unless the recipients, the subject and the table alone are longer:
- * the table is kept whole even then.
+ * A mailto: link that opens the person's own mail app with the summary filled in: nothing
+ * is sent by our server (no mail service, #172). Lines end with CRLF (RFC 6068). `parts` are
+ * summaryParts(...); past `max` characters they are shortened by shortenedBody, and the
+ * table is kept whole. With `tooLong` (desktop), when even the table doesn't fit, the body
+ * is that one line instead, so the link stays short enough to open.
  */
-export function mailtoHref({ to, subject, parts, shortened }, max = MAILTO_MAX) {
+export function mailtoHref({ to, subject, parts, shortened, tooLong = null }, max = MAILTO_MAX_PHONE) {
   const head = `mailto:${encodeTo(to)}?subject=${encodeURIComponent(subject)}&body=`;
   const enc = (text) => encodeURIComponent(text.replace(/\n/g, "\r\n"));
-  return head + enc(shortenedBody(parts, (text) => (head + enc(text)).length <= max, shortened));
+  const fits = (text) => (head + enc(text)).length <= max;
+  if (tooLong && !fits(`${joinParts({ table: parts.table, sections: [] })}\n\n${shortened}`)) {
+    return head + enc(tooLong);
+  }
+  return head + enc(shortenedBody(parts, fits, shortened));
+}
+
+/** Whether this looks like a phone or tablet, for the mailto: cap: the browser says so
+ *  (navigator.userAgentData.mobile, Chromium), or the main pointer is a finger (coarse,
+ *  which also covers iOS Safari and Firefox on Android). `nav` and `media` are passed in
+ *  (navigator and matchMedia) so the node tests can run it. */
+export function isPhone(nav, media) {
+  return nav?.userAgentData?.mobile === true || Boolean(media?.("(pointer: coarse)")?.matches);
 }

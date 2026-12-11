@@ -63,8 +63,10 @@ def _row(page: Page, key: str) -> list[str]:
     return page.locator(f'#weekly-rows tr[data-row="{key}"] td').all_inner_texts()
 
 
-def _open_weekly_as_consultant(app: App, baby_id: str, lang: str = "en") -> Page:
-    page = app.open(app.auth.people[CONSULTANT], lang=lang)
+def _open_weekly_as_consultant(
+    app: App, baby_id: str, lang: str = "en", phone: bool = False
+) -> Page:
+    page = app.open(app.auth.people[CONSULTANT], lang=lang, phone=phone)
     page.locator(f'.client[data-id="{baby_id}"]').click()
     expect(page.locator("#view-log")).to_be_visible()
     page.click("#weekly-btn")
@@ -138,8 +140,14 @@ def test_print_shows_only_the_summary(app: App, qa_seed: dict[str, Any]) -> None
     assert color == "rgb(0, 0, 0)"
 
 
-def test_summary_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
-    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"], lang="he")
+def _email_body(page: Page) -> tuple[str, list[str]]:
+    href = page.locator("#weekly-email").get_attribute("href") or ""
+    return href, unquote(urlsplit(href).query.split("body=", 1)[1]).split("\r\n")
+
+
+def test_summary_in_hebrew_on_a_phone(app: App, qa_seed: dict[str, Any]) -> None:
+    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"], lang="he", phone=True)
+    assert page.evaluate("matchMedia('(pointer: coarse)').matches")
     assert page.evaluate("document.documentElement.dir") == "rtl"
     expect(page.locator("#view-summary .topbar-title")).to_have_text("סיכום שבועי")
     expect(page.locator("#weekly-email")).to_have_text("✉ שליחה במייל")
@@ -147,9 +155,8 @@ def test_summary_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
     # The Hebrew email has the whole table, "vs last week" and the comments heading: each
     # Hebrew letter takes 6 characters of the encoded link, which once cut it after 4 rows.
-    href = page.locator("#weekly-email").get_attribute("href") or ""
+    href, body = _email_body(page)
     assert len(href) <= 8000
-    body = unquote(urlsplit(href).query.split("body=", 1)[1]).split("\r\n")
     rows = page.locator("#weekly-rows tr")
     assert rows.count() == 7
     for i in range(7):
@@ -160,6 +167,40 @@ def test_summary_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
     assert he("weekly.comments") in body
     assert he("weekly.shortened") not in body
     assert not app.page_errors, app.page_errors
+
+
+def test_hebrew_email_on_a_desktop_opens_with_one_line(app: App, qa_seed: dict[str, Any]) -> None:
+    """A desktop (no touch): mailto: links over about 2,000 characters may do nothing on
+    Windows, and the Hebrew table alone is longer, so the email opens to the same people
+    with one line pointing to Print / save as PDF, and the page itself is whole."""
+    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"], lang="he")
+    assert not page.evaluate("matchMedia('(pointer: coarse)').matches")
+    href, body = _email_body(page)
+    assert len(href) <= 1800
+    assert body == [he("weekly.tooLongForLink")]
+    assert urlsplit(href).path.count("@") == 2  # the two parents
+    expect(page.locator("#weekly-rows tr")).to_have_count(7)
+    assert not app.page_errors, app.page_errors
+
+
+def test_page_still_draws_when_the_email_link_fails(app: App, qa_seed: dict[str, Any]) -> None:
+    """Building the email link throws (here: reading the phone check fails): the page still
+    shows, and the button opens an email to the same people with the subject only."""
+    page = app.open(app.auth.people[CONSULTANT])
+    page.add_init_script(
+        "Object.defineProperty(navigator, 'userAgentData', "
+        "{ get() { throw new Error('test: no userAgentData'); } });"
+    )
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    page.click("#weekly-btn")
+    expect(page.locator("#weekly")).to_be_visible()
+    expect(page.locator("#weekly-rows tr")).to_have_count(7)
+    href = page.locator("#weekly-email").get_attribute("href") or ""
+    parts = urlsplit(href)
+    assert parts.scheme == "mailto" and parts.path.count("@") == 2
+    assert parts.query.startswith("subject=") and "body=" not in parts.query
 
 
 def test_sparse_week_shows_no_averages(app: App) -> None:
