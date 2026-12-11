@@ -12,7 +12,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat", "bulk", "import", "trends"];
+  "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
@@ -1846,6 +1846,130 @@ function drawTrends() {
   }
 }
 
+// ---------------- weekly summary (#23) ----------------
+// One page a consultant or parent can print, save as PDF or send: this week vs the week
+// before, from GET /stats/weekly (sleepstats.summarize, the same numbers as GET /stats and
+// GET /stats/compare), and the week's comments. summary.js builds the table and the text;
+// the "vs last week" lines are the main-screen card's own (comparisonHtml, #34).
+// "Send by email" is a mailto: link: the phone's own mail app opens with the summary filled
+// in and the baby's current members as recipients. Our server sends nothing (#172: Render
+// blocks SMTP; #177: invitations go through Supabase only).
+const weekly = { data: null, members: null, figures: null, share: null };
+
+function openWeekly() {
+  show("summary");
+  loadWeekly();
+}
+
+/** Fetch the summary (and the members, for the email's recipients), load summary.js, draw. */
+async function loadWeekly() {
+  const stale = startRequest("weekly");
+  weekly.data = null;
+  $("weekly").hidden = true;
+  $("weekly-actions").hidden = true;
+  $("weekly-retry").hidden = true;
+  $("weekly-note").textContent = t("common.loading");
+  let data, members, figures;
+  try {
+    [data, members, figures] = await Promise.all([
+      api(babyPath("/stats/weekly")),
+      // The recipients are extra: without them the email opens with an empty "To".
+      api(babyPath("/members")).catch(() => null),
+      import("/summary.js"),
+    ]);
+  } catch {
+    if (!stale()) {
+      $("weekly-note").textContent = t("weekly.loadFailed");
+      $("weekly-retry").hidden = false;
+    }
+    return;
+  }
+  if (stale()) return;
+  Object.assign(weekly, { data, members, figures });
+  drawWeekly();
+}
+
+/** "Mon 23 Nov – Sun 29 Nov" for a week from the API. */
+const weekRange = (w) => t("weekly.range", { from: fmtSleepDay(w.start), to: fmtSleepDay(w.end) });
+
+/** One comment's parts: its day, night / nap / general note, author (role), and text. */
+function weeklyComment(c) {
+  const where = c.night == null ? t("weekly.onNote") : t(c.night ? "weekly.onNight" : "weekly.onNap");
+  const role = c.author_role ? ` (${t(`role.badge.${c.author_role}`)})` : "";
+  return { day: fmtSleepDay(c.sleep_day), where, author: c.author_name, role, body: c.body };
+}
+/** A comment as one line of the email text: "Thu 3 Dec · nap · Dana (parent): text". */
+const commentLine = (c) => `${[c.day, c.where, c.author + c.role].join(" · ")}: ${c.body}`;
+/** A comment on the page. The name and the text are isolated (<bdi>, dir="auto"), so a Latin
+ *  name or note in the Hebrew page, or the reverse, keeps its punctuation in place. */
+function commentHtml(c) {
+  const meta = [escapeHtml(c.day), escapeHtml(c.where), `<bdi>${escapeHtml(c.author)}</bdi>${escapeHtml(c.role)}`].join(" · ");
+  return `<li><span class="weekly-comment-meta">${meta}</span><span class="weekly-comment-body" dir="auto">${escapeHtml(c.body)}</span></li>`;
+}
+
+/** The "vs last week" lines as plain text, read from the HTML the card uses (#34), so the
+ *  email says exactly what the page shows. */
+function changeLines(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const items = [...box.querySelectorAll("li")].map((li) => li.textContent);
+  return items.length ? items : [...box.querySelectorAll(".dash-note")].map((p) => p.textContent);
+}
+
+function drawWeekly() {
+  const { data, members, figures } = weekly;
+  const table = figures.summaryRows(data, {
+    minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtHm, fmtDur, fmtNum,
+  });
+  if (!table) {
+    $("weekly-note").textContent = t("weekly.noData");
+    return;
+  }
+  $("weekly-note").textContent = "";
+  const baby = state.baby?.name ?? "";
+  const title = t("weekly.heading", { baby });
+  const range = t("weekly.ranges", { current: weekRange(data.this_week), previous: weekRange(data.previous_week) });
+  // The baby's name in <bdi>, so a Latin name keeps its place in a Hebrew heading.
+  $("weekly-heading").innerHTML = escapeHtml(t("weekly.heading", { baby: "\u0000" }))
+    .replace("\u0000", `<bdi>${escapeHtml(baby)}</bdi>`);
+  $("weekly-range").textContent = range;
+
+  const tr = (label, cur, prev, key) =>
+    `<tr data-row="${key}"><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(cur)}</td><td>${escapeHtml(prev)}</td></tr>`;
+  $("weekly-rows").innerHTML = table.rows.map((r) => tr(r.label, r.current, r.previous, r.key)).join("")
+    + tr(t("weekly.complete"), table.complete.current, table.complete.previous, "complete");
+  const notes = table.sparse ? [t("weekly.sparse", { min: DASH_MIN_COMPLETE })] : [];
+  $("weekly-sparse").textContent = notes.join(" ");
+  $("weekly-sparse").hidden = !notes.length;
+
+  const changesHtml = data.changes ? comparisonHtml(data.changes) : "";
+  $("weekly-changes").innerHTML = changesHtml;
+  $("weekly-changes").hidden = !changesHtml;
+
+  const comments = data.comments.map(weeklyComment);
+  $("weekly-comments").innerHTML = comments.length
+    ? comments.map(commentHtml).join("")
+    : `<li class="dash-note">${escapeHtml(t("weekly.noComments"))}</li>`;
+  $("weekly-footer").textContent = t("weekly.footer", { date: fmtDate(new Date().toISOString()) });
+
+  // The same text for the email and the share sheet.
+  const body = figures.summaryText(table, {
+    title, range, notes, translate: (key, vars) => t(key, vars),
+    changes: changesHtml ? changeLines(changesHtml) : [],
+    comments: comments.map(commentLine),
+  });
+  const subject = t("weekly.subject", { baby, range: weekRange(data.this_week) });
+  $("weekly-email").href = figures.mailtoHref({
+    to: figures.recipients(members?.members), subject, body, shortened: t("weekly.shortened"),
+  });
+  weekly.share = { title: subject, text: body };
+  // The share sheet (Web Share API) where the phone has one: any mail or chat app, no
+  // recipients filled in.
+  $("weekly-share").hidden = typeof navigator.share !== "function";
+  $("weekly").hidden = false;
+  $("weekly-actions").hidden = false;
+}
+
 // ---------------- "some days look incomplete" (#36) ----------------
 // GET /stats/hints decides everything: which days had an implausibly long time awake for
 // the age (the "Did you forget to log a sleep?" check, #30) and which sleeps the automatic
@@ -3345,6 +3469,14 @@ $("trends-center").addEventListener("click", (ev) => {
   if (!center || !trends.data) return;
   store.set("dashCenter", center);
   drawTrends();
+});
+$("weekly-btn").addEventListener("click", openWeekly);
+$("weekly-back").addEventListener("click", () => openLog());
+$("weekly-retry").addEventListener("click", loadWeekly);
+$("weekly-print").addEventListener("click", () => window.print());
+$("weekly-share").addEventListener("click", () => {
+  // A closed share sheet rejects the promise; that is not an error worth showing.
+  if (weekly.share) navigator.share(weekly.share).catch(() => {});
 });
 $("export-btn").addEventListener("click", onExport);
 $("export-csv-btn").addEventListener("click", onExportCsv);

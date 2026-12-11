@@ -441,3 +441,40 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgba(154, 148, 179, .35); border-radius: 2px; }
 /* The chart itself always reads left to right (oldest day on the left), also in Hebrew. */
 .trend-plot { direction: ltr; min-height: 180px; width: 100%; }
+
+/* ---------- weekly summary (#23) ---------- */
+.weekly { background: var(--surface); border-radius: var(--radius); padding: 14px 12px; display: grid; gap: 10px; min-width: 0; margin-top: 4px; }
+.weekly-heading { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.weekly-range { margin: 0; color: var(--muted); font-size: .85rem; }
+.weekly-table { width: 100%; border-collapse: collapse; font-size: .92rem; table-layout: fixed; }
+.weekly-table th, .weekly-table td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.weekly-table thead th { color: var(--muted); font-size: .78rem; font-weight: 600; }
+.weekly-table tbody th { font-weight: 400; color: var(--muted); width: 38%; }
+.weekly-table td { font-variant-numeric: tabular-nums; }
+.weekly-table tbody tr:last-child th, .weekly-table tbody tr:last-child td { border-bottom: 0; }
+.weekly-comments h3 { margin: 0 0 6px; font-size: .95rem; }
+.weekly-comment-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.weekly-comment-list li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.weekly-comment-meta { color: var(--muted); font-size: .78rem; }
+.weekly-comment-body { white-space: pre-wrap; font-size: .92rem; }
+.weekly-footer { margin: 0; color: var(--muted); font-size: .75rem; }
+.weekly-actions { display: grid; gap: 8px; margin-top: 12px; }
+.weekly-actions .btn-primary { display: block; text-align: center; text-decoration: none; }
+
+/* Printing the summary (browser "Print" or "Save as PDF"): one A4 page, black on white,
+   only the summary itself. The app's other screens are hidden anyway; the bars, buttons and
+   toasts are taken out here. */
+@page { size: A4; margin: 15mm; }
+@media print {
+  :root { color-scheme: light; }
+  html, body { background: #fff !important; color: #000; height: auto; }
+  #view-summary .topbar, .weekly-actions, #weekly-note, #weekly-retry, .install-bar, #toast, dialog { display: none !important; }
+  .view { min-height: 0; padding: 0; }
+  .weekly { background: none; padding: 0; border-radius: 0; gap: 8px; }
+  .weekly, .weekly-table, .weekly-table th, .weekly-table td, .weekly .dash-changes li { color: #000 !important; }
+  .weekly-range, .weekly-table thead th, .weekly-table tbody th, .weekly .dash-note, .weekly-comment-meta,
+  .weekly-footer, .weekly .dash-week h5 { color: #444 !important; }
+  .weekly-table th, .weekly-table td, .weekly .dash-week { border-color: #bbb; }
+  .weekly-table { font-size: 11pt; }
+  .weekly-table tr, .weekly-comment-list li { break-inside: avoid; }
+}

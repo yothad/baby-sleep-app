@@ -1,0 +1,172 @@
+"""The weekly summary page (#23) in a real browser: Log -> 🗓 Weekly summary, at 360 px.
+
+Checked against the API for the same window: every cell of "This week" is the summary of
+GET /stats?days=7, "Previous week" is GET /stats/weekly's (sleepstats.summarize over the 7
+days before), the complete-day counts, the week's comments, the "Send by email" link (the
+current members only), a sparse baby (no averages), Hebrew, print media (only the summary
+is printed), and that a consultant whose access ended can't read it.
+"""
+
+from datetime import timedelta
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from playwright.sync_api import Page, expect
+
+from tests.e2e.harness import App, days_ago_at, en
+
+CONSULTANT = "qa.consultant@example.com"
+ENDED = "qa.consultant.ended@example.com"
+
+
+def _fmt_num(x: float) -> str:
+    """fmtNum in app.js, in English: up to one decimal, no trailing ".0"."""
+    return f"{x:.1f}".rstrip("0").rstrip(".")
+
+
+def _fmt_dur(minutes: int) -> str:
+    """fmtDur in app.js, in English: "14h 05m", or "45m" under an hour."""
+    h, m = divmod(minutes, 60)
+    return en("dur.hm", h=h, m=f"{m:02d}") if h else en("dur.m", m=m)
+
+
+def _cells(s: dict[str, Any]) -> dict[str, str]:
+    """What the page should show for one week's summary (enough complete days)."""
+    naps = en("card.napsValue", n=_fmt_num(s["naps_mean"]), dur=_fmt_dur(s["nap_total_mean_min"]))
+    return {
+        "bedtime": s["bedtime_median"][:5],
+        "wake_time": s["wake_median"][:5],
+        "night_sleep": _fmt_dur(s["night_sleep_mean_min"]),
+        "wakings": _fmt_num(s["wakings_mean"]),
+        "naps": naps,
+        "longest": _fmt_dur(s["longest_stretch_median_min"]),
+        "complete": en("weekly.completeValue", n=s["complete_days"], days=7),
+    }
+
+
+def _row(page: Page, key: str) -> list[str]:
+    return page.locator(f'#weekly-rows tr[data-row="{key}"] td').all_inner_texts()
+
+
+def _open_weekly_as_consultant(app: App, baby_id: str, lang: str = "en") -> Page:
+    page = app.open(app.auth.people[CONSULTANT], lang=lang)
+    page.locator(f'.client[data-id="{baby_id}"]').click()
+    expect(page.locator("#view-log")).to_be_visible()
+    page.click("#weekly-btn")
+    expect(page.locator("#view-summary")).to_be_visible()
+    expect(page.locator("#weekly")).to_be_visible()
+    return page
+
+
+def test_summary_matches_the_stats_api(app: App, qa_seed: dict[str, Any]) -> None:
+    baby = qa_seed["babies"]["full"]
+    api = app.api(app.auth.people[CONSULTANT])
+    s7 = api.get(f"/api/babies/{baby}/stats", params={"days": 7})["summary"]
+    weekly = api.get(f"/api/babies/{baby}/stats/weekly")
+    assert weekly["this_week"] == s7, "the API's week is the 7-day summary"
+    assert s7["complete_days"] >= 3 and weekly["previous_week"]["complete_days"] >= 3
+
+    # A comment on one of this week's sleeps, posted by a parent.
+    parent = app.auth.people[qa_seed["people"]["parent1"]["email"]]
+    sleeps = app.api(parent).sleeps(baby)
+    in_week = next(
+        x for x in sleeps if s7["start"] <= x["sleep_day"] <= s7["end"] and x["end_at"] is not None
+    )
+    app.api(parent).post(
+        f"/api/babies/{baby}/comments",
+        json={"body": "Weekly summary e2e note", "sleep_session_id": in_week["id"]},
+    )
+
+    page = _open_weekly_as_consultant(app, baby)
+    this_week, previous = _cells(s7), _cells(weekly["previous_week"])
+    for key in this_week:
+        assert _row(page, key) == [this_week[key], previous[key]], key
+    expect(page.locator("#weekly-sparse")).to_be_hidden()
+    expect(page.locator("#weekly-heading")).to_contain_text("Full Baby")
+    expect(page.locator("#weekly-comments")).to_contain_text("Weekly summary e2e note")
+    # The "vs last week" block is the card's own (#34).
+    expect(page.locator("#weekly-changes h5")).to_have_text(en("week.vs.previous_week"))
+
+    # Send by email: the phone's mail app, to the current members other than the sender.
+    members = api.get(f"/api/babies/{baby}/members")["members"]
+    want_to = sorted(m["email"] for m in members if m["has_access"] and not m["is_me"])
+    assert ENDED not in want_to and CONSULTANT not in want_to and len(want_to) == 2
+    href = page.locator("#weekly-email").get_attribute("href") or ""
+    parts = urlsplit(href)
+    assert parts.scheme == "mailto"
+    assert sorted(unquote(parts.path).split(",")) == want_to
+    body = unquote(parts.query.split("body=", 1)[1])
+    bed_line = en(
+        "weekly.textLine",
+        label=en("card.bedtime"),
+        current=this_week["bedtime"],
+        previous=previous["bedtime"],
+    )
+    assert bed_line in body.split("\r\n")
+    assert "Weekly summary e2e note" in body
+    assert len(href) <= 1900
+
+    page.click("#weekly-back")
+    expect(page.locator("#view-log")).to_be_visible()
+    assert not app.page_errors, app.page_errors
+
+
+def test_print_shows_only_the_summary(app: App, qa_seed: dict[str, Any]) -> None:
+    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"])
+    page.emulate_media(media="print")
+    expect(page.locator("#weekly")).to_be_visible()
+    expect(page.locator("#view-summary .topbar")).to_be_hidden()
+    expect(page.locator("#weekly-actions")).to_be_hidden()
+    bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    assert bg == "rgb(255, 255, 255)"
+    color = page.eval_on_selector("#weekly-rows td", "el => getComputedStyle(el).color")
+    assert color == "rgb(0, 0, 0)"
+
+
+def test_summary_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
+    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"], lang="he")
+    assert page.evaluate("document.documentElement.dir") == "rtl"
+    expect(page.locator("#view-summary .topbar-title")).to_have_text("סיכום שבועי")
+    expect(page.locator("#weekly-email")).to_have_text("✉ שליחה במייל")
+    # Nothing wider than the phone at 360 px.
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+    assert not app.page_errors, app.page_errors
+
+
+def test_sparse_week_shows_no_averages(app: App) -> None:
+    """Two nights logged: "1 of 7", dashes instead of averages, and a note why. The nights
+    are 5-6 days old, older than the main screen's "No night sleep logged" question looks
+    back (services/prompts.py), so no question covers the Log button."""
+    family = app.new_family("Sparse Summary Baby")
+    for d in (6, 5):
+        bed = days_ago_at(d, 19, 30)
+        family.api.add_sleep(family.baby_id, bed, bed + timedelta(hours=11))
+    page = app.open(family.parent)
+    page.click("#log-btn")
+    page.click("#weekly-btn")
+    expect(page.locator("#weekly")).to_be_visible()
+    s7 = family.api.get(f"/api/babies/{family.baby_id}/stats", params={"days": 7})["summary"]
+    assert s7["complete_days"] < 3
+    assert _row(page, "bedtime") == ["–", "–"]
+    assert _row(page, "complete")[0] == en("weekly.completeValue", n=s7["complete_days"], days=7)
+    expect(page.locator("#weekly-sparse")).to_have_text(en("weekly.sparse", min=3))
+    expect(page.locator("#weekly-comments")).to_have_text(en("weekly.noComments"))
+
+
+def test_no_completed_night_yet(app: App) -> None:
+    family = app.new_family("Empty Summary Baby")
+    page = app.open(family.parent)
+    page.click("#log-btn")
+    page.click("#weekly-btn")
+    expect(page.locator("#weekly-note")).to_have_text(en("weekly.noData"))
+    expect(page.locator("#weekly")).to_be_hidden()
+    expect(page.locator("#weekly-actions")).to_be_hidden()
+
+
+def test_ended_consultant_and_outsider_get_404(app: App, qa_seed: dict[str, Any]) -> None:
+    baby = qa_seed["babies"]["full"]
+    ended = app.api(app.auth.people[ENDED]).client.get(f"/api/babies/{baby}/stats/weekly")
+    assert ended.status_code == 404, ended.text
+    outsider = app.new_family("Outsider Baby")
+    r = outsider.api.client.get(f"/api/babies/{baby}/stats/weekly")
+    assert r.status_code == 404, r.text

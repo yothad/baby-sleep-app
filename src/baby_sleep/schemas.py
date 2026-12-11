@@ -29,7 +29,7 @@ from baby_sleep.models import (
     Role,
     SleepSource,
 )
-from baby_sleep.sleepstats.compare import WeekComparison
+from baby_sleep.sleepstats.compare import Comparison, WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
 from baby_sleep.timezones import canonical_timezone
@@ -752,6 +752,37 @@ class StatsCompareOut(BaseModel):
     """
 
     week: WeekComparison | None
+
+
+class WeeklyCommentOut(CommentOut):
+    """One of the week's comments on the weekly summary (#23).
+
+    ``sleep_day``: the sleep day it belongs to: its sleep's day (``label_sleeps``, the one
+    day rule) or, for a general note, the sleep day it was written on. ``night``: whether
+    its sleep is night sleep; null for a general note.
+    """
+
+    sleep_day: date
+    night: bool | None
+
+
+class WeeklySummaryOut(BaseModel):
+    """GET /api/babies/{id}/stats/weekly: the shareable weekly summary (#23).
+
+    * ``this_week``: the 7 sleep days ending with the last completed night, exactly the
+      ``summary`` of ``GET /stats?days=7``.
+    * ``previous_week``: ``summarize()`` over the 7 sleep days before it.
+    * ``changes``: ``GET /stats/compare``'s "vs last week" comparison, unchanged, for the
+      plain-words lines (#34).
+    * ``comments``: the comments of this week's sleep days, oldest first.
+
+    All null (and no comments) until the baby has a completed night.
+    """
+
+    this_week: StatsSummaryOut | None
+    previous_week: StatsSummaryOut | None
+    changes: Comparison | None
+    comments: list[WeeklyCommentOut]
 
 
 # ---------- chat ----------
