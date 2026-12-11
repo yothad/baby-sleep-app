@@ -10,7 +10,8 @@
 //   - a malformed answer gives no block instead of throwing (the card must still show);
 //   - #199: an open sleep past its limit (``running``) is shown stopped but not saved yet, so
 //     a consultant's card says it isn't counted in the numbers; a parent never gets the note
-//     (their own read saves the stop).
+//     (their own read saves the stop); with an unsaved night, the card drops "the newest
+//     night is added once it's over" (the log shows that night over), but keeps it for a nap.
 // Run by tests/test_dashboard_hints_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -148,4 +149,47 @@ test("no note for a parent, for saved stops only, or when the hints didn't load"
   assert.equal(unsavedStop({}), null);
   assert.equal(unsavedStop("oops"), null);
   assert.equal(unsavedStopHtml(null), "");
+});
+
+// The card itself (dashboardHtml), for the night case. Its helpers come from app.js; the
+// baby's clock and the mean/median choice are stubbed (UTC, median).
+const CARD_CODE = [
+  "const tz = () => 'UTC';",
+  "const dashCenter = () => 'median';",
+  ...["DASH_MIN_COMPLETE", "fmtTime", "dayKey", "fmtHm", "fmtSleepDay", "fmtNum"].map(constLine),
+  ...["escapeHtml", "fmtDur", "calendarDays", "dashStat", "dashboardHtml", "unsavedStopHtml"].map(topLevel),
+  "globalThis.dashboardHtml = dashboardHtml;",
+].join("\n");
+
+function loadCard() {
+  const ctx = { t, locale: () => "en-GB", Date, Math, String, document: undefined };
+  vm.createContext(ctx);
+  vm.runInContext(CARD_CODE, ctx);
+  return ctx.dashboardHtml;
+}
+/** A card whose newest night isn't in yet (``night_pending``), as GET /stats gives it. */
+const pendingCard = {
+  summary: { days: 7, end: "2026-12-07", complete_days: 2 },
+  centers: null,
+  daily: [{ date: "2026-12-07", bedtime: "19:30:00", wake_time: "06:00:00", night_sleep_min: 630, night_wakings: 0, longest_stretch_min: 630 }],
+  today: { date: "2026-12-09", day: null, night_pending: true, awake_since: null, current_wake_window_min: null },
+};
+
+test("an unsaved night replaces \"added once it's over\"; a nap or no stop keeps it", () => {
+  const dashboardHtml = loadCard();
+  const night = dashboardHtml(pendingCard, stop({ date: "2026-12-08", night: true, running: true }));
+  assert.ok(night.includes(EN["card.unsavedNight"]), night);
+  assert.ok(!night.includes(EN["card.pending"]), night);
+
+  const nap = dashboardHtml(pendingCard, stop({ date: "2026-12-09", running: true }));
+  assert.ok(nap.includes(EN["card.pending"]) && nap.includes(EN["card.unsavedNap"]), nap);
+
+  const plain = dashboardHtml(pendingCard);
+  assert.ok(plain.includes(EN["card.pending"]), plain);
+  assert.doesNotMatch(plain, /dash-unsaved/);
+});
+
+test("no note on an empty card (nothing to qualify)", () => {
+  const empty = { summary: null, centers: null, daily: [], today: { date: "2026-12-09", day: null, night_pending: false, awake_since: null } };
+  assert.equal(loadCard()(empty, stop({ date: "2026-12-09", running: true })), "");
 });

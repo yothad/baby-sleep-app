@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from tests.e2e.harness import STATIC, Api, App, Family, Person, days_ago_at, en, new_person
 
@@ -149,3 +149,37 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
     expect(page.locator("#dash-log .dash-hints")).to_be_visible()
     expect(page.locator("#dash-log .dash-unsaved")).to_have_count(0)
+
+
+def test_parent_never_gets_the_not_counted_note(app: App) -> None:
+    """#199: the note is for a consultant only. A parent's card can still get a stop shown
+    but not saved (``running``): the card's one-minute refresh reads ``/stats/hints``
+    without the status read that saves the stop. Here the hints answer is given such a stop
+    directly, so only the parent check in ``fillDashboard`` keeps the note away."""
+    family = app.new_family("Guard Baby")
+    _log_days(family, nap_missing_on=0)
+    running = {
+        "sleep_id": "00000000-0000-0000-0000-000000000199",
+        "date": days_ago_at(4, 10).date().isoformat(),
+        "night": False,
+        "start_at": days_ago_at(4, 10).astimezone(UTC).isoformat(),
+        "end_at": days_ago_at(4, 13, 30).astimezone(UTC).isoformat(),
+        "minutes": 210,
+        "running": True,
+    }
+
+    def hints_with_a_running_stop(route: Route) -> None:
+        body = route.fetch().json()
+        body["auto_stopped"].append(running)
+        route.fulfill(json=body)
+
+    page = app.open(family.parent)
+    # Load again with the hints answer changed (app.open has already loaded the page once).
+    page.route("**/stats/hints*", hints_with_a_running_stop)
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    hints = page.locator("#dash-main .dash-hints")
+    # The running stop reached the card (its hint is drawn), and still no note.
+    expect(hints.locator("li")).to_contain_text("3h 30m")
+    expect(page.locator("#dash-main .dash-stat").first).to_be_visible()
+    expect(page.locator(".dash-unsaved")).to_have_count(0)
