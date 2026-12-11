@@ -2,6 +2,7 @@
 
 import csv
 import io
+import re
 from datetime import timedelta
 
 from openpyxl import load_workbook
@@ -41,3 +42,24 @@ def test_export_csv_and_excel(app: App) -> None:
     book = load_workbook(io.BytesIO(xlsx.path().read_bytes()), read_only=True)
     assert book.sheetnames  # a real workbook
     expect(page.locator("#toast")).to_have_text(en("log.excelDownloaded"))
+
+
+def test_export_keeps_a_hebrew_baby_name_in_the_file_name(app: App) -> None:
+    """A Hebrew name (synthetic) used to make both exports fail with 500 (#61). Now the server
+    sends the real name in filename*=UTF-8''…, and the phone saves the files under it."""
+    family = app.new_family("נועה")
+    start = days_ago_at(3, 9)  # over a day ago: no "forgot to log?" question in the way
+    family.api.add_sleep(family.baby_id, start, start + timedelta(minutes=45))
+    page = app.open(family.parent)
+    page.click("#log-btn")
+    expect(page.locator("#log-list .entry")).to_have_count(1)
+
+    for button, extension, done in (
+        ("#export-csv-btn", "csv", "log.csvDownloaded"),
+        ("#export-btn", "xlsx", "log.excelDownloaded"),
+    ):
+        with page.expect_download() as got:
+            page.click(button)
+        name = got.value.suggested_filename
+        assert re.fullmatch(rf"נועה-sleep-log-\d{{4}}-\d{{2}}-\d{{2}}\.{extension}", name), name
+        expect(page.locator("#toast")).to_have_text(en(done))

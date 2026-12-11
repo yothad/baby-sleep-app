@@ -3112,6 +3112,15 @@ async function onChangePassword(ev) {
 }
 
 // ---------------- downloads: the export (Excel, CSV) and the upload template ----------------
+/** The file name in a Content-Disposition header, or "" if there is none. Prefers the real
+ *  name in `filename*=UTF-8''…` (a Hebrew baby name, #61) over the ASCII copy in `filename="…"`. */
+function fileNameFrom(header) {
+  const utf8 = /filename\*=UTF-8''([^;\s]+)/i.exec(header)?.[1];
+  if (utf8) {
+    try { return decodeURIComponent(utf8); } catch { /* badly encoded: use the ASCII copy */ }
+  }
+  return /filename="([^"]+)"/.exec(header)?.[1] || "";
+}
 /** Download a file from the baby's API (`path` under /api/babies/<id>) and save it on the
  *  phone under the server's file name (or `fallbackName`), then say `doneText`. */
 async function downloadFile(btn, path, fallbackName, doneText) {
@@ -3120,7 +3129,7 @@ async function downloadFile(btn, path, fallbackName, doneText) {
     // apiFetch() words "no connection" and server errors like every other screen (issue #48).
     const res = await apiFetch(babyPath(path));
     const blob = await res.blob();
-    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || fallbackName;
+    const name = fileNameFrom(res.headers.get("Content-Disposition") || "") || fallbackName;
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement("a"), { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();

@@ -6,8 +6,11 @@ the log, not even through a read: only a parent's read closes an overdue sleep (
 consultant is shown it as the parents will see it, ending at its automatic stop (#176).
 """
 
+import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
@@ -203,10 +206,30 @@ def _download(content: bytes, media_type: str, filename: str) -> Response:
         content=content,
         media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": _attachment_header(filename),
             "Cache-Control": "no-store",
         },
     )
+
+
+def _attachment_header(filename: str) -> str:
+    """The Content-Disposition value that saves the file under `filename`, whatever its letters.
+
+    HTTP headers may only hold Latin-1, so a Hebrew baby name sent as it is made every export
+    fail with 500 (#61). Per RFC 6266 / RFC 5987, `filename="…"` gets an ASCII-only copy for old
+    clients ("Zoë" becomes "Zoe"; letters with no ASCII form are dropped, and a name left empty
+    falls back to "sleep-log-…"), and `filename*=UTF-8''…` carries the real name, percent-encoded,
+    which browsers and the phone app (`downloadFile` in app.js) prefer. A name that is already
+    plain ASCII gets only `filename="…"`, exactly as before.
+    """
+    # NFKD splits "ë" into "e" + a combining mark; encoding to ASCII then drops the mark.
+    ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode()
+    # Dropped letters leave "--" or a leading "-": tidy them ("Noa-נועה-sleep" -> "Noa-sleep").
+    ascii_name = re.sub(r"-{2,}", "-", ascii_name).lstrip("-")
+    header = f'attachment; filename="{ascii_name}"'
+    if ascii_name != filename:
+        header += f"; filename*=UTF-8''{quote(filename, safe='')}"
+    return header
 
 
 def _export_name(baby: Baby, extension: str) -> str:

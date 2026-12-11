@@ -5,9 +5,11 @@ import io
 import uuid
 from datetime import datetime, time, timedelta
 
+import pytest
 from openpyxl import load_workbook
 
 from baby_sleep.models import Baby, EndReason, SleepSession
+from baby_sleep.routers.sleep import _attachment_header
 from baby_sleep.services.export import ENDED_TEXT
 from tests.test_auto_stop import DAY, at, born_months_before
 
@@ -323,3 +325,53 @@ def test_export_never_writes_formulas(client, world):
     comments = list(wb["Comments"].iter_rows(values_only=True))
     assert comments[1][3].startswith("=HYPERLINK(")
     assert comments[2][1] == "=2*21"
+
+
+def _rename_baby(factory, baby_id: str, name: str) -> None:
+    """Give the shared test baby another (synthetic) name, straight in the database."""
+    with factory() as db:
+        baby = db.get(Baby, uuid.UUID(baby_id))
+        assert baby is not None
+        baby.name = name
+        db.commit()
+
+
+# A name outside Latin-1 (Hebrew) can't go raw in an HTTP header: both exports returned 500 (#61).
+# Expected: (name, the ASCII fallback in filename="…", the start of the real name in filename*).
+EXPORT_NAMES = [
+    ("נועה", 'filename="sleep-log-', "filename*=UTF-8''%D7%A0%D7%95%D7%A2%D7%94-sleep-log-"),
+    ("Noa נועה 🌙", 'filename="Noa-sleep-log-', "filename*=UTF-8''Noa-%D7%A0%D7%95%D7%A2%D7%94-"),
+    ("🌙✨", 'filename="baby-sleep-log-', None),  # no letters at all: "baby", as before
+    ("Zoë", 'filename="Zoe-sleep-log-', "filename*=UTF-8''Zo%C3%AB-sleep-log-"),
+    ("Mia", 'filename="Mia-sleep-log-', None),  # plain ASCII: the header is unchanged
+]
+
+
+@pytest.mark.parametrize("extension", ["xlsx", "csv"])
+@pytest.mark.parametrize(("name", "fallback", "utf8_name"), EXPORT_NAMES)
+def test_export_file_name_for_any_baby_name(
+    client, world, db_session_factory, extension, name, fallback, utf8_name
+):
+    _rename_baby(db_session_factory, world.baby_id, name)
+    url = f"/api/babies/{world.baby_id}/sleep/export.{extension}"
+    for who in (world.mom, world.consultant):
+        r = client.get(url, headers=who)
+        assert r.status_code == 200, r.text
+        header = r.headers["content-disposition"]
+        assert header.startswith("attachment; ")
+        assert fallback in header and header.isascii()
+        if utf8_name is None:
+            assert "filename*=" not in header
+        else:
+            assert utf8_name in header and header.endswith(f".{extension}")
+
+
+def test_attachment_header_spells_out_both_names():
+    """The exact header (#61): an ASCII copy first, then the real name per RFC 5987."""
+    assert _attachment_header("Mia-sleep-log-2026-12-06.csv") == (
+        'attachment; filename="Mia-sleep-log-2026-12-06.csv"'
+    )
+    assert _attachment_header("נועה-sleep-log-2026-12-06.xlsx") == (
+        'attachment; filename="sleep-log-2026-12-06.xlsx"; '
+        "filename*=UTF-8''%D7%A0%D7%95%D7%A2%D7%94-sleep-log-2026-12-06.xlsx"
+    )
