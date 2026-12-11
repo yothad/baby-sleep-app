@@ -40,7 +40,6 @@ from baby_sleep.schemas import (
     SleepBulkProblem,
     SleepBulkRow,
     SleepBulkRowResult,
-    require_tz,
 )
 from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, START_IN_FUTURE, WAKE_BEFORE_START
 from baby_sleep.sleepstats.store import refresh_for_change
@@ -82,13 +81,13 @@ def _problem(
 
 
 def _is_aware(dt: datetime) -> bool:
-    """Whether ``dt`` carries a timezone offset: the same check as the API's ``AwareDatetime``
-    (``schemas.require_tz``), asked here instead of raised, so it can be listed per row."""
-    try:
-        require_tz(dt)
-    except ValueError:
-        return False
-    return True
+    """Whether ``dt`` carries a timezone offset: the same test as the API's ``AwareDatetime``
+    (``schemas.require_tz``), asked here instead of raised, so it can be listed per row.
+
+    Only the offset, not ``require_tz`` itself: that also refuses a time that overflows UTC,
+    which isn't a missing offset (``SleepBulkRow`` already refuses those, ``schemas.fits_utc``).
+    """
+    return dt.tzinfo is not None and dt.utcoffset() is not None
 
 
 def _own_problems(index: int, row: SleepBulkRow, now: datetime) -> list[SleepBulkProblem]:

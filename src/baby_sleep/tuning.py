@@ -26,7 +26,8 @@ TOKEN_CLOCK_LEEWAY_SECONDS = 30
 # so an older one is a typo or a hand-made request; refusing it with a clear 422 also keeps
 # the sleep-day maths away from year 1, where going back a day overflows Python's dates (a
 # 500). The year is read from the time as sent (its own offset), before any conversion.
-# Safe to change: any year from about 1900 up to the oldest real sleep anyone may log.
+# Safe to change: any year from about 1900 up to the oldest real sleep anyone may log; then
+# also change the year in "when.err.tooEarly" in static/locales/en.json and he.json.
 EARLIEST_SLEEP_YEAR = 2000
 
 # ---------- automatic stop for a forgotten sleep (#29) ----------

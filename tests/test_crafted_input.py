@@ -9,7 +9,7 @@ crash the server (500) instead of being refused like any other bad input:
   FastAPI's 422 copied it back as ``input`` and the response couldn't be encoded. The app's
   422 handler leaves ``input`` out and writes non-ASCII as ``\\uXXXX`` escapes.
 * **#144** a NUL character inside text: Postgres can't store it (500), SQLite saved it. Every
-  free-text field now refuses it (``schemas.Text`` / ``schemas.reject_nul``).
+  free-text field now refuses it (``schemas.Text`` / ``schemas.check_text``).
 
 Synthetic babies only.
 """
@@ -60,6 +60,22 @@ def test_year_one_is_422_not_500(client: TestClient, world: World, times: dict[s
     r = client.post(_sleeps(world), headers=world.mom, json=times)
     assert r.status_code == 422, r.text
     assert any(TOO_EARLY in m for m in _messages(r))
+    # A stable code the app translates (when.err.tooEarly in en.json and he.json).
+    too_early = [e for e in r.json()["detail"] if e["type"] == "too_early"]
+    assert [e["loc"] for e in too_early] == [["body", "start_at"], ["body", "end_at"]]
+    assert too_early[0]["ctx"] == {"year": 2000}
+
+
+def test_a_bulk_row_past_year_9999_in_utc_says_out_of_range(
+    client: TestClient, world: World
+) -> None:
+    """It has an offset, so it isn't reported as "must include a timezone offset" (QA on #233)."""
+    rows = [{"start_at": "9999-12-31T22:00:00-05:00", "end_at": "9999-12-31T23:00:00-05:00"}]
+    r = client.post(f"{_sleeps(world)}/bulk", headers=world.mom, json={"rows": rows})
+    assert r.status_code == 422, r.text
+    messages = _messages(r)
+    assert messages and all("out of range" in m for m in messages)
+    assert ["body", "rows", 0, "start_at"] in [e["loc"] for e in r.json()["detail"]]
 
 
 @pytest.mark.parametrize("times", [YEAR_ONE, BEFORE_YEAR_ONE_IN_UTC])
@@ -271,12 +287,130 @@ def _request_text_fields() -> list[tuple[str, Any]]:
     return found
 
 
-def test_every_request_text_field_refuses_nul() -> None:
-    """Guards new fields: any text a client sends must go through ``schemas.reject_nul``."""
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [("a\0b", "NUL character"), ("a\ud800b", "lone UTF-16 surrogate|valid string")],
+)
+def test_every_request_text_field_refuses_bad_text(bad: str, message: str) -> None:
+    """Guards new fields: any text a client sends must go through ``schemas.check_text``.
+
+    A lone surrogate is refused by Pydantic's own string check in some fields ("valid string")
+    and by ``check_text`` in the others; either is a 422."""
     fields = _request_text_fields()
     names = {name for name, _ in fields}
-    assert {"ChatAsk.message", "BabyCreate.name", "SleepBulkRow.notes"} <= names
+    assert {
+        "ChatAsk.message",
+        "BabyCreate.name",
+        "SleepBulkRow.notes",
+        "MeUpdate.display_name",
+    } <= names
     for name, annotation in fields:
-        with pytest.raises(ValidationError, match=r"NUL character") as caught:
-            TypeAdapter(annotation).validate_python("a\0b")
-        assert caught.value.error_count() >= 1, name
+        with pytest.raises(ValidationError, match=message):
+            TypeAdapter(annotation).validate_python(bad)
+        assert name  # the field is named in the failure report
+
+
+# The year check on each body that carries a sleep time, with a 1999 time (which converts to
+# UTC without overflowing, so only the year check refuses it). Every request is otherwise
+# fine or fails later, so the answer must name the year to pass.
+NINETEEN_99 = "1999-12-31T21:00:00+02:00"
+
+
+def _made_sleep(client: TestClient, world: World) -> str:
+    start = datetime.now().astimezone() - timedelta(days=1)
+    made = client.post(
+        _sleeps(world),
+        headers=world.mom,
+        json={"start_at": start.isoformat(), "end_at": (start + timedelta(hours=1)).isoformat()},
+    )
+    assert made.status_code == 201, made.text
+    sleep_id: str = made.json()["id"]
+    return sleep_id
+
+
+@pytest.mark.parametrize("field", ["start_at", "end_at"])
+def test_editing_to_1999_is_refused(client: TestClient, world: World, field: str) -> None:
+    sleep_id = _made_sleep(client, world)
+    r = client.patch(f"{_sleeps(world)}/{sleep_id}", headers=world.mom, json={field: NINETEEN_99})
+    assert r.status_code == 422, r.text
+    assert any(TOO_EARLY in m for m in _messages(r))
+
+
+def test_waking_in_1999_is_refused(client: TestClient, world: World) -> None:
+    assert client.post(f"{_sleeps(world)}/start", headers=world.mom).status_code == 201
+    r = client.post(f"{_sleeps(world)}/stop", headers=world.mom, json={"at": NINETEEN_99})
+    assert r.status_code == 422, r.text
+    assert any(TOO_EARLY in m for m in _messages(r))
+
+
+def test_starting_in_1999_is_refused(client: TestClient, world: World) -> None:
+    r = client.post(f"{_sleeps(world)}/start", headers=world.mom, json={"at": NINETEEN_99})
+    assert r.status_code == 422, r.text
+    assert any(TOO_EARLY in m for m in _messages(r))
+
+
+def test_review_woke_at_in_1999_is_refused(client: TestClient, world: World) -> None:
+    sleep_id = _made_sleep(client, world)
+    body = {"sleep_id": sleep_id, "answer": "woke_at", "woke_at": NINETEEN_99}
+    r = client.post(f"{_sleeps(world)}/prompt/review", headers=world.mom, json=body)
+    assert r.status_code == 422, r.text
+    assert any(TOO_EARLY in m for m in _messages(r))
+
+
+# ---------- #145 in optional text fields (QA on #233) ----------
+
+# A lone surrogate in the raw JSON body, for the fields typed ``Text | None``: Pydantic let it
+# through there, and the database write failed (500).
+SURROGATE_NOTES = b'"notes": "slept \\ud800 well"'
+
+
+def _raw(client: TestClient, method: str, url: str, world: World, body: bytes) -> Any:
+    return client.request(
+        method, url, content=body, headers={**world.mom, "Content-Type": "application/json"}
+    )
+
+
+def test_lone_surrogate_in_display_name_is_422(client: TestClient, world: World) -> None:
+    r = _raw(client, "PATCH", "/api/me", world, b'{"display_name": "x\\ud800"}')
+    assert r.status_code == 422, r.text
+    assert any("surrogate" in m for m in _messages(r))
+
+
+def test_lone_surrogate_in_sleep_notes_is_422(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    start = datetime.now().astimezone() - timedelta(days=1)
+    times = (
+        f'"start_at": "{start.isoformat()}", "end_at": "{(start + timedelta(hours=1)).isoformat()}"'
+    )
+    manual = _raw(
+        client,
+        "POST",
+        _sleeps(world),
+        world,
+        b"{" + times.encode() + b", " + SURROGATE_NOTES + b"}",
+    )
+    assert manual.status_code == 422, manual.text
+    bulk_body = b'{"rows": [{' + times.encode() + b", " + SURROGATE_NOTES + b"}]}"
+    bulk = _raw(client, "POST", f"{_sleeps(world)}/bulk", world, bulk_body)
+    assert bulk.status_code == 422, bulk.text
+    assert _count(db_session_factory, SleepSession) == 0
+
+    sleep_id = _made_sleep(client, world)
+    edit = _raw(
+        client, "PATCH", f"{_sleeps(world)}/{sleep_id}", world, b"{" + SURROGATE_NOTES + b"}"
+    )
+    assert edit.status_code == 422, edit.text
+    started = _raw(client, "POST", f"{_sleeps(world)}/start", world, b"{" + SURROGATE_NOTES + b"}")
+    assert started.status_code == 422, started.text
+
+
+def test_raw_utf8_surrogate_bytes_in_notes_are_422(client: TestClient, world: World) -> None:
+    """The bytes ED A0 80 (U+D800 written as UTF-8, which UTF-8 doesn't allow)."""
+    start = datetime.now().astimezone() - timedelta(days=1)
+    body = (
+        f'{{"start_at": "{start.isoformat()}", '
+        f'"end_at": "{(start + timedelta(hours=1)).isoformat()}", "notes": "a'
+    ).encode() + b'\xed\xa0\x80"}'
+    r = _raw(client, "POST", _sleeps(world), world, body)
+    assert r.status_code == 422, r.text

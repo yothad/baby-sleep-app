@@ -361,6 +361,25 @@ test("apiFetch: a 422 with a list keeps the list in e.detail and joins the messa
   assert.equal(e.message, "Overlaps row 2 of this batch; Wake-up time cannot be in the future");
 });
 
+test("apiFetch: a time before 2000 is said once, in the app's own words (#156)", async () => {
+  const msg = "a sleep time must be in the year 2000 or later";
+  const detail = [
+    { loc: ["body", "start_at"], type: "too_early", msg, ctx: { year: 2000 } },
+    { loc: ["body", "end_at"], type: "too_early", msg, ctx: { year: 2000 } },
+  ];
+  const { apiFetch } = apiSandbox(response(422, { detail }));
+  const e = await apiFetch("/api/babies/b/sleep", { method: "POST", body: {} }).then(() => null, (x) => x);
+  assert.equal(e.message, "when.err.tooEarly"); // t() is the identity here: the locale key
+});
+
+test("bulkProblemLines: the same text twice on a row is shown once (#156)", () => {
+  const s = sandbox();
+  s.app.openBulk();
+  const row = s.app.bulk.rows[0];
+  row.problems = [{ text: "when.err.tooEarly" }, { text: "when.err.tooEarly" }, { text: "other" }];
+  assert.deepEqual(plain(s.app.bulkProblemLines(row)), ["when.err.tooEarly", "other"]);
+});
+
 test("apiFetch: an error with a text detail has no e.detail", async () => {
   const { apiFetch } = apiSandbox(response(403, { detail: "Only parents can do this" }));
   const e = await apiFetch("/api/x", { method: "POST", body: {} }).then(() => null, (x) => x);

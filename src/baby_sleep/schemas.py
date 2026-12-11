@@ -19,6 +19,7 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from baby_sleep import tuning
 from baby_sleep.models import (
@@ -41,17 +42,38 @@ NAIVE_TIME = "datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+
 def require_tz(dt: datetime) -> datetime:
     """Reject naive datetimes (ambiguous across phones/timezones); store as UTC.
 
-    Also used by ``services.sleep_bulk``, which reports a naive time as a problem of its row
-    instead of refusing the whole request.
+    ``services.sleep_bulk`` asks the same offset question (``_is_aware``) and reports a naive
+    time as a problem of its row instead of refusing the whole request.
     """
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError(NAIVE_TIME)
+    return _to_utc(dt)
+
+
+OUT_OF_RANGE = "datetime is out of range"
+
+
+def _to_utc(dt: datetime) -> datetime:
+    """``dt`` (with an offset) in UTC; a ``ValueError`` (422) when UTC can't hold it.
+
+    E.g. 0001-01-01T00:30:00+02:00 is before year 1 in UTC, and 9999-12-31T22:00:00-05:00 after
+    year 9999 (#156). Pydantic turns a ValueError into a 422; an OverflowError would be a 500.
+    """
     try:
         return dt.astimezone(UTC)
     except OverflowError:
-        # e.g. 0001-01-01T00:30:00+02:00, which is before year 1 in UTC (#156). Pydantic turns
-        # a ValueError into a 422; an OverflowError would be a 500.
-        raise ValueError("datetime is out of range") from None
+        raise ValueError(OUT_OF_RANGE) from None
+
+
+def fits_utc(dt: datetime) -> datetime:
+    """``dt`` unchanged, if it has no offset or its offset converts to UTC without overflow.
+
+    For ``SleepBulkRow``, whose times may come without an offset (the service lists those as
+    a problem of their row), but must not overflow when the service converts them.
+    """
+    if dt.tzinfo is not None and dt.utcoffset() is not None:
+        _to_utc(dt)
+    return dt
 
 
 AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
@@ -59,14 +81,21 @@ AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
 TOO_EARLY = f"a sleep time must be in the year {tuning.EARLIEST_SLEEP_YEAR} or later"
 
 
-def not_too_early(dt: datetime) -> datetime:
-    """Refuse a sleep time before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+def is_too_early(dt: datetime) -> bool:
+    """Whether a sleep time is before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
 
     Reads the year as sent, before any conversion to UTC, so it also works for a time without
-    an offset (``SleepBulkRow``) and never overflows near year 1.
+    an offset and never overflows near year 1. Shared by the API and the file upload.
     """
-    if dt.year < tuning.EARLIEST_SLEEP_YEAR:
-        raise ValueError(TOO_EARLY)
+    return dt.year < tuning.EARLIEST_SLEEP_YEAR
+
+
+def not_too_early(dt: datetime) -> datetime:
+    """Refuse a sleep time before ``tuning.EARLIEST_SLEEP_YEAR`` with a 422 of type
+    ``too_early``: a stable code the app translates (``when.err.tooEarly``), as it does for the
+    upload's line problem of the same name."""
+    if is_too_early(dt):
+        raise PydanticCustomError("too_early", TOO_EARLY, {"year": tuning.EARLIEST_SLEEP_YEAR})
     return dt
 
 
@@ -75,27 +104,37 @@ def not_too_early(dt: datetime) -> datetime:
 SleepTime = Annotated[datetime, AfterValidator(not_too_early), AfterValidator(require_tz)]
 
 HAS_NUL = "must not contain the NUL character (\\u0000)"
+NOT_UNICODE = "must be valid text (it contains a lone UTF-16 surrogate)"
 
 
-def reject_nul(text: str) -> str:
-    """Refuse text containing NUL (U+0000) with a 422 (#144).
+def check_text(text: str) -> str:
+    """Refuse text the database can't store, with a 422 instead of a 500.
 
-    Postgres text columns can't store NUL, so saving it was a 500 in production, while SQLite
-    saved it. No keyboard types NUL; only a hand-made request sends it.
+    * NUL (U+0000, #144): Postgres text columns can't store it (a 500 in production), while
+      SQLite saved it.
+    * A lone UTF-16 surrogate such as U+D800 (#145): it has no UTF-8 form, so the database
+      write failed. Pydantic refuses it in some fields but lets it through in others
+      (``str | None``), so it is checked here too.
+
+    No keyboard types either; only a hand-made request sends them.
     """
     if "\x00" in text:
         raise ValueError(HAS_NUL)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(NOT_UNICODE) from None
     return text
 
 
-# Every free-text field a client sends uses this type (or adds ``reject_nul``), so NUL is
-# refused in one place; tests/test_crafted_input.py checks that no request field misses it.
-Text = Annotated[str, AfterValidator(reject_nul)]
+# Every free-text field a client sends uses this type (or adds ``check_text``), so bad text
+# is refused in one place; tests/test_crafted_input.py checks that no request field misses it.
+Text = Annotated[str, AfterValidator(check_text)]
 
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
 # ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
-TimezoneName = Annotated[str, AfterValidator(reject_nul), AfterValidator(canonical_timezone)]
+TimezoneName = Annotated[str, AfterValidator(check_text), AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -380,10 +419,10 @@ class SleepBulkRow(SleepTags):
 
     model_config = ConfigDict(extra="forbid")
 
-    # The year is still checked here (#156): a time from year 1 overflows when the service
-    # converts it to UTC.
-    start_at: Annotated[datetime, AfterValidator(not_too_early)]
-    end_at: Annotated[datetime, AfterValidator(not_too_early)]
+    # The year and the UTC range are still checked here (#156): a time from year 1 (or one
+    # past year 9999 in UTC) overflows when the service converts it to UTC.
+    start_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
+    end_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
     notes: Text | None = Field(default=None, max_length=2000)
 
 
@@ -439,6 +478,8 @@ class SleepBulkProblem(BaseModel):
         "bad_tag",
         "note_too_long",
         "still_asleep",
+        # A time before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+        "too_early",
     ]
     msg: str
     ctx: dict[str, int] | None = None
@@ -838,7 +879,7 @@ class ChatAsk(BaseModel):
         str,
         StringConstraints(max_length=2000),
         AfterValidator(_stripped_text),
-        AfterValidator(reject_nul),
+        AfterValidator(check_text),
     ]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
