@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from baby_sleep.services import sleep as sleep_service
 from tests.conftest import ClockAt, World, today_at
 
 NOW = today_at(14)
@@ -119,20 +120,48 @@ def test_a_log_cut_before_the_newest_sleep_offers_no_reopen(
 
 
 @pytest.mark.parametrize(
-    ("start", "end"),
+    ("start", "end", "allowed"),
     [
-        (today_at(13, 20), today_at(13, 55)),  # minutes ago: allowed
-        (today_at(10, 31), today_at(11)),  # stop at 14:01, a minute from now: allowed
-        (today_at(10, 30), today_at(11)),  # stop at 14:00, now: refused
-        (today_at(9), today_at(10, 30)),  # the issue's nap: refused
-        (today_at(5, 30), today_at(6, 30)),  # a resettle (night): 09:00 cap passed, refused
+        (today_at(13, 20), today_at(13, 55), True),  # minutes ago
+        (today_at(10, 31), today_at(11), True),  # stop at 14:01, a minute from now
+        (today_at(10, 30), today_at(11), False),  # stop at 14:00, now: the boundary refuses
+        (today_at(9), today_at(10, 30), False),  # the issue's nap
+        (today_at(5, 30), today_at(6, 30), False),  # a resettle (night): 09:00 cap passed
     ],
 )
-def test_the_flag_always_matches_the_reopen_endpoint(
-    client: TestClient, world: World, start: datetime, end: datetime
+def test_the_flag_matches_the_reopen_endpoint_at_the_boundary(
+    client: TestClient,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+    start: datetime,
+    end: datetime,
+    allowed: bool,
 ) -> None:
-    """One rule in one place: the flag says yes exactly when the reopen is accepted."""
+    """One rule in one place: the flag and the endpoint give the expected answer, also at
+    the stop time itself (a reopen at the very stop time is refused: it would end at once).
+    The rule's clock is held at exactly 14:00, so the 10:30 nap's stop time equals "now"."""
     sid = _manual(client, world, start, end)
+    monkeypatch.setattr(sleep_service, "_now", lambda: NOW)
     [row] = _log(client, world)
+    assert row["can_reopen"] is allowed
     r = client.post(f"{_base(world)}/{sid}/reopen", headers=world.mom)
-    assert row["can_reopen"] is (r.status_code == 200), r.text
+    assert r.status_code == (200 if allowed else 409), r.text
+
+
+def test_a_plain_reopen_ignores_an_earlier_review_answer(client: TestClient, world: World) -> None:
+    """A nap started at 10:20 is stopped automatically at 13:50 (3 h 30); at 14:00 the parent
+    answers "Was this right?" with "That's right", which sets ``reviewed_at`` (14:00). A plain
+    reopen from the log is judged by the usual limit, not from that answer (``reopen_session``
+    clears ``reviewed_at``), so it is past its stop time: no button, and a 409. Judged with the
+    old ``reviewed_at``, the stop would move to 16:00 and the button would show."""
+    base = _base(world)
+    r = client.post(f"{base}/start", json={"at": today_at(10, 20).isoformat()}, headers=world.mom)
+    sid = r.json()["id"]
+    [row] = _log(client, world)  # the read stops it at 13:50
+    assert row["end_reason"] == "auto_limit"
+    body = {"sleep_id": sid, "answer": "right"}
+    assert client.post(f"{base}/prompt/review", json=body, headers=world.mom).status_code == 204
+    [row] = _log(client, world)
+    assert row["can_reopen"] is False
+    r = client.post(f"{base}/{sid}/reopen", headers=world.mom)
+    assert r.status_code == 409, r.text

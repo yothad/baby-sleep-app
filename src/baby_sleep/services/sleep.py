@@ -348,7 +348,6 @@ def reopen_refusal(
     db: Session,
     baby: Baby | None,
     session: SleepSession,
-    now: datetime | None = None,
     still_asleep_at: datetime | None = None,
 ) -> str | None:
     """Why ``session`` can't be reopened now (the 409 message), or None if it can.
@@ -384,7 +383,7 @@ def reopen_refusal(
         reviewed_at=still_asleep_at,
     )
     # The answer's own time for "Still asleep", so the request uses one clock.
-    if (still_asleep_at or now or _now()) >= auto_stop_at(db, baby, as_reopened):
+    if (still_asleep_at or _now()) >= auto_stop_at(db, baby, as_reopened):
         return PAST_AUTO_STOP
     return None
 
