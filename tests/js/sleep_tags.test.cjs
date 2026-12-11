@@ -112,6 +112,7 @@ function sandbox() {
     toast: (m, action) => toasts.push({ m, action }),
     undoMistap() {}, refreshStatus() {}, openLog() {},
     show() {}, refreshInviteCard() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
+    syncTaps() {}, // the offline queue (#26) has its own tests
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,

@@ -49,6 +49,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
+// The offline queue's module (#26), which app.js imports: its exports become plain names here.
+const QUEUE_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "tapqueue.js"), "utf8")
+  .replace(/^export /gm, "");
 
 /** Source of a top-level `function name` / `async function name` / `class name` in app.js
  *  (see switch_baby_card.test.cjs): from its first line to the first `}` at the start of a line. */
@@ -66,19 +69,23 @@ function constLine(name) {
 }
 
 const CODE = [
+  QUEUE_JS,
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
-    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when"].map(constLine),
+    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when",
+    "tapQueue", "SYNC_RETRY_MS", "sync"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
-    "onWhenSubmit", "saveWhen", "endedMeanwhile"].map((n) => topLevel(n)),
+    "onWhenSubmit", "saveWhen", "endedMeanwhile",
+    // The offline queue (#26).
+    "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued"].map((n) => topLevel(n)),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("overdue-')),
   // The "Earlier…" sheet's Save and Cancel, which the "stopped automatically" question reuses.
   ...APP_JS.split("\n").filter((line) => ['$("when-form")', '$("when-cancel")', '$("when-close")'].some((p) => line.startsWith(p))),
-  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when };",
+  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast). */
@@ -198,7 +205,7 @@ function FakeDate(clock) {
 /** The sandbox. `faults` is a list of { match, kind } used up in order by the requests they
  *  match: kind "503", "network" (nothing reached the server), "lost" (the server saved it, the
  *  answer was lost), "422", or "hold" (the answer waits until the test releases it). */
-function sandbox() {
+function sandbox({ store = null, userId = null } = {}) {
   const els = {};
   const $ = (id) => (els[id] ||= element("div", id));
   const clock = { phone: T0, server: T0 };
@@ -212,8 +219,10 @@ function sandbox() {
     $,
     // No sheet open: toastHome() puts the toast in the body (#151, toast_over_sheet.test.cjs).
     document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [] },
-    state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null },
-    store: { set() {} }, fillBabySelects() {},
+    state: { me: { id: userId, babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null },
+    // `store`: localStorage for the offline queue (#26). The default keeps nothing, like a
+    // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
+    store: store ?? { get: () => null, set() {}, del() {} }, fillBabySelects() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {},
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
@@ -222,6 +231,7 @@ function sandbox() {
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
     fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
     t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
+    tn: (k, n) => `${k} ${n}`,
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
@@ -1381,4 +1391,200 @@ test("both tries fail on a sleep still open: still \"Not saved. Tap again.\"", a
   await press; await s.tick();
   assert.equal(s.lastToast(), "main.tapNotSaved");
   assert.equal(s.$("big-text").textContent, "main.wakeUp");
+});
+
+// ---------------- the offline queue (#26) ----------------
+// A tap that still failed after the retry (or made with the phone offline, or behind taps
+// already waiting) is kept on the phone and sent later in order, with its own tap time.
+
+/** localStorage as the app's `store` wraps it; `broken`: keeps nothing (private mode). */
+function memoryStore({ broken = false } = {}) {
+  const data = {};
+  return { data, get: (k) => (k in data ? data[k] : null), set: (k, v) => { if (!broken) data[k] = String(v); }, del: (k) => { delete data[k]; } };
+}
+/** Baby A awake on the main screen, signed in as u1, with a working localStorage. */
+async function queueOnMain(opts = {}) {
+  const store = opts.store ?? memoryStore();
+  const s = sandbox({ store, userId: "u1" });
+  await s.app.refreshStatus();
+  return Object.assign(s, { store, queued: () => s.app.tapQueue.forUser("u1") });
+}
+/** A tap whose two tries and last look all get no answer: it ends up queued. */
+async function tapWhileUnreachable(s) {
+  s.faults.push({ match: "/sleep/st", kind: "network" }, { match: "/sleep/st", kind: "network" },
+    { match: "/sleep?limit=2", kind: "network" }, { match: "/sleep/status", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  await s.fireCheck();
+  await press; await s.tick();
+}
+
+test("queue: SLEEP then WAKE UP with the server unreachable, then back: one sleep with both tap times", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  assert.equal(s.lastToast(), "sync.queued");
+  assert.deepEqual(s.queued().map((i) => [i.babyId, i.isSleeping, i.at]), [["baby-a", false, iso(T0)]]);
+  assert.equal(s.$("big-text").textContent, "main.wakeUp", "the button follows the waiting tap");
+  assert.equal(s.$("big-btn").disabled, false);
+  assert.equal(s.$("sync-status").hidden, false);
+  assert.equal(s.$("sync-status").textContent, "sync.waiting 1");
+
+  // WAKE UP 20 min later, still unreachable: queued at once behind the SLEEP, nothing sent.
+  s.clock.phone += 20 * 6e4; s.clock.server += 20 * 6e4;
+  const wake = s.clock.phone;
+  const before = s.posts("/stop").length + s.posts("/start").length;
+  s.faults.push({ match: "/sleep/status", kind: "network" });
+  await s.app.onBigButton(); await s.tick();
+  assert.equal(s.posts("/stop").length + s.posts("/start").length, before, "no request ahead of the waiting SLEEP");
+  assert.equal(s.lastToast(), "sync.queued");
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  assert.equal(s.$("sync-status").textContent, "sync.waiting 2");
+  assert.ok(s.timers.some((h) => !h.cleared && h.ms === 5000), "a sync is scheduled");
+
+  // Back online: both sent in order, with their tap times.
+  s.clock.phone += 5 * 6e4; s.clock.server += 5 * 6e4;
+  await s.app.syncTaps(); await s.tick();
+  const [sleep, ...more] = s.server.sleeps["baby-a"];
+  assert.deepEqual(more, [], "exactly one sleep");
+  assert.equal(Date.parse(sleep.start_at), T0);
+  assert.equal(Date.parse(sleep.end_at), wake);
+  assert.deepEqual(s.queued(), []);
+  assert.equal(s.$("sync-status").hidden, true);
+  assert.equal(s.lastToast(), "sync.done");
+  assert.equal(s.$("big-text").textContent, "main.sleep", "the server's status, reloaded");
+});
+
+test("queue: the tap landed but every answer was lost; the sync's 409 is matched: no duplicate", async () => {
+  const s = await queueOnMain();
+  s.faults.push({ match: "/sleep/start", kind: "lost" }, { match: "/sleep/start", kind: "lost" },
+    { match: "/sleep?limit=2", kind: "network" }, { match: "/sleep/status", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick(); await s.fireRetry(); await s.fireCheck(); await press; await s.tick();
+  assert.equal(s.lastToast(), "sync.queued");
+  assert.equal(s.queued().length, 1);
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.server.sleeps["baby-a"].length, 1, "no second sleep");
+  assert.deepEqual(s.queued(), []);
+  assert.equal(s.lastToast(), "sync.done");
+  // A second sync (another tab, the timer) has nothing to send.
+  const n = s.posts("/start").length;
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.posts("/start").length, n);
+});
+
+test("queue: a sync whose answer is lost is matched on the next sync (sent twice, saved once)", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  s.faults.push({ match: "/sleep/start", kind: "lost" });
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.queued().length, 1, "kept: the answer never came");
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.server.sleeps["baby-a"].length, 1);
+  assert.equal(Date.parse(s.server.sleeps["baby-a"][0].start_at), T0);
+  assert.deepEqual(s.queued(), []);
+});
+
+test("queue: the phone says it is offline: queued at once, no request, no retry", async () => {
+  const s = await queueOnMain();
+  s.ctx.navigator.onLine = false;
+  s.faults.push({ match: "/sleep/status", kind: "network" });
+  await s.app.onBigButton(); await s.tick();
+  assert.equal(s.posts("/start").length, 0);
+  assert.equal(s.retryTimer(), undefined);
+  assert.equal(s.lastToast(), "sync.queued");
+  assert.equal(s.queued().length, 1);
+});
+
+test("queue: a baby switch keeps the waiting tap for its own baby and sends it there", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  s.app.selectBaby("baby-b");
+  await s.app.refreshStatus(); await s.tick();
+  assert.equal(s.$("big-text").textContent, "main.sleep", "baby B's own status");
+  assert.equal(s.$("sync-status").textContent, "sync.waiting 1", "still waiting, for baby A");
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.server.sleeps["baby-a"].length, 1);
+  assert.equal(s.server.sleeps["baby-b"].length, 0);
+  assert.equal(s.$("big-text").textContent, "main.sleep", "baby B still awake on screen");
+});
+
+for (const [fault, kind] of [
+  [{ status: 403, message: "No access to this baby" }, "access"],
+  [{ status: 404, message: "Baby not found" }, "access"],
+  [{ status: 409, message: "Start time cannot be in the future" }, "future"],
+  [{ status: 422, message: "Input should be a valid datetime" }, "refused"],
+]) {
+  test(`queue: a waiting tap refused with ${fault.status} is dropped with the "${kind}" message`, async () => {
+    const s = await queueOnMain();
+    await tapWhileUnreachable(s);
+    s.faults.push({ match: "/sleep/start", kind: fault });
+    const n = s.posts("/start").length;
+    await s.app.syncTaps(); await s.tick();
+    assert.equal(s.posts("/start").length, n + 1, "never resent (e.g. without its time)");
+    assert.deepEqual(s.queued(), []);
+    assert.equal(s.lastToast(), `sync.dropped.${kind}`);
+    assert.equal(s.$("sync-status").hidden, true);
+    assert.deepEqual(s.server.sleeps["baby-a"], []);
+  });
+}
+
+test("queue: a waiting SLEEP refused because the other parent already started one is dropped", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 + 6e4), end_at: null });
+  await s.app.syncTaps(); await s.tick();
+  assert.deepEqual(s.queued(), []);
+  assert.equal(s.lastToast(), "sync.dropped.refused");
+  assert.equal(s.server.sleeps["baby-a"].length, 1, "their sleep untouched");
+});
+
+test("queue: still unreachable: kept, and tried again later, less often each time", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  s.faults.push({ match: "/sleep/start", kind: "network" });
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.queued().length, 1);
+  const waits = () => s.timers.filter((h) => !h.cleared && !h.fired && h.fn === s.app.syncTaps).map((h) => h.ms);
+  assert.deepEqual(waits(), [10000], "5 s after the tap, then 10 s");
+  s.faults.push({ match: "/sleep/start", kind: "503" });
+  await s.app.syncTaps(); await s.tick();
+  assert.deepEqual(waits(), [20000]);
+  await s.app.syncTaps(); await s.tick();
+  assert.deepEqual(s.queued(), []);
+  assert.deepEqual(waits(), [], "nothing left: no timer");
+});
+
+test("queue: another account's waiting taps are never sent or counted", async () => {
+  const store = memoryStore();
+  const s = await queueOnMain({ store });
+  s.app.tapQueue.add({ userId: "someone-else", babyId: "baby-a", isSleeping: false, at: iso(T0 - 6e4) });
+  s.app.refreshStatus(); await s.tick();
+  assert.equal(s.$("sync-status").hidden, true);
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.posts("/start").length, 0);
+  assert.equal(s.app.tapQueue.all().length, 1);
+});
+
+test("queue: a phone that can't store anything keeps the #16 message (no false promise)", async () => {
+  const s = await queueOnMain({ store: memoryStore({ broken: true }) });
+  await tapWhileUnreachable(s);
+  assert.equal(s.lastToast(), "main.tapUnconfirmed");
+  assert.equal(s.$("sync-status").hidden, true);
+  assert.equal(s.$("big-text").textContent, "main.sleep");
+});
+
+test("queue: the waiting taps survive a reload (the same storage, a new app)", async () => {
+  const store = memoryStore();
+  const s = await queueOnMain({ store });
+  await tapWhileUnreachable(s);
+  const again = sandbox({ store, userId: "u1" });
+  again.faults.push({ match: "/sleep/status", kind: "network" });
+  await again.app.refreshStatus(); await again.tick();
+  assert.equal(again.$("big-text").textContent, "main.wakeUp", "the waiting SLEEP, without the server");
+  assert.equal(again.$("sync-status").textContent, "sync.waiting 1");
+  await again.app.syncTaps(); await again.tick();
+  assert.equal(Date.parse(again.server.sleeps["baby-a"][0].start_at), T0);
+  assert.deepEqual(again.app.tapQueue.all(), []);
 });

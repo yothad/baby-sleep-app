@@ -3,6 +3,7 @@
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
 import { t, tn, lang, locale, applyStatic, setLang } from "/i18n.js";
+import { TapQueue, projectStatus, syncQueue } from "/tapqueue.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -846,6 +847,7 @@ async function openMain() {
   show("main");
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
+  syncTaps(); // taps kept on the phone while offline go now (#26)
   refreshInviteCard();
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30)
   // The card's wake window is "as of" the server's clock: refresh it every minute.
@@ -870,6 +872,8 @@ async function refreshStatus({ auto = false } = {}) {
     // button offers "Try again". A press that failed on a network error may still have
     // reached the server; keeping the old status is safe, as the server refuses a wrong
     // start/stop with 409 ("already sleeping" / "not sleeping").
+    // Taps waiting on the phone (#26) give a status even when none could be loaded.
+    state.status = withQueued(state.status);
     if (state.status) return renderStatus();
     showStatusFailed();
     // Only while the main screen is shown: show() for another screen cancels the retry,
@@ -881,7 +885,7 @@ async function refreshStatus({ auto = false } = {}) {
   }
   // Never keep another baby's status: the big button acts on state.status (#89).
   if (stale()) return;
-  state.status = status;
+  state.status = withQueued(status); // with any taps still waiting on the phone (#26)
   renderStatus();
   renderDashboard($("dash-main"));
 }
@@ -909,6 +913,7 @@ function showStatusFailed() {
   $("status-label").textContent = t("main.statusFailed");
   $("status-timer").innerHTML = "&nbsp;";
   hideEarlierLink();
+  renderSyncStatus();
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
@@ -929,6 +934,7 @@ function renderStatus() {
     const tick = () => ($("status-timer").textContent = fmtClock(Date.now() - new Date(since)));
     tick(); state.timer = setInterval(tick, 1000);
   } else $("status-timer").innerHTML = "&nbsp;";
+  renderSyncStatus();
 }
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
 /** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
@@ -990,8 +996,8 @@ async function undoMistap(sleep) {
 // Yotam (5 Dec): the big button sends the time of the tap on the phone, so a slow request
 // (bad Wi-Fi at 03:00, a server waking up) logs when the parent tapped, not when the request
 // arrived. If sending fails for a temporary reason (no answer, a timeout, a 5xx), it says so
-// and tries once more, a few seconds later, with the same time. No queue that keeps taps for
-// later: that is a separate issue.
+// and tries once more, a few seconds later, with the same time. If that fails too, the tap is
+// kept on the phone and sent later (the offline queue, #26, below cancelTap).
 //
 // A phone clock that runs fast would send a time in the future, which the server refuses
 // (strictly, #11/#109). Then the app sends the tap again without a time, and the server's own
@@ -1066,8 +1072,15 @@ async function onBigButton() {
   const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, atLimit, cancelled: false, timer: null, wake: null };
   state.tap = tap;
   let result;
-  try { result = await saveTap(tap); }
-  finally { if (state.tap === tap) state.tap = null; }
+  try {
+    // Taps already waiting on the phone (#26): this one goes behind them, never ahead (a
+    // WAKE UP sent before its SLEEP would be refused). The phone knows it is offline: no
+    // point trying. Either way it is sent by the next sync.
+    if (queuedTaps().length || navigator.onLine === false) result = keepTap(tap) ? "queued" : undefined;
+    result ??= await saveTap(tap);
+    // Not sent after the retry: keep it on the phone instead of "Not saved. Tap again." (#26).
+    if ((result === "failed" || result === "unconfirmed") && keepTap(tap)) result = "queued";
+  } finally { if (state.tap === tap) state.tap = null; }
   // Switched baby, left the screen or signed out meanwhile: that screen loads its own status.
   if (tap.cancelled) return;
   // Now out of date: if reloading it fails, "Try again" (#96). Only for the baby pressed
@@ -1078,6 +1091,7 @@ async function onBigButton() {
   // there would invite a tap for the wrong baby (review on #122). state.tap is already null
   // then, so cancelTap couldn't stop this one.
   if (state.baby?.id !== tap.babyId || $("view-main").hidden) return;
+  if (result === "queued") { toast(t("sync.queued"), null, 6000); return; }
   // A WAKE UP whose sleep the app has just stopped automatically (#29): the server never
   // replaces that end with the tap (Yotam on PR #157), so offer to fix it with the tap time.
   if (tap.isSleeping && (result === "ended" || result === "failed") && state.status && !state.status.is_sleeping) {
@@ -1164,8 +1178,7 @@ async function saveTap(tap) {
     // then the retry is refused (see ALREADY_SLEEPING above). It was our own tap if one of the
     // baby's newest sleeps starts (or ended) exactly at the tap time: no duplicate, and no
     // error for a tap that was saved. Otherwise the server's message is shown.
-    const landedHints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
-    if (e instanceof ApiError && e.status === 409 && landedHints.includes(e.message)) {
+    if (mayHaveLanded(tap, e)) {
       let sleep;
       try { sleep = await tapThatLanded(tap); }
       // Can't tell whether it was ours: the server's "already sleeping" would sound sure.
@@ -1177,6 +1190,12 @@ async function saveTap(tap) {
     noteTimeout(tap, e);
   }
   return lastLook(tap);
+}
+/** Whether ``e`` is a 409 that a repeated tap gets when its first request landed (see saveTap
+ *  above; the offline queue's sync uses it too, #26). Only then is tapThatLanded worth asking. */
+function mayHaveLanded(tap, e) {
+  const hints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
+  return e instanceof ApiError && e.status === 409 && hints.includes(e.message);
 }
 /** The server refused the tap. A WAKE UP refused as "not sleeping" is "ended" (no toast yet):
  *  the sleep has ended meanwhile, maybe stopped automatically (#29), and onBigButton says how
@@ -1273,6 +1292,88 @@ function cancelTap() {
 function hideTapRetrying() {
   const box = $("toast");
   if (!box.hidden && box.textContent === t("main.tapRetrying")) { clearTimeout(toast._t); box.hidden = true; }
+}
+
+// ---------------- the offline queue: taps kept on the phone (#26) ----------------
+// A SLEEP / WAKE UP that couldn't be sent, even after the retry above, is kept in localStorage
+// (tapqueue.js) and sent later, in order, with its own tap time: when the phone is back online,
+// when the app opens or comes back to the screen, and on a timer meanwhile. The status line
+// says "1 change waiting to sync", and the button follows the waiting taps (after a waiting
+// SLEEP it offers WAKE UP). Only these two taps are queued, never an edit or a delete.
+// No duplicates: a waiting tap that already landed (only its answer was lost) is refused by
+// the server with 409, and sendQueued recognises it as this tap, like the retry does.
+const tapQueue = new TapQueue(store);
+// After a sync that left taps waiting, try again this long after, doubling each time up to the max.
+const SYNC_RETRY_MS = 5000, SYNC_RETRY_MAX_MS = 60_000;
+const sync = { running: false, timer: null, delayMs: 0 };
+
+/** The signed-in person's waiting taps, oldest first; only ``babyId``'s if given. */
+function queuedTaps(babyId = null) {
+  if (!state.me?.id) return [];
+  const items = tapQueue.forUser(state.me.id);
+  return babyId ? items.filter((i) => i.babyId === babyId) : items;
+}
+/** ``status`` (the server's, or null) as the selected baby's waiting taps leave it. */
+function withQueued(status) {
+  return state.baby ? projectStatus(status, queuedTaps(state.baby.id)) : status;
+}
+/** Keep a big-button tap on the phone. False when it can't be kept (no tap time after the
+ *  fast-clock fallback, nobody signed in, or a phone that stores nothing): the caller then
+ *  says what it said before the queue existed. */
+function keepTap(tap) {
+  if (!state.me?.id || !tap.at) return false;
+  const item = tapQueue.add({ userId: state.me.id, babyId: tap.babyId, isSleeping: tap.isSleeping, at: tap.at, atLimit: tap.atLimit });
+  if (!item) return false;
+  hideTapRetrying();
+  if (state.baby?.id === tap.babyId) state.status = withQueued(state.status);
+  renderSyncStatus();
+  scheduleSync();
+  return true;
+}
+/** The line under the status: "1 change waiting to sync", hidden when nothing waits. */
+function renderSyncStatus() {
+  const n = queuedTaps().length;
+  const line = $("sync-status");
+  line.hidden = !n;
+  line.textContent = n ? tn("sync.waiting", n, { n }) : "";
+}
+/** Try the waiting taps again a little later (unless a try is already planned or running). */
+function scheduleSync() {
+  if (sync.timer || sync.running) return;
+  sync.delayMs = Math.min(Math.max(sync.delayMs * 2, SYNC_RETRY_MS), SYNC_RETRY_MAX_MS);
+  sync.timer = setTimeout(syncTaps, sync.delayMs);
+}
+/** Send the waiting taps now (one sync at a time). Then: "All changes synced", or why a tap
+ *  was dropped; the status reloaded if anything changed; another try later if some still wait. */
+async function syncTaps() {
+  clearTimeout(sync.timer); sync.timer = null;
+  if (sync.running || !state.me?.id) return;
+  const userId = state.me.id;
+  sync.running = true;
+  let result;
+  try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS); }
+  finally { sync.running = false; }
+  if (state.me?.id !== userId) return; // signed out meanwhile: nothing of theirs to show
+  renderSyncStatus();
+  if (result.waiting) scheduleSync(); else sync.delayMs = 0;
+  if (!result.sent.length && !result.dropped.length) return;
+  if (state.baby && !$("view-main").hidden) await refreshStatus();
+  // After the reload, whose own error toast would otherwise replace this one.
+  const dropped = result.dropped.at(-1);
+  if (dropped) toast(t(`sync.dropped.${dropped.kind}`), null, 8000);
+  else if (!result.waiting) toast(t("sync.done"));
+}
+/** Send one waiting tap with its own time; returns the saved sleep. A 409 that is this tap
+ *  having landed already (an earlier try whose answer was lost) counts as sent: no duplicate.
+ *  Never resent without its time: hours later, the server's "now" would be wrong. */
+async function sendQueued(item) {
+  try { return await postStartOrStop(item.isSleeping, item.at, { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit }); }
+  catch (e) {
+    if (!mayHaveLanded(item, e)) throw e;
+    const sleep = await tapThatLanded(item); // a failed check is temporary: kept for later
+    if (sleep) return sleep;
+    throw e;
+  }
 }
 
 // ---------------- "Earlier…": fell asleep / woke up X min ago, fix an ongoing start (#17) ----------------
@@ -3315,6 +3416,7 @@ $("invite-accept").addEventListener("click", onAcceptInvite);
 $("offline-retry").addEventListener("click", retryOffline);
 $("loading-retry").addEventListener("click", () => location.reload());
 window.addEventListener("online", onOnline);
+window.addEventListener("online", syncTaps); // waiting taps go as soon as the phone is back (#26)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("add-family-btn").addEventListener("click", openAddFamily);
@@ -3413,6 +3515,7 @@ for (const id of ["baby-select", "baby-select-log"]) {
   $(id).addEventListener("change", (ev) => { hideUndo(); selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
 }
 document.addEventListener("visibilitychange", onResume);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncTaps(); }); // #26
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") hideUndo(); });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

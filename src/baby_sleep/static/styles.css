@@ -122,6 +122,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .status { text-align: center; margin-top: 4vh; }
 .status-label { color: var(--muted); margin: 0; font-size: 1rem; }
 .status-timer { font-size: 2.6rem; font-variant-numeric: tabular-nums; margin: 6px 0 0; font-weight: 300; }
+/* "1 change waiting to sync" (#26): taps kept on the phone until the server answers. */
+.sync-status { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); }
+.sync-status::before { content: "⟳ "; }
 
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
