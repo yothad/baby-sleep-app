@@ -58,6 +58,9 @@ NOT_MOST_RECENT_UNDO = "Only the most recent sleep can be undone"
 HAS_CONTENT = "This sleep has a note or comments"
 TOO_LONG_TO_DISCARD = "Only a sleep shorter than a minute can be undone"
 STILL_OPEN = "Only a finished sleep can be undone"
+# An edit made while the sleep looked open, after it ended meanwhile (an automatic stop from
+# the other phone, or their WAKE UP, #159). The app matches it (SLEEP_ENDED_MEANWHILE in app.js).
+SLEEP_ENDED_MEANWHILE = "This sleep has already ended"
 PAST_AUTO_STOP = "This sleep is past its automatic stop time; edit its end time instead"
 
 
@@ -256,7 +259,23 @@ def update_session(
     """Change a sleep's times, note and/or tags; anything not sent stays as it is.
 
     ``tags`` holds only the where/how tags the request sent: None there clears a tag (#21).
+
+    The row is read again under a row lock first (as in ``reopen_session``), so every check
+    runs on what is saved now. Otherwise an edit of an open sleep's start could race an
+    automatic stop from the other phone (#159): the edit would write only the new start,
+    and a start after the automatic end failed the end > start CHECK with a 500. Now an
+    edit of a sleep that was open when it was loaded, has ended since, and sends no end of
+    its own is refused with ``SLEEP_ENDED_MEANWHILE`` (409): the parent was looking at a
+    running sleep, so the app says it has ended and shows the status again.
     """
+    # Before the re-read: populate_existing refreshes this same object in place.
+    was_open = session.end_at is None
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    session = fresh
+    if was_open and session.end_at is not None and end is None:
+        raise SleepError(SLEEP_ENDED_MEANWHILE)
     # Only the times sent in this request are checked, so editing the notes of an older
     # entry still works even if it was saved with a future time before this rule.
     _reject_future(start, START_IN_FUTURE)

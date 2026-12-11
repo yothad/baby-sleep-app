@@ -342,6 +342,7 @@
   "when.pickTime": "Or pick a time",
   "when.editStart": "Edit start time",
   "when.startUpdated": "Start time updated",
+  "when.endedMeanwhile": "This sleep has already ended, so its start wasn't changed",
   "when.autoStoppedTitle": "This sleep was stopped automatically at {time}. When did {baby} wake up?",
   "when.wokeAt": "Woke up at",
   "when.endUpdated": "Wake-up time updated",

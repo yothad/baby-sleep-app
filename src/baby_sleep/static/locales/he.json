@@ -342,6 +342,7 @@
   "when.pickTime": "או בחרו שעה",
   "when.editStart": "עריכת שעת ההירדמות",
   "when.startUpdated": "שעת ההירדמות עודכנה",
+  "when.endedMeanwhile": "השינה הזו כבר הסתיימה, ולכן שעת ההירדמות לא שונתה",
   "when.autoStoppedTitle": "השינה הזו נעצרה אוטומטית ב-{time}. מתי {baby} התעורר/ה?",
   "when.wokeAt": "שעת ההתעוררות",
   "when.endUpdated": "שעת ההתעוררות עודכנה",
