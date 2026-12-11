@@ -35,6 +35,7 @@ KEYS = (
     "sync.waiting",
     "sync.waiting.one",
     "sync.queued",
+    "sync.queuedBehind",
     "sync.done",
     "sync.dropped.access",
     "sync.dropped.future",

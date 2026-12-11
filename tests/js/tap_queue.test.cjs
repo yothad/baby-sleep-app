@@ -11,7 +11,9 @@
 //     and everything after it), and drops an item the server refuses for a real reason
 //     (403/404 access ended, a time in the future, another 409 / 422), saying which kind;
 //   - only the signed-in person's items are sent; another person's stay;
-//   - a 401 (signed out) keeps the item for when the person signs in again.
+//   - a 401 (signed out) or a 429 (too many requests) keeps the item for later;
+//   - once another person is signed in (a sign-out and sign-in during a sync), nothing more
+//     is sent and nothing is dropped: the rest stays for the person who tapped (QA on #231).
 // The app's side (when a tap is queued, the status line, the sync triggers) is in
 // tap_time_retry.test.cjs; the real browser in tests/e2e/test_offline_queue.py.
 // Run by tests/test_offline_queue.py (skipped where node is missing): node --test <this file>
@@ -128,7 +130,7 @@ test("sync sends the items in order, removes each one sent, and counts what is l
   assert.deepEqual(q.all(), []);
 });
 
-for (const [status, label] of [[0, "no answer"], [503, "a server error"], [401, "signed out"]]) {
+for (const [status, label] of [[0, "no answer"], [503, "a server error"], [429, "too many requests"], [401, "signed out"]]) {
   test(`sync stops at ${label}: that item and everything after it stay, in order`, async () => {
     const q = new mod.TapQueue(memoryStore());
     const first = q.add(tap());
@@ -192,4 +194,29 @@ test("a storage that won't remove an item can't make sync loop forever", async (
   const result = await mod.syncQueue(q, "u1", async () => { calls++; }, FUTURE);
   assert.equal(calls, 1);
   assert.equal(result.waiting, 1);
+});
+
+test("an item is not sent once someone else has signed in (QA on #231)", async () => {
+  const q = new mod.TapQueue(memoryStore());
+  q.add(tap({ userId: "A" }));
+  q.add(tap({ userId: "A", isSleeping: true, at: "2026-12-07T02:00:00.000Z" }));
+  let me = "A";
+  const sentAs = [];
+  // The first request is in flight when A signs out and B signs in.
+  const send = async () => { sentAs.push(me); me = "B"; };
+  const result = await mod.syncQueue(q, "A", send, FUTURE, (item) => me === item.userId);
+  assert.deepEqual(sentAs, ["A"], "nothing is sent as B");
+  assert.equal(result.sent.length, 1);
+  assert.deepEqual(q.forUser("A").map((i) => i.isSleeping), [true], "A's WAKE UP is still waiting");
+});
+
+test("a refusal that arrives after another person signed in is not a reason to drop (QA on #231)", async () => {
+  const q = new mod.TapQueue(memoryStore());
+  q.add(tap({ userId: "A" }));
+  let me = "A";
+  // B's sign-in happened while the request (or its 401 resend) was out: B's 404 says nothing about A.
+  const send = async () => { me = "B"; throw apiError("Baby not found", 404); };
+  const result = await mod.syncQueue(q, "A", send, FUTURE, (item) => me === item.userId);
+  assert.deepEqual(result.dropped, []);
+  assert.equal(q.forUser("A").length, 1);
 });

@@ -519,7 +519,7 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -1076,7 +1076,11 @@ async function onBigButton() {
     // Taps already waiting on the phone (#26): this one goes behind them, never ahead (a
     // WAKE UP sent before its SLEEP would be refused). The phone knows it is offline: no
     // point trying. Either way it is sent by the next sync.
-    if (queuedTaps().length || navigator.onLine === false) result = keepTap(tap) ? "queued" : undefined;
+    if ((queuedTaps().length || navigator.onLine === false) && keepTap(tap)) {
+      result = "queued";
+      // Online: send the waiting taps now, this one last, rather than after the backoff.
+      if (navigator.onLine !== false) { tap.behind = true; syncTaps(); }
+    }
     result ??= await saveTap(tap);
     // Not sent after the retry: keep it on the phone instead of "Not saved. Tap again." (#26).
     if ((result === "failed" || result === "unconfirmed") && keepTap(tap)) result = "queued";
@@ -1091,7 +1095,11 @@ async function onBigButton() {
   // there would invite a tap for the wrong baby (review on #122). state.tap is already null
   // then, so cancelTap couldn't stop this one.
   if (state.baby?.id !== tap.babyId || $("view-main").hidden) return;
-  if (result === "queued") { toast(t("sync.queued"), null, 6000); return; }
+  if (result === "queued") {
+    // The sync started for a tap behind others may have sent it already ("All changes synced").
+    if (queuedTaps().length) toast(t(tap.behind ? "sync.queuedBehind" : "sync.queued"), null, 6000);
+    return;
+  }
   // A WAKE UP whose sleep the app has just stopped automatically (#29): the server never
   // replaces that end with the tap (Yotam on PR #157), so offer to fix it with the tap time.
   if (tap.isSleeping && (result === "ended" || result === "failed") && state.status && !state.status.is_sleeping) {
@@ -1330,9 +1338,10 @@ function keepTap(tap) {
   scheduleSync();
   return true;
 }
-/** The line under the status: "1 change waiting to sync", hidden when nothing waits. */
+/** The line under the status: "1 change waiting to sync" for the baby on screen (another
+ *  baby's taps are counted on that baby's screen), hidden when nothing waits. */
 function renderSyncStatus() {
-  const n = queuedTaps().length;
+  const n = state.baby ? queuedTaps(state.baby.id).length : 0;
   const line = $("sync-status");
   line.hidden = !n;
   line.textContent = n ? tn("sync.waiting", n, { n }) : "";
@@ -1343,6 +1352,14 @@ function scheduleSync() {
   sync.delayMs = Math.min(Math.max(sync.delayMs * 2, SYNC_RETRY_MS), SYNC_RETRY_MAX_MS);
   sync.timer = setTimeout(syncTaps, sync.delayMs);
 }
+/** Forget the planned try and start the backoff afresh (signed out: nothing of theirs to send). */
+function stopSync() {
+  clearTimeout(sync.timer);
+  sync.timer = null; sync.delayMs = 0;
+}
+/** Whether ``item`` belongs to the person signed in now: requests go out with the current
+ *  sign-in, so another person's tap must never be sent with it (QA on #231). */
+function ownTap(item) { return state.me?.id === item.userId; }
 /** Send the waiting taps now (one sync at a time). Then: "All changes synced", or why a tap
  *  was dropped; the status reloaded if anything changed; another try later if some still wait. */
 async function syncTaps() {
@@ -1351,7 +1368,7 @@ async function syncTaps() {
   const userId = state.me.id;
   sync.running = true;
   let result;
-  try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS); }
+  try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS, ownTap); }
   finally { sync.running = false; }
   if (state.me?.id !== userId) return; // signed out meanwhile: nothing of theirs to show
   renderSyncStatus();
@@ -1369,7 +1386,8 @@ async function syncTaps() {
 async function sendQueued(item) {
   try { return await postStartOrStop(item.isSleeping, item.at, { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit }); }
   catch (e) {
-    if (!mayHaveLanded(item, e)) throw e;
+    // Not for the check either once someone else has signed in: syncQueue then keeps it.
+    if (!mayHaveLanded(item, e) || !ownTap(item)) throw e;
     const sleep = await tapThatLanded(item); // a failed check is temporary: kept for later
     if (sleep) return sleep;
     throw e;

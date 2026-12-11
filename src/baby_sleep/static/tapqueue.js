@@ -83,11 +83,11 @@ export function projectStatus(status, items) {
  *  baby is gone), "future" (the server's clock says the tap time is still ahead: a phone clock
  *  that runs fast; never resent without a time, which would log it at the sync time), or
  *  "refused" (any other real answer, e.g. a 409 that isn't this tap having landed, a 422).
- *  null: not a real answer (no connection, a server error, signed out with 401), so the item
- *  stays and is tried again later. */
+ *  null: not a real answer (no connection, a server error, signed out with 401, too many
+ *  requests with 429), so the item stays and is tried again later. */
 export function dropKind(e, futureMessages) {
   const status = e?.status ?? 0;
-  if (status === 0 || status >= 500 || status === 401) return null;
+  if (status === 0 || status >= 500 || status === 401 || status === 429) return null;
   if (status === 403 || status === 404) return "access";
   if (futureMessages.includes(e.message)) return "future";
   return "refused";
@@ -97,18 +97,23 @@ export function dropKind(e, futureMessages) {
  *  and a 409 that is this tap having landed counts as sent). Stops at the first temporary
  *  failure, keeping that item and the rest for the next try (sending a later one first would
  *  break the order). A real refusal drops the item and goes on. Returns { sent, dropped:
- *  [{ item, kind }], waiting } (waiting: this person's items still kept). */
-export async function syncQueue(queue, userId, send, futureMessages) {
+ *  [{ item, kind }], waiting } (waiting: this person's items still kept).
+ *  ``isCurrent(item)``: whether the person who tapped is still the one signed in. A request
+ *  goes out with whoever is signed in at that moment, so once someone else has signed in
+ *  (a sign-out and sign-in during a sync, QA on #231) nothing more is sent, and a refusal
+ *  that arrives then is not held against the item: it stays for its own person. */
+export async function syncQueue(queue, userId, send, futureMessages, isCurrent = () => true) {
   const sent = [], dropped = [];
   const tried = new Set();
   for (let item = queue.forUser(userId)[0]; item && !tried.has(item.id); item = queue.forUser(userId)[0]) {
     // An item seen twice was not removed (storage refused the write): stop, don't loop.
+    if (!isCurrent(item)) break;
     tried.add(item.id);
     try {
       await send(item);
       sent.push(item);
     } catch (e) {
-      const kind = dropKind(e, futureMessages);
+      const kind = isCurrent(item) ? dropKind(e, futureMessages) : null;
       if (!kind) break;
       dropped.push({ item, kind });
     }

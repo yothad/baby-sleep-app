@@ -138,6 +138,7 @@
   "sync.waiting": "{n} changes waiting to sync",
   "sync.waiting.one": "1 change waiting to sync",
   "sync.queued": "No connection. Saved on this phone; it will sync by itself.",
+  "sync.queuedBehind": "Saved on this phone. It will be sent after the earlier changes.",
   "sync.done": "All changes synced",
   "sync.dropped.access": "A waiting tap wasn't saved: you no longer have access to this baby.",
   "sync.dropped.future": "A waiting tap wasn't saved: its time is later than the server's clock. Check the phone's clock.",
