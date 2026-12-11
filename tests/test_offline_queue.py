@@ -124,6 +124,6 @@ def test_status_line_and_service_worker() -> None:
     assert 'id="sync-status"' in html
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 58
+    assert version >= 61
     assert '"/tapqueue.js"' in sw, "the queue module works offline too"
     assert 'from "/tapqueue.js"' in APP_JS

@@ -2587,12 +2587,11 @@ async function openSleep(entry) {
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
-  // "Still asleep: reopen" only on the most recent sleep, when it has ended (#18); the log is
-  // newest first, so that's the first row. Not on a sleep the app stopped automatically: it is
-  // past its stop time, so a reopen would be ended again at once (#29); the parent edits the
-  // end instead. The server checks all of it again (409, its message shown below the sheet).
-  $("sleep-reopen").hidden = !isParent() || ongoing || state.log?.rows?.[0]?.id !== entry.id
-    || entry.end_reason === "auto_limit";
+  // "Still asleep: reopen" (#18) only where the server says it would accept it: the log row's
+  // can_reopen, worked out by the reopen endpoint's own rule (#175). That is the most recent
+  // sleep, ended, with nothing running, before its automatic stop time (#29); later the parent
+  // edits the end instead. A row without the flag (an older cached log) gets no button.
+  $("sleep-reopen").hidden = !isParent() || ongoing || entry.can_reopen !== true;
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
   $("sleep-dialog").showModal();
@@ -2633,7 +2632,16 @@ async function onReopenSleep() {
   busy(btn, true);
   $("sleep-error").textContent = "";
   try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
-  catch (e) { $("sleep-error").textContent = e.message; return; }
+  catch (e) {
+    // 409: the screen is out of date (the stop time has passed, or a newer sleep was logged
+    // meanwhile). Every such refusal means the same to the parent, so one translated message
+    // rather than the server's English (#175, #112), and the button goes. The sheet stays
+    // open for Edit. Anything else (offline) keeps its own message and the button.
+    const refused = e?.status === 409;
+    $("sleep-error").textContent = refused ? t("sleep.reopenRefused") : e.message;
+    if (refused) btn.hidden = true;
+    return;
+  }
   finally { busy(btn, false); }
   $("sleep-dialog").close();
   toast(t("sleep.reopened"));

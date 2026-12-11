@@ -17,8 +17,9 @@
 //     (hideUndo), a plain toast doesn't;
 //   - the delete confirmation: Delete is disabled until the fresh note and comment count are
 //     read, and the warning uses those, not the log's older values (#18);
-//   - "Still asleep: reopen" (#18) is not offered on a sleep the app stopped automatically, and a
-//     reopen the server refuses as past the automatic stop time shows its message and keeps the
+//   - "Still asleep: reopen" (#18) is offered only where the server's `can_reopen` says yes (#175:
+//     not on a sleep stopped automatically or past its automatic stop time), and a reopen the
+//     server refuses (a stale screen) shows a translated message, hides the button and keeps the
 //     sheet open (#29).
 // Run by tests/test_undo_toast_js.py (skipped where node is missing): node --test <this file>
 
@@ -401,11 +402,12 @@ test("the delete confirmation's warning texts (#18)", () => {
 });
 
 
-// ---------------- "Still asleep: reopen" past the automatic stop time (#29) ----------------
-/** The log on screen with one finished sleep as its newest row; returns the row. */
-function logWith(s, sleep) {
+// ---------------- "Still asleep: reopen": only where the server allows it (#29, #175) ----------------
+/** The log on screen with one finished sleep as its newest row; returns the row. `can_reopen`
+ * is the server's answer for that row (GET /sleep, the same rule as POST /reopen, #175). */
+function logWith(s, sleep, canReopen) {
   s.server.sleeps["baby-a"].push(sleep);
-  const row = { ...sleep, duration_minutes: 60, comment_count: 0 };
+  const row = { ...sleep, duration_minutes: 60, comment_count: 0, can_reopen: canReopen };
   s.ctx.state.log = { babyId: "baby-a", rows: [row] };
   return row;
 }
@@ -414,29 +416,63 @@ const H = 3600e3;
 test("reopen is not offered on a sleep the app stopped automatically (#29)", async () => {
   const s = sandbox();
   const auto = logWith(s, { id: "a1", baby_id: "baby-a", start_at: new Date(s.clock.now - 5 * H).toISOString(),
-    end_at: new Date(s.clock.now - 3 * H).toISOString(), end_reason: "auto_limit", notes: null });
+    end_at: new Date(s.clock.now - 3 * H).toISOString(), end_reason: "auto_limit", notes: null }, false);
   await s.app.openSleep(auto);
   assert.equal(s.$("sleep-reopen").hidden, true);
-  // A sleep ended with WAKE UP, newest in the log: still offered.
+  // A sleep ended with WAKE UP a few minutes ago, which the server allows: still offered.
   const t = sandbox();
-  const woke = logWith(t, { id: "b1", baby_id: "baby-a", start_at: new Date(t.clock.now - 2 * H).toISOString(),
-    end_at: new Date(t.clock.now - H).toISOString(), end_reason: "button", notes: null });
+  const woke = logWith(t, { id: "b1", baby_id: "baby-a", start_at: new Date(t.clock.now - 40 * 6e4).toISOString(),
+    end_at: new Date(t.clock.now - 5 * 6e4).toISOString(), end_reason: "button", notes: null }, true);
   await t.app.openSleep(woke);
   assert.equal(t.$("sleep-reopen").hidden, false);
 });
 
-test("a reopen refused as past the automatic stop time shows the server's message; nothing changes (#29)", async () => {
+test("reopen is not offered on a typed sleep past its automatic stop time (#175)", async () => {
+  // The issue's case: the newest sleep, typed in, not stopped automatically, but past its stop
+  // time, so the server says it can't be reopened.
+  const s = sandbox();
+  const row = logWith(s, { id: "b1", baby_id: "baby-a", start_at: new Date(s.clock.now - 5 * H).toISOString(),
+    end_at: new Date(s.clock.now - 3.5 * H).toISOString(), end_reason: "manual", notes: null }, false);
+  await s.app.openSleep(row);
+  assert.equal(s.$("sleep-reopen").hidden, true);
+});
+
+test("a row without the server's flag offers no reopen (#175)", async () => {
+  // A log cached by an older version of the app has no can_reopen: no button rather than a refusal.
+  const s = sandbox();
+  const row = logWith(s, { id: "b1", baby_id: "baby-a", start_at: new Date(s.clock.now - 40 * 6e4).toISOString(),
+    end_at: new Date(s.clock.now - 5 * 6e4).toISOString(), end_reason: "button", notes: null }, undefined);
+  await s.app.openSleep(row);
+  assert.equal(s.$("sleep-reopen").hidden, true);
+});
+
+test("a reopen refused on a stale screen shows a translated message and hides the button (#29, #175)", async () => {
+  // The log was read before the stop time; the parent taps after it.
   const s = sandbox();
   const row = logWith(s, { id: "b1", baby_id: "baby-a", start_at: new Date(s.clock.now - 4 * H).toISOString(),
     end_at: new Date(s.clock.now - 3.5 * H).toISOString(), end_reason: "manual", notes: null,
-    auto_stop_at: new Date(s.clock.now - H).toISOString() });
+    auto_stop_at: new Date(s.clock.now - H).toISOString() }, true);
   await s.app.openSleep(row);
-  assert.equal(s.$("sleep-reopen").hidden, false, "the app can't know a typed sleep's stop time");
+  assert.equal(s.$("sleep-reopen").hidden, false);
   await s.app.onReopenSleep(); await s.tick();
-  assert.equal(s.$("sleep-error").textContent, "This sleep is past its automatic stop time; edit its end time instead");
+  assert.equal(s.$("sleep-error").textContent, "sleep.reopenRefused", "translated, never the server's English");
   assert.equal(s.$("sleep-dialog").open, true, "the sheet stays, so the parent can tap Edit");
+  assert.equal(s.$("sleep-reopen").hidden, true, "not offered again");
   assert.notEqual(s.toastText(), "sleep.reopened");
   assert.equal(s.server.sleeps["baby-a"][0].end_at, row.end_at);
   assert.equal(s.ctx.logReloads ?? 0, 0);
   assert.equal(s.$("sleep-reopen").disabled, false);
+});
+
+test("a reopen that fails for another reason (offline) keeps its own message and the button", async () => {
+  const s = sandbox();
+  const row = logWith(s, { id: "b1", baby_id: "baby-a", start_at: new Date(s.clock.now - 40 * 6e4).toISOString(),
+    end_at: new Date(s.clock.now - 5 * 6e4).toISOString(), end_reason: "button", notes: null }, true);
+  await s.app.openSleep(row);
+  s.ctx.hold = (url) => url.endsWith("/reopen");
+  const tap = s.app.onReopenSleep();
+  s.ctx.held.shift().reject(Object.assign(new Error("common.offline"), { status: 0 }));
+  await tap; await s.tick();
+  assert.equal(s.$("sleep-error").textContent, "common.offline");
+  assert.equal(s.$("sleep-reopen").hidden, false, "worth another try");
 });
