@@ -334,6 +334,7 @@
   "deleteSleep.noteAndComments": "This sleep has a note and {n} comments. They will be deleted too.",
   "deleteSleep.noteAndComments.one": "This sleep has a note and 1 comment. They will be deleted too.",
   "sleep.reopen": "Still asleep: reopen",
+  "sleep.reopenRefused": "This sleep can't be reopened now. To change when it ended, tap Edit.",
   "sleep.reopened": "Reopened: still asleep",
   "when.startTitle": "When did {baby} fall asleep?",
   "when.stopTitle": "When did {baby} wake up?",
