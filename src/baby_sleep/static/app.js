@@ -1021,6 +1021,9 @@ const FUTURE_REFUSALS = ["Start time cannot be in the future", "Wake-up time can
 // (a stop then comes before their new start; a start overlaps the sleep they ended).
 const ALREADY_SLEEPING = "Baby is already sleeping", NOT_SLEEPING = "Baby is not sleeping";
 const WAKE_BEFORE_START = "Wake-up time must be after the sleep start", OVERLAPS = "Overlaps an existing sleep entry";
+// An edit of a sleep's start refused because the sleep has ended meanwhile (an automatic stop
+// or the other parent's WAKE UP, #159): services/sleep.py's SLEEP_ENDED_MEANWHILE.
+const SLEEP_ENDED_MEANWHILE = "This sleep has already ended";
 
 async function onBigButton() {
   const btn = $("big-btn");
@@ -1417,9 +1420,23 @@ function onWhenSubmit(ev) {
   saveWhen(new Date(ms).toISOString());
 }
 
+/** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
+ *  that sleep has ended since (#159): an automatic stop or the other parent's WAKE UP. The
+ *  server says so when it happened during the edit itself; when this phone was simply out of
+ *  date, it gives the usual 409 ("end_at must be after start_at", an overlap), so the status
+ *  is read to tell. False when that read fails: the server's message then shows, as before. */
+async function endedMeanwhile(sleep, e) {
+  if (!(e instanceof ApiError && e.status === 409)) return false;
+  if (e.message === SLEEP_ENDED_MEANWHILE) return true;
+  try {
+    const st = await api(`/api/babies/${sleep.baby_id}/sleep/status`);
+    return st?.current?.id !== sleep.id;
+  } catch { return false; }
+}
 /** Send the chosen time (ISO, or null for "now"); show the server's message if it refuses. */
 async function saveWhen(at) {
   if (when.busy) return; // a double tap must not log twice
+  const sleep = when.sleep;
   when.busy = true;
   $("when-error").textContent = "";
   let fixed = null; // the sleep whose end "stopped automatically" fixed (#159)
@@ -1433,7 +1450,18 @@ async function saveWhen(at) {
     } else {
       await logStartOrStop(when.mode === "stop", at);
     }
-  } catch (e) { $("when-error").textContent = e.message; return; }
+  } catch (e) {
+    if (when.mode === "editStart" && await endedMeanwhile(when.sleep, e)) {
+      // The sheet is about a sleep that is no longer running: every retry would be refused
+      // again. Close it, say so in plain words, and show what the server has now (#159).
+      if (!$("when-dialog").open || when.sleep?.id !== sleep.id) return; // closed meanwhile
+      $("when-dialog").close();
+      toast(t("when.endedMeanwhile"));
+      $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
+      return;
+    }
+    $("when-error").textContent = e.message; return;
+  }
   finally { when.busy = false; }
   $("when-dialog").close();
   // That wake-up gets the where/how chips, as a WAKE UP just logged does (#21, #159); not

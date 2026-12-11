@@ -127,6 +127,7 @@ test("'Was this right?' opens the Earlier sheet with the automatic end and both 
   assert.equal(s.$("when-dialog").open, true);
   assert.match(s.$("when-title").textContent, /^prompt\.review\.nap .*"baby":"Mia".*"dur":"dur\.hm/);
   assert.equal(s.$("when-cancel").textContent, "prompt.notNow");
+  assert.equal(s.$("when-close").hidden, true, "no ✕: that is only on the late WAKE UP question (#159)");
   assert.equal(s.forms["when-form"].at.value, s.local(NOW - 2 * 60 * MIN));
   assert.deepEqual(plain(s.$("when-options").buttons.map((b) => b.dataset.answer)), ["right", "still_asleep"]);
   // Shown once per run: opening the app again doesn't ask the same question again.

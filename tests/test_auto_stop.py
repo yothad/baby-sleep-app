@@ -50,7 +50,13 @@ from baby_sleep.services.auto_stop import (
     limits_for_age,
     night_clock_cap,
 )
-from baby_sleep.services.sleep import NOT_SLEEPING, SleepError, stop_sleep, update_session
+from baby_sleep.services.sleep import (
+    NOT_SLEEPING,
+    SLEEP_ENDED_MEANWHILE,
+    SleepError,
+    stop_sleep,
+    update_session,
+)
 from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NO_AGE
 from tests.conftest import World, assert_stats_match_recompute
 
@@ -1015,7 +1021,9 @@ def test_an_edit_racing_an_automatic_stop_is_a_clean_409(
     """#159, item 4: mom's edit of the open nap's start has loaded the sleep (still open)
     when dad's phone stops it automatically at 13:00. Her new start, 13:30, is after that
     end. The edit reads the row again under its lock, so it sees the end and says so (409),
-    instead of writing only the start and hitting the end > start CHECK (a 500 before)."""
+    instead of writing only the start and hitting the end > start CHECK (a 500 before).
+    The message says the sleep has ended (the app then closes its sheet and says so), not a
+    raw "end_at must be after start_at" that every retry would get again."""
     from baby_sleep.routers import sleep as sleep_router
 
     real_get_owned = sleep_router._get_owned
@@ -1032,7 +1040,7 @@ def test_an_edit_racing_an_automatic_stop_is_a_clean_409(
         json={"start_at": at(DAY, 13, 30).isoformat()},
         headers=world.mom,
     )
-    assert (r.status_code, r.json()["detail"]) == (409, "end_at must be after start_at")
+    assert (r.status_code, r.json()["detail"]) == (409, SLEEP_ENDED_MEANWHILE)
     row = _row(db_session_factory, overdue_nap)
     assert (row.start_at, row.end_at, row.end_reason) == (
         at(DAY, 10),
@@ -1040,6 +1048,58 @@ def test_an_edit_racing_an_automatic_stop_is_a_clean_409(
         EndReason.AUTO_LIMIT,
     )
     assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_an_edit_of_a_sleep_already_ended_keeps_its_usual_checks(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+) -> None:
+    """ "Ended meanwhile" is only for an edit made while the sleep looked open: an edit of a
+    sleep that had already ended when it was loaded gets the usual message, and one that
+    still fits is saved (#159)."""
+    _stop_it_from_the_other_phone(db_session_factory, world)
+    url = f"{_base(world)}/{overdue_nap}"
+    r = client.patch(url, json={"start_at": at(DAY, 13, 30).isoformat()}, headers=world.mom)
+    assert (r.status_code, r.json()["detail"]) == (409, "end_at must be after start_at")
+    r = client.patch(url, json={"start_at": at(DAY, 10, 30).isoformat()}, headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_status_when_the_start_was_edited_during_the_automatic_stop(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    overdue_nap: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rare branch of ``open_sleep_now`` (#159): the status read sees the nap overdue, but
+    before it takes the row lock the other parent moves its start to 30 minutes ago. Under
+    the lock it isn't overdue any more, so nothing is stopped, and the status reports it
+    running with the stop time of its new start."""
+    new_start = (datetime.now(UTC) - 30 * M).replace(microsecond=0)
+    real_lock = auto_stop._lock_open
+
+    def start_edited_first(db: Session, sleep_id: uuid.UUID) -> SleepSession | None:
+        with db_session_factory() as other:
+            row = other.get(SleepSession, sleep_id)
+            assert row is not None
+            row.start_at = new_start
+            other.commit()
+        return real_lock(db, sleep_id)
+
+    monkeypatch.setattr(auto_stop, "_lock_open", start_edited_first)
+    status = client.get(f"{_base(world)}/status", headers=world.mom).json()
+    assert status["is_sleeping"] is True and status["current"]["id"] == overdue_nap
+    assert datetime.fromisoformat(status["current"]["start_at"]) == new_start
+    with db_session_factory() as s:
+        baby = s.get(Baby, uuid.UUID(world.baby_id))
+        row = s.get(SleepSession, uuid.UUID(overdue_nap))
+        assert baby is not None and row is not None and row.end_at is None
+        expected = auto_stop_at(s, baby, row)
+    assert datetime.fromisoformat(status["auto_stop_at"]) == expected > datetime.now(UTC)
 
 
 def test_an_edit_waiting_on_an_automatic_stop_is_a_clean_409(
@@ -1078,7 +1138,7 @@ def test_an_edit_waiting_on_an_automatic_stop_is_a_clean_409(
         fresh.end_at, fresh.end_reason, fresh.ended_by_id = at(DAY, 13), EndReason.AUTO_LIMIT, None
         auto.commit()  # the automatic stop lands and lets go of the lock
     moms_edit.join(timeout=30)
-    assert outcome == ["end_at must be after start_at"]
+    assert outcome == [SLEEP_ENDED_MEANWHILE]
     row = _row(db_session_factory, overdue_nap)
     assert (row.start_at, row.end_at, row.end_reason) == (
         at(DAY, 10),

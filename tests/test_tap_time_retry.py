@@ -165,10 +165,11 @@ def test_the_other_parents_tap_meanwhile_gives_the_messages_the_retry_checks(
 
 
 def test_app_messages_match_the_service_constants() -> None:
-    """The start/stop messages the app matches are the service's named constants."""
+    """The messages the app matches are the service's named constants."""
     from baby_sleep.services import sleep as svc
 
-    for name in ("ALREADY_SLEEPING", "NOT_SLEEPING", "WAKE_BEFORE_START", "OVERLAPS"):
+    names = ("ALREADY_SLEEPING", "NOT_SLEEPING", "WAKE_BEFORE_START", "OVERLAPS")
+    for name in (*names, "SLEEP_ENDED_MEANWHILE"):
         assert _js_const(name) == getattr(svc, name), name
     assert set(_js_strings("FUTURE_REFUSALS")) == {svc.START_IN_FUTURE, svc.END_IN_FUTURE}
 
