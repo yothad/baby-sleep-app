@@ -487,3 +487,57 @@ def test_prompt_columns_and_table_are_add_only(db_url: str) -> None:
         assert ondelete == {"babies": "CASCADE", "users": "SET NULL"}
     finally:
         engine.dispose()
+
+
+UNREAD_REV, BEFORE_UNREAD = "8dfc8ba11f56", "9d15c4e74b9a"
+
+
+def test_unread_comments_backfill_and_round_trip(db_url: str) -> None:
+    """8dfc8ba11f56 (#20) adds baby_members.comments_seen_at and the comment_reads table.
+    Existing members are filled with the time the migration runs (so nobody sees the old
+    comments as new after the deploy) and the column is then NOT NULL; every member
+    survives down and up; comment_reads keeps its two partial unique indexes (one marker
+    per member and thread) and, on Postgres, row level security."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        members = _counts(engine)["baby_members"]
+        assert members >= 3
+
+        def columns(name: str) -> dict[str, bool]:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns(name)}
+
+        for _ in range(2):  # down and up twice: the second time with the column refilled
+            command.downgrade(cfg, BEFORE_UNREAD)
+            assert "comments_seen_at" not in columns("baby_members")
+            assert "comment_reads" not in inspect(engine).get_table_names()
+            assert _counts(engine)["baby_members"] == members
+            before = datetime.now(UTC)
+            command.upgrade(cfg, UNREAD_REV)
+            after = datetime.now(UTC)
+            assert columns("baby_members")["comments_seen_at"] is False  # NOT NULL
+            seen_col = table("baby_members", column("comments_seen_at", UTCDateTime()))
+            with engine.connect() as c:
+                seen = c.execute(select(seen_col.c.comments_seen_at)).scalars().all()
+            assert len(seen) == members
+            assert all(before - timedelta(seconds=1) <= s <= after for s in seen), seen
+
+        uniques = {
+            str(i["name"]): i["column_names"]
+            for i in inspect(engine).get_indexes("comment_reads")
+            if i["unique"]
+        }
+        assert uniques == {
+            "uq_comment_reads_member_general": ["member_id"],
+            "uq_comment_reads_member_sleep": ["member_id", "sleep_session_id"],
+        }
+        if engine.dialect.name == "postgresql":
+            with engine.connect() as c:
+                rls = c.execute(
+                    text("SELECT relrowsecurity FROM pg_class WHERE relname = 'comment_reads'")
+                ).scalar_one()
+            assert rls is True
+    finally:
+        engine.dispose()

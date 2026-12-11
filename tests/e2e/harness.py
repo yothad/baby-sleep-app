@@ -20,9 +20,10 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -226,6 +227,21 @@ class App:
         api.get("/api/me")  # the first call creates the account
         baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
         return Family(parent, baby["id"], baby_name, api)
+
+    def add_consultant(self, family: Family, days: int = 30) -> Person:
+        """A consultant invited by the family's parent and joined, with access for the next
+        ``days`` days (through the API, like ``new_family``)."""
+        consultant = self.auth.add(new_person("consultant", "consultant"))
+        until = (datetime.now(UTC) + timedelta(days=days)).isoformat()
+        invite = family.api.post(
+            f"/api/babies/{family.baby_id}/invitations",
+            json={"email": consultant.email, "role": "consultant", "access_until": until},
+        )
+        [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+        api = self.api(consultant)
+        api.get("/api/me")
+        api.post(f"/api/invitations/{token}/accept")
+        return consultant
 
     def open(
         self,

@@ -219,6 +219,10 @@
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
 
+    <!-- "n new comments" (#20): comments by others since this parent last opened their thread,
+         each linking to its sleep or the general notes. Filled by refreshUnread(). -->
+    <div id="unread-main" class="unread" role="status" aria-live="polite" hidden></div>
+
     <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
          Below the bottom buttons, like the card under it: the big button and the three actions
          stay on screen without scrolling (#17), even on a short phone. -->
@@ -275,6 +279,8 @@
         <button class="chip" id="export-csv-btn" data-i18n="log.csv" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file">⬇ CSV</button>
       </div>
     </div>
+    <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
+    <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
     <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
     <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>

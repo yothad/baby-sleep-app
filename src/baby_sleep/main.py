@@ -19,7 +19,17 @@ from sqlalchemy import text
 from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
-from baby_sleep.routers import babies, chat, comments, invitations, me, prompts, sleep, stats
+from baby_sleep.routers import (
+    babies,
+    chat,
+    comments,
+    invitations,
+    me,
+    prompts,
+    sleep,
+    stats,
+    unread_comments,
+)
 from baby_sleep.services.invite_redaction import (
     TOKEN_VARIABLE_NAMES,
     holds_invite_token,
@@ -128,6 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sleep.router,
         stats.router,
         comments.router,
+        unread_comments.router,  # /comments/unread, /comments/seen (#20)
         chat.router,
     ):
         app.include_router(r)

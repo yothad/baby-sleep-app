@@ -6,6 +6,7 @@ users ──< baby_members >── babies ──< sleep_sessions
                               ├──< sleep_daily_stats  (derived from sleep_sessions)
                               ├──< invitations
                               ├──< comments
+                              │     (comment_reads: per member, which threads were opened, #20)
                               ├──< prompt_dismissals  ("don't ask this again", #30)
                               └──< chat_messages ──< chat_traces
 chat_requests: one row per chat request id the phone sent (#71), so a question sent twice
@@ -248,6 +249,11 @@ class BabyMember(TimestampMixin, Base):
     added_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Unread comments (#20): every comment written before this moment counts as read for
+    # this member. Set when they join, so a new member (a consultant starting with a family)
+    # isn't shown the family's whole history as "new"; moved to now by "Mark all as read".
+    # Opening one thread is stored per thread, in ``comment_reads``.
+    comments_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     baby: Mapped[Baby] = relationship(back_populates="members")
     user: Mapped[User] = relationship(back_populates="memberships", foreign_keys=[user_id])
@@ -409,6 +415,46 @@ class Comment(TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text)
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+
+
+class CommentRead(Base):
+    """When a member last opened one comment thread (#20): one sleep's comments, or the
+    general notes (``sleep_session_id`` NULL).
+
+    A comment by someone else is unread for a member when it was written after both their
+    ``baby_members.comments_seen_at`` and this thread's ``seen_at``
+    (``services/unread_comments.py``). One row per member and thread, kept by two partial
+    unique indexes: a plain unique constraint on (member, sleep) would let any number of
+    general-notes rows in, because NULL never equals NULL (on SQLite and Postgres alike).
+    The rows go with the membership (a member who leaves, a consultant removed) and with
+    the sleep (a deleted sleep takes its comments too).
+    """
+
+    __tablename__ = "comment_reads"
+    __table_args__ = (
+        Index(
+            "uq_comment_reads_member_sleep",
+            "member_id",
+            "sleep_session_id",
+            unique=True,
+            postgresql_where=text("sleep_session_id IS NOT NULL"),
+            sqlite_where=text("sleep_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_comment_reads_member_general",
+            "member_id",
+            unique=True,
+            postgresql_where=text("sleep_session_id IS NULL"),
+            sqlite_where=text("sleep_session_id IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    member_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("baby_members.id", ondelete="CASCADE"))
+    sleep_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sleep_sessions.id", ondelete="CASCADE"), index=True
+    )
+    seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class LLMCall(Base):

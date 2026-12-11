@@ -1,0 +1,246 @@
+// Unread comments (#20), run in node with the real functions from app.js and a fake page and
+// server. It checks:
+//   - unreadHtml(): nothing when nothing is new; "1 new comment" / "3 new comments" (tn);
+//     each thread with its authors (the consultant marked as such), "on the sleep at …" or
+//     "in Notes", the thread's count when more than one; names are escaped; at most
+//     UNREAD_SHOWN threads, the rest counted in "and n more";
+//   - refreshUnread(): fills both badges (main screen and log header) and shows them, hides
+//     them when nothing is new, keeps them as they were when the request fails, and drops a
+//     late answer for the baby shown before a switch;
+//   - loadThread(): opening a thread with comments marks it read (POST /comments/seen, {} for
+//     the general notes) and then refreshes the badges; an empty thread or a failed load
+//     marks nothing;
+//   - the badge's links: a sleep opens over the log (found in the loaded log, or asked for by
+//     its start time), the general notes open the Notes sheet, "Mark all as read" posts
+//     /comments/seen-all.
+// The browser flow (two members, 360 px, EN + HE) is tests/e2e/test_unread_comments.py.
+// Run by tests/test_unread_comments_js.py (skipped where node is missing): node --test <this file>
+
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
+const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
+const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
+
+/** Source of a top-level `function name` / `async function name` in app.js (as in the other node tests). */
+function topLevel(name) {
+  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
+  assert.ok(start, `${name} not found in app.js`);
+  const end = /^\}/m.exec(APP_JS.slice(start.index));
+  return APP_JS.slice(start.index, start.index + end.index + 1);
+}
+/** A one-line top-level `const name = ...;` from app.js. */
+function constLine(name) {
+  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
+  assert.ok(m, `const ${name} not found in app.js`);
+  return m[0];
+}
+
+const CODE = [
+  constLine("UNREAD_SHOWN"),
+  constLine("UNREAD_BADGES"),
+  ...["escapeHtml", "unreadHtml", "refreshUnread", "hideUnread", "markThreadSeen", "loadThread",
+    "onUnreadClick", "openUnreadThread", "findSleep"].map(topLevel),
+  "globalThis.app = { unreadHtml, refreshUnread, hideUnread, loadThread, onUnreadClick, openUnreadThread };",
+].join("\n");
+
+/** English strings with {placeholders}, and tn() picking "<key>.one" for 1, as i18n.js does. */
+function t(key, vars = {}) {
+  const s = EN[key] ?? key;
+  return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+}
+function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
+
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+/** A small fake page: elements by id with innerHTML / hidden, and a fake server. */
+function sandbox({ unread = { count: 0, threads: [] }, thread = [], logRows = null, found = [] } = {}) {
+  const els = {};
+  const el = (id) => (els[id] ||= { id, innerHTML: "", hidden: true, scrollTop: 0, scrollHeight: 0, querySelectorAll: () => [] });
+  const calls = [];
+  const state = { baby: { id: "baby-1" }, log: logRows ? { rows: logRows } : null, unread: null };
+  let requestSeq = 0;
+  const ctx = {
+    state,
+    $: el,
+    t,
+    tn,
+    fmtTime: (iso) => `T(${iso.slice(11, 16)})`,
+    fmtDay: (iso) => `D(${iso.slice(0, 10)})`,
+    fmtStamp: (iso) => iso,
+    babyPath: (p) => `/api/babies/${state.baby.id}${p}`,
+    toast: (m) => calls.push(["toast", m]),
+    api: async (p, opts = {}) => {
+      calls.push([opts.method || "GET", p, opts.body ?? null]);
+      if (ctx.failNext) { ctx.failNext = false; throw new Error("offline"); }
+      if (p.endsWith("/comments/unread")) return typeof unread === "function" ? unread() : unread;
+      if (p.includes("/comments?")) return thread;
+      if (p.includes("/sleep?")) return found;
+      return null;
+    },
+    // The real startRequest() in app.js: a newer request or a baby switch makes an answer stale.
+    startRequest: () => { const mine = ++requestSeq; const baby = state.baby.id; return () => mine !== requestSeq || baby !== state.baby.id; },
+    openLog: async () => { calls.push(["openLog"]); el("view-log").hidden = false; },
+    openSleep: (row) => calls.push(["openSleep", row.id]),
+    openNotes: () => calls.push(["openNotes"]),
+    failNext: false,
+    URLSearchParams,
+    console,
+  };
+  el("view-log").hidden = true;
+  vm.createContext(ctx);
+  vm.runInContext(CODE, ctx);
+  return { app: ctx.app, ctx, els, el, calls, state };
+}
+
+const SLEEP = "11111111-1111-1111-1111-111111111111";
+const consultantThread = {
+  sleep_session_id: SLEEP, sleep_start_at: "2026-12-04T14:05:00Z", count: 1,
+  authors: [{ name: "Dana", role: "consultant" }], latest_at: "2026-12-04T18:00:00Z",
+};
+const notesThread = {
+  sleep_session_id: null, sleep_start_at: null, count: 2,
+  authors: [{ name: "Avi", role: "parent" }, { name: "<b>Former</b>", role: null }], latest_at: "2026-12-04T19:00:00Z",
+};
+
+test("nothing new: no badge", () => {
+  const { app } = sandbox();
+  assert.equal(app.unreadHtml({ count: 0, threads: [] }), "");
+  assert.equal(app.unreadHtml(null), "");
+});
+
+test("one comment: singular, the author marked as the consultant, on which sleep", () => {
+  const { app } = sandbox();
+  const html = app.unreadHtml({ count: 1, threads: [consultantThread] });
+  assert.match(html, /1 new comment</);
+  assert.match(html, /Dana \(consultant\)/);
+  assert.ok(html.includes(t("unread.onSleep", { time: "T(14:05)", day: "D(2026-12-04)" })), html);
+  assert.match(html, new RegExp(`data-sleep="${SLEEP}"`));
+  assert.ok(html.includes(t("unread.markAll")));
+});
+
+test("several threads: plural, the notes thread with its count, names escaped", () => {
+  const { app } = sandbox();
+  const html = app.unreadHtml({ count: 3, threads: [notesThread, consultantThread] });
+  assert.match(html, /3 new comments/);
+  assert.ok(html.includes(t("unread.inNotes")));
+  assert.ok(html.includes("Avi, &lt;b&gt;Former&lt;/b&gt;"), html);
+  assert.ok(!html.includes("<b>Former"), "a name is text, never HTML");
+  assert.match(html, /class="unread-n">2</);
+  assert.match(html, /data-sleep=""/); // the notes thread
+});
+
+test("more threads than shown: the rest counted", () => {
+  const { app, ctx } = sandbox();
+  const shown = vm.runInContext("UNREAD_SHOWN", ctx);
+  const threads = Array.from({ length: shown + 2 }, (_, i) => ({ ...consultantThread, sleep_session_id: `s${i}` }));
+  const html = app.unreadHtml({ count: threads.length, threads });
+  assert.equal((html.match(/class="unread-item"/g) || []).length, shown);
+  assert.ok(html.includes(t("unread.more", { n: 2 })), html);
+});
+
+test("refreshUnread fills and shows both badges, hides them when nothing is new", async () => {
+  const data = { count: 1, threads: [consultantThread] };
+  let answer = data;
+  const { app, el } = sandbox({ unread: () => answer });
+  await app.refreshUnread();
+  for (const id of ["unread-main", "unread-log"]) {
+    assert.equal(el(id).hidden, false);
+    assert.match(el(id).innerHTML, /1 new comment/);
+  }
+  answer = { count: 0, threads: [] };
+  await app.refreshUnread();
+  for (const id of ["unread-main", "unread-log"]) assert.equal(el(id).hidden, true);
+});
+
+test("a failed refresh keeps the badge; a late answer for another baby is dropped", async () => {
+  const { app, el, ctx, state } = sandbox({ unread: { count: 1, threads: [consultantThread] } });
+  await app.refreshUnread();
+  ctx.failNext = true;
+  await app.refreshUnread();
+  assert.equal(el("unread-main").hidden, false);
+  // Switch baby while the answer is on its way: the old baby's badge never shows.
+  app.hideUnread();
+  const late = app.refreshUnread();
+  state.baby = { id: "baby-2" };
+  await late;
+  assert.equal(el("unread-main").hidden, true);
+  assert.equal(el("unread-log").hidden, true);
+});
+
+test("opening a thread with comments marks it read, then refreshes the badges", async () => {
+  const { app, el, calls } = sandbox({ thread: [{ id: "c1", is_mine: false, author_name: "Dana", author_role: "consultant", created_at: "2026-12-04T18:00:00Z", body: "Fed?" }] });
+  await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(plain(calls.filter((c) => c[0] === "POST")), [["POST", "/api/babies/baby-1/comments/seen", { sleep_session_id: SLEEP }]]);
+  assert.ok(calls.some((c) => c[1] === "/api/babies/baby-1/comments/unread"), "badges refreshed");
+
+  calls.length = 0;
+  await app.loadThread(el("notes-thread"), { general: true });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(plain(calls.filter((c) => c[0] === "POST")), [["POST", "/api/babies/baby-1/comments/seen", {}]]);
+});
+
+test("an empty thread, or one that failed to load, marks nothing", async () => {
+  const { app, el, calls, ctx } = sandbox({ thread: [] });
+  await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
+  ctx.failNext = true;
+  await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.filter((c) => c[0] === "POST").length, 0);
+});
+
+test("a sleep link opens the log, then that sleep (from the loaded log)", async () => {
+  const row = { id: SLEEP, start_at: consultantThread.sleep_start_at };
+  const { app, calls } = sandbox({ logRows: [row] });
+  await app.openUnreadThread(SLEEP, consultantThread.sleep_start_at);
+  assert.deepEqual(plain(calls), [["openLog"], ["openSleep", SLEEP]]);
+});
+
+test("a sleep not in the loaded log is asked for by its start time", async () => {
+  const { app, calls } = sandbox({ logRows: [], found: [{ id: "other" }, { id: SLEEP }] });
+  await app.openUnreadThread(SLEEP, consultantThread.sleep_start_at);
+  const get = calls.find((c) => c[0] === "GET" && c[1].includes("/sleep?"));
+  const q = new URLSearchParams(get[1].split("?")[1]);
+  assert.equal(q.get("since"), consultantThread.sleep_start_at);
+  assert.ok(new Date(q.get("until")) > new Date(consultantThread.sleep_start_at));
+  assert.deepEqual(plain(calls.at(-1)), ["openSleep", SLEEP]);
+});
+
+test("a sleep that is gone: a message, and the badge is refreshed", async () => {
+  const { app, calls } = sandbox({ logRows: [], found: [] });
+  await app.openUnreadThread(SLEEP, consultantThread.sleep_start_at);
+  assert.ok(calls.some((c) => c[0] === "toast" && c[1] === t("unread.sleepGone")));
+  assert.ok(!calls.some((c) => c[0] === "openSleep"));
+});
+
+test("the notes link opens the Notes sheet; Mark all as read posts seen-all", async () => {
+  const { app, calls } = sandbox();
+  await app.openUnreadThread(null, null);
+  assert.deepEqual(plain(calls), [["openNotes"]]);
+  calls.length = 0;
+  const target = { closest: (sel) => (sel === ".unread-all" ? {} : null) };
+  await app.onUnreadClick({ target });
+  assert.deepEqual(plain(calls[0]), ["POST", "/api/babies/baby-1/comments/seen-all", null]);
+  assert.ok(calls.some((c) => c[1] === "/api/babies/baby-1/comments/unread"));
+});
+
+test("a tap on a thread in the badge opens it", async () => {
+  const { app, calls } = sandbox({ logRows: [{ id: SLEEP }] });
+  const item = { dataset: { sleep: SLEEP, start: consultantThread.sleep_start_at } };
+  const target = { closest: (sel) => (sel === ".unread-item" ? item : null) };
+  await app.onUnreadClick({ target });
+  assert.deepEqual(plain(calls.at(-1)), ["openSleep", SLEEP]);
+});
+
+test("every unread string is in English and Hebrew", () => {
+  const HE = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "he.json"), "utf8"));
+  const keys = Object.keys(EN).filter((k) => k.startsWith("unread."));
+  assert.ok(keys.length >= 6, keys.join());
+  for (const k of keys) assert.ok(HE[k], `he.json is missing ${k}`);
+});

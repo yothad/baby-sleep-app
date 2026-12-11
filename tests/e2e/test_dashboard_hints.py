@@ -8,13 +8,12 @@ nights only, and "Did you forget…?" at the last 24 hours.
 """
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import STATIC, Api, App, Family, Person, days_ago_at, en, new_person
+from tests.e2e.harness import STATIC, Api, App, Family, Person, days_ago_at, en
 
 _HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 
@@ -39,17 +38,7 @@ def _hints(family: Family, api: Api | None = None) -> dict[str, Any]:
 
 def _add_consultant(app: App, family: Family) -> Person:
     """A consultant invited by the family's parent, with access for the next 30 days."""
-    consultant = app.auth.add(new_person("consultant", "consultant"))
-    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
-    invite = family.api.post(
-        f"/api/babies/{family.baby_id}/invitations",
-        json={"email": consultant.email, "role": "consultant", "access_until": until},
-    )
-    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
-    api = app.api(consultant)
-    api.get("/api/me")
-    api.post(f"/api/invitations/{token}/accept")
-    return consultant
+    return app.add_consultant(family)
 
 
 def _open_as_consultant(app: App, consultant: Person, family: Family, lang: str = "en") -> Page:

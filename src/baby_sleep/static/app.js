@@ -593,6 +593,7 @@ function selectBaby(id) {
   card.hidden = true;
   card.innerHTML = "";
   hideEarlierLink();
+  hideUnread(); // the previous baby's "n new comments" (#20)
 }
 
 // ---------------- auth screens ----------------
@@ -847,6 +848,7 @@ async function openMain() {
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
   refreshInviteCard();
+  refreshUnread(); // "n new comments" (#20)
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30)
   // The card's wake window is "as of" the server's clock: refresh it every minute.
   clearInterval(state.dashTimer);
@@ -2143,6 +2145,7 @@ async function openLog({ keepRange = false } = {}) {
   }
   // Parents have the card on the main screen; the consultant lands here instead (#32).
   if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
+  refreshUnread(); // "n new comments" in the header (#20)
   // A reload goes back to the oldest point already asked for, however many sleeps that is.
   const load = loadLogPage({ since: keep ? state.log.since : daysBefore(Date.now(), LOG_PAGE_DAYS), fresh: true, reload: keep });
   logLoading = load;
@@ -2429,6 +2432,13 @@ async function openSleep(entry) {
   $("sleep-dialog").showModal();
   await loadThread($("sleep-comments"), { sleep_session_id: entry.id });
 }
+/** The general notes sheet (from the log's "💬 Notes", or a badge's "in Notes", #20). */
+function openNotes() {
+  $("notes-form").reset();
+  $("notes-error").textContent = "";
+  $("notes-dialog").showModal();
+  loadThread($("notes-thread"), { general: true });
+}
 async function loadThread(el, params) {
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
@@ -2439,6 +2449,7 @@ async function loadThread(el, params) {
     <div class="who"><span>${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p>${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
+  markThreadSeen(params); // the comments are on screen now: read (#20)
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
     const id = b.closest(".bubble").dataset.id;
     try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); await loadThread(el, params); }
@@ -2456,6 +2467,85 @@ async function postComment(form, el, params, errEl) {
     await loadThread(el, params);
   } catch (e) { errEl.textContent = e.message; }
   finally { busy(btn, false); }
+}
+
+// ---------------- unread comments (#20) ----------------
+// "n new comments" on the main screen and in the log header: comments by others written
+// since the member last opened their thread (GET /comments/unread; the rule, with "never
+// your own" and "never an ended consultant's", is in services/unread_comments.py). Each
+// thread links to its sleep or to the general notes; opening a thread marks it read.
+// Threads listed in the badge; the rest are counted in "and n more".
+const UNREAD_SHOWN = 3;
+const UNREAD_BADGES = ["unread-main", "unread-log"];
+
+/** The badge's HTML for GET /comments/unread's answer, or "" when nothing is new. */
+function unreadHtml(data) {
+  if (!data?.count) return "";
+  const items = data.threads.slice(0, UNREAD_SHOWN).map((th) => {
+    const who = th.authors.map((a) => escapeHtml(a.name) + (a.role === "consultant" ? ` (${t("role.badge.consultant")})` : "")).join(", ");
+    const where = th.sleep_session_id
+      ? t("unread.onSleep", { time: fmtTime(th.sleep_start_at), day: fmtDay(th.sleep_start_at) })
+      : t("unread.inNotes");
+    const n = th.count > 1 ? ` <span class="unread-n">${th.count}</span>` : "";
+    return `<li><button type="button" class="unread-item" data-sleep="${th.sleep_session_id ?? ""}" data-start="${th.sleep_start_at ?? ""}"><span class="unread-who">${who}</span> <span class="unread-where">${where}</span>${n}</button></li>`;
+  }).join("");
+  const more = data.threads.length - UNREAD_SHOWN;
+  return `<div class="unread-head"><strong>💬 ${tn("unread.count", data.count, { n: data.count })}</strong>`
+    + `<button type="button" class="link unread-all">${t("unread.markAll")}</button></div>`
+    + `<ul class="unread-list">${items}</ul>`
+    + (more > 0 ? `<p class="unread-more">${tn("unread.more", more, { n: more })}</p>` : "");
+}
+/** Load the selected baby's unread comments and draw both badges. The badge is extra: if the
+ *  request fails, what was shown stays (the screen's own request reports the problem). */
+async function refreshUnread() {
+  const stale = startRequest("unread");
+  let data;
+  try { data = await api(babyPath("/comments/unread")); } catch { return; }
+  if (stale()) return; // another baby was chosen meanwhile (#88, #89)
+  state.unread = data;
+  const html = unreadHtml(data);
+  for (const id of UNREAD_BADGES) { $(id).innerHTML = html; $(id).hidden = !html; }
+}
+/** Take the badges away (another baby was chosen) until its own answer arrives. */
+function hideUnread() {
+  state.unread = null;
+  for (const id of UNREAD_BADGES) { $(id).hidden = true; $(id).innerHTML = ""; }
+}
+/** A thread's comments are on screen: everything in it is read now, then the badges update.
+ *  ``params``: loadThread's ({ sleep_session_id } or { general: true }). */
+async function markThreadSeen(params) {
+  const body = params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {};
+  try { await api(babyPath("/comments/seen"), { method: "POST", body }); } catch { return; } // marked next time it opens
+  refreshUnread();
+}
+/** A tap in a badge: "Mark all as read", or one thread. */
+async function onUnreadClick(ev) {
+  if (ev.target.closest(".unread-all")) {
+    try { await api(babyPath("/comments/seen-all"), { method: "POST" }); }
+    catch (e) { toast(e.message); return; }
+    return refreshUnread();
+  }
+  const item = ev.target.closest(".unread-item");
+  if (item) await openUnreadThread(item.dataset.sleep || null, item.dataset.start || null);
+}
+/** Open a thread from the badge: the general notes (no sleep), or the sleep's sheet over the
+ *  log, as when its row is tapped (so Edit and "Still asleep" work as usual there). */
+async function openUnreadThread(sleepId, startAt) {
+  if (!sleepId) return openNotes();
+  if ($("view-log").hidden) await openLog();
+  let row = state.log?.rows?.find((r) => r.id === sleepId);
+  if (!row) {
+    try { row = await findSleep(sleepId, startAt); } catch (e) { toast(e.message); return; }
+  }
+  if (!row) { toast(t("unread.sleepGone")); return refreshUnread(); } // deleted meanwhile
+  openSleep(row);
+}
+/** One sleep as the log shows it, older than the log's loaded days: the log's own request for
+ *  the sleeps around its start time. Null when it isn't there any more. */
+async function findSleep(sleepId, startAt) {
+  const until = new Date(new Date(startAt).getTime() + 1).toISOString();
+  const rows = await api(babyPath(`/sleep?${new URLSearchParams({ since: startAt, until, limit: "10" })}`));
+  return rows.find((r) => r.id === sleepId) ?? null;
 }
 
 /** "Still asleep: reopen": clear the end time of the most recent sleep (#18). */
@@ -3247,7 +3337,7 @@ async function onResume() {
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
-  if (!$("view-main").hidden) { await refreshStatus(); checkPrompt(); }
+  if (!$("view-main").hidden) { await refreshStatus(); refreshUnread(); checkPrompt(); }
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 }
 
@@ -3326,8 +3416,9 @@ $("sleep-reopen").addEventListener("click", onReopenSleep);
 $("delete-confirm").addEventListener("click", onConfirmDelete);
 $("delete-cancel").addEventListener("click", closeDeleteConfirm);
 $("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
-$("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("notes-error").textContent = ""; $("notes-dialog").showModal(); loadThread($("notes-thread"), { general: true }); });
+$("notes-btn").addEventListener("click", openNotes);
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());
+for (const id of UNREAD_BADGES) $(id).addEventListener("click", onUnreadClick); // #20
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
 $("trends-btn").addEventListener("click", openTrends);

@@ -290,6 +290,16 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .bubble .who .role { color: var(--accent); }
 .bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble .del { background: none; border: 0; color: var(--muted); font-size: .75rem; padding: 0; margin-inline-start: auto; }
+/* "n new comments" on the main screen and in the log header (#20). */
+.unread { background: var(--surface); border-radius: 14px; border-inline-start: 4px solid var(--accent); padding: 8px 12px; margin: 10px 0 12px; display: grid; gap: 2px; min-width: 0; }
+.unread-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .95rem; }
+.unread-head .link { font-size: .8rem; padding: 6px 0; }
+.unread-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.unread-item { display: block; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); color: var(--text); font: inherit; font-size: .88rem; text-align: start; padding: 8px 0; overflow-wrap: anywhere; cursor: pointer; }
+.unread-who { font-weight: 600; }
+.unread-where { color: var(--muted); }
+.unread-n { display: inline-block; min-width: 1.4em; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: .75rem; font-weight: 700; text-align: center; }
+.unread-more { margin: 0; color: var(--muted); font-size: .8rem; }
 .comment-form { display: flex !important; gap: 8px; align-items: end; }
 /* A textarea's default width (about 20 columns) set the comment row's minimum width, which pushed
    the sheet wider than the screen at 320-360 px; in Hebrew the extra width went off the left edge
