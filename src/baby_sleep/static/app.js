@@ -3112,6 +3112,18 @@ async function onChangePassword(ev) {
 }
 
 // ---------------- downloads: the export (Excel, CSV) and the upload template ----------------
+/** The file name in a Content-Disposition `header`, or `fallbackName` (#61). A Hebrew (or any
+ *  non-ASCII) name comes in `filename*=UTF-8''<percent-encoded>` (RFC 6266 / 5987), next to an
+ *  ASCII `filename="…"` for old clients: the first wins, decoded; a broken one is skipped.
+ *  Slashes are replaced, so a name never points into a folder. */
+function downloadName(header, fallbackName) {
+  const h = header || "";
+  const star = /filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(h)?.[1];
+  let name = "";
+  if (star) { try { name = decodeURIComponent(star); } catch { name = ""; } }
+  if (!name) name = /filename\s*=\s*"([^"]+)"/i.exec(h)?.[1] || "";
+  return name.replace(/[\/\\]/g, "_") || fallbackName;
+}
 /** Download a file from the baby's API (`path` under /api/babies/<id>) and save it on the
  *  phone under the server's file name (or `fallbackName`), then say `doneText`. */
 async function downloadFile(btn, path, fallbackName, doneText) {
@@ -3120,7 +3132,7 @@ async function downloadFile(btn, path, fallbackName, doneText) {
     // apiFetch() words "no connection" and server errors like every other screen (issue #48).
     const res = await apiFetch(babyPath(path));
     const blob = await res.blob();
-    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || fallbackName;
+    const name = downloadName(res.headers.get("Content-Disposition"), fallbackName);
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement("a"), { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
