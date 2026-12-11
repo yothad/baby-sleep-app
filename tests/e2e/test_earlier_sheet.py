@@ -101,6 +101,30 @@ def test_edit_start_of_a_running_sleep(app: App) -> None:
     assert abs(_when(status["current"]["start_at"]) - target) < LEEWAY
 
 
+def test_edit_start_of_a_sleep_that_ended_meanwhile(app: App) -> None:
+    """#159: the sheet to edit a running sleep's start is open when the other phone ends the
+    sleep. A start after that end is refused: the sheet closes with a plain message instead
+    of the server's own words, and the log shows the sleep ended."""
+    family = app.new_family()
+    sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
+    page = app.open(family.parent)
+    page.click("#log-btn")
+    page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
+    page.click("#sleep-edit-start")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    ended = datetime.now(UTC) - timedelta(minutes=10)
+    family.api.post(f"/api/babies/{family.baby_id}/sleep/stop", json={"at": ended.isoformat()})
+
+    page.fill("#when-form input[name=at]", local_input(datetime.now(UTC) - timedelta(minutes=5)))
+    page.click("#when-form button[type=submit]")
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    expect(page.locator("#toast")).to_have_text(en("when.endedMeanwhile"))
+    assert not _status(family)["is_sleeping"]
+    expect(page.locator(f'.entry[data-id="{sleep["id"]}"]')).not_to_contain_text(
+        en("log.stillAsleep")
+    )
+
+
 def test_woke_up_earlier_bounds(app: App) -> None:
     """Checks 10-12: asleep, the sheet asks when the baby woke up; a time before the start
     is disabled; "10 min ago" logs the wake-up 10 minutes back."""

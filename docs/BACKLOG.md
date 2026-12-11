@@ -14,7 +14,7 @@
 
 ### P2: soon
 **Bugs:** ~~#207 Excel round-trip: a time with 59.5+ seconds is refused as an overlap~~ (done) · ~~#12 manual add uses the phone's timezone~~ (done) · #13 three inputs crash the server (items 1–2 done in #115; item 3, an email-change clash at sign-in, is still open) · ~~#155 two saves at the same instant make a duplicate sleep~~ (done in #179) · ~~#174 exports: add an "Ended" column (button / automatic / typed)~~ (done) · ~~#176 consultant sees a forgotten sleep as running: show it ending at its automatic stop (option 1, nothing saved)~~ (done) · ~~#151 "Link copied" toast hidden behind the Family sheet~~ (done) · ~~#137 cold start shows only the logo~~ (done)
-**Follow-ups:** #159 auto-stop polish (edit race, popup ✕, toast behind the popup) · #158 the `end_reason` database check
+**Follow-ups:** ~~#159 auto-stop polish (edit race, popup ✕, toast behind the popup)~~ (done) · #158 the `end_reason` database check
 **Chatbot track (agents don't edit `planning/`):** #215 validate the typical ranges for age that the trends screen shows in production
 **Docs and settings** (one PR): #131 · #138 (plus the staging URL and the Gmail app password note) · #134
 **Features:** ~~#16 tap time + retry~~ (done) · ~~#18 confirm delete (warn when the sleep has a note or comments), reopen a stopped sleep~~ (done) · ~~#38 add many sleeps at once + CSV upload/export~~ (done in #153 and #182) · ~~#33 trends screen (after #31)~~ (done; typical ranges validated in #215) · ~~#36 data-quality hints (after #31)~~ (done) · #23 weekly summary + send by email (after #31) · #20 unread-comments badge · #19 change a baby's timezone · #44 Hebrew translation
