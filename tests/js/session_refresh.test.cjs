@@ -88,6 +88,7 @@ async function refreshStatus() {
   catch (e) { screens.push("toast: " + e.message); }
 }
 function checkPrompt() {} // the questions about the log (#30) have their own test
+function refreshUnread() {} // the unread-comments badge (#20) has its own test
 `;
 
 const CODE = [

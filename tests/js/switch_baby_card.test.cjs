@@ -41,6 +41,7 @@ function constLine(name) {
 }
 
 const CODE = [
+  "function hideUnread() {} // the unread-comments badge (#20) has its own test",
   "let logLoading = null;",
   constLine("latestRequest"),
   constLine("STATUS_RETRY_MS"),
