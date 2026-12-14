@@ -124,7 +124,8 @@ OTHER_PROVIDER = "other"
 # chatbot puts it: the start of the text, or right after "; " or "retry: ".
 # tests/test_usage.py builds this text with the real chatbot code
 # (test_the_chatbot_error_text_*), so a change there makes a test fail instead of this
-# report quietly showing 0.
+# report quietly showing 0. A provider name holding ":" or ";" can never match, so its
+# 429s would show as 0: names like "Groq" or "Gemini" are fine.
 RATE_LIMIT_ERROR = re.compile(r"(?:^|; |retry: )([^;:]+?): LLM request failed \(429\)")
 
 DASHBOARD_REMINDER = (
