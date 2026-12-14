@@ -224,17 +224,19 @@ You don't need to create any tables. The app does that on its first deploy.
 
 ## 4. Nightly backups
 
+The backups run in a separate **private** repo, [`yothad/baby-sleep-backups`](https://github.com/yothad/baby-sleep-backups) (moved there on 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so backups must never run here. Its `README.md` has the setup and the restore steps.
+
 1. Create a backup passphrase. In PowerShell:
    ```powershell
    uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
    ```
    **Save it in your password manager.** Without it, the backups can't be opened.
-2. In GitHub: repo → **Settings → Secrets and variables → Actions → New repository secret**. Add two secrets:
-   - `SUPABASE_DB_URL`: the `DATABASE_URL` value.
+2. In GitHub, in **baby-sleep-backups** (not this repo): **Settings → Secrets and variables → Actions → New repository secret**. Add two secrets:
+   - `SUPABASE_DB_URL`: the **production** `DATABASE_URL` value.
    - `BACKUP_PASSPHRASE`: the passphrase.
-3. Go to **Actions → Nightly DB backup → Run workflow**. After about a minute the run should be green, with a `db-backup-…` artifact at the bottom of the run page.
+3. In baby-sleep-backups, go to **Actions → Nightly DB backup → Run workflow**. After about a minute the run should be green, with a `db-backup-…` artifact at the bottom of the run page.
 
-From now on it runs every night at about 03:17 and each backup is kept for 90 days.
+From now on it runs every night at about 03:17 and each backup is kept for 90 days. It uses about 30 of the 2,000 free Actions minutes a month for private repos.
 
 ## 5. Accounts
 
@@ -416,7 +418,7 @@ Anyone can **Leave**, except the only parent.
 ### Restoring a backup
 This **replaces** the current data with the backup's. Only do it if the data is lost or broken.
 
-1. GitHub → **Actions → Nightly DB backup** → open the run from the day you want, and download the `db-backup-…` artifact. It's a zip containing `baby-sleep-….dump.gpg`.
+1. GitHub → **baby-sleep-backups → Actions → Nightly DB backup** → open the run from the day you want, and download the `db-backup-…` artifact. It's a zip containing `baby-sleep-….dump.gpg`.
 2. Decrypt it in **Git Bash** (Git for Windows includes `gpg`):
    ```bash
    gpg --output backup.dump --decrypt baby-sleep-2026-11-10T0117.dump.gpg   # asks for BACKUP_PASSPHRASE
@@ -437,13 +439,13 @@ The backup includes the migration version, so the next deploy carries on from th
 
 | Secret | Password manager | Render env | GitHub secret | Your PC |
 |---|---|---|---|---|
-| Supabase DB password / `DATABASE_URL` | ✅ | ✅ | ✅ `SUPABASE_DB_URL` | only typed in when needed |
+| Supabase DB password / `DATABASE_URL` | ✅ | ✅ | ✅ `SUPABASE_DB_URL` (in baby-sleep-backups) | only typed in when needed |
 | Gmail app password (used by Supabase's SMTP settings; `SMTP_PASSWORD` on Render is no longer read, empty it after the release: [step 5](#5-after-the-release-to-production)) | ✅ | – | – | – |
 | App Gmail account + backup codes | ✅ | – | – | – |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | Production Supabase secret key (`SUPABASE_SECRET_KEY`, invitation emails) | ✅ | ✅ | – | – |
 | Groq API key (`LLM_API_KEY`), and `LLM_FALLBACK_API_KEY` if used | ✅ | ✅ both services | – | – |
-| `BACKUP_PASSPHRASE` | ✅ **critical** | – | ✅ | – |
+| `BACKUP_PASSPHRASE` | ✅ **critical** | – | ✅ (in baby-sleep-backups) | – |
 | Staging `DATABASE_URL` | ✅ | ✅ staging service | ✅ `STAGING_DB_URL` | only typed in when needed |
 | Staging `SUPABASE_URL` | public, no need | ✅ staging service | ✅ `STAGING_SUPABASE_URL` | – |
 | Staging Supabase secret key | in Supabase | ✅ staging service (`SUPABASE_SECRET_KEY`) | ✅ `STAGING_SUPABASE_SECRET_KEY` | optional, local `.env` |
