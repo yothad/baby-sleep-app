@@ -303,8 +303,9 @@ def clock_at(monkeypatch: pytest.MonkeyPatch) -> ClockAt:
     """Moves the app's clock to a given moment; it keeps ticking from there.
 
     ``clock_at(today_at(14))`` makes "now" 14:00 Israel time for every ``datetime.now`` the
-    app calls (``services.sleep._now``, ``models.utcnow``, ``routers.stats.get_now``, the
-    automatic stop, the schema checks, ...), whatever the real time is. Without it, a test
+    app calls (``clock.server_now``, which ``services.sleep._now``, ``routers.stats.get_now``
+    and the automatic stop read; ``models.utcnow``, the schema checks, ...), whatever the
+    real time is. Without it, a test
     that logs a sleep "2 hours ago" is a night before 07:00, and its 09:00 clock cap stops it
     when the suite runs around 09:00 (#202).
 

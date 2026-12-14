@@ -15,6 +15,7 @@ Synthetic babies only.
 """
 
 import inspect
+import re
 import typing
 from datetime import datetime, timedelta
 from typing import Any
@@ -305,9 +306,14 @@ def test_every_request_text_field_refuses_bad_text(bad: str, message: str) -> No
         "MeUpdate.display_name",
     } <= names
     for name, annotation in fields:
-        with pytest.raises(ValidationError, match=message):
+        # Not pytest.raises: its failure wouldn't say which field let the text through.
+        try:
             TypeAdapter(annotation).validate_python(bad)
-        assert name  # the field is named in the failure report
+        except ValidationError as e:
+            if not re.search(message, str(e)):
+                pytest.fail(f"{name} refused {bad!r} with an unexpected error: {e}")
+        else:
+            pytest.fail(f"{name} accepted {bad!r}")
 
 
 # The year check on each body that carries a sleep time, with a 1999 time (which converts to
