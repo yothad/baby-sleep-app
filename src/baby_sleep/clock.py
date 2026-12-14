@@ -7,7 +7,10 @@ it leads to) must have the same precision. Otherwise the page, which can only ho
 milliseconds, can't send that exact time back: picking the wake-up's own minute for the
 next sleep was refused as an overlap, 0.3 ms too early (#192).
 
-One rule, one place: code that saves or compares against "now" calls ``server_now``.
+One rule, one place: code that saves a sleep time from "now" calls ``server_now``. Other
+code still reads ``datetime.now`` (``models.utcnow`` for ``created_at`` and the like, checks
+such as "is this time in the future"): those aren't sleep times the page sends back, so
+their microseconds are harmless.
 """
 
 from datetime import UTC, datetime
