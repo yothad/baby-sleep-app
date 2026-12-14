@@ -54,7 +54,7 @@ from baby_sleep.services.sleep import (
     add_manual,
     get_last_finished,
     get_open_session,
-    has_later_sleep,
+    reopen_refusal,
     reopen_session,
     sleep_labels,
     update_session,
@@ -152,12 +152,13 @@ class PromptService:
         if sleep is None:
             return None
         label = sleep_labels(self.db, self.baby, [sleep], now=now)[sleep.id]
-        # "Still asleep" reopens the sleep: only the newest one, with nothing running
-        # (the same rule as the log's reopen, #18), and only soon after the stop.
+        # "Still asleep" reopens the sleep: offered only soon after the stop (the answer's
+        # own check) and when the reopen would accept it. ``reopen_refusal`` with the
+        # answer's time is the exact check ``reopen_session`` makes for this answer, so the
+        # button and the server never disagree and the reopen rule lives in one place.
         can_reopen = (
             _still_asleep_in_time(sleep, now)
-            and get_open_session(self.db, self.baby.id) is None
-            and not has_later_sleep(self.db, sleep)
+            and reopen_refusal(self.db, self.baby, sleep, still_asleep_at=now) is None
         )
         return SleepPromptOut(
             kind=PromptKind.REVIEW_AUTO_STOP,
