@@ -400,6 +400,42 @@ def test_still_asleep_is_offered_only_soon_after_the_stop(
     assert p is not None and p.can_still_asleep is offered
 
 
+@pytest.mark.parametrize(
+    ("case", "offered"),
+    [
+        ("alone", True),  # the newest sleep, asked soon after its stop
+        ("another_open", False),  # another sleep is running: only one may be open
+        ("later_sleep", False),  # a later sleep: reopening would overlap it
+        ("too_late", False),  # past STILL_ASLEEP_WINDOW_MIN after the stop
+        ("long_past_usual_limit", True),  # a night stopped at its cap, asked soon after
+    ],
+)
+def test_can_still_asleep_cases(db: Session, case: str, offered: bool) -> None:
+    """Pins when "Was this right?" offers "Still asleep" (release tidy-up after #230).
+
+    Each case on its own: a running sleep that starts *before* the stopped one, so it isn't
+    also "a later sleep"; and a night whose usual limit passed hours ago, which the answer
+    still accepts because the automatic stop then counts from the answer
+    (``STILL_ASLEEP_EXTRA_MIN``), so the prompt must offer it too.
+    """
+    baby = _baby(db)
+    if case == "long_past_usual_limit":
+        _sleep(db, baby, at(D, 19, 30), at(D + timedelta(days=1), 8, 30), EndReason.AUTO_LIMIT)
+        now = at(D + timedelta(days=1), 8, 30) + STILL_ASLEEP_WINDOW_MIN * M
+    else:
+        _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+        now = at(D, 13, 30)
+    if case == "another_open":
+        _sleep(db, baby, at(D, 9), None)  # odd data, built so only the open check applies
+    elif case == "later_sleep":
+        _sleep(db, baby, at(D, 13, 10), at(D, 13, 20))
+    elif case == "too_late":
+        now = at(D, 13) + (STILL_ASLEEP_WINDOW_MIN + 1) * M
+    p = PromptService(db, baby).review(now)
+    assert p is not None and p.kind == PromptKind.REVIEW_AUTO_STOP
+    assert p.can_still_asleep is offered
+
+
 # ---------- the API ----------
 
 

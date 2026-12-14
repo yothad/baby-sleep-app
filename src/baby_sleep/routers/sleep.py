@@ -232,7 +232,8 @@ def content_disposition(filename: str) -> str:
     ``filename="…"`` as it is: Starlette fails with a 500. RFC 6266 / RFC 5987: an ASCII
     ``filename="…"`` for old clients, plus ``filename*=UTF-8''<percent-encoded name>``, which
     browsers and the phone app (``downloadName()`` in app.js) prefer. ``filename*`` is only
-    added when the name isn't plain ASCII, so English names keep the header they had.
+    added when ``_ascii_file_name`` changes the name: a non-ASCII name, and also an ASCII
+    one it tidies (a space, "--", a leading ``_``: "Mary - Ann"), which then gets both forms.
     """
     fallback = _ascii_file_name(filename)
     header = f'attachment; filename="{fallback}"'
