@@ -222,21 +222,20 @@ You don't need to create any tables. The app does that on its first deploy.
 
 > `render.yaml` uses Render's **free plan**: the app sleeps after 15 minutes idle, and the first tap afterwards takes about a minute. For an always-on app, change `plan: free` to `plan: starter` (about $7/month; a paid change, so Yotam's decision).
 
-## 4. Nightly backups
+## 4. Backups (by hand, before every release)
 
-The backups run in a separate **private** repo, [`yothad/baby-sleep-backups`](https://github.com/yothad/baby-sleep-backups) (moved there on 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so backups must never run here. Its `README.md` has the setup and the restore steps.
+There is no automatic backup (Yotam, 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so a backup must never run in GitHub Actions here. Supabase's free plan keeps no backups of its own either. Instead, **back up production on your PC before you merge every release PR**. The release PR and the release report remind you.
 
-1. Create a backup passphrase. In PowerShell:
-   ```powershell
-   uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
-   ```
-   **Save it in your password manager.** Without it, the backups can't be opened.
-2. In GitHub, in **baby-sleep-backups** (not this repo): **Settings → Secrets and variables → Actions → New repository secret**. Add two secrets:
-   - `SUPABASE_DB_URL`: the **production** `DATABASE_URL` value.
-   - `BACKUP_PASSPHRASE`: the passphrase.
-3. In baby-sleep-backups, go to **Actions → Nightly DB backup → Run workflow**. After about a minute the run should be green, with a `db-backup-…` artifact at the bottom of the run page.
-
-From now on it runs every night at about 03:17 and each backup is kept for 90 days. It uses about 30 of the 2,000 free Actions minutes a month for private repos.
+With Docker Desktop running, in Git Bash, in a folder outside this repo (for example `~/baby-sleep-backups`):
+```bash
+docker run --rm -e DB="<production DATABASE_URL>" -v "$PWD:/out" postgres:17 \
+  pg_dump "$DB" --schema=public --no-owner --no-privileges --format=custom \
+  --file=/out/baby-sleep-$(date +%Y-%m-%d).dump
+ls -lh baby-sleep-*.dump   # today's file is there and isn't 0 bytes
+```
+- `<production DATABASE_URL>`: the value on Render's `baby-sleep` service (the Session pooler string), not staging.
+- The file **isn't encrypted**: it holds real families' data. Keep it on your PC or a private cloud folder, never in this repo, and delete old ones you don't need.
+- Only the app's tables (`public` schema), compressed. The backup includes the migration version.
 
 ## 5. Accounts
 
@@ -418,18 +417,14 @@ Anyone can **Leave**, except the only parent.
 ### Restoring a backup
 This **replaces** the current data with the backup's. Only do it if the data is lost or broken.
 
-1. GitHub → **baby-sleep-backups → Actions → Nightly DB backup** → open the run from the day you want, and download the `db-backup-…` artifact. It's a zip containing `baby-sleep-….dump.gpg`.
-2. Decrypt it in **Git Bash** (Git for Windows includes `gpg`):
-   ```bash
-   gpg --output backup.dump --decrypt baby-sleep-2026-11-10T0117.dump.gpg   # asks for BACKUP_PASSPHRASE
-   ```
-3. Restore into Supabase. The easiest way is with Docker Desktop:
+1. Pick the `baby-sleep-<date>.dump` file you want (§4). An older encrypted `….dump.gpg` from before 14 Dec is decrypted first, in **Git Bash**: `gpg --output backup.dump --decrypt <file>.dump.gpg` (asks for `BACKUP_PASSPHRASE`).
+2. Restore into Supabase, with Docker Desktop, from the folder that holds the file:
    ```bash
    docker run --rm -v "$PWD:/b" postgres:17 pg_restore --clean --if-exists --no-owner --no-privileges \
-     -d "<DATABASE_URL>" /b/backup.dump
+     -d "<DATABASE_URL>" /b/baby-sleep-<date>.dump
    ```
    Without Docker, install the PostgreSQL 17 command-line tools and run the same `pg_restore …` command.
-4. Check the log in the app.
+3. Check the log in the app.
 
 The backup includes the migration version, so the next deploy carries on from the right place.
 
@@ -439,13 +434,13 @@ The backup includes the migration version, so the next deploy carries on from th
 
 | Secret | Password manager | Render env | GitHub secret | Your PC |
 |---|---|---|---|---|
-| Supabase DB password / `DATABASE_URL` | ✅ | ✅ | ✅ `SUPABASE_DB_URL` (in baby-sleep-backups) | only typed in when needed |
+| Supabase DB password / `DATABASE_URL` | ✅ | ✅ | – | typed in for the backup before each release (§4) |
 | Gmail app password (used by Supabase's SMTP settings; `SMTP_PASSWORD` on Render is no longer read, empty it after the release: [step 5](#5-after-the-release-to-production)) | ✅ | – | – | – |
 | App Gmail account + backup codes | ✅ | – | – | – |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | Production Supabase secret key (`SUPABASE_SECRET_KEY`, invitation emails) | ✅ | ✅ | – | – |
 | Groq API key (`LLM_API_KEY`), and `LLM_FALLBACK_API_KEY` if used | ✅ | ✅ both services | – | – |
-| `BACKUP_PASSPHRASE` | ✅ **critical** | – | ✅ (in baby-sleep-backups) | – |
+| `BACKUP_PASSPHRASE` (only for backups made before 14 Dec) | ✅ | – | – | – |
 | Staging `DATABASE_URL` | ✅ | ✅ staging service | ✅ `STAGING_DB_URL` | only typed in when needed |
 | Staging `SUPABASE_URL` | public, no need | ✅ staging service | ✅ `STAGING_SUPABASE_URL` | – |
 | Staging Supabase secret key | in Supabase | ✅ staging service (`SUPABASE_SECRET_KEY`) | ✅ `STAGING_SUPABASE_SECRET_KEY` | optional, local `.env` |
