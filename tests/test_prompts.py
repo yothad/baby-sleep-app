@@ -182,6 +182,23 @@ def test_review_day_follows_the_sleep_day_after_midnight(db: Session) -> None:
     assert p is not None and (p.stopped_on, p.started_on) == (None, None)
 
 
+@pytest.mark.parametrize(
+    ("stop_h", "stop_m", "named"),
+    [(7, 10, False), (7, 0, False), (6, 59, True), (6, 50, True)],
+)
+def test_review_day_at_the_seven_oclock_cut(
+    db: Session, stop_h: int, stop_m: int, named: bool
+) -> None:
+    """Review of #211, right at the 07:00 cut (``sleep_day_of``: 07:00 itself starts the
+    day). Asked at 06:30 on D+1, still sleep day D: a stop at 07:00 or later on D is in the
+    current sleep day (no day), one before 07:00 on D belongs to sleep day D-1 (named)."""
+    baby = _baby(db)
+    end = at(D, stop_h, stop_m)
+    _sleep(db, baby, end - 3 * H, end, EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=1), 6, 30))
+    assert p is not None and p.stopped_on == (D if named else None)
+
+
 def test_review_of_last_night_names_only_the_evening_start(db: Session) -> None:
     """A night stopped at 06:30 this morning, asked at 08:00: the stop is today's date (no
     day), its 19:00 start was on yesterday's date and sleep day (named)."""
@@ -646,6 +663,26 @@ def test_still_asleep_reopens_and_stops_again_later(
     assert _row(db_session_factory, stopped_nap).reviewed_at is None
 
 
+def test_still_asleep_then_an_end_typed_in_the_log_clears_the_answer_time(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
+) -> None:
+    """Review of #179: after "Still asleep", ending the sleep by editing it in the log (not
+    WAKE UP) clears ``reviewed_at`` too, as ``update_session`` does when it ends an open
+    sleep. The end typed in is the parent's, so nothing is asked about it."""
+    _review(client, world, world.mom)  # stopped at 13:00, asked at 13:30
+    assert _answer(client, world, stopped_nap, "still_asleep", world.mom) == 204
+    assert _row(db_session_factory, stopped_nap).reviewed_at is not None
+    woke = STOPPED_AT + 45 * M
+    r = client.patch(
+        f"{_base(world)}/{stopped_nap}", json={"end_at": woke.isoformat()}, headers=world.dad
+    )
+    assert r.status_code == 200, r.text
+    row = _row(db_session_factory, stopped_nap)
+    assert (row.end_at, row.end_reason, row.reviewed_at) == (woke, EndReason.MANUAL, None)
+    assert _review(client, world, world.mom) is None
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
 def test_a_typed_wake_up_at_the_stop_time_is_not_asked_about(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
 ) -> None:
@@ -861,6 +898,27 @@ def test_missing_night_add_it(
     assert len(night) == 1
     assert _prompt(client, world, world.mom) is None
     assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_an_add_it_refused_for_an_overlap_keeps_the_question(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], morning: datetime
+) -> None:
+    """Review of #179: "Add it" with a night that overlaps a logged nap is refused (409)
+    like any added sleep, and saves nothing: neither the sleep nor the "answered" row, so
+    the question is still asked."""
+    before = client.get(_base(world), headers=world.mom).json()
+    sleep = {"start_at": at(D, 14).isoformat(), "end_at": at(MORNING, 6).isoformat()}
+    r = client.post(
+        f"{_base(world)}/prompt/missing-night",
+        json={"gap_key": D.isoformat(), "answer": "add", "sleep": sleep},
+        headers=world.mom,
+    )
+    assert r.status_code == 409, r.text
+    assert client.get(_base(world), headers=world.mom).json() == before
+    with db_session_factory() as db:
+        assert db.scalars(select(PromptDismissal)).all() == []
+    p = _prompt(client, world, world.dad)
+    assert p is not None and p["kind"] == "missing_night" and p["night_date"] == D.isoformat()
 
 
 def _skip_night(client: TestClient, world: World, who: dict[str, str]) -> int:
