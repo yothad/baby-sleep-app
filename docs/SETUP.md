@@ -238,10 +238,14 @@ MSYS_NO_PATHCONV=1 docker run --rm -e DB -e F="$F" -v "$(pwd -W):/out" postgres:
 unset DB
 ls -lh "$F"   # today's file is there and isn't 0 bytes
 ```
-Then encrypt it, delete the unencrypted file, and keep the newest 5 backups. Each step runs only if the one before worked, so a failed backup never deletes an old one:
+Then encrypt it, delete the unencrypted file, and keep the newest 5 backups. You type the passphrase twice, and nothing happens unless both match, so a typo can't make a backup you can't open. Each step runs only if the one before worked, so a failed backup never deletes an old one (and `--batch` refuses to overwrite a backup already made today):
 ```bash
-gpg -c --pinentry-mode loopback --cipher-algo AES256 "$F" && rm "$F" &&
-  ls -t baby-sleep-*.dump.gpg | tail -n +6 | xargs -r rm --   # asks for BACKUP_PASSPHRASE twice
+read -rsp "BACKUP_PASSPHRASE: " P; echo; read -rsp "Again: " P2; echo
+if [ -n "$P" ] && [ "$P" = "$P2" ]; then
+  printf '%s' "$P" | gpg -c --batch --pinentry-mode loopback --passphrase-fd 0 --cipher-algo AES256 "$F" &&
+    rm "$F" && ls -t baby-sleep-*.dump.gpg | tail -n +6 | xargs -r rm --
+else echo "The two passphrases differ: nothing encrypted or deleted. Run this block again."; fi
+unset P P2
 ls -lh baby-sleep-*.dump.gpg   # today's .dump.gpg is there, and at most 5 files
 ```
 - `DATABASE_URL`: the value on Render's `baby-sleep` service (the Session pooler string), not staging. `read -rs` keeps it off the screen and out of `~/.bash_history`; `unset DB` forgets it afterwards.
