@@ -10,7 +10,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 - Owner: Yotam, a data scientist rather than a software developer. Explain clearly; prefer simple, well-tested code over clever code.
 
 ## Two tracks
-- **Track A, the app:** built by the QA → developer → reviewer agents (`.claude/agents/`), queue = GitHub Issues + `docs/BACKLOG.md`. One cycle: `.claude/commands/agent-cycle.md`. Weekly tidy-up and release: the `release` agent (`.claude/commands/release.md`).
+- **Track A, the app:** built by the spec → developer → QA → reviewer agents (`.claude/agents/`; a security & privacy review for flagged PRs), queue = GitHub Issues + `docs/BACKLOG.md`, **one milestone at a time** (only the current GitHub Milestone is built; [decision 0015](docs/decisions/0015-one-milestone-at-a-time.md)). One cycle: `.claude/commands/agent-cycle.md`. Weekly tidy-up and release: the `release` agent (`.claude/commands/release.md`).
 - **Track B, the chatbot:** Yotam and Claude together, following `docs/LLM_LEARNING_PLAN.md`. Agents may fix the chat screen but never the chatbot's logic (`chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`), and run the chatbot check every cycle (`docs/DEVELOPMENT.md` §2). Database, access, deploy/CI, deleting data, env vars and outside services are flagged: plan and build, with the plan and questions under "Needs your OK" in the PR (§2).
 
 ## Commands
@@ -38,7 +38,7 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 2. Write a test first. Run every check before saying something works. During the rounds run only the tests of the change; the full suite runs once, on local Postgres, right before a PR is marked ready (DEVELOPMENT.md §4, "When the tests run").
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
-5. English and Hebrew together: every new UI string goes in both `static/locales/en.json` and `static/locales/he.json` (Yotam, 10 Dec); don't break Hebrew/RTL. Check at 360 px in both languages.
+5. English and Hebrew together: every new UI string goes in both `static/locales/en.json` and `static/locales/he.json` ([decision 0008](docs/decisions/0008-english-and-hebrew-together.md)); don't break Hebrew/RTL. Check at 360 px in both languages.
 6. Migrations: add only, one head, never edit a merged one.
 7. No paid services or paid API calls.
 8. Code standards (DEVELOPMENT.md §6): docstrings and why-comments, type hints, no duplicated code, classes for models/schemas/services, Pydantic on every boundary, tests at every level.
@@ -58,6 +58,10 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Browser tests, fake sign-in, live server | `tests/e2e/` (`harness.py`, `fake_supabase.js`), `tests/live_server.py` |
 | QA families (for tests and QA scripts) | `src/baby_sleep/services/qa_seed.py`, `uv run baby-sleep qa-seed` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
+| How the app works: every rule as built, staging vs production | `docs/APP_LOGIC.md` (updated in the same PR as any behaviour change) |
+| Where the app is going (milestones) | `docs/product/ROADMAP.md` (Yotam changes it; agents read it) |
+| Specs for large features | `docs/prd/` (issues labelled `needs-spec` aren't built until their PRD is approved) |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
-| Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |
+| Open decisions | GitHub issues labelled `needs-decision`, "Needs your OK" in PRs |
+| Decisions made (and why) | `docs/decisions/` (app, process and chatbot; agents never change `chatbot` records) |
 | MCP servers for agents (Playwright, Supabase staging, Render) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |

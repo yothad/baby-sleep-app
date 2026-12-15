@@ -43,7 +43,7 @@ window. Rules (`is_night_sleep`, `find_nights`; numbers in `rules.py`):
 
 | # | Rule | Setting | Default |
 |---|---|---|---|
-| 1 | **Night sleep:** any sleep that touches the window counts **entirely** as night, even if it started before 19:00 or ends after 07:00 (except an early-morning nap, rule 4a). All other sleeps are naps, except a catnap linked to the night (rule 3) | `night_start`, `night_end` | 19:00, 07:00 |
+| 1 | **Night sleep:** a sleep that touches the window counts **entirely** as night, even if it started before 19:00 or ends after 07:00, with three exceptions: a late catnap that starts 17:00–19:00 (rule 3 decides), a sleep that started before 17:00 (rule 5: a nap) and an early-morning nap (rule 4a). A sleep that doesn't touch the window is a nap, unless it is a catnap linked to the night (rule 3) | `night_start`, `night_end` | 19:00, 07:00 |
 | 2 | **Night wakings:** any awake time between night sleeps is a night waking, however long (no gap cut any more) | | |
 | 3 | **Late catnap at the edge:** a sleep that starts between 17:00 and 19:00 is night only if it lasts past 19:30, or the night's next sleep starts within 30 min of it ending (also when the catnap ends before 19:00: 18:00–18:50, then bed by 19:20); otherwise it's the day's last nap | `catnap_night_if_ends_after`, `catnap_link_gap_min` | 19:30, 30 min |
 | 4 | **Early wake, back to sleep:** a sleep that starts before 07:00 is night (awake 05:45–06:30, asleep 06:30–08:00 → night, with a 45 min waking), except an early-morning nap (4a). A sleep starting at 07:00 or later is a nap | `night_end` | 07:00 |
@@ -240,7 +240,8 @@ is what "average sleep" usually means to parents); weighting recent days more.
 
 ## 8. When the table is computed
 
-* **On write:** stopping, adding, editing or deleting a sleep recomputes the affected
+* **On write:** stopping, adding (one, or several at once and file uploads, which go through
+  the same save), editing, deleting or reopening a sleep, and an automatic stop, recompute the affected
   sleep days in the same database transaction: the sleep's own days, the day before (its
   night may be that evening's) and the day after (it's that day's morning wake).
   Starting a sleep doesn't (an open sleep isn't counted until it ends).

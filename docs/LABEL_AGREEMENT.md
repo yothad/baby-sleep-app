@@ -25,7 +25,7 @@ sees.
 ## Run it
 
 ```bash
-uv sync --group labeling                      # adds pyyaml (updates uv.lock)
+uv sync --group labeling                      # pyyaml (now also in the base install)
 cp config/raters.example.yaml config/raters.yaml   # then check model names
 # keys go in .env (never committed): GEMINI_API_KEY=..., GROQ_API_KEY=..., MISTRAL_API_KEY=...
 set -a; source .env; set +a                   # PowerShell: set them with $env:GEMINI_API_KEY="..."
