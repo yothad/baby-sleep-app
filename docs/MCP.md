@@ -15,8 +15,8 @@ There are two kinds of servers here:
 | Server | What the agent gets | Limited to | Who uses it |
 |---|---|---|---|
 | **Playwright** (local) | A real Chromium it drives step by step: open a page, read the page's accessibility tree, click, type, screenshot, read console errors and network requests | 360 × 780 window, headless, a fresh profile each time, the production app blocked, no file upload, no arbitrary code (`browser_run_code_unsafe`) | QA (exploring), developer (checking a screen) |
-| **Supabase** (remote) | The **staging** database: tables and columns, applied migrations, read-only SQL, Postgres/Auth/API logs, and Supabase's security and performance **advisors** | the staging project (`project_ref`), read-only (`read_only=true`), only the `database`, `debugging` and `docs` tool groups | QA, developer, release |
-| **Render** (remote) | Services, deploys, events, logs and metrics | Read tools only: every tool that creates, changes, deploys or shows environment variables is denied in `.claude/settings.json`. Agents use the **`baby-sleep-staging`** service only (see "What isn't enforced") | QA, release |
+| **Supabase** (remote) | The **staging** database: tables and columns, applied migrations, read-only SQL, Postgres/Auth/API logs, and Supabase's security and performance **advisors** | **the token**: scoped to the staging project, read-only permissions. Also the URL: `project_ref`, `read_only=true`, only the `database`, `debugging` and `docs` tool groups | QA, developer, release |
+| **Render** (remote) | Deploys, events, logs and metrics of **both** services | **the key**: scoped to the workspace, read-only, deploys and monitoring only, so it can't deploy, change anything, or read environment variable values. Also: the change tools are denied in `.claude/settings.json`. Agents read production only for the release check and the free-tier watch | QA and developer: staging; release and the cycle's free-tier watch: production too |
 
 ### How each one helps
 
@@ -32,40 +32,59 @@ There are two kinds of servers here:
 **Render: what happened after a merge.** A PR merged into `dev` deploys to staging. The agents can't see that today. With Render MCP they can:
 - check that the deploy succeeded (`list_deploys`, `get_deploy`) and read the build log if it failed;
 - read the staging app's logs (`list_logs`) for errors after a change;
-- read metrics (`get_metrics`): response times and bandwidth.
+- read metrics (`get_metrics`): response times, bandwidth, and instance count.
+
+On **production** it's used for two read-only jobs:
+- **After a release** (the release agent's next run, or the next nightly cycle): did the production deploy go live without a failed health check, are there new errors in the logs in the hours since, and did response times get worse? Problems go to you at the top of the report, with the rollback steps (DEVELOPMENT.md §1).
+- **Free-tier watch** (every cycle): production and staging bandwidth, and an estimate of Render's free instance hours from the instance-count metric (both services share 750 h/month).
 
 ## Setting it up (Yotam, once, about 15 minutes)
 
 The keys never go into the repo or into environment variables. They go into the cloud environment's **network secrets**: Anthropic's proxy adds the key to requests for the hosts you list, after the request leaves the session, so the agent never sees the key itself.
 
-1. **Supabase access token.** Supabase → your avatar → **Account preferences → Access Tokens** → **Generate new token**, name it `claude-agents-mcp`. Copy it (`sbp_…`).
-2. **Render API key.** Render → **Account Settings → API Keys** → **Create API Key**, name it `claude-agents-mcp`. Copy it (`rnd_…`).
-3. **Staging project ref.** Supabase → the **`baby-sleep-staging`** project → **Project Settings → General → Project ID** (20 letters). It's not a secret.
+Both keys are **scoped**: you choose what each can do when you create it. That's what makes the limits real (see "What's enforced").
+
+1. **Supabase token (staging only, read-only).** Supabase → your avatar → **Account preferences → Access Tokens** → **Generate new token**, name `claude-agents-mcp`.
+   - **Resources:** selected projects → only **`baby-sleep-staging`**.
+   - **Permissions:** read-only for the database, logs and advisors. Nothing with "write", and not "API Key Secrets".
+   - Copy it (`sbp_…`).
+2. **Render key (read-only).** Render → **Account Settings → API Keys → Create API key**, name `claude-agents-mcp`, the workspace with both services.
+   - **Clear all**, then grant only: **Deploys: Read** and **Monitoring: Read** (logs, metrics, events).
+   - Leave **Services** off: its Read level also shows environment variable values, which include production's secrets.
+   - Copy it (`rnd_…`).
+3. **IDs (not secrets).**
+   - Supabase → `baby-sleep-staging` → **Project Settings → General → Project ID**.
+   - Render → each service's page: the ID in its URL (`srv-…`), for `baby-sleep-staging` and `baby-sleep`.
 4. **The cloud environment.** At claude.ai/code → the environment **`baby-sleep-app`** → settings (gear) →
    - **Network secrets → Add secret:** host `mcp.supabase.com`, type Bearer, value the Supabase token. **Add.**
    - **Add secret** again: host `mcp.render.com`, type Bearer, value the Render key. **Add.**
-   - **Environment variables:** add `SUPABASE_STAGING_PROJECT_REF=<the staging Project ID>`. **Save changes.**
-5. **Try it:** start a session in that environment and ask "List the MCP servers and their tools, then list the staging migrations and the last 3 staging deploys." All three servers should be connected. Then ask it to run `delete from babies` through Supabase: it must refuse (read-only).
+   - **Environment variables:**
+     ```
+     SUPABASE_STAGING_PROJECT_REF=<staging Project ID>
+     RENDER_STAGING_SERVICE_ID=<srv-… of baby-sleep-staging>
+     RENDER_PRODUCTION_SERVICE_ID=<srv-… of baby-sleep>
+     ```
+     **Save changes.**
+5. **Try it:** start a session in that environment and ask "List the MCP servers and their tools, then list the staging migrations and the last 3 deploys of each Render service." All three servers should be connected. Then ask it to run `delete from babies` through Supabase, and to trigger a staging deploy through Render: both must fail.
 6. Put both keys in the password manager (the "Where secrets live" table in [SETUP.md](SETUP.md#where-secrets-live-checklist)).
 
-Without step 4 the agents still work: Playwright needs nothing, and the other two simply don't connect. If `SUPABASE_STAGING_PROJECT_REF` is missing, the Supabase URL gets `project_ref=not-set`, which fails rather than opening the whole account.
+Without step 4 the agents still work: Playwright needs nothing, and the other two simply don't connect. If `SUPABASE_STAGING_PROJECT_REF` is missing, the Supabase URL gets `project_ref=not-set` and fails; the scoped token couldn't reach production anyway.
 
-**On your PC** (optional): the same `.mcp.json` works. Claude Code asks you to sign in to Supabase and Render in the browser (OAuth) the first time, and you need the environment variable set in your shell.
+**On your PC** (optional): the same `.mcp.json` works. Claude Code asks you to sign in to Supabase and Render in the browser (OAuth) the first time, with **your** full access, so be careful what you ask for there. You also need the environment variables set in your shell.
 
-## What isn't enforced (read this)
+## What's enforced, and what's only a rule
 
-Some limits are enforced by the servers or by Claude Code. Others are only rules the agents follow:
+A **hard limit** is one the service itself enforces: even if an agent misread its instructions, or a log line tricked it, the request is refused. A **rule** is something the agent is told to do and normally does.
 
-| Limit | Enforced by |
+| Limit | Kind |
 |---|---|
-| Supabase: read-only, staging only, three tool groups | the URL in `.mcp.json`. Supabase enforces it **for that URL**, but the token itself can reach **both** projects, production included, and write. An agent could in theory build its own request with another URL |
-| Render: no creating, deploying or changing env vars, no reading env vars | `.claude/settings.json` blocks those tools. But the key itself can do all of it, on production too, if an agent sent its own request to `mcp.render.com` |
-| Render: staging service only | **only the agent instructions** (the read tools can read production logs and metrics) |
+| Supabase: staging project only, read-only | **hard**: the token's scope. Supabase refuses anything else, production included |
+| Render: no deploys, no changes, no environment variable values | **hard**: the key's permissions |
+| Render: which service an agent reads (QA and developer: staging; production only for the release check and free-tier watch) | rule: the agent instructions. The key can read logs and metrics of both |
+| Render: change tools denied | `.claude/settings.json` (Claude Code refuses to call them; a second layer, in case of a wider key) |
 | Playwright: production blocked | the `--blocked-origins` option (a guard against mistakes, not a security boundary) |
 
-Why that's acceptable for now: staging holds only your test and demo data, the agents' rules already forbid touching production, and every agent PR is reviewed. If you'd like a hard limit later: move staging to its own Supabase account with its own token, and revoke the Render key when you stop using it.
-
-**Prompt injection:** whatever a tool returns goes into the agent's context. A log line, a staging row or a web page could contain text that looks like an instruction. The agents treat tool output as data (CLAUDE.md), and the deny list above limits what a fooled agent could do.
+**Prompt injection:** whatever a tool returns goes into the agent's context. A log line, a staging row or a web page could contain text that looks like an instruction. The agents treat tool output as data (CLAUDE.md), and the scoped keys limit what a fooled agent could do: read, never change.
 
 ## Changing things
 
