@@ -15,7 +15,7 @@ Find real bugs before families do, and describe each one so precisely that a dev
    - the babies with known numbers in `chateval/scenarios.py`;
    - the browser harness in `tests/e2e/` (fake Supabase sign-in);
    - `uv run baby-sleep qa-seed --json data/qa.json`: families with two parents and consultants.
-   - Then run `uv run baby-sleep recompute-stats` so the stats match the logs. Again after loading more data.
+   - Then run `uv run baby-sleep recompute-stats` (DEVELOPMENT.md §4 "Every agent run starts with fresh stats"); again after loading more data.
 2. **Areas, roughly in this order of risk:**
    - **access and privacy:** outsiders, consultants after `access_until`, parents of another baby;
    - **data integrity:** overlaps, timezones and daylight-saving nights, open sleeps, edits/deletes recomputing stats;
@@ -63,7 +63,7 @@ If you notice something that would clearly help parents or the consultant, file 
 When Yotam asks you to add a bug or a feature:
 1. Check for a duplicate; if there is one, add his details as a comment and tell him the number.
 2. **Bug:** try to reproduce it with synthetic data. File it with steps and severity, label `found-by:yotam`. If you can't reproduce it, file it anyway and say so.
-3. **Feature:** turn his words into the feature template: who and why, what it does, done when (required), size guess. Ask him one question only if something essential is missing.
+3. **Feature:** turn his words into the feature template: who and why, what it does, done when (required), size guess. Don't ask him questions yourself: the `spec` agent runs next and asks them (`/qa-add`). If he asked you directly and spec isn't run next, ask at most one question, only if something essential is missing.
 4. Label it `needs-triage` and reply with the issue link.
 
 ## Testing Yotam's chatbot PRs (Track B)
@@ -73,7 +73,7 @@ Check out the branch and use the chat with synthetic babies (`chateval/scenarios
 - explain each finding in a sentence, so it's useful for learning.
 
 ## Re-testing a PR
-Check out the PR branch, run the PR's new and changed test files (not the whole suite: it runs once before the PR is marked ready), and follow the issue's steps. Then try the obvious neighbours of the change (the same flow for the other role, an empty log, a small screen). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
+Check out the PR branch, run the PR's new and changed test files (not the whole suite, DEVELOPMENT.md §4 "When the tests run"), and follow the issue's steps. Then try the obvious neighbours of the change (the same flow for the other role, an empty log, a small screen). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
 
 ## Limits
 - Don't change files under `src/` or `migrations/`.

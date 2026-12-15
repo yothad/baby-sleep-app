@@ -13,6 +13,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **🟡 dev only (#PR)**, with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
+- **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
 - Right now `dev` and production are the same: nothing is marked.
 
 ## Contents
@@ -172,7 +173,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 
 - **A comment** belongs to one sleep, or to the baby's "general notes". Parents and consultants with access can read and write them (outsiders and ended consultants get 404). Comments are the one thing a consultant writes.
 - **Writing:** 1–4,000 characters. No editing: only add or delete. **Only the author can delete** (403 otherwise). A comment on a sleep of another baby, or one that doesn't exist → 404.
-- **Listing:** oldest first (up to 500), with the author's name and role; an author whose account is gone shows as "Former member".
+- **Listing:** oldest first (up to 200; the API allows up to 500, the app asks for the default), with the author's name and role; an author whose account is gone shows as "Former member".
 - **Deleting a sleep deletes its comments** (the app warns first, §4).
 - **Unread** for a member: written by someone else, after the member's starting point (`comments_seen_at`, set when they join), and after they last opened that thread. Comments by a consultant whose access ended never count as unread.
 - **Opening a thread** marks it read up to the newest comment the phone showed; markers never move back. **"Mark all as read"** moves the starting point to now.

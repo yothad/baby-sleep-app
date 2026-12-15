@@ -1,6 +1,6 @@
 # Sign-up, invitations and comments
 
-> **The original plan (Dec 2026), kept for its funnels and reasons.** The rules as built today are in [APP_LOGIC.md](APP_LOGIC.md) §1–§3 and §9; where they differ, APP_LOGIC and the [decision records](decisions/) win (e.g. [0012](decisions/0012-consultants-invite-first-parent-only.md), [0014](decisions/0014-parent-end-access-is-final.md)).
+> **The original plan (Dec 2026), kept for its funnels and reasons.** The rules as built today are in [APP_LOGIC.md](APP_LOGIC.md) §1–§3 and §9; where they differ, APP_LOGIC wins. Decision records not built yet (e.g. [0012](decisions/0012-consultants-invite-first-parent-only.md), [0014](decisions/0014-parent-end-access-is-final.md)) describe the future rule; until they're built, APP_LOGIC is the current behaviour.
 
 ## Decisions (made while you were away; easy to change)
 
