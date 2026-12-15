@@ -4,7 +4,8 @@ Takes about 45 minutes, once. You'll end up with:
 
 | Piece | Service | Cost |
 |---|---|---|
-| Code, CI, nightly backups | GitHub (private repo) | free |
+| Code, CI | GitHub (public repo) | free |
+| Backups (by hand, before each release) | your PC, Docker Desktop (§4) | free |
 | Database (Postgres) | Supabase | free |
 | App server + HTTPS | Render, free plan (`render.yaml`) | free |
 | Uptime alerts | UptimeRobot | free |
@@ -224,17 +225,29 @@ You don't need to create any tables. The app does that on its first deploy.
 
 ## 4. Backups (by hand, before every release)
 
-There is no automatic backup (Yotam, 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so a backup must never run in GitHub Actions here. Supabase's free plan keeps no backups of its own either. Instead, **back up production on your PC before you merge every release PR, starting with the first release in January 2027** (Yotam, 15 Dec). The release PR and the release report remind you from then on.
+There is no automatic backup (Yotam, 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so a backup must never run in GitHub Actions here. Supabase's free plan keeps no backups of its own either. Instead, **back up production on your PC before you merge every release PR, starting with the first release in January 2027** (Yotam, 15 Dec 2026). The release PR and the release report remind you from then on.
 
-With Docker Desktop running, in Git Bash, in a folder outside this repo (for example `~/baby-sleep-backups`):
+With Docker Desktop running, open **Git Bash** and paste these lines one block at a time. The folder `~/baby-sleep-backups` is `C:\Users\<you>\baby-sleep-backups`, on your PC only.
 ```bash
-docker run --rm -e DB="<production DATABASE_URL>" -v "$PWD:/out" postgres:17 \
-  pg_dump "$DB" --schema=public --no-owner --no-privileges --format=custom \
-  --file=/out/baby-sleep-$(date +%Y-%m-%d).dump
-ls -lh baby-sleep-*.dump   # today's file is there and isn't 0 bytes
+mkdir -p ~/baby-sleep-backups && cd ~/baby-sleep-backups
+F="baby-sleep-$(date +%Y-%m-%d).dump"
+read -rsp "Production DATABASE_URL (hidden): " DB; echo; export DB
+MSYS_NO_PATHCONV=1 docker run --rm -e DB -e F="$F" -v "$(pwd -W):/out" postgres:17 \
+  sh -c 'pg_dump "$DB" --schema=public --no-owner --no-privileges --format=custom --file="/out/$F"' \
+  || { rm -f "$F"; echo "BACKUP FAILED: read the error above"; }
+unset DB
+ls -lh "$F"   # today's file is there and isn't 0 bytes
 ```
-- `<production DATABASE_URL>`: the value on Render's `baby-sleep` service (the Session pooler string), not staging.
-- The file **isn't encrypted**: it holds real families' data. Keep it on your PC or a private cloud folder, never in this repo, and delete old ones you don't need.
+Then encrypt it, delete the unencrypted file, and keep the newest 5 backups. Each step runs only if the one before worked, so a failed backup never deletes an old one:
+```bash
+gpg -c --pinentry-mode loopback --cipher-algo AES256 "$F" && rm "$F" &&
+  ls -t baby-sleep-*.dump.gpg | tail -n +6 | xargs -r rm --   # asks for BACKUP_PASSPHRASE twice
+ls -lh baby-sleep-*.dump.gpg   # today's .dump.gpg is there, and at most 5 files
+```
+- `DATABASE_URL`: the value on Render's `baby-sleep` service (the Session pooler string), not staging. `read -rs` keeps it off the screen and out of `~/.bash_history`; `unset DB` forgets it afterwards.
+- Why the command looks like this: the single-quoted `sh -c '…'` makes the container, not Git Bash, fill in `$DB` and `$F` (`-e DB` passes the value in). `MSYS_NO_PATHCONV=1` stops Git Bash from rewriting `/out` into a Windows path, and `$(pwd -W)` gives Docker the folder as `C:/Users/…`.
+- **Encrypted with `BACKUP_PASSPHRASE`**, the same passphrase as the old nightly backups, so one passphrase opens every backup. It's in your password manager; it can't be recovered if lost.
+- **Where it's kept:** on your PC only, in `~/baby-sleep-backups`. Not in a synced cloud folder (OneDrive, Google Drive, Dropbox), and never in this repo. Windows often syncs Desktop and Documents to OneDrive, so don't use those. **The newest 5 are kept** (about five releases); the `ls -t … | xargs -r rm` part deletes older ones.
 - Only the app's tables (`public` schema), compressed. The backup includes the migration version.
 
 ## 5. Accounts
@@ -417,13 +430,19 @@ Anyone can **Leave**, except the only parent.
 ### Restoring a backup
 This **replaces** the current data with the backup's. Only do it if the data is lost or broken.
 
-1. Pick the `baby-sleep-<date>.dump` file you want (§4). An older encrypted `….dump.gpg` from before 14 Dec is decrypted first, in **Git Bash**: `gpg --output backup.dump --decrypt <file>.dump.gpg` (asks for `BACKUP_PASSPHRASE`).
-2. Restore into Supabase, with Docker Desktop, from the folder that holds the file:
+1. Pick the backup you want in `~/baby-sleep-backups` (§4). Every backup is a `….dump.gpg` file encrypted with `BACKUP_PASSPHRASE`, including any old nightly backup you downloaded before 14 Dec 2026 (same passphrase). In **Git Bash**, from that folder, decrypt it:
    ```bash
-   docker run --rm -v "$PWD:/b" postgres:17 pg_restore --clean --if-exists --no-owner --no-privileges \
-     -d "<DATABASE_URL>" /b/baby-sleep-<date>.dump
+   gpg --pinentry-mode loopback --output restore.dump --decrypt baby-sleep-<date>.dump.gpg   # asks for BACKUP_PASSPHRASE
    ```
-   Without Docker, install the PostgreSQL 17 command-line tools and run the same `pg_restore …` command.
+2. Restore into Supabase, with Docker Desktop, from the same folder (the same `sh -c`, `MSYS_NO_PATHCONV=1` and `pwd -W` as in §4), then delete the decrypted copy:
+   ```bash
+   read -rsp "DATABASE_URL to restore into (hidden): " DB; echo; export DB
+   MSYS_NO_PATHCONV=1 docker run --rm -e DB -v "$(pwd -W):/b" postgres:17 \
+     sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges -d "$DB" /b/restore.dump'
+   unset DB
+   rm restore.dump
+   ```
+   Without Docker, install the PostgreSQL 17 command-line tools and run `pg_restore --clean --if-exists --no-owner --no-privileges -d "$DB" restore.dump` instead of the `docker run` line.
 3. Check the log in the app.
 
 The backup includes the migration version, so the next deploy carries on from the right place.
@@ -440,7 +459,7 @@ The backup includes the migration version, so the next deploy carries on from th
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | public, no need | ✅ | – | – |
 | Production Supabase secret key (`SUPABASE_SECRET_KEY`, invitation emails) | ✅ | ✅ | – | – |
 | Groq API key (`LLM_API_KEY`), and `LLM_FALLBACK_API_KEY` if used | ✅ | ✅ both services | – | – |
-| `BACKUP_PASSPHRASE` (only for backups made before 14 Dec) | ✅ | – | – | – |
+| `BACKUP_PASSPHRASE` (encrypts every backup, old and new) | ✅ | – | – | typed in for each backup (§4) |
 | Staging `DATABASE_URL` | ✅ | ✅ staging service | ✅ `STAGING_DB_URL` | only typed in when needed |
 | Staging `SUPABASE_URL` | public, no need | ✅ staging service | ✅ `STAGING_SUPABASE_URL` | – |
 | Staging Supabase secret key | in Supabase | ✅ staging service (`SUPABASE_SECRET_KEY`) | ✅ `STAGING_SUPABASE_SECRET_KEY` | optional, local `.env` |

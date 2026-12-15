@@ -22,7 +22,7 @@ The release agent collects the reviewer's and QA's suggestions that weren't appl
 
 ### Your call (Yotam)
 - #63 a guarded `demo-refresh --from-scratch`: it deletes data, your call
-- #63 a GitHub Environment limiting `SUPABASE_DB_URL` to main/dev: CI and secrets, your call
+- #63 a GitHub Environment limiting `SUPABASE_DB_URL` to main/dev: CI and secrets, your call. **Resolved (15 Dec 2026):** moot, the backup workflow and its `SUPABASE_DB_URL` secret were removed (#251)
 - #72 the Hebrew chat placeholder wording: your choice
 - #139 Gemini's 250 requests/day is marked UNCERTAIN in the code: please check the AI Studio limit for the fallback model (agents can't reach that site)
 - #139 DEVELOPMENT.md rule 8 still says each cycle checks free-tier use, while the cycle can only run `usage` on a local database: your rule, so it's left for you to reword
