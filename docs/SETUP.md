@@ -171,7 +171,7 @@ Remove-Item setup -Recurse
 uv sync
 uv run pytest                      # all tests should pass
 git add -A
-git commit -m "Baby sleep log: API, phone app, CI, nightly backups"
+git commit -m "Baby sleep log: API, phone app, CI"
 git push -u origin main
 ```
 If `git push` is rejected because the GitHub repo already has a commit (e.g. you created it with a README), run `git pull --rebase origin main`, then `git push -u origin main`.
