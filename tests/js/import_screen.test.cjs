@@ -69,6 +69,7 @@ function sandbox({ answer } = {}) {
   const calls = [];
   const fmt = (k, v = {}) => [k, ...Object.entries(v).map(([a, b]) => `${a}=${b}`)].join(":");
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     fmtNum: (x) => x.toLocaleString("en-GB", { maximumFractionDigits: 1 }),
     state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem" } },
@@ -259,6 +260,7 @@ test("apiFetch sends a FormData body as it is, with no JSON Content-Type", async
   ].join("\n");
   const sent = [];
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k) => k, state: { sb: null }, FormData,
     token: async () => "synthetic-token", beforeDeadline: (p) => p, noAnswer: () => new Error("no answer"),
     withTimeLimit: () => { throw new Error("not used"); }, refreshFailure: () => null,

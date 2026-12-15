@@ -79,6 +79,7 @@ function sandbox(strings, answers = {}) {
   const ctx = {
     $, state: { baby: { id: "baby-1" }, recovering: false, firstPassword: false, me: null },
     toasts, copied, posts, updates, calls,
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k, vars = {}) => (strings[k] ?? k).replace(/\{(\w+)\}/g, (_, v) => String(vars[v])),
     escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"),
     babyPath: (p) => `/api/babies/baby-1${p}`,

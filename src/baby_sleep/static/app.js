@@ -2,7 +2,7 @@
 // Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
-import { t, tn, lang, locale, applyStatic, setLang } from "/i18n.js";
+import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -614,7 +614,7 @@ async function showAuth(notice = "") {
   const banner = $("invite-banner");
   if (inv && inv.status === "pending") {
     banner.hidden = false;
-    banner.innerHTML = t("auth.inviteBanner", { who: escapeHtml(inv.invited_by || t("common.someone")), baby: escapeHtml(inv.baby_name), role: roleWords(inv.role) });
+    banner.innerHTML = t("auth.inviteBanner", { who: isolate(escapeHtml(inv.invited_by || t("common.someone"))), baby: isolate(escapeHtml(inv.baby_name)), role: roleWords(inv.role) });
     $("signup-form").email.value = inv.email;
     $("login-form").email.value = inv.email;
     $("signup-form").querySelector(`input[value="${inv.role === "consultant" ? "consultant" : "parent"}"]`).checked = true;
@@ -690,7 +690,7 @@ async function onForgot(ev) {
   busy(btn, false);
   if (error) { $("forgot-error").textContent = authErrorText(error); return; }
   $("check-email-title").textContent = t("email.checkTitle");
-  $("check-email-text").innerHTML = t("email.resetText", { email: escapeHtml(f.email.value.trim()) });
+  $("check-email-text").innerHTML = t("email.resetText", { email: isolate(escapeHtml(f.email.value.trim())) });
   show("check-email");
 }
 
@@ -727,11 +727,11 @@ function showInvite(inv) {
   }
   $("invite-accept").hidden = false;
   $("invite-decline").textContent = t("invite.notNow");
-  $("invite-title").textContent = t("invite.joinTitle", { baby: inv.baby_name });
-  let text = t("invite.invitedAs", { who: inv.invited_by || t("common.someone"), role: roleWords(inv.role) });
+  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
+  let text = t("invite.invitedAs", { who: isolate(inv.invited_by || t("common.someone")), role: roleWords(inv.role) });
   if (inv.role === "consultant" && inv.access_until) text += t("invite.accessUntil", { date: fmtDate(inv.access_until) });
   if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
-    text += t("invite.otherEmail", { to: inv.email, me: state.me.email });
+    text += t("invite.otherEmail", { to: isolate(inv.email), me: isolate(state.me.email) });
   }
   $("invite-text").textContent = text;
 }
@@ -742,7 +742,7 @@ async function onAcceptInvite() {
     const baby = await api(`/api/invitations/${encodeURIComponent(inviteToken)}/accept`, { method: "POST" });
     store.del("pendingInvite");
     store.set("babyId", baby.id);
-    toast(t("invite.joined", { baby: baby.name }));
+    toast(t("invite.joined", { baby: isolate(baby.name) }));
     await route();
   } catch (e) { $("invite-error").textContent = e.message; }
   finally { busy($("invite-accept"), false); }
@@ -782,7 +782,7 @@ function openClients() {
     if (b.role === "parent") sub = t("clients.yourBaby");
     else if (!b.has_access) sub = `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
     else sub = b.access_until ? t("clients.accessUntil", { date: fmtDate(b.access_until) }) : t("clients.noEndDate");
-    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
+    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name" dir="auto">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
   }).join("");
   list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
     const b = state.me.babies.find((x) => x.id === el.dataset.id);
@@ -1327,7 +1327,7 @@ async function openWhen(sleepToEdit = null) {
     when.strict = false;
   }
 
-  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: isolate(state.baby.name) });
   $("when-close").hidden = true;
   $("when-pick-label").textContent = t("when.pickTime");
   $("when-cancel").textContent = t("common.cancel");
@@ -1360,7 +1360,7 @@ async function openWhen(sleepToEdit = null) {
 function fixAutoStop(sleep, pressedAt) {
   when.mode = "fixEnd"; when.sleep = sleep; when.busy = false; when.pressedAt = pressedAt;
   when.earliest = Date.parse(sleep.start_at); when.strict = true;
-  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: state.baby.name });
+  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: isolate(state.baby.name) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
@@ -1523,7 +1523,7 @@ function openReview(p) {
   // reads as today. The server decides when (stopped_on, by the sleep-day rules).
   const key = `prompt.review.${p.night ? "night" : "nap"}${p.stopped_on ? "OnDay" : ""}`;
   const day = p.stopped_on ? { day: fmtSleepDay(p.stopped_on) } : {};
-  $("when-title").textContent = t(key, { baby: state.baby.name, ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
+  $("when-title").textContent = t(key, { baby: isolate(state.baby.name), ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("prompt.notNow");
   $("when-close").hidden = true;
@@ -1558,10 +1558,10 @@ async function answerReview(answer, wokeAt = null) {
 function openGapPrompt(p) {
   const night = p.kind === "missing_night";
   $("prompt-question").textContent = night
-    ? t("prompt.night.question", { baby: state.baby.name, day: fmtSleepDay(p.night_date) })
-    : t("prompt.forgot.question", { baby: state.baby.name, dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
+    ? t("prompt.night.question", { baby: isolate(state.baby.name), day: fmtSleepDay(p.night_date) })
+    : t("prompt.forgot.question", { baby: isolate(state.baby.name), dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
   $("prompt-add").textContent = t("prompt.add");
-  $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: state.baby.name });
+  $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: isolate(state.baby.name) });
   $("prompt-error").textContent = "";
   $("prompt-dialog").showModal();
 }
@@ -1642,7 +1642,7 @@ function fillDashboard(el, data, week, hints) {
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
   const unsaved = unsavedStop(hints, { parent: isParent() });
-  const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: state.baby?.name ?? "" });
+  const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: isolate(state.baby?.name) });
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
@@ -1933,9 +1933,13 @@ function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
 }
 
 // ---------------- chat (sleep assistant) ----------------
+/** One chat message as HTML. The bubble follows the page (its side of the screen and its
+ *  rounded corner); the text inside has dir="auto", so an English question or answer reads
+ *  left to right with "?" at its end also in Hebrew, and a Hebrew one right to left (#44).
+ *  A "not sent" line added later (markChatFailed) sits outside the text, in the app's language. */
 function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
-  return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
+  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(m.content)}</div></div>`;
 }
 /** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
  * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
@@ -2318,7 +2322,7 @@ function entryHtml(r, now) {
     ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
   // Ended by the app at the age limit (#29), not by WAKE UP: the time is a guess.
   const auto = r.end_reason === "auto_limit" ? `<span class="auto-stopped">${t("log.autoStopped")}</span>` : null;
-  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? isolate(escapeHtml(r.notes)) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
@@ -2409,7 +2413,7 @@ function offerSleepTags(sleep) {
   // keeps. ``saved``: the tags the server has; ``pending``: taps per row not answered yet.
   state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve(),
     saved: sleepTags(sleep), pending: { where: 0, how: 0 } };
-  $("tags-title").textContent = t("tags.title", { baby: state.baby.name });
+  $("tags-title").textContent = t("tags.title", { baby: isolate(state.baby.name) });
   drawOfferedChips(sleepTags(sleep));
   const last = lastSleepTags(sleep.baby_id);
   const same = $("tags-same");
@@ -2466,7 +2470,7 @@ async function openSleep(entry) {
   const ongoing = !entry.end_at;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
   $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes),
-    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), entry.notes].filter(Boolean).join(" · ");
+    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), isolate(entry.notes)].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
@@ -2487,8 +2491,8 @@ async function loadThread(el, params) {
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
   el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
-    <div class="who"><span>${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
-    <p>${escapeHtml(c.body)}</p></div>`).join("");
+    <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
+    <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
     const id = b.closest(".bubble").dataset.id;
@@ -2741,7 +2745,7 @@ function openBulk() {
     bulk = { babyId: state.baby.id, rows: [bulkEmptyRow(toBabyInput(Date.now()).slice(0, 10))], result: null };
   }
   show("bulk");
-  $("bulk-hint").textContent = t("bulk.hint", { baby: state.baby.name });
+  $("bulk-hint").textContent = t("bulk.hint", { baby: isolate(state.baby.name) });
   $("bulk-error").textContent = "";
   renderBulk();
 }
@@ -2763,7 +2767,7 @@ function renderBulk() {
         <label><span>${escapeHtml(t("field.fellAsleep"))}</span>${field(i, "start", "time", r.start)}</label>
         <label><span>${escapeHtml(t("field.wokeUp"))}</span>${field(i, "end", "time", r.end)}</label>
       </div>
-      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
+      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" dir="auto" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
       ${lines.map((p) => `<p class="error bulk-problem">${escapeHtml(p)}</p>`).join("")}
       ${r.warning && !lines.length ? `<p class="bulk-warning">${escapeHtml(r.warning)}</p>` : ""}
     </fieldset>`; }).join("");
@@ -2879,7 +2883,7 @@ async function previewUpload(file) {
   const mine = { babyId: state.baby.id, file, answer: null, saved: false };
   upload = mine;
   show("import");
-  $("import-hint").textContent = t("import.hint", { file: file.name, baby: state.baby.name });
+  $("import-hint").textContent = t("import.hint", { file: isolate(file.name), baby: isolate(state.baby.name) });
   $("import-rows").innerHTML = "";
   $("import-error").textContent = "";
   $("import-summary").textContent = t("import.reading");
@@ -2925,7 +2929,7 @@ function uploadRowHtml(r, rows) {
   const when = minutes !== null
     ? `${fmtDay(r.start_at)} · ${fmtTime(r.start_at)} – ${fmtTime(r.end_at)} · ${fmtDur(minutes)}`
     : `${r.start_text || "—"} – ${r.end_text || "—"}`; // "–", not an arrow: right in Hebrew too
-  const extra = [r.notes, sleepTagsText(r)].filter(Boolean).join(" · ");
+  const extra = [isolate(r.notes), sleepTagsText(r)].filter(Boolean).join(" · ");
   const problems = r.problems.map((p) => uploadProblemText(p, rows));
   const cls = problems.length ? " has-problem" : r.long ? " has-warning" : "";
   return `<div class="bulk-row import-row${cls}">
@@ -3038,7 +3042,7 @@ function closeDeleteConfirm() { deleting = null; $("delete-dialog").close(); }
 
 // ---------------- family sheet ----------------
 async function openFamily(preselectRole) {
-  $("family-title").textContent = t("family.titleOf", { baby: state.baby.name });
+  $("family-title").textContent = t("family.titleOf", { baby: isolate(state.baby.name) });
   $("family-error").textContent = "";
   $("invite-result").hidden = true;
   if (!$("family-dialog").open) $("family-dialog").showModal();
@@ -3068,11 +3072,11 @@ async function renderFamily(preselectRole) {
     if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${t(x.has_access ? "family.changeDate" : "family.extend")}</button>`);
     if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">${t("family.remove")}</button>`);
     if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">${t("family.leave")}</button>`);
-    return `<li><span class="who"><span>${escapeHtml(x.display_name)}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
+    return `<li><span class="who"><span>${isolate(escapeHtml(x.display_name))}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
   }).join("");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: isolate(escapeHtml(i.invited_by)) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
 
   const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
   const f = $("invite-form");
@@ -3117,7 +3121,7 @@ async function onInvite(ev) {
  * what really happened (#172): when the email didn't go, for any reason, the inviter is asked
  * to send the link themselves. `i`: the invitation's place in the list wireCopyButtons gets. */
 function inviteResultHtml(inv, i) {
-  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })}`
+  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: isolate(escapeHtml(inv.email)) })}`
     + `<div class="copy"><button class="act" type="button" data-copy="${i}">${t("family.copyLink")}</button></div></div>`;
 }
 /** Makes each copy button from inviteResultHtml copy its invitation's link. */
@@ -3141,7 +3145,7 @@ async function onMemberAction(act, id, me) {
     await api(babyPath(`/members/${id}`), { method: "DELETE" });
     if (act === "leave") {
       $("family-dialog").close();
-      toast(t("family.left", { baby: state.baby.name }));
+      toast(t("family.left", { baby: isolate(state.baby.name) }));
       store.del("babyId");
       return route();
     }
@@ -3159,7 +3163,7 @@ function openUntil(member) {
   const self = member.self || member.is_me;
   $("until-text").textContent = self
     ? t("until.selfText")
-    : t("until.otherText", { name: member.display_name, baby: state.baby.name });
+    : t("until.otherText", { name: isolate(member.display_name), baby: isolate(state.baby.name) });
   f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
   const current = member.access_until && new Date(member.access_until) > new Date() ? new Date(member.access_until) : new Date(Date.now() + 28 * 864e5);
   f.access_until.value = toDateInput(current);
@@ -3196,7 +3200,7 @@ async function onEndNow() {
 // ---------------- account ----------------
 function openAccount() {
   $("password-form").reset(); $("account-error").textContent = "";
-  $("account-email").textContent = state.me ? `${state.me.email} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
+  $("account-email").textContent = state.me ? `${isolate(state.me.email)} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
   $("name-form").display_name.value = state.me?.display_name || "";
   $("lang-select").value = lang();
   $("account-dialog").showModal();

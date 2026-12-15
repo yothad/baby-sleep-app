@@ -43,12 +43,30 @@ PASSWORD = "e2e-Password-1"
 # a slow CI machine; a passing test never waits this long.
 WAIT_MS = 10_000
 _EN: dict[str, str] = json.loads((STATIC / "locales" / "en.json").read_text(encoding="utf-8"))
+_HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 _counter = itertools.count(1)
+
+
+def _fill(text: str, values: dict[str, object]) -> str:
+    """``text`` with its ``{placeholders}`` filled from ``values`` (like t() in i18n.js)."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), text)
 
 
 def en(key: str, **values: object) -> str:
     """The English UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
-    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), _EN[key])
+    return _fill(_EN[key], values)
+
+
+def he(key: str, **values: object) -> str:
+    """The Hebrew UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
+    return _fill(_HE[key], values)
+
+
+def isolated(text: str) -> str:
+    """``text`` as app.js puts a typed name or note into a sentence: between the Unicode
+    marks FSI and PDI (isolate() in i18n.js, #44), so its direction can't mix with the
+    sentence's. Use it for the ``baby=`` / ``name=`` values of ``en()`` and ``he()``."""
+    return f"\u2068{text}\u2069"
 
 
 def local_input(dt: datetime) -> str:
