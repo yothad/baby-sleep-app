@@ -221,6 +221,7 @@ function sandbox() {
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
     fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },

@@ -81,6 +81,7 @@ function sandbox(babyTz, nowMs) {
   const calls = [];
   const status = { is_sleeping: false, current: null, last_woke_at: null };
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k), locale: () => "en-GB",
     toast() {}, refreshStatus() {}, openLog() {}, renderStatus() {},
     // The where/how chips (#21) have their own test (sleep_tags.test.cjs).

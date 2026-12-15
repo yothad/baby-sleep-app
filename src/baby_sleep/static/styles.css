@@ -300,6 +300,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
    instead of wrapping to a half-hidden second line (#49). */
 .chat-form textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A text box with dir="auto" follows what is typed: English left to right, also in Hebrew (#44).
+   Empty, the browser would make it left to right, so its hint follows the page instead. */
+:is(input, textarea)[dir="auto"]:placeholder-shown { direction: inherit; }
 
 /* members */
 .member-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 14px; overflow: hidden; }

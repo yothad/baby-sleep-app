@@ -73,6 +73,7 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
   const calls = [];
   const fmt = (k, v = {}) => (v.n !== undefined ? `${k}:${v.n}` : v.dur !== undefined ? `${k}:${v.dur}` : k);
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     state: { baby: { id: "baby-a", name: "Mia", timezone } },
     VIEWS: ["main", "bulk"], window: { scrollTo() {} }, document: {},
@@ -336,6 +337,7 @@ function apiSandbox(answer) {
     "globalThis.run = { apiFetch, ApiError };",
   ].join("\n");
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k) => k, state: { sb: null },
     token: async () => "synthetic-token", beforeDeadline: (p) => p, noAnswer: () => new Error("no answer"),
     withTimeLimit: () => { throw new Error("not used"); }, refreshFailure: () => null,

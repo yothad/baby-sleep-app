@@ -8,11 +8,10 @@ minutes, and a test may cross a minute boundary.
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import Api, App, Family, Person, en, local_input, new_person
+from tests.e2e.harness import Api, App, Family, en, isolated, local_input, new_person
 
 LEEWAY = timedelta(seconds=75)
 
@@ -37,24 +36,9 @@ def _option(page: Page, minutes: int) -> Any:
     return page.locator(f'#when-options button[data-min="{minutes}"]')
 
 
-def _join(app: App, family: Family, person: Person, role: str, until: str | None = None) -> Api:
-    """Invite ``person`` to the family's baby as ``role`` and accept it through the API;
-    returns their ``Api``. A second parent is a new account invited by the first, as in the
-    app (``App.new_family()`` would make a family of their own)."""
-    body: dict[str, Any] = {"email": person.email, "role": role}
-    if until is not None:
-        body["access_until"] = until
-    invite = family.api.post(f"/api/babies/{family.baby_id}/invitations", json=body)
-    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
-    api = app.api(person)
-    api.get("/api/me")  # the first call creates the account
-    api.post(f"/api/invitations/{token}/accept")
-    return api
-
-
 def _second_parent(app: App, family: Family) -> Api:
     """The other parent of the family's baby, as an ``Api``."""
-    return _join(app, family, app.auth.add(new_person("parent2")), "parent")
+    return app.join(family, app.auth.add(new_person("parent2")), "parent")
 
 
 def test_fell_asleep_15_minutes_ago(app: App) -> None:
@@ -63,7 +47,9 @@ def test_fell_asleep_15_minutes_ago(app: App) -> None:
     family = app.new_family()
     page = app.open(family.parent)
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.startTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.startTitle", baby=isolated("Test Baby"))
+    )
     _option(page, 15).click()
     expect(page.locator("#when-dialog")).to_be_hidden()
     expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
@@ -132,7 +118,9 @@ def test_woke_up_earlier_bounds(app: App) -> None:
     family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=20))
     page = app.open(family.parent)
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.stopTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.stopTitle", baby=isolated("Test Baby"))
+    )
     expect(_option(page, 30)).to_be_disabled()
     _option(page, 10).click()
     expect(page.locator("#when-dialog")).to_be_hidden()
@@ -197,7 +185,7 @@ def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
     sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
     consultant = app.auth.add(new_person("consultant", "consultant"))
     until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
-    _join(app, family, consultant, "consultant", until)
+    app.join(family, consultant, "consultant", until)
 
     page = app.open(consultant)
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
@@ -218,7 +206,9 @@ def test_same_minute_as_the_wake_up_snaps_to_it(app: App) -> None:
     family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=30))
     page = app.open(family.parent, clock=True)
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.stopTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.stopTitle", baby=isolated("Test Baby"))
+    )
     _option(page, 0).click()  # "Now": the server's clock
     expect(page.locator("#when-dialog")).to_be_hidden()
     expect(page.locator("#big-btn")).not_to_have_class("big-btn sleeping")
@@ -229,7 +219,9 @@ def test_same_minute_as_the_wake_up_snaps_to_it(app: App) -> None:
     # the server's clock has already passed.
     page.clock.set_system_time(woke + timedelta(minutes=1))
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.startTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.startTitle", baby=isolated("Test Baby"))
+    )
     page.fill("#when-form input[name=at]", local_input(woke))
     page.click("#when-form button[type=submit]")
     expect(page.locator("#when-dialog")).to_be_hidden()
@@ -268,7 +260,9 @@ def test_stale_screen_other_parent_stopped(app: App) -> None:
     # The screen hasn't heard of it yet (nothing reloads the status on its own here).
     expect(big).to_have_class("big-btn sleeping")
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.startTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.startTitle", baby=isolated("Test Baby"))
+    )
     # The baby woke up just now, so only "Now" can be the fall-asleep time.
     expect(_option(page, 0)).to_be_enabled()
     expect(_option(page, 5)).to_be_disabled()
@@ -289,7 +283,9 @@ def test_stale_sheet_other_parent_started(app: App) -> None:
     other = _second_parent(app, family)
     page = app.open(family.parent)
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.startTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.startTitle", baby=isolated("Test Baby"))
+    )
 
     theirs = other.post(f"/api/babies/{family.baby_id}/sleep/start")
     with page.expect_response(re.compile(r"/sleep/start$")) as answer:
@@ -317,7 +313,9 @@ def test_fast_phone_clock_cannot_log_a_future_wake_up(app: App) -> None:
     page = app.open(family.parent, clock=True)
     page.clock.set_system_time(datetime.now(UTC) + timedelta(minutes=20))
     _open_sheet(page)
-    expect(page.locator("#when-title")).to_have_text(en("when.stopTitle", baby="Test Baby"))
+    expect(page.locator("#when-title")).to_have_text(
+        en("when.stopTitle", baby=isolated("Test Baby"))
+    )
     # By the phone's own clock, 5 minutes ago is fine (after the start): only the server
     # can catch it.
     expect(_option(page, 5)).to_be_enabled()
