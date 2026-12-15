@@ -231,7 +231,11 @@ Never anything labelled `needs-triage` or `needs-decision`.
 
 The repo is private, so GitHub Actions has 2,000 free minutes a month, and paying for more breaks rule 8. So tests run in the agents' cloud sessions (free) as much as possible, and GitHub runs them about once per PR.
 
-**In the agents' sessions:** the developer runs the tests of what it changes while building, and everything before handing over (ruff, mypy, `uv run pytest -n auto` on SQLite, `-m e2e` when a screen or flow changed, Postgres when it touched queries or migrations). QA and the reviewer rerun them. Right before a PR is marked ready, the loop brings it up to date with `dev` and runs them all once more.
+**In the agents' sessions** (free; no GitHub minutes):
+- **During the rounds** (developer, QA, reviewer, each round): only the tests of the change: the new and changed test files, the existing tests of the code it touches, and the e2e files of a changed screen. Plus ruff and mypy, which take seconds. SQLite is fine here: it needs no server and makes a fresh database per test in milliseconds.
+- **Once, after the last round, right before marking ready** (the orchestrator): the branch is brought up to date with `dev`, then the full check: ruff, mypy, the whole suite on a **local throwaway Postgres** (the same engine as production; `export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)`, then `uv run pytest -n auto` and `uv run pytest -m e2e`). If it fails, the PR goes back to the developer, and the full check runs again after the fix.
+
+Postgres for that check runs inside the session (`scripts/local-postgres.sh`), never on Supabase: the tests create and wipe their own databases, staging holds the demo data, and the Supabase MCP is read-only (docs/MCP.md).
 
 **On GitHub** (`.github/workflows/ci.yml`, `docker.yml`):
 
@@ -243,7 +247,7 @@ The repo is private, so GitHub Actions has 2,000 free minutes a month, and payin
 | Push to `main` (a release) | everything: SQLite **and** Postgres, e2e, Docker build | ~8 min |
 | Docs-only change (`docs/`, `design/`, `.claude/`, top-level `.md`, templates) | nothing | 0 min |
 
-SQLite isn't repeated on PRs: the agents ran it, and production runs Postgres. CI doesn't use the Supabase staging database: the tests create and wipe their own databases, while staging holds Yotam's demo data and Supabase MCP is read-only (docs/MCP.md). CI's own throwaway Postgres is the same engine.
+SQLite isn't run on PRs: production runs Postgres, and the agents' full check already ran on it. CI uses its own throwaway Postgres too, never Supabase.
 
 ### When it runs and where the report goes
 
@@ -325,12 +329,11 @@ Bug fixes always start with a failing test at the lowest level that shows the bu
 - [ ] No duplicated code: shared logic lives in one place.
 - [ ] Classes used the Python way (§6): models, schemas, services; route handlers thin.
 - [ ] Validation: Pydantic models with constraints on every input and output; database constraints for data rules.
-- [ ] Locally and in CI:
+- [ ] Checks (during the rounds: the tests of the change; once before ready: everything, §4 "When the tests run"; then CI):
   - `uv run ruff check .`
   - `uv run ruff format --check .`
   - `uv run mypy src`
-  - `uv run pytest`
-  - the tests on Postgres (`TEST_DATABASE_URL=…`)
+  - the tests of the change during the rounds; the whole suite on local Postgres (`scripts/local-postgres.sh`) before ready
 - [ ] Migrations:
   - `alembic upgrade head` → `alembic check` → `downgrade` → `upgrade` all pass;
   - one head only;
@@ -367,7 +370,7 @@ Closes #<issue>
 
 ## How it was tested
 - [ ] failing test added first: `<test name>`
-- [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
+- [ ] ruff · mypy · tests of the change · alembic check (the full suite on local Postgres runs once before ready)
 - [ ] chatbot check (if shared files changed): tests · `chat_eval --fake` · notes
 - [ ] UI checked: 360 px · English · empty/sparse states (screenshots shown in the cycle report)
 

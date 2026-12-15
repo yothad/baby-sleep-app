@@ -61,7 +61,7 @@ Check out the branch and use the chat with synthetic babies (`chateval/scenarios
 - explain each finding in a sentence, so it's useful for learning.
 
 ## Re-testing a PR
-Check out the PR branch and follow the issue's steps. Then try the obvious neighbours of the change (the same flow for the other role, an empty log, a small screen). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
+Check out the PR branch, run the PR's new and changed test files (not the whole suite: it runs once before the PR is marked ready), and follow the issue's steps. Then try the obvious neighbours of the change (the same flow for the other role, an empty log, a small screen). Comment `QA: passed` with what you checked, or `QA: failed` with the steps.
 
 ## Limits
 - Don't change files under `src/` or `migrations/`.
