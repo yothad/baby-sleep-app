@@ -43,7 +43,7 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 7. No paid services or paid API calls ([§1 rule 8](docs/DEVELOPMENT.md#1-golden-rules-both-tracks)).
 8. Code standards: docstrings and why-comments, type hints, classes for models/schemas/services, no duplicated code, Pydantic on every boundary, tests at every level ([§6](docs/DEVELOPMENT.md#6-code-standards-and-definition-of-done)).
 9. **Fresh stats first:** run `uv run baby-sleep recompute-stats` before testing or building, and again after changing `sleepstats/` ([§4 "Every agent run starts with fresh stats"](docs/DEVELOPMENT.md#every-agent-run-starts-with-fresh-stats)).
-10. Flagged area or unsure? Choose the option you recommend, build it, and put the plan and question under "Needs your OK" in the PR ([§2](docs/DEVELOPMENT.md#2-who-owns-which-code), [§5](docs/DEVELOPMENT.md#5-questions-for-yotam-write-them-down-keep-building)).
+10. Flagged area (database, access, deploy/CI, deleting data, env vars, outside services) or unsure? Choose the option you recommend, build it, and put the plan and question under "Needs your OK" in the PR ([§2](docs/DEVELOPMENT.md#2-who-owns-which-code), [§5](docs/DEVELOPMENT.md#5-questions-for-yotam-write-them-down-keep-building)).
 11. **A day = the sleep day** (`docs/SLEEP_METRICS.md` §1, 07:00 cut); never group by calendar date (#14).
 
 ## Where things are

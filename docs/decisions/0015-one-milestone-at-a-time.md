@@ -17,7 +17,7 @@ Option 2. Nothing moves between milestones except by Yotam in a priorities sessi
 
 ## Consequences
 - GitHub Milestones 1–6 created; every open issue attached (15 Dec 2026), except three backlog items with no milestone yet (#24, #37, #260).
-- While the current milestone is Yotam's own work (Milestone 2, the chatbot), the agents do QA, the bugs and chat-screen issues filed in it, and the weekly release, and nothing from Milestone 3 (Yotam, 15 Dec 2026, after the review of #268).
+- While the current milestone is Yotam's own work (Milestone 2, the chatbot), the agents do QA, the app bugs and chat-screen issues filed in it (never chatbot logic: those stay Yotam's), and the weekly release, and nothing from Milestone 3 (Yotam, 15 Dec 2026, after the review of #268).
 - `DEVELOPMENT.md` §4, `.claude/commands/agent-cycle.md` and `priorities.md`, and the roadmap follow this rule. The cycle report starts with the current milestone and how many of its issues are open.
 - Milestone 1 includes Yotam's own setup steps as an issue (#270), so it can't close while one is open.
 

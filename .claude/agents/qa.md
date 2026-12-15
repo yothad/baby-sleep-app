@@ -63,7 +63,7 @@ If you notice something that would clearly help parents or the consultant, file 
 When Yotam asks you to add a bug or a feature:
 1. Check for a duplicate; if there is one, add his details as a comment and tell him the number.
 2. **Bug:** try to reproduce it with synthetic data. File it with steps and severity, label `found-by:yotam`. If you can't reproduce it, file it anyway and say so.
-3. **Feature:** turn his words into the feature template: who and why, what it does, done when (required), size guess. Don't ask him questions yourself: the `spec` agent runs next and asks them (`/qa-add`).
+3. **Feature:** turn his words into the feature template: who and why, what it does, done when (required), size guess. Don't ask him questions yourself: the `spec` agent runs next and asks them (`/qa-add`). If he asked you directly and spec isn't run next, ask at most one question, only if something essential is missing.
 4. Label it `needs-triage` and reply with the issue link.
 
 ## Testing Yotam's chatbot PRs (Track B)
