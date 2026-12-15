@@ -6,6 +6,11 @@ request failed. ``selectBaby`` now hides and empties both; ``renderStatus`` show
 again for the new baby, and the card is drawn for the new baby whether or not its status
 loads.
 
+#108: hiding the card took its space away too, so the centred big button dropped while the
+new baby's status loaded and came back up when its card was drawn. The emptied card now
+keeps its height while it loads (``holdCardSpace``), and so does the invite card while the
+baby's members load. The browser test is ``tests/e2e/test_switch_baby_layout.py``.
+
 #96 item 1: if the new baby's status failed, the big button stayed disabled on "Loading…".
 It now says "Try again" (a tap reloads the status, never logs a sleep), with one automatic
 retry after 5 s. Item 2: "Show older" waits for a running reload with a loop that can't spin
@@ -56,9 +61,10 @@ def test_switching_baby_in_node() -> None:
 def test_switch_hides_the_previous_babys_card_and_link() -> None:
     """#95: never one baby's numbers under another baby's name."""
     select = _function("selectBaby")
-    assert 'const card = $("dash-main");' in select
-    assert "card.hidden = true;" in select
-    assert 'card.innerHTML = "";' in select
+    assert 'holdCardSpace($("dash-main"));' in select
+    hold = _function("holdCardSpace")
+    assert 'card.innerHTML = "";' in hold
+    assert 'card.classList.add("pending");' in hold
     assert "hideEarlierLink();" in select
     assert "stopStatusRetry();" in select
     hide = _function("hideEarlierLink")
@@ -74,6 +80,28 @@ def test_earlier_link_keeps_its_space_while_hidden() -> None:
     assert ".earlier-link.pending { visibility: hidden; }" in css
     html = (STATIC / "index.html").read_text("utf-8")
     assert 'class="link earlier-link pending" id="earlier-btn"' in html
+
+
+def test_card_keeps_its_space_while_it_loads() -> None:
+    """#108: the emptied card is invisible but keeps its height until it is drawn (or its
+    load fails), so the big button above moves at most once on a switch."""
+    css = (STATIC / "styles.css").read_text("utf-8")
+    assert ".dash.pending, .nudge.pending { visibility: hidden; }" in css
+    hold = _function("holdCardSpace")
+    # Only a card on screen holds space: a hidden one (no numbers) holds none.
+    assert "if (!card.hidden) card.style.minHeight = `${card.offsetHeight}px`;" in hold
+    release = _function("releaseCardSpace")
+    assert 'card.classList.remove("pending");' in release
+    assert 'card.style.minHeight = "";' in release
+    # Every way the card's load ends releases it: drawn, or failed.
+    fill = _function("fillDashboard")
+    assert fill.index("releaseCardSpace(el);") < fill.index("el.hidden = !html;")
+    render = _function("renderDashboard")
+    assert render.index("releaseCardSpace(el);") < render.index("el.hidden = true;")
+    # The invite card keeps its space while the members load, and can't be tapped then.
+    invite = _function("refreshInviteCard")
+    assert invite.index('card.classList.add("pending");') < invite.index("await api(")
+    assert 'finally { card.classList.remove("pending"); }' in invite
 
 
 def test_failed_status_draws_the_new_babys_card_and_offers_retry() -> None:
@@ -107,4 +135,4 @@ def test_retry_strings_in_both_languages() -> None:
 def test_service_worker_cache_was_bumped() -> None:
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 25
+    assert version >= 66  # #108

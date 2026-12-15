@@ -71,7 +71,7 @@ const CODE = [
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
-    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
+    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen", "endedMeanwhile"].map((n) => topLevel(n)),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
@@ -88,6 +88,7 @@ function element(tag = "div", id = "") {
   let text = "";
   return {
     tag, id, hidden: false, disabled: false, innerHTML: "", attrs: {}, children: [], className: "", type: "",
+    style: {}, offsetHeight: 0, // holdCardSpace measures the card on a baby switch (#108)
     get textContent() { return text + this.children.map((c) => c.textContent).join(""); },
     set textContent(v) { text = String(v); this.children = []; },
     append(...nodes) { this.children.push(...nodes); },

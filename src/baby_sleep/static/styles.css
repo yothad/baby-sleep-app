@@ -166,6 +166,11 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   padding: 12px 14px; margin: 4px auto 14px; width: 100%; max-width: 420px; display: grid; gap: 10px;
 }
 .dash-below { margin-top: 12px; }
+/* While the selected baby's answers load after a switch (#108): the last-night card (empty,
+   holding the previous card's height: holdCardSpace in app.js) and the invite card are
+   invisible but keep their space, so the big button above doesn't drop and come back up.
+   Like .earlier-link.pending. */
+.dash.pending, .nudge.pending { visibility: hidden; }
 .dash-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .dash h3, .dash h4 { margin: 0; font-size: 1rem; font-weight: 600; }
 .dash h4 { color: var(--muted); font-size: .85rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
