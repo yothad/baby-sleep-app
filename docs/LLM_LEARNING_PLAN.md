@@ -25,9 +25,10 @@ Two things are deliberately *early*: the evaluation harness (Module 3), so every
 
 - **Planning contracts and rules** (`planning/contracts.py`, `rules.py`, `data/`): `Intake`, `LogSummary`, `SleepPlan`, `Referral`; red-flag screen; method shortlist; age bands; 11 method cards; source registry.
 - **Corpus design and harvester** (`docs/CORPUS.md`, `scripts/harvest_europepmc.py`, not run yet).
-- **App basics:** FastAPI on Render free, Supabase Postgres and Auth, a rate limiter, a nightly GitHub Actions job, Sentry, CI.
+- **App basics:** FastAPI on Render free, Supabase Postgres and Auth, a rate limiter, a daily scheduled GitHub Actions job (`demo-refresh.yml`, refreshes the demo baby), Sentry, CI. Backups are taken by hand before each release.
+- **Chatbot v1** (`chat/`, `docs/CHATBOT_V1.md`): one checked LLM call per question from the baby's sleep numbers, age band and safety rules, with an emergency pre-check, an `llm_calls` cost log and an eval harness (`docs/CHATBOT_EVAL.md`). No RAG, FAQ or cache in it yet.
 
-Missing: the computed `LogSummary`, the harvested corpus, knowledge cards, the FAQ, embeddings, and every LLM call.
+Missing: the computed `LogSummary`, the harvested corpus, knowledge cards, the FAQ, and embeddings in production.
 
 **Languages:** the whole RAG pipeline works in English. Hebrew users are served by a translation layer (Module 10): Gemini translates a Hebrew question into English, the pipeline runs in English, and Gemini translates the answer back into Hebrew. Translating the app itself (screens, buttons, data-answer templates) belongs to the main development plan, not this one.
 
@@ -871,7 +872,7 @@ Module 2 set the rule: fixed prompt parts first. Now you verify it worked. Provi
 
 #### Batch jobs for anything that can wait
 
-Providers offer batch APIs: you submit many requests, results come back within hours, typically at a lower price. Anything that doesn't need an instant answer belongs there: weekly progress reports, plan explanations, the nightly judge run from Module 12. Your repo already runs a nightly GitHub Actions job (`backup.yml`); a scheduled `jobs/nightly.py` follows the same pattern, and also deletes expired cache entries.
+Providers offer batch APIs: you submit many requests, results come back within hours, typically at a lower price. Anything that doesn't need an instant answer belongs there: weekly progress reports, plan explanations, the nightly judge run from Module 12. Your repo already runs a daily scheduled GitHub Actions job (`demo-refresh.yml`; the old `backup.yml` was removed in PR #251, and backups are now taken by hand before each release); a scheduled `jobs/nightly.py` follows the same pattern, and also deletes expired cache entries.
 
 #### Quotas
 

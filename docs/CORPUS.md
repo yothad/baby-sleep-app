@@ -7,7 +7,7 @@ and how it is stored. Read together with `src/baby_sleep/planning/contracts.py`.
 
 | Job | Content | Size | Who reads it |
 |---|---|---|---|
-| **Decide** the plan | Age-band table, method cards, safety rules (`planning/data/*.json`) | ~6 bands, ~10-20 methods | Code (rules) + LLM prompt, always loaded |
+| **Decide** the plan | Age-band table and method cards (`planning/data/*.json`), safety rules (red-flag screen in `planning/rules.py`; the chatbot's rules in `chat/safety_rules.yaml`) | ~6 bands, ~10-20 methods | Code (rules) + LLM prompt, always loaded. Today the chat prompt loads the age band and the chat safety rules; method cards not yet |
 | **Explain and troubleshoot** | Knowledge cards: short, practical, in our own words, each citing sources | ~150-250 cards | RAG |
 | **Back it up** | Open-licence research, government pages | ~500-2,000 docs | RAG (for "why?" and citations); us, when writing cards |
 
@@ -75,7 +75,8 @@ Each topic needs a few knowledge cards (C) and backing documents (D).
 ```
 
 Retrieval filters on the baby's corrected age and boosts `card` over papers, so answers
-are practical first and cited second.
+are practical first and cited second. (Built so far: `rag/retrieval.py` filters on age and
+language only; the card boost and corrected age are not built yet.)
 
 ## Quality gates before launch
 

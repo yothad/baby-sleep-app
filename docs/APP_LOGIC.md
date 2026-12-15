@@ -211,18 +211,18 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 
 *Track B: kept up to date by Yotam's chatbot PRs; agents only read this section. Details: [CHATBOT_V1.md](CHATBOT_V1.md).*
 
-- **Who:** parents only (consultants 403). Each parent has their own conversation per baby ("💬 Ask" on the main screen; "not medical advice, English only").
+- **Who:** parents only (consultants 403; a consultant whose access has ended 404). Each parent has their own conversation per baby ("💬 Ask" on the main screen; "not medical advice, English only").
 - **Off switch:** with no LLM configured (`LLM_BASE_URL`, `LLM_MODEL_SMALL`), asking → **503**.
 - **The question:** 1–2,000 characters, not blank. **30 questions per parent per 24 h** across their babies (`CHAT_MESSAGES_PER_DAY`), then **429**.
-- **No double answers:** each question carries a request id; a resend returns the saved answer without a new LLM call or a new count; one still being answered → 409 (the phone checks every 3 s for up to 2 min). A late answer stays saved and shows the next time the chat opens.
+- **No double answers:** each question carries a request id; a resend returns the saved answer without a new LLM call or a new count; one still being answered → 409 (the phone checks every 3 s for up to 2 min; after 3 min the server lets the same id ask again); the same id with another baby or question → 422. A late answer stays saved and shows the next time the chat opens.
 - **Each answer:**
   1. **Emergency check without an LLM:** a strong match gives a fixed "call 101" reply; a weak one adds an emergency notice to a normal answer.
   2. **Context:** age rules, the baby's profile and age band, the sleep numbers of the last 1–30 days (§7), "right now", fitted into about 3,000 tokens.
   3. **History:** the last 6 turns; a 6-hour gap starts a new conversation.
-  4. **One LLM call** (temperature 0.2, at most 1,200 output tokens): the main provider (Groq), then the optional fallback (Gemini) on an error or empty answer; 30 s timeout.
+  4. **One LLM call** (temperature 0.2, at most 1,200 output tokens): the main provider (Groq), then the optional fallback (Gemini) on an error or empty answer; 30 s timeout per call.
   5. **Numbers check:** clock times within ±5 min of the data, durations within ±5 min or 5%; one retry, then a fixed "couldn't verify" reply. If every provider fails: "try again in a few minutes".
 - **Not live yet:** RAG, the FAQ, the cache and data answers without an LLM exist only in the learning-plan code (`llm/ladder.py`), not in the chat.
-- **Stored:** both turns (`chat_messages`), a full trace per answer (`chat_traces`, for evaluation), a text-free cost row per answer (`llm_calls`), request ids with a hash of the question (`chat_requests`). Deleting a baby deletes its chat and traces; cost rows stay, unlinked.
+- **Stored:** both turns (`chat_messages`), a full trace per answer (`chat_traces`, for evaluation), a text-free cost row per answer (`llm_calls`), request ids with a hash of the question (`chat_requests`). The app can't delete a baby yet; in the database, deleting a baby deletes its chat, traces and request ids, and cost rows stay, unlinked.
 
 **Code:** `routers/chat.py`, `chat/`, `llm/provider.py`, `services/chat_requests.py`, `static/app.js` (chat) · **Tests:** `test_chat.py`, `test_chat_requests.py`, `test_chat_late_answer.py`, `test_llm_ladder.py` · **More:** [CHATBOT_V1.md](CHATBOT_V1.md), [CHATBOT_EVAL.md](CHATBOT_EVAL.md)
 

@@ -15,8 +15,8 @@ at the bottom) so the reasoning survives, and so this doubles as your learning l
 | Vector store (in memory, saved to disk) | `rag/store.py` | Ready; pgvector after your model choice |
 | Dense retrieval with age/language filters | `rag/retrieval.py` | Baseline only, hybrid is yours |
 | Retrieval evaluation (hit rate, recall, MRR per language) | `rag/evaluation.py` | Ready |
-| LLM provider, grounded prompt v0, cost ladder | `src/baby_sleep/llm/` | Ready, thresholds are yours |
-| Cost log table (`llm_calls`) | `models.py` + migration | Ready |
+| LLM provider, grounded prompt v0, cost ladder | `src/baby_sleep/llm/` | Ready, thresholds are yours. The live chat uses only `provider.py`; the ladder and `grounded-v0` are not wired into it yet |
+| Cost log table (`llm_calls`) | `models.py` + migration | Ready; the chat writes one text-free row per answer |
 
 Commands (PowerShell, from the repo folder):
 
@@ -38,6 +38,10 @@ knowledge cards are committed.
 
 Why first: without it, every later choice is a guess. Copy
 `evaluation/questions.example.jsonl` to `evaluation/questions.jsonl`.
+
+*Status now:* `evaluation/questions.jsonl` exists (v2: 25 English questions; Hebrew
+questions are tested separately in `evaluation/translation_he.jsonl`). The chatbot eval
+uses it as its `advice` suite.
 
 - About 50 questions: 25 Hebrew, 25 English, written the way tired parents type.
 - Cover: common problems (early waking, short naps, night waking, feeding to sleep),
@@ -137,6 +141,12 @@ Needs an LLM key (set `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_SMALL` in `.env`
 **Decision to record:** both thresholds and the trade-off you accepted.
 
 ## What I build after your decisions
+
+Already built without RAG (chatbot v1, [CHATBOT_V1.md](CHATBOT_V1.md)): a chat endpoint
+(`/api/babies/{id}/chat`) with a daily quota, an emergency pre-check and `llm_calls`
+logging, and an English-only chat screen with a disclaimer. Not built yet: everything
+below that needs your decisions (the ladder, documents, Hebrew answers, the report button).
+
 
 - pgvector table in Supabase, sized for your embedding model, plus an ingestion job
 - `/api/chat` endpoint: the ladder, daily quota, red-flag rules, `llm_calls` logging
