@@ -598,10 +598,24 @@ function selectBaby(id) {
   // The last-night card and the "Woke up / Fell asleep earlier…" link are the previous
   // baby's too: hide them until this baby's own answers arrive, so a slow or failed
   // request never leaves one baby's numbers under another baby's name (#95).
-  const card = $("dash-main");
-  card.hidden = true;
-  card.innerHTML = "";
+  holdCardSpace($("dash-main"));
   hideEarlierLink();
+}
+/** Empty the last-night card until the selected baby's numbers arrive (#95), but keep its
+ *  height (CSS: `.dash.pending` is invisible), so the centred big button doesn't drop while
+ *  they load and then come back up: it moves at most once, when the new card is drawn
+ *  (#108). A card that was already hidden (no numbers) holds no space. fillDashboard, or a
+ *  failed load, ends the hold (releaseCardSpace). */
+function holdCardSpace(card) {
+  // Measured before emptying it; box-sizing is border-box, so this is the whole box.
+  if (!card.hidden) card.style.minHeight = `${card.offsetHeight}px`;
+  card.classList.add("pending");
+  card.innerHTML = "";
+}
+/** End holdCardSpace: the card takes its own content's height again (or is hidden). */
+function releaseCardSpace(card) {
+  card.classList.remove("pending");
+  card.style.minHeight = "";
 }
 
 // ---------------- auth screens ----------------
@@ -1589,9 +1603,14 @@ function onPromptAdd() {
 
 async function refreshInviteCard() {
   const card = $("invite-card");
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) { card.hidden = true; return; }
+  // While this baby's members load, a card on screen stays invisible but keeps its space
+  // (CSS: `.nudge.pending`): hiding it for that moment moved the big button down and back
+  // up on a baby switch (#108). It can't be tapped while invisible.
+  card.classList.add("pending");
+  try { state.members = await api(babyPath("/members")); } catch { card.hidden = true; return; }
+  finally { card.classList.remove("pending"); }
   card.hidden = true;
-  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) return;
-  try { state.members = await api(babyPath("/members")); } catch { return; }
   const m = state.members;
   const parents = m.members.filter((x) => x.role === "parent").length;
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
@@ -1635,7 +1654,9 @@ async function renderDashboard(el) {
       api(babyPath(`/stats/hints?days=${DASH_DAYS}`)).catch(() => null),
     ]);
   } catch {
-    if (!stale()) el.hidden = true; // the card is extra: never block the screen on it
+    if (stale()) return;
+    releaseCardSpace(el);
+    el.hidden = true; // the card is extra: never block the screen on it
     return;
   }
   if (stale()) return;
@@ -1647,6 +1668,7 @@ function fillDashboard(el, data, week, hints) {
   const cardCount = !!data.summary && data.summary.days === week?.days;
   const unsaved = unsavedStop(hints, { parent: isParent() });
   const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: isolate(state.baby?.name) });
+  releaseCardSpace(el);
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.

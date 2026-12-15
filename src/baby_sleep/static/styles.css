@@ -126,8 +126,12 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
 .earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
-/* Until the selected baby's status loads (#95): keeps its space, so nothing below jumps. */
-.earlier-link.pending { visibility: hidden; }
+/* While the selected baby's answers load after a switch: invisible (can't be focused or
+   tapped, screen readers skip it) but keeping its space, so the big button and what's below
+   don't jump. The "Earlier…" link waits for the status (#95); the last-night card (empty,
+   holding the previous card's height: holdCardSpace in app.js) and the invite card wait for
+   their own answers (#108). */
+.earlier-link.pending, .dash.pending, .nudge.pending { visibility: hidden; }
 .big-btn {
   width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
   display: grid; place-content: center; gap: 10px; justify-items: center;
