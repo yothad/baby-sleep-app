@@ -17,11 +17,12 @@ played by the test (``page.route``); only the screen is tested here.
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from playwright.sync_api import Locator, Page, Route, expect
 
-from tests.e2e.harness import App, days_ago_at, he, isolated
+from tests.e2e.harness import App, Person, days_ago_at, he, isolated, new_person
 
 ENGLISH_QUESTION = "How did she sleep last night?"
 HEBREW_QUESTION = "כמה שינה היא צריכה בגיל 7 חודשים?"
@@ -183,3 +184,51 @@ def test_a_babys_name_in_a_hebrew_sentence_stays_whole(app: App) -> None:
     title = page.locator("#family-title")
     expect(title).to_have_text(he("family.titleOf", baby=isolated(name)))
     assert _shown_order(title, name) == name
+
+
+def test_a_digits_first_email_on_the_sign_up_screen_stays_whole(app: App) -> None:
+    """Signing up again with an address that already has an account shows "if <email> is
+    already registered, log in instead". Digits take the side of the Hebrew around them,
+    so before isolate() "0501234567@example.com" read "example.com@0501234567"."""
+    email = "0501234567@example.com"
+    app.auth.add(Person(email, "Existing parent"))
+    page = app.open(lang="he")
+    page.click("#tab-signup")
+    page.fill("#signup-form input[name=display_name]", "Noa's mum")
+    page.fill("#signup-form input[name=email]", email)
+    page.fill("#signup-form input[name=password]", "a-long-password-123")
+    page.click("#signup-form button[type=submit]")
+
+    text = page.locator("#check-email-text")
+    expect(page.locator("#check-email-title")).to_have_text(he("email.existingTitle"))
+    expect(text).to_contain_text(isolated(email))
+    assert _shown_order(text.locator("strong"), email) == email
+
+
+# The left and right edges of the text inside an element (not of its box, which is as wide
+# as the card): where a reader sees the words.
+TEXT_EDGES_JS = """el => {
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  const box = r.getBoundingClientRect();
+  return [box.left, box.right];
+}"""
+
+
+def test_an_english_family_name_keeps_the_hebrew_lists_alignment(app: App) -> None:
+    """In the consultant's "My families" in Hebrew, an English name sits on the right edge,
+    like the "access until" line under it (with dir="auto" it moved to the left edge)."""
+    name = "Mia!"
+    family = app.new_family(name)
+    consultant = app.auth.add(new_person("consultant", "consultant"))
+    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    app.join(family, consultant, "consultant", until)
+
+    page = app.open(consultant, lang="he")
+    row = page.locator(f'.client[data-id="{family.baby_id}"]')
+    expect(row).to_be_visible()
+    name_left, name_right = row.locator(".name").evaluate(TEXT_EDGES_JS)
+    sub_left, sub_right = row.locator(".sub").evaluate(TEXT_EDGES_JS)
+    assert abs(name_right - sub_right) < 2, (name_left, name_right, sub_left, sub_right)
+    # The name itself still reads in its own order, "!" at its end.
+    assert _shown_order(row.locator(".name"), name) == name

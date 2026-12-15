@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -244,6 +245,21 @@ class App:
         api.get("/api/me")  # the first call creates the account
         baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
         return Family(parent, baby["id"], baby_name, api)
+
+    def join(self, family: Family, person: Person, role: str, until: str | None = None) -> Api:
+        """Invite ``person`` to the family's baby as ``role`` (a consultant until ``until``,
+        an ISO time) and accept it through the API; returns their ``Api``. A second parent is
+        a new account invited by the first, as in the app (``new_family()`` would make a
+        family of their own)."""
+        body: dict[str, Any] = {"email": person.email, "role": role}
+        if until is not None:
+            body["access_until"] = until
+        invite = family.api.post(f"/api/babies/{family.baby_id}/invitations", json=body)
+        [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+        api = self.api(person)
+        api.get("/api/me")  # the first call creates the account
+        api.post(f"/api/invitations/{token}/accept")
+        return api
 
     def open(
         self,

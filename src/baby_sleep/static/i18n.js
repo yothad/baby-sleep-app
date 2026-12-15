@@ -47,7 +47,9 @@ export function t(key, vars = {}) {
  *  so the browser lays it out in its own direction, apart from the sentence (#44). Without
  *  them, "Noa (2nd)" in a Hebrew title showed as "(Noa (2nd" and an English note lost its
  *  full stop to the other end. Works in textContent, innerHTML (escape first) and toasts.
- *  A block of typed text on its own (a comment, a chat message) gets dir="auto" instead. */
+ *  A block of typed text on its own (a comment, a chat message) gets dir="auto" instead: it
+ *  then also aligns by its own direction, which suits a bubble but not a list row, so a name
+ *  in a list (the consultant's "My families") uses isolate() to keep the page's side. */
 export function isolate(text) {
   return text == null || text === "" ? "" : `\u2068${text}\u2069`;
 }

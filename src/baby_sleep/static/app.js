@@ -676,9 +676,11 @@ async function onSignup(ev) {
   // Supabase returns a user with no identities when the email is already registered.
   const existing = data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
   $("check-email-title").textContent = t(existing ? "email.existingTitle" : "email.checkTitle");
+  // isolate(): an address that starts with digits ("0501234567@…") flipped around its "@" in Hebrew (#44).
+  const shown = isolate(escapeHtml(email));
   $("check-email-text").innerHTML = existing
-    ? t("email.existingText", { email: escapeHtml(email) })
-    : t("email.confirmText", { email: escapeHtml(email) });
+    ? t("email.existingText", { email: shown })
+    : t("email.confirmText", { email: shown });
   show("check-email");
 }
 
@@ -782,7 +784,9 @@ function openClients() {
     if (b.role === "parent") sub = t("clients.yourBaby");
     else if (!b.has_access) sub = `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
     else sub = b.access_until ? t("clients.accessUntil", { date: fmtDate(b.access_until) }) : t("clients.noEndDate");
-    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name" dir="auto">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
+    // isolate(), not dir="auto": the name keeps its own order but stays on the list's side,
+    // in line with the "access until" line under it (dir="auto" moved English names left in Hebrew, #44).
+    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${isolate(escapeHtml(b.name))}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
   }).join("");
   list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
     const b = state.me.babies.find((x) => x.id === el.dataset.id);

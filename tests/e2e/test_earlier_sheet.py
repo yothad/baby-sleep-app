@@ -8,11 +8,10 @@ minutes, and a test may cross a minute boundary.
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import Api, App, Family, Person, en, isolated, local_input, new_person
+from tests.e2e.harness import Api, App, Family, en, isolated, local_input, new_person
 
 LEEWAY = timedelta(seconds=75)
 
@@ -37,24 +36,9 @@ def _option(page: Page, minutes: int) -> Any:
     return page.locator(f'#when-options button[data-min="{minutes}"]')
 
 
-def _join(app: App, family: Family, person: Person, role: str, until: str | None = None) -> Api:
-    """Invite ``person`` to the family's baby as ``role`` and accept it through the API;
-    returns their ``Api``. A second parent is a new account invited by the first, as in the
-    app (``App.new_family()`` would make a family of their own)."""
-    body: dict[str, Any] = {"email": person.email, "role": role}
-    if until is not None:
-        body["access_until"] = until
-    invite = family.api.post(f"/api/babies/{family.baby_id}/invitations", json=body)
-    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
-    api = app.api(person)
-    api.get("/api/me")  # the first call creates the account
-    api.post(f"/api/invitations/{token}/accept")
-    return api
-
-
 def _second_parent(app: App, family: Family) -> Api:
     """The other parent of the family's baby, as an ``Api``."""
-    return _join(app, family, app.auth.add(new_person("parent2")), "parent")
+    return app.join(family, app.auth.add(new_person("parent2")), "parent")
 
 
 def test_fell_asleep_15_minutes_ago(app: App) -> None:
@@ -201,7 +185,7 @@ def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
     sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
     consultant = app.auth.add(new_person("consultant", "consultant"))
     until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
-    _join(app, family, consultant, "consultant", until)
+    app.join(family, consultant, "consultant", until)
 
     page = app.open(consultant)
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
