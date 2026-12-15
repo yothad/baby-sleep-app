@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-05 · **Decided by:** Yotam
 - **Track:** process
-- **Status:** accepted
+- **Status:** superseded by [0017](0017-bug-feature-chore-in-turn.md) (15 Dec 2026: chores take a turn too)
 - **Came from:** the first priorities session (DEVELOPMENT.md §4, "What gets worked on")
 
 ## Context

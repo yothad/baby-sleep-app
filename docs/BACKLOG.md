@@ -2,7 +2,7 @@
 
 **The backlog lives in GitHub Issues** (labels: [DEVELOPMENT.md §1, Labels](DEVELOPMENT.md#labels)). This file keeps only the **order of open work** that Yotam set in priorities sessions, and the one-time setup tasks still open. Where the app is going, and which milestone each priority serves: [product/ROADMAP.md](product/ROADMAP.md). What's already built: [APP_LOGIC.md](APP_LOGIC.md); what was released when: [../CHANGELOG.md](../CHANGELOG.md).
 
-The agents work on **one milestone at a time** ([decision 0015](decisions/0015-one-milestone-at-a-time.md)): only issues in the current [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), the open one with the lowest number. Inside it they follow the queue below: within a priority, top to bottom, one bug and one feature in turn ([decision 0004](decisions/0004-alternate-bug-and-feature.md)). Finished items are removed (GitHub keeps the history). Last priorities session: **10 Dec 2026**; milestones attached 15 Dec 2026. Issues still `needs-triage` have a milestone but no priority yet: the next priorities session gives them one.
+The agents work on **one milestone at a time** ([decision 0015](decisions/0015-one-milestone-at-a-time.md)): only issues in the current [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), the open one with the lowest number. Inside it they follow the queue below: P1 before P2 before P3; within a priority, top to bottom, a bug, a feature and a chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)). Finished items are removed (GitHub keeps the history). Last priorities session: **10 Dec 2026**; milestones attached 15 Dec 2026. Issues still `needs-triage` have a milestone but no priority yet: the next priorities session gives them one.
 
 ## Work queue
 
@@ -12,7 +12,7 @@ Nothing.
 ### Current: Milestone 1, our family and a few friends
 Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's own steps: #270.
 
-- **P1:** #190 analysis: Claude Code token usage of the agent cycles
+- **P1:** #284 review the agent rules as merged in #268 and #278 · #190 analysis: Claude Code token usage of the agent cycles
 - **P2, bugs:** #13 three inputs crash the server (item 3 left: an email-change clash at sign-in) · #155 two saves of the same sleep at the same moment *(the old list said done in #179; check and close)* · #118 flaky chat test around 04:08
 - **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at`
 - **P2, docs and settings** (one PR): #131 · #138

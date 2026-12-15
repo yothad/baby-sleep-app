@@ -223,7 +223,7 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 Never anything labelled `needs-triage`, `needs-decision` or `needs-spec`, and nothing outside the current milestone.
 
-**Alternate bug and feature.** The loop alternates, starting with a bug: after a bug, the top feature; after a feature, the top bug ([decision 0004](decisions/0004-alternate-bug-and-feature.md)). If one kind has nothing triaged left, take the other. An S1 without a priority label is still built immediately.
+**Bug, feature, chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)).** Three kinds of task: a **bug** (label `bug`), a **feature** (label `feature`), and a **chore**: everything else (docs, refactors, tests, CI, dependencies, analysis, usually titled `docs:`, `refactor:`, `test:`, `chore:`, `ci:`). Priority comes first: take the highest priority that has a buildable task. Inside that priority, rotate bug → feature → chore → bug…, starting with a bug, taking the top task of the kind whose turn it is; a kind with nothing left is skipped. An S1 without a priority label is still built immediately.
 
 ### Limits
 
