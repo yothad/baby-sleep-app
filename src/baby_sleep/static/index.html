@@ -273,6 +273,7 @@
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
       <div class="log-actions">
         <button class="chip" id="trends-btn" data-i18n="log.trends">📊 Trends</button>
+        <button class="chip" id="weekly-btn" data-i18n="weekly.open">🗓 Weekly summary</button>
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
         <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
@@ -309,6 +310,46 @@
     <p class="dash-note trends-note" id="trends-faded" data-i18n="trends.faded" hidden>Faded: incomplete days, not in the average</p>
     <button type="button" class="btn-ghost" id="trends-retry" data-i18n="offline.retry" hidden>Try again</button>
     <div id="trends-charts" class="trends-charts"></div>
+  </section>
+
+  <!-- ===== Weekly summary (#23): this week vs the week before, from GET /stats/weekly.
+       Filled by loadWeekly() and drawWeekly(); prints on one A4 page (print CSS hides the rest). ===== -->
+  <section id="view-summary" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="weekly-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="weekly.title">Weekly summary</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <p class="dash-note" id="weekly-note" role="status" aria-live="polite"></p>
+    <button type="button" class="btn-ghost" id="weekly-retry" data-i18n="offline.retry" hidden>Try again</button>
+    <article class="weekly" id="weekly" hidden>
+      <h2 class="weekly-heading" id="weekly-heading"></h2>
+      <p class="weekly-range" id="weekly-range"></p>
+      <table class="weekly-table">
+        <thead>
+          <tr>
+            <th scope="col"></th>
+            <th scope="col"><span data-i18n="weekly.thisWeek">This week</span></th>
+            <th scope="col"><span data-i18n="weekly.previousWeek">Previous week</span></th>
+          </tr>
+        </thead>
+        <tbody id="weekly-rows"></tbody>
+      </table>
+      <p class="dash-note" id="weekly-how" data-i18n="weekly.how">Bedtime, wake-up and longest stretch are medians; the others are averages a day. Complete days only.</p>
+      <p class="dash-note" id="weekly-sparse" hidden></p>
+      <section class="dash-week weekly-changes" id="weekly-changes"></section>
+      <section class="weekly-comments">
+        <h3 data-i18n="weekly.comments">Comments this week</h3>
+        <ul class="weekly-comment-list" id="weekly-comments"></ul>
+      </section>
+      <p class="weekly-footer" id="weekly-footer"></p>
+    </article>
+    <div class="weekly-actions" id="weekly-actions" hidden>
+      <a class="btn-primary" id="weekly-email" href="mailto:" data-i18n="weekly.email">✉ Send by email</a>
+      <button type="button" class="btn-ghost" id="weekly-share" data-i18n="weekly.share" hidden>Share…</button>
+      <button type="button" class="btn-ghost" id="weekly-print" data-i18n="weekly.print">🖨 Print or save as PDF</button>
+      <p class="dash-note" data-i18n="weekly.emailHow">Opens your own email app with the summary filled in, addressed to the baby's current members. Nothing is sent until you press Send there.</p>
+    </div>
   </section>
 
   <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->
