@@ -28,19 +28,29 @@ from tests.e2e.harness import App, Family, days_ago_at
 # screen's questions (#30) look at, so no sheet opens over the screen.
 LOGGED_DAYS = (6, 5, 4)
 
-# Record the big button's top on every frame (rounded to whole pixels) into
-# window.__bigTops, until window.__stopTops() is called.
+# The big button's top, rounded to whole pixels in the page. Every measurement (before, each
+# frame, after) uses this same JS rounding: Python's round() takes a .5 to the even number
+# and JS's Math.round takes it up, so mixing them shows a 1 px "move" that isn't there.
+BUTTON_TOP_JS = 'Math.round(document.getElementById("big-btn").getBoundingClientRect().top)'
+
+# Record the big button's top on every frame into window.__bigTops, until
+# window.__stopTops() is called.
 SAMPLE_TOPS_JS = """() => {
   const tops = (window.__bigTops = []);
   let running = true;
   window.__stopTops = () => { running = false; return tops; };
   const frame = () => {
     if (!running) return;
-    tops.push(Math.round(document.getElementById("big-btn").getBoundingClientRect().top));
+    tops.push(BUTTON_TOP);
     requestAnimationFrame(frame);
   };
   frame();
-}"""
+}""".replace("BUTTON_TOP", BUTTON_TOP_JS)
+
+
+def _button_top(page: Page) -> int:
+    """The big button's top now, rounded the same way as the per-frame samples."""
+    return int(page.evaluate(f"() => {BUTTON_TOP_JS}"))
 
 
 def _log_days(family: Family, baby_id: str) -> None:
@@ -86,7 +96,7 @@ def _switch_and_sample(page: Page, baby_id: str) -> tuple[int, list[int], int]:
 
     The baby's members (for the invite card) are held until after its card has loaded: the
     order in which the invite card used to make the button move a second time (#108)."""
-    before = round(page.locator("#big-btn").bounding_box()["y"])  # type: ignore[index]
+    before = _button_top(page)
     release_status = _hold(page, f"**/api/babies/{baby_id}/sleep/status")
     release_members = _hold(page, f"**/api/babies/{baby_id}/members")
     page.evaluate(SAMPLE_TOPS_JS)
@@ -102,7 +112,7 @@ def _switch_and_sample(page: Page, baby_id: str) -> tuple[int, list[int], int]:
     page.wait_for_load_state("networkidle")
     page.wait_for_timeout(300)  # a few frames after the last change
     tops: list[int] = page.evaluate("() => window.__stopTops()")
-    after = round(page.locator("#big-btn").bounding_box()["y"])  # type: ignore[index]
+    after = _button_top(page)
     return before, tops, after
 
 
@@ -152,5 +162,9 @@ def test_switch_to_a_baby_with_no_card_puts_the_button_where_it_belongs(app: App
     page.wait_for_selector("#view-loading", state="hidden")
     expect(page.locator("#big-btn")).to_be_enabled()
     expect(page.locator("#dash-main")).to_be_hidden()
-    fresh = round(page.locator("#big-btn").bounding_box()["y"])  # type: ignore[index]
+    # Measure once everything has loaded, like ``after``: the invite card appears when the
+    # baby's members arrive, and measuring before that would compare two different screens.
+    page.wait_for_load_state("networkidle")
+    page.wait_for_timeout(300)
+    fresh = _button_top(page)
     assert after == fresh

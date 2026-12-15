@@ -19,7 +19,7 @@ on a finished promise.
 The behaviour is checked in node with the real functions from app.js and a fake server
 (``tests/js/switch_baby_card.test.cjs``; skipped where node isn't installed, CI has it). The
 browser runs (slow and failing status, EN + HE at 360 and 320 px) are listed in the PR; the
-code-shape tests below pin the pieces they rely on.
+code-shape tests below pin the pieces that neither the node nor the browser tests reach.
 """
 
 import json
@@ -34,6 +34,17 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "src" / "baby_sleep" / "static"
 NODE = shutil.which("node")
 TEST = Path(__file__).resolve().parent / "js" / "switch_baby_card.test.cjs"
+
+
+def _kept_space_selectors() -> set[str]:
+    """Every selector in styles.css whose rule says ``visibility: hidden``, whitespace and
+    comments ignored, so reformatting the stylesheet doesn't break the tests."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "styles.css").read_text("utf-8"), flags=re.S)
+    selectors: set[str] = set()
+    for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if re.search(r"visibility\s*:\s*hidden", body):
+            selectors.update(" ".join(s.split()) for s in head.split(","))
+    return selectors
 
 
 def _function(name: str) -> str:
@@ -61,10 +72,7 @@ def test_switching_baby_in_node() -> None:
 def test_switch_hides_the_previous_babys_card_and_link() -> None:
     """#95: never one baby's numbers under another baby's name."""
     select = _function("selectBaby")
-    assert 'holdCardSpace($("dash-main"));' in select
-    hold = _function("holdCardSpace")
-    assert 'card.innerHTML = "";' in hold
-    assert 'card.classList.add("pending");' in hold
+    # Emptying the card (holdCardSpace) is run for real in the node test.
     assert "hideEarlierLink();" in select
     assert "stopStatusRetry();" in select
     hide = _function("hideEarlierLink")
@@ -76,32 +84,17 @@ def test_switch_hides_the_previous_babys_card_and_link() -> None:
 
 def test_earlier_link_keeps_its_space_while_hidden() -> None:
     """Hidden with visibility, so the buttons below don't jump; hidden from the first load."""
-    css = (STATIC / "styles.css").read_text("utf-8")
-    assert ".earlier-link.pending { visibility: hidden; }" in css
+    assert ".earlier-link.pending" in _kept_space_selectors()
     html = (STATIC / "index.html").read_text("utf-8")
     assert 'class="link earlier-link pending" id="earlier-btn"' in html
 
 
 def test_card_keeps_its_space_while_it_loads() -> None:
-    """#108: the emptied card is invisible but keeps its height until it is drawn (or its
-    load fails), so the big button above moves at most once on a switch."""
-    css = (STATIC / "styles.css").read_text("utf-8")
-    assert ".dash.pending, .nudge.pending { visibility: hidden; }" in css
-    hold = _function("holdCardSpace")
-    # Only a card on screen holds space: a hidden one (no numbers) holds none.
-    assert "if (!card.hidden) card.style.minHeight = `${card.offsetHeight}px`;" in hold
-    release = _function("releaseCardSpace")
-    assert 'card.classList.remove("pending");' in release
-    assert 'card.style.minHeight = "";' in release
-    # Every way the card's load ends releases it: drawn, or failed.
-    fill = _function("fillDashboard")
-    assert fill.index("releaseCardSpace(el);") < fill.index("el.hidden = !html;")
-    render = _function("renderDashboard")
-    assert render.index("releaseCardSpace(el);") < render.index("el.hidden = true;")
-    # The invite card keeps its space while the members load, and can't be tapped then.
-    invite = _function("refreshInviteCard")
-    assert invite.index('card.classList.add("pending");') < invite.index("await api(")
-    assert 'finally { card.classList.remove("pending"); }' in invite
+    """#108: the held card and invite card are invisible but keep their height. The node test
+    checks when ``pending`` is added and removed, and the browser test that the big button
+    doesn't jump; only this one ties ``pending`` to ``visibility: hidden`` (not ``hidden``,
+    which would take the space away)."""
+    assert {".dash.pending", ".nudge.pending"} <= _kept_space_selectors()
 
 
 def test_failed_status_draws_the_new_babys_card_and_offers_retry() -> None:
