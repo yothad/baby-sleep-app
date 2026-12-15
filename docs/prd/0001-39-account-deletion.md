@@ -1,7 +1,7 @@
 # 0001: Account deletion
 
 - **Issue:** #39 · **Milestone:** Milestone 1, our family and a few friends use it ([ROADMAP](../product/ROADMAP.md)); the public web link (slice 5) is for Milestone 6, Google Play
-- **Status:** draft (15 Dec 2026). Yotam answered Q1–Q7; Q8 waits for his OK. What privacy law and Google Play require is researched in #269 and may change this PRD.
+- **Status:** approved by Yotam's answers (15 Dec 2026); in force when PR #268 is merged. What privacy law and Google Play require is researched in #269 and may change this PRD.
 - **Flagged areas** (DEVELOPMENT.md §2): deleting data · database (two new columns: `users.research_consent_at`, `babies.anonymised_at`) · who can see what · Supabase (an outside service)
 - **Decision record:** [0001 keep a leaving family's baby log for research](../decisions/0001-keep-baby-logs-for-research.md)
 
@@ -103,7 +103,7 @@ Once real families use the app, anyone must be able to leave and take their pers
 - **Q5, confirmation:** type `delete` (Yotam, 15 Dec).
 - **Q6, demo:** the demo account can't be deleted from the app, and the demo must stay updatable by `demo-refresh` and its workflows (Yotam, 15 Dec).
 - **Q7, backups:** deleted data stays in the encrypted backups until the newest 5 roll past it, and the privacy policy says so (Yotam, 15 Dec).
-- **Q8, Supabase fails (waiting for Yotam's OK):** a failure doesn't mean the login is already gone: it usually means the request didn't get through (no connection, Supabase down, a timeout, a wrong key), so the login still exists. *Recommended:* delete the Supabase login first, then the database rows. If Supabase answers "this login doesn't exist", it's already gone, so the deletion goes on. Any other failure: nothing is deleted, and the person tries again. If the database step fails after the login is gone, the rows can't be reached by anyone, and a CLI command (`baby-sleep delete-account <user id>`, run by Yotam) finishes the job.
+- **Q8, Supabase fails (Yotam, 15 Dec):** a failure doesn't mean the login is already gone: it usually means the request didn't get through (no connection, Supabase down, a timeout, a wrong key), so the login still exists. Delete the Supabase login first, then the database rows. If Supabase answers "this login doesn't exist", it's already gone, so the deletion goes on. Any other failure: nothing is deleted, and the person tries again. If the database step fails after the login is gone, the rows can't be reached by anyone, and a CLI command (`baby-sleep delete-account <user id>`, run by Yotam) finishes the job.
 
 ## How we'll know it worked
 - Yotam deletes a test account on production with each role, with and without consent, and checks in Supabase and the database that exactly what the tables say is left.
@@ -112,4 +112,4 @@ Once real families use the app, anyone must be able to leave and take their pers
 ## Change log
 - 15 Dec 2026: draft (Claude), from issue #39.
 - 15 Dec 2026: a last parent's baby is kept for research without its identifying details instead of deleted (Yotam).
-- 15 Dec 2026: Yotam's answers: consent at sign-up, Undo after confirming, type `delete`, the demo stays updatable; privacy research in #269.
+- 15 Dec 2026: Yotam's answers: consent at sign-up, Undo after confirming, type `delete`, the demo stays updatable, Supabase login deleted first; privacy research in #269. Approved.

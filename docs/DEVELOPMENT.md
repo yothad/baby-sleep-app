@@ -17,7 +17,7 @@ Two tracks run in parallel on one codebase:
 3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
 5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools` and `chateval/scenarios.py`).
-6. **English and Hebrew together.** Every user-facing string goes through `static/locales/`, never hard-coded. New strings are added to `en.json` and `he.json` together, Hebrew alongside English (Yotam, 10 Dec); `i18n.js` still falls back to English for any key that is missing. Don't break what already works in Hebrew and right-to-left. A full Hebrew review is a later backlog task.
+6. **English and Hebrew together.** Every user-facing string goes through `static/locales/`, never hard-coded. New strings are added to `en.json` and `he.json` together, Hebrew alongside English ([decision 0008](decisions/0008-english-and-hebrew-together.md)); `i18n.js` still falls back to English for any key that is missing. Don't break what already works in Hebrew and right-to-left. A full Hebrew review is a later backlog task.
 7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `dev` (one migration head only). Every migration must run down cleanly (CI checks this).
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
    - **When Claude's usage limit runs out:** stop cleanly, write where things stand (in the PR or issue: done, next step), and resume from that note after the 5-hour reset. Never switch to a paid option to keep going.
@@ -65,7 +65,7 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 
 | File | Read by | What a change does |
 |---|---|---|
-| `planning/data/age_bands.json` (and the `AgeBand` contract in `planning/contracts.py`) | the trends screen's typical ranges (`services/typical.py`, #33) | changes the shaded ranges parents see. The bands are shown in production **as they are** in the file, whatever their `needs_review` flag (Yotam, 10 Dec; off switch: `tuning.TYPICAL_RANGES_IN_PRODUCTION`), so a chatbot PR that changes the values changes what parents see. Validating the values is tracked in #215 |
+| `planning/data/age_bands.json` (and the `AgeBand` contract in `planning/contracts.py`) | the trends screen's typical ranges (`services/typical.py`, #33) | changes the shaded ranges parents see. The bands are shown in production **as they are** in the file, whatever their `needs_review` flag ([decision 0009](decisions/0009-typical-ranges-in-production.md); off switch: `tuning.TYPICAL_RANGES_IN_PRODUCTION`), so a chatbot PR that changes the values changes what parents see. Validating the values is tracked in #215 |
 
 Agents only read these files. A chatbot PR that changes one **must run the app tests** (`uv run pytest`, which includes `tests/test_stats_typical.py`) and say so in the PR, including that parents will see the new values.
 
@@ -78,7 +78,7 @@ Agents only read these files. A chatbot PR that changes one **must run the app t
 4. **Deleting data:** any feature or change that deletes or overwrites data.
 5. **Settings and services:** a new or changed environment variable (`config.py`, `.env.example`), or anything about an outside service: Supabase, Render, Groq, Gemini, GitHub, email, or adding a new one.
 
-**Plan and code together (Yotam, 5 Dec).** The developer doesn't stop to wait for an OK. It writes the plan **and** builds it, in the same draft PR:
+**Plan and code together ([decision 0002](decisions/0002-agents-plan-and-build.md)).** The developer doesn't stop to wait for an OK. It writes the plan **and** builds it, in the same draft PR:
 - The PR starts with **"Needs your OK"**: which flagged areas it touches, the plan (what changes, why, the migration and backfill if any, what Yotam would need to set up), and every question with the option it chose and why.
 - The PR gets the label `needs-decision`. The cycle report lists these questions so Yotam sees them all at once.
 - If Yotam answers differently, the PR is changed on his command (a comment on the PR, or in any session: "#46: use option B").
@@ -219,11 +219,11 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 Never anything labelled `needs-triage`, `needs-decision` or `needs-spec`.
 
-**Alternate bug and feature.** The loop alternates: after a bug, the top feature; after a feature, the top bug (Yotam, 5 Dec). If one kind has nothing triaged left, take the other. An S1 without a priority label is still built immediately.
+**Alternate bug and feature.** The loop alternates: after a bug, the top feature; after a feature, the top bug ([decision 0004](decisions/0004-alternate-bug-and-feature.md)). If one kind has nothing triaged left, take the other. An S1 without a priority label is still built immediately.
 
 ### Limits
 
-- **Agents merge into `dev` when nothing needs Yotam (Yotam, 5 Dec).** A PR that passed QA, got `Review: approve`, has green CI and a passing chatbot check, and has **no "Needs your OK"** items is squash-merged into `dev` by the loop (with the PR title as the commit message), and lands on staging. It shows up in the cycle report with short notes (what changed, how it was tested, the reviewer's unapplied suggestions and follow-ups, what to try on staging) and in the next release PR, which Yotam merges into `main`.
+- **Agents merge into `dev` when nothing needs Yotam ([decision 0003](decisions/0003-agents-merge-into-dev.md)).** A PR that passed QA, got `Review: approve`, has green CI and a passing chatbot check, and has **no "Needs your OK"** items is squash-merged into `dev` by the loop (with the PR title as the commit message), and lands on staging. It shows up in the cycle report with short notes (what changed, how it was tested, the reviewer's unapplied suggestions and follow-ups, what to try on staging) and in the next release PR, which Yotam merges into `main`.
 - **At most 2 PRs waiting for Yotam** (with "Needs your OK", or `review-unresolved`). When 2 are waiting, the loop doesn't start another task that would need Yotam's OK, but it keeps building tasks that don't, and merging them. Code is never built ahead without a PR: a cloud session's copy is wiped when it ends.
 - **CI runs on ready PRs, not drafts** (see "When the tests run" below). While a PR is a draft, the agents' own local checks are the gate; marking it ready starts CI, and the loop merges only after that run is green. PRs waiting for Yotam stay drafts. Anyone can still start CI on any branch by hand (Actions → CI → Run workflow).
 - **Up to date with `dev` once, right before the merge.** A PR whose branch is behind `dev` is never merged. But a branch isn't updated after every merge into `dev`, because every push to a ready PR costs a CI run: the loop brings it up to date once, right before marking it ready, reruns the local checks, waits for CI, and merges. PRs are merged one at a time. A draft is updated earlier only when it needs something just merged, or conflicts with it.
@@ -232,7 +232,7 @@ Never anything labelled `needs-triage`, `needs-decision` or `needs-spec`.
 
 ### When the tests run
 
-The repo is private, so GitHub Actions has 2,000 free minutes a month, and paying for more breaks rule 8. So tests run in the agents' cloud sessions (free) as much as possible, and GitHub runs them about once per PR.
+The repo is private, so GitHub Actions has 2,000 free minutes a month, and paying for more breaks rule 8. So tests run in the agents' cloud sessions (free) as much as possible, and GitHub runs them about once per PR. These rules stay while the repo is temporarily public ([decision 0007](decisions/0007-ci-minutes.md)).
 
 **In the agents' sessions** (free; no GitHub minutes):
 - **During the rounds** (developer, QA, reviewer, each round): only the tests of the change: the new and changed test files, the existing tests of the code it touches, and the e2e files of a changed screen. Plus ruff and mypy, which take seconds. SQLite is fine here: it needs no server and makes a fresh database per test in milliseconds.

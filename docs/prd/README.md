@@ -18,4 +18,4 @@ A PRD says **what** a large feature does and **why**, before anyone builds it: w
 Agents never build an issue labelled `needs-spec`.
 
 ## Index
-- [0001: Account deletion](0001-39-account-deletion.md) · #39 · Milestone 1 · draft
+- [0001: Account deletion](0001-39-account-deletion.md) · #39 · Milestone 1 · approved
