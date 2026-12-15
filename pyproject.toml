@@ -1,6 +1,6 @@
 [project]
 name = "baby-sleep"
-version = "0.2.1"
+version = "0.3.0"
 description = "Baby sleep log: parents record sleep, a sleep consultant views it."
 readme = "README.md"
 authors = [{ name = "Yotam Hadar" }]
