@@ -8,7 +8,7 @@ from typing import Any
 
 from playwright.sync_api import expect
 
-from tests.e2e.harness import PASSWORD, App, en, new_person
+from tests.e2e.harness import PASSWORD, App, en, isolated, new_person
 
 
 def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
@@ -40,7 +40,9 @@ def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
     other.click("#signup-form button[type=submit]")
 
     expect(other.locator("#view-invite")).to_be_visible()
-    expect(other.locator("#invite-title")).to_have_text(en("invite.joinTitle", baby="Lior"))
+    expect(other.locator("#invite-title")).to_have_text(
+        en("invite.joinTitle", baby=isolated("Lior"))
+    )
     other.click("#invite-accept")
     expect(other.locator("#view-main")).to_be_visible()
     expect(other.locator("#baby-select option:checked")).to_have_text("Lior")

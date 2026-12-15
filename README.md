@@ -8,7 +8,7 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
 - **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. See [docs/SIGNUP_PLAN.md](docs/SIGNUP_PLAN.md) for the funnels and rules.
-- **Languages:** English, and Hebrew with right-to-left layout. Text lives in `src/baby_sleep/static/locales/`. New text is added in English first; where a Hebrew translation is missing, the Hebrew screen shows the English text (`static/i18n.js`; full Hebrew pass: #44).
+- **Languages:** English, and Hebrew with right-to-left layout. Text lives in `src/baby_sleep/static/locales/`. New text goes into `en.json` and `he.json` together (tests check that both have the same keys and placeholders); `static/i18n.js` falls back to English for a missing key. Text people type (notes, comments, chat, names) keeps its own direction: `dir="auto"` on its box, `isolate()` inside a sentence (#44).
 - **Chatbot (sleep assistant):** live for parents (main screen → 💬 Ask) and still being developed. Retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
 - **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
 

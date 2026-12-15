@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=${SUPABASE_STAGING_PROJECT_REF:-not-set}&read_only=true&features=database,debugging,docs"
+    },
+    "render": {
+      "type": "http",
+      "url": "https://mcp.render.com/mcp"
+    },
+    "playwright": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["scripts/playwright-mcp.sh"]
+    }
+  }
+}

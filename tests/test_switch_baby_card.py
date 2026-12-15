@@ -6,6 +6,11 @@ request failed. ``selectBaby`` now hides and empties both; ``renderStatus`` show
 again for the new baby, and the card is drawn for the new baby whether or not its status
 loads.
 
+#108: hiding the card took its space away too, so the centred big button dropped while the
+new baby's status loaded and came back up when its card was drawn. The emptied card now
+keeps its height while it loads (``holdCardSpace``), and so does the invite card while the
+baby's members load. The browser test is ``tests/e2e/test_switch_baby_layout.py``.
+
 #96 item 1: if the new baby's status failed, the big button stayed disabled on "Loading…".
 It now says "Try again" (a tap reloads the status, never logs a sleep), with one automatic
 retry after 5 s. Item 2: "Show older" waits for a running reload with a loop that can't spin
@@ -14,7 +19,7 @@ on a finished promise.
 The behaviour is checked in node with the real functions from app.js and a fake server
 (``tests/js/switch_baby_card.test.cjs``; skipped where node isn't installed, CI has it). The
 browser runs (slow and failing status, EN + HE at 360 and 320 px) are listed in the PR; the
-code-shape tests below pin the pieces they rely on.
+code-shape tests below pin the pieces that neither the node nor the browser tests reach.
 """
 
 import json
@@ -29,6 +34,17 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "src" / "baby_sleep" / "static"
 NODE = shutil.which("node")
 TEST = Path(__file__).resolve().parent / "js" / "switch_baby_card.test.cjs"
+
+
+def _kept_space_selectors() -> set[str]:
+    """Every selector in styles.css whose rule says ``visibility: hidden``, whitespace and
+    comments ignored, so reformatting the stylesheet doesn't break the tests."""
+    css = re.sub(r"/\*.*?\*/", "", (STATIC / "styles.css").read_text("utf-8"), flags=re.S)
+    selectors: set[str] = set()
+    for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if re.search(r"visibility\s*:\s*hidden", body):
+            selectors.update(" ".join(s.split()) for s in head.split(","))
+    return selectors
 
 
 def _function(name: str) -> str:
@@ -56,9 +72,7 @@ def test_switching_baby_in_node() -> None:
 def test_switch_hides_the_previous_babys_card_and_link() -> None:
     """#95: never one baby's numbers under another baby's name."""
     select = _function("selectBaby")
-    assert 'const card = $("dash-main");' in select
-    assert "card.hidden = true;" in select
-    assert 'card.innerHTML = "";' in select
+    # Emptying the card (holdCardSpace) is run for real in the node test.
     assert "hideEarlierLink();" in select
     assert "stopStatusRetry();" in select
     hide = _function("hideEarlierLink")
@@ -70,10 +84,17 @@ def test_switch_hides_the_previous_babys_card_and_link() -> None:
 
 def test_earlier_link_keeps_its_space_while_hidden() -> None:
     """Hidden with visibility, so the buttons below don't jump; hidden from the first load."""
-    css = (STATIC / "styles.css").read_text("utf-8")
-    assert ".earlier-link.pending { visibility: hidden; }" in css
+    assert ".earlier-link.pending" in _kept_space_selectors()
     html = (STATIC / "index.html").read_text("utf-8")
     assert 'class="link earlier-link pending" id="earlier-btn"' in html
+
+
+def test_card_keeps_its_space_while_it_loads() -> None:
+    """#108: the held card and invite card are invisible but keep their height. The node test
+    checks when ``pending`` is added and removed, and the browser test that the big button
+    doesn't jump; only this one ties ``pending`` to ``visibility: hidden`` (not ``hidden``,
+    which would take the space away)."""
+    assert {".dash.pending", ".nudge.pending"} <= _kept_space_selectors()
 
 
 def test_failed_status_draws_the_new_babys_card_and_offers_retry() -> None:
@@ -107,4 +128,4 @@ def test_retry_strings_in_both_languages() -> None:
 def test_service_worker_cache_was_bumped() -> None:
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 25
+    assert version >= 66  # #108

@@ -108,6 +108,7 @@ function sandbox() {
   const storage = new Map();
   const calls = [], toasts = [];
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k),
     toast: (m, action) => toasts.push({ m, action }),
     undoMistap() {}, refreshStatus() {}, openLog() {},

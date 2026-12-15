@@ -58,3 +58,4 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
 | Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |
+| MCP servers for agents (Playwright, Supabase staging, Render) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |

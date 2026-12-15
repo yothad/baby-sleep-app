@@ -29,6 +29,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -41,7 +42,13 @@ from baby_sleep.schemas import (
     SleepBulkRow,
     SleepBulkRowResult,
 )
-from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, START_IN_FUTURE, WAKE_BEFORE_START
+from baby_sleep.services.sleep import (
+    END_IN_FUTURE,
+    OVERLAPS,
+    START_IN_FUTURE,
+    WAKE_BEFORE_START,
+    SleepRefusalCode,
+)
 from baby_sleep.sleepstats.store import refresh_for_change
 
 OVERLAPS_ROW = "Overlaps row {n} of this batch"
@@ -64,8 +71,12 @@ class _Span:
     end: datetime
 
 
+# The codes ``_problem`` can give: Add / Edit's four, and the two only a batch can have.
+BulkCheckCode = Literal[SleepRefusalCode, "naive_time", "overlaps_row"]
+
+
 def _problem(
-    index: int, field: str, kind: str, msg: str, other: int | None = None
+    index: int, field: str, kind: BulkCheckCode, msg: str, other: int | None = None
 ) -> SleepBulkProblem:
     """One problem of row ``index``, on ``field`` ("start_at" or "end_at"), in the shape of
     FastAPI's own validation errors. ``kind`` is the code the app translates, ``msg`` the
