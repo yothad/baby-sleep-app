@@ -7,7 +7,7 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 - **Backend:** FastAPI + Pydantic v2 + SQLAlchemy 2.0 + Alembic. Data lives in Postgres on Supabase in production, or a local SQLite file for development.
 - **Hosting:** Render runs the backend (Dockerfile + `render.yaml`) and Supabase hosts the database.
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
-- **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. See [docs/SIGNUP_PLAN.md](docs/SIGNUP_PLAN.md) for the funnels and rules.
+- **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. The rules as built: [docs/APP_LOGIC.md](docs/APP_LOGIC.md) §1–§3.
 - **Languages:** English, and Hebrew with right-to-left layout. Text lives in `src/baby_sleep/static/locales/`. New text goes into `en.json` and `he.json` together (tests check that both have the same keys and placeholders); `static/i18n.js` falls back to English for a missing key. Text people type (notes, comments, chat, names) keeps its own direction: `dir="auto"` on its box, `isolate()` inside a sentence (#44).
 - **Chatbot (sleep assistant):** live for parents (main screen → 💬 Ask) and still being developed. Retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
 - **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
@@ -79,7 +79,7 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   Yotam's PC ◀
   - builds the Docker image.
   Render deploys only after CI passes.
 - **Backups:** a `pg_dump` of production run by hand on Yotam's PC **before every release, from January 2027** (`docs/SETUP.md` §4); encrypted with `gpg` and kept on his PC (newest 5); the release PR reminds him. Supabase's free plan has no backups of its own, and there is no automatic backup: this repo is public, and anyone can download a public repo's Actions artifacts.
-- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
+- **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS (the other security headers are sent everywhere), and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
 - **Sentry:** optional error reporting. Set `SENTRY_DSN` to turn it on. No personal data is sent.
 

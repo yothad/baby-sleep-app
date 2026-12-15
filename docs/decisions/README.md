@@ -26,3 +26,4 @@ One file per decision that should still be understood six months from now: a pro
 | [0012](0012-consultants-invite-first-parent-only.md) | 2026-12-15 | app | A consultant may invite a parent only while the family has no parent |
 | [0013](0013-own-domain.md) | 2026-12-15 | app | The app gets its own domain before Google Play, paid by Yotam |
 | [0014](0014-parent-end-access-is-final.md) | 2026-12-15 | app | When a parent ends a consultant's access, only a parent can give it back |
+| [0015](0015-one-milestone-at-a-time.md) | 2026-12-15 | process | One milestone at a time, in order |

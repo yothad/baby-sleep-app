@@ -13,8 +13,6 @@ Takes about 45 minutes, once. You'll end up with:
 
 Keep a password manager open. You'll create several secrets along the way, and **the backup passphrase can't be recovered if you lose it**.
 
-> Already set up before November 2026? Go straight to **[Turning on sign-up](#turning-on-sign-up-supabase-auth)**: it switches the app to Supabase Auth with self sign-up and invitations.
-
 > Invitation emails not arriving from Render? Do **[Invitation emails through Supabase](#invitation-emails-through-supabase-172)** (15 min, both projects).
 
 ---
@@ -94,9 +92,9 @@ Message body (Source / HTML):
 
 ---
 
-## Turning on sign-up (Supabase Auth)
+## Supabase Auth settings
 
-This release replaces the old built-in login with **Supabase Auth**: people sign up themselves, confirm their email, can reset forgotten passwords, and invite each other. **Do the steps in this order.** The new version refuses to start until Render has the new settings (step 3), so set them *before* you push (step 4).
+The app signs people in with **Supabase Auth**: they sign up themselves, confirm their email, can reset forgotten passwords, and invite each other. The app refuses to start in production without the settings in step 3.
 
 ### 1. Supabase: check the Auth settings (5 min)
 Open the project: https://supabase.com/dashboard/project/wmmvbmusovafxitzsrhi
@@ -113,7 +111,7 @@ Open the project: https://supabase.com/dashboard/project/wmmvbmusovafxitzsrhi
 
 Both are public by design: the app sends them to every phone. They don't need to go in your password manager.
 
-### 3. Render: add the new settings *before pushing*
+### 3. Render: the sign-in settings
 Render → `baby-sleep` → **Environment** → **Add environment variable** for each:
 
 | Key | Value |
@@ -125,38 +123,7 @@ Render → `baby-sleep` → **Environment** → **Add environment variable** for
 | `SUPABASE_SECRET_KEY` | for invitation emails: see [Invitation emails through Supabase](#invitation-emails-through-supabase-172) |
 | `SUPABASE_JWT_SECRET` | *only* if step 1 said Legacy HS256 and you didn't migrate |
 
-You can delete the old `JWT_SECRET` variable; it's no longer used. Click **Save changes**. Choose "Save only" (not "Save and deploy") if Render offers both. The old version keeps running until you push.
-
-### 4. Push the new version
-```powershell
-cd C:\repos\baby-sleep-app
-git rm -q src/baby_sleep/routers/auth.py src/baby_sleep/services/login_throttle.py scripts/setup-accounts.ps1
-uv sync
-uv run pytest            # should end with: 69 passed
-git add -A
-git commit -m "Self sign-up with Supabase Auth, invitations, consultant end dates, comments"
-git push
-```
-GitHub runs CI (about 3 min), then Render deploys. In Render's logs you should see:
-```
-Running upgrade 43810c18c290 -> 90e0d1d46f65, signup invitations comments
-Uvicorn running on http://0.0.0.0:10000
-```
-If the deploy fails with a settings error such as `SUPABASE_URL must be set`, a variable from step 3 is missing. Add it, then **Manual Deploy → Deploy latest commit**.
-
-### 5. Re-join with your existing accounts
-Old passwords don't carry over (Supabase can't read the old format), **but your data does**:
-1. Open the app (on the phone: close and reopen it so it loads the new version). You'll see **Log in / Sign up**.
-2. Tap **Sign up** with the **same email** as before (`yothad@gmail.com`), your name and a new password. Choose **Parent**.
-3. Open the confirmation email (from the app Gmail; check spam the first time) **on the phone**, and tap the link.
-4. You're in, with Gili and the full log, linked automatically because the email matches.
-
-Michal does the same with `michalyahavhadar@gmail.com`. Her display name is still "Partner" from the old setup; she can change it under **Account**. The test consultant account (`test_consultant@example.com`) can't receive email. Remove it from the family (**View log → 👪 Family → Remove**) and invite your real consultant from the same screen.
-
-### 6. Try the funnels
-- **Invite flow:** Family → **Invite → Sleep consultant** → your own second email address. You should get an email titled "Yotam invited you to follow Gili's sleep log"; the link opens sign-up with the email filled in.
-- **Consultant flow:** sign up as **Sleep consultant** with another address → **Add family** → enter a parent email → that person gets an invitation.
-- If invitation emails don't arrive, see [Invitation emails through Supabase](#invitation-emails-through-supabase-172). The app says "sent" only when the email really went; otherwise the inviter gets **Copy invite link**.
+You can delete the old `JWT_SECRET` variable; it's no longer used. Click **Save changes**.
 
 ---
 
@@ -206,14 +173,14 @@ You don't need to create any tables. The app does that on its first deploy.
 2. Click **New → Blueprint** and pick `yothad/baby-sleep-app`. Render reads `render.yaml` and shows two web services: `baby-sleep` (production, this section) and `baby-sleep-staging` (staging, set up in [§8](#8-staging-the-dev-app)).
 3. Fill in the variables it asks for:
    - `DATABASE_URL`: paste the value from step 2.
-   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`: see [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 1–3.
+   - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`: see [Supabase Auth settings](#supabase-auth-settings).
    - `SENTRY_DSN`: leave **empty** for now (step 7).
    - `ENVIRONMENT=prod` is preset (so are `SMTP_HOST` and `SMTP_PORT`, which the app no longer reads; leave `SMTP_USERNAME` and `SMTP_PASSWORD` empty).
 4. Click **Apply**. The first deploy takes about 3–5 minutes. In the logs you should see:
    ```
    Running upgrade  -> 2e4d9efcb5e4, initial schema
    Running upgrade 2e4d9efcb5e4 -> 43810c18c290, enable row level security on postgres
-   Uvicorn running on http://0.0.0.0:8000
+   Uvicorn running on http://0.0.0.0:10000
    ```
 5. Open `https://baby-sleep-XXXX.onrender.com/api/health` (your URL is at the top of the service page). You should see:
    ```json
@@ -256,7 +223,7 @@ ls -lh baby-sleep-*.dump.gpg   # today's .dump.gpg is there, and at most 5 files
 
 ## 5. Accounts
 
-Everyone signs up in the app. Parents add their baby and invite their partner and consultant; consultants add families and invite the parents. See [Turning on sign-up](#turning-on-sign-up-supabase-auth), steps 5–6.
+Everyone signs up in the app. Parents add their baby and invite their partner and consultant; consultants add families and invite the parents. Invitation emails: [Invitation emails through Supabase](#invitation-emails-through-supabase-172).
 
 The **demo account** (a login for showing the app) lives on staging: see [8.4 Demo account](#84-demo-account-on-staging).
 

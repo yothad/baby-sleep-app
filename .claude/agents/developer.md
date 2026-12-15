@@ -8,7 +8,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
 
 ## For each issue
 1. **Understand:**
-   - Read the issue, the code involved and the related docs (`docs/SLEEP_METRICS.md` for anything with numbers, `docs/SIGNUP_PLAN.md` for access).
+   - Read the issue, the code involved and the related docs (`docs/SLEEP_METRICS.md` for anything with numbers, `docs/APP_LOGIC.md` for the rules as built, §2–§3 for access).
    - If the requirement is ambiguous, choose the option you recommend, build it, and write the question in the PR under "Needs your OK" (DEVELOPMENT.md §5).
 2. **Branch:** from the latest `dev`, as `<type>/<issue>-<short-description>` (e.g. `fix/57-invite-utc-time`; types and rules in DEVELOPMENT.md §3). Commit messages and the PR title use Conventional Commits: `fix(family): show invite time in the family's timezone`.
 3. **Fresh stats:** set up your working database (migrations, synthetic data) and run `uv run baby-sleep recompute-stats` before testing; again after any `sleepstats/` change.
