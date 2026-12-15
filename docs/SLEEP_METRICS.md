@@ -104,9 +104,9 @@ Known weak spots (worth questioning):
   handled by rule 3, but young babies' nights often don't fit 19:00–07:00 (#24).
 
 **Automatic stop (#29).** A sleep left open past its limit is ended at its automatic stop
-time the next time a parent reads the status or the log, or logs a new sleep
-(`services/auto_stop.py`, values in `tuning.py`), and from then on counts like any finished
-sleep. The automatic stop time is:
+time the next time a parent reads the status or the log, downloads the log, or logs a
+new sleep (`services/auto_stop.py`, values in `tuning.py`), and from then on counts like
+any finished sleep. The automatic stop time is:
 
 - a **nap**: start + the nap limit of the baby's age band;
 - a **night** (or a resettle judged as night): start + the night limit, or the **night clock

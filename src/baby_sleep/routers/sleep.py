@@ -37,8 +37,17 @@ from baby_sleep.services import sleep as svc
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
 
 
-def _conflict(e: svc.SleepError) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+class SleepConflict(HTTPException):
+    """A refused sleep change as a 409. ``main.sleep_refused`` answers it with a
+    ``SleepRefusalOut``: the English ``detail`` as before, plus the error's ``code`` (#112)."""
+
+    def __init__(self, error: svc.SleepError) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+        self.code = error.code
+
+
+def _conflict(e: svc.SleepError) -> SleepConflict:
+    return SleepConflict(e)
 
 
 def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
@@ -232,7 +241,8 @@ def content_disposition(filename: str) -> str:
     ``filename="…"`` as it is: Starlette fails with a 500. RFC 6266 / RFC 5987: an ASCII
     ``filename="…"`` for old clients, plus ``filename*=UTF-8''<percent-encoded name>``, which
     browsers and the phone app (``downloadName()`` in app.js) prefer. ``filename*`` is only
-    added when the name isn't plain ASCII, so English names keep the header they had.
+    added when ``_ascii_file_name`` changes the name: a non-ASCII name, and also an ASCII
+    one it tidies (a space, "--", a leading ``_``: "Mary - Ann"), which then gets both forms.
     """
     fallback = _ascii_file_name(filename)
     header = f'attachment; filename="{fallback}"'

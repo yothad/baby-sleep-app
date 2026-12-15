@@ -4,6 +4,8 @@
 // In HTML:  data-i18n="key" (text), data-i18n-placeholder, data-i18n-aria, data-i18n-title.
 // In JS:    t("key", { name: "value" }) fills {name} placeholders. Escape HTML in values first.
 //           tn("key", count, vars) for a sentence about a count: "key.one" etc. (see tn).
+// Typed text: isolate(name) inside a sentence; dir="auto" on a block or a box of typed text
+//           (chat messages, comments, text boxes), so it keeps its own direction (#44).
 
 const SUPPORTED = ["he", "en"];
 const STORAGE_KEY = "lang";
@@ -38,6 +40,18 @@ export const locale = () => (current === "he" ? "he-IL" : undefined);
 export function t(key, vars = {}) {
   const s = strings[key] ?? fallback[key] ?? key;
   return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
+}
+
+/** Typed text (a baby's or a person's name, a note, an email, a file name) to put into a
+ *  translated sentence: wrapped in the invisible Unicode marks FSI (U+2068) and PDI (U+2069),
+ *  so the browser lays it out in its own direction, apart from the sentence (#44). Without
+ *  them, "Noa (2nd)" in a Hebrew title showed as "(Noa (2nd" and an English note lost its
+ *  full stop to the other end. Works in textContent, innerHTML (escape first) and toasts.
+ *  A block of typed text on its own (a comment, a chat message) gets dir="auto" instead: it
+ *  then also aligns by its own direction, which suits a bubble but not a list row, so a name
+ *  in a list (the consultant's "My families") uses isolate() to keep the page's side. */
+export function isolate(text) {
+  return text == null || text === "" ? "" : `\u2068${text}\u2069`;
 }
 
 /** The plural form ("one", "two", "other", ...) of a count as the app shows it: rounded to

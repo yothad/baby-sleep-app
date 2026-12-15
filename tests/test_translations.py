@@ -15,7 +15,8 @@ def _load(lang: str) -> dict[str, str]:
 
 
 def _keys_used() -> set[str]:
-    js = (STATIC / "app.js").read_text("utf-8")
+    # trends.js gets t() from app.js as an argument, so its keys count too (#44).
+    js = "\n".join((STATIC / f).read_text("utf-8") for f in ("app.js", "trends.js"))
     html = (STATIC / "index.html").read_text("utf-8")
     used = set(re.findall(r'data-i18n(?:-placeholder|-aria|-title)?="([^"]+)"', html))
     # t("key"), t(cond ? "a" : "b") and t(`role.badge.${...}`)
@@ -26,8 +27,22 @@ def _keys_used() -> set[str]:
 
 
 def test_hebrew_and_english_have_the_same_keys() -> None:
+    """Every string is in both files (rule: English and Hebrew together, Yotam 10 Dec).
+
+    The message names the keys to add, in each direction, so a failure says what to do.
+    """
     en, he = _load("en"), _load("he")
-    assert set(en) == set(he)
+    assert not set(en) - set(he), f"Add to he.json: {sorted(set(en) - set(he))}"
+    assert not set(he) - set(en), (
+        f"Add to en.json (or remove from he.json): {sorted(set(he) - set(en))}"
+    )
+
+
+def test_no_translation_is_empty() -> None:
+    """An empty string would show nothing, not even the English fallback (#44)."""
+    for lang in ("en", "he"):
+        empty = [k for k, v in _load(lang).items() if not v.strip()]
+        assert not empty, f"Empty strings in {lang}.json: {empty}"
 
 
 def test_every_key_used_in_the_app_is_translated() -> None:
@@ -37,9 +52,13 @@ def test_every_key_used_in_the_app_is_translated() -> None:
 
 
 def test_placeholders_match_between_languages() -> None:
+    """Same {placeholders} and the same HTML tags (e.g. <strong>) in both languages, so a
+    value or a bold part is never lost in one of them (#44)."""
     en, he = _load("en"), _load("he")
     for key, text in en.items():
         assert set(re.findall(r"\{(\w+)\}", text)) == set(re.findall(r"\{(\w+)\}", he[key])), key
+        tags = sorted(re.findall(r"</?\w+", text)), sorted(re.findall(r"</?\w+", he[key]))
+        assert tags[0] == tags[1], f"{key}: HTML tags differ {tags}"
 
 
 def test_hebrew_is_actually_hebrew() -> None:

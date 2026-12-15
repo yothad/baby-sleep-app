@@ -22,6 +22,8 @@ from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
 from baby_sleep.routers import babies, chat, comments, invitations, me, prompts, sleep, stats
+from baby_sleep.routers.sleep import SleepConflict
+from baby_sleep.schemas import SleepRefusalOut
 from baby_sleep.services.invite_redaction import (
     TOKEN_VARIABLE_NAMES,
     holds_invite_token,
@@ -137,6 +139,19 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     )
 
 
+async def sleep_refused(request: Request, exc: SleepConflict) -> JSONResponse:
+    """409 for a refused sleep change: ``{"detail": <English text>, "code": <code>}``.
+
+    FastAPI's own handler would send only ``detail``. The ``code`` lets the app show its own
+    translated words (the Add / Edit sheet, #112) instead of the English text. A refusal with
+    no code yet answers exactly as before, ``{"detail": ...}`` only.
+    """
+    body = SleepRefusalOut(detail=str(exc.detail), code=exc.code)
+    return JSONResponse(
+        body.model_dump(exclude_none=True), status_code=exc.status_code, headers=exc.headers
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     _init_sentry(settings)
@@ -152,6 +167,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.exception_handler(RequestValidationError)(validation_error)
+    app.exception_handler(SleepConflict)(sleep_refused)
 
     @app.middleware("http")
     async def security_headers(

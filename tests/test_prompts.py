@@ -41,7 +41,7 @@ from baby_sleep.schemas import GapAnswer
 from baby_sleep.services import auto_stop
 from baby_sleep.services.auto_stop import auto_stop_at, close_overdue
 from baby_sleep.services.prompts import PromptService, forgot_sleep_limit
-from baby_sleep.services.sleep import SleepError
+from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, WAKE_BEFORE_START, SleepError
 from baby_sleep.tuning import (
     FORGOT_SLEEP_AWAKE_LIMITS,
     FORGOT_SLEEP_NO_AGE,
@@ -180,6 +180,23 @@ def test_review_day_follows_the_sleep_day_after_midnight(db: Session) -> None:
     _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
     p = PromptService(db, baby).review(at(D + timedelta(days=1), 2))
     assert p is not None and (p.stopped_on, p.started_on) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("stop_h", "stop_m", "named"),
+    [(7, 10, False), (7, 0, False), (6, 59, True), (6, 50, True)],
+)
+def test_review_day_at_the_seven_oclock_cut(
+    db: Session, stop_h: int, stop_m: int, named: bool
+) -> None:
+    """Review of #211, right at the 07:00 cut (``sleep_day_of``: 07:00 itself starts the
+    day). Asked at 06:30 on D+1, still sleep day D: a stop at 07:00 or later on D is in the
+    current sleep day (no day), one before 07:00 on D belongs to sleep day D-1 (named)."""
+    baby = _baby(db)
+    end = at(D, stop_h, stop_m)
+    _sleep(db, baby, end - 3 * H, end, EndReason.AUTO_LIMIT)
+    p = PromptService(db, baby).review(at(D + timedelta(days=1), 6, 30))
+    assert p is not None and p.stopped_on == (D if named else None)
 
 
 def test_review_of_last_night_names_only_the_evening_start(db: Session) -> None:
@@ -383,6 +400,42 @@ def test_still_asleep_is_offered_only_soon_after_the_stop(
     assert p is not None and p.can_still_asleep is offered
 
 
+@pytest.mark.parametrize(
+    ("case", "offered"),
+    [
+        ("alone", True),  # the newest sleep, asked soon after its stop
+        ("another_open", False),  # another sleep is running: only one may be open
+        ("later_sleep", False),  # a later sleep: reopening would overlap it
+        ("too_late", False),  # past STILL_ASLEEP_WINDOW_MIN after the stop
+        ("long_past_usual_limit", True),  # a night stopped at its cap, asked soon after
+    ],
+)
+def test_can_still_asleep_cases(db: Session, case: str, offered: bool) -> None:
+    """Pins when "Was this right?" offers "Still asleep" (release tidy-up after #230).
+
+    Each case on its own: a running sleep that starts *before* the stopped one, so it isn't
+    also "a later sleep"; and a night whose usual limit passed hours ago, which the answer
+    still accepts because the automatic stop then counts from the answer
+    (``STILL_ASLEEP_EXTRA_MIN``), so the prompt must offer it too.
+    """
+    baby = _baby(db)
+    if case == "long_past_usual_limit":
+        _sleep(db, baby, at(D, 19, 30), at(D + timedelta(days=1), 8, 30), EndReason.AUTO_LIMIT)
+        now = at(D + timedelta(days=1), 8, 30) + STILL_ASLEEP_WINDOW_MIN * M
+    else:
+        _sleep(db, baby, at(D, 10), at(D, 13), EndReason.AUTO_LIMIT)
+        now = at(D, 13, 30)
+    if case == "another_open":
+        _sleep(db, baby, at(D, 9), None)  # odd data, built so only the open check applies
+    elif case == "later_sleep":
+        _sleep(db, baby, at(D, 13, 10), at(D, 13, 20))
+    elif case == "too_late":
+        now = at(D, 13) + (STILL_ASLEEP_WINDOW_MIN + 1) * M
+    p = PromptService(db, baby).review(now)
+    assert p is not None and p.kind == PromptKind.REVIEW_AUTO_STOP
+    assert p.can_still_asleep is offered
+
+
 # ---------- the API ----------
 
 
@@ -559,16 +612,21 @@ def test_woke_at_with_the_usual_checks(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
 ) -> None:
     """A wake-up before the start, or in the future, is refused and nothing is saved, not
-    even the answer."""
+    even the answer. The refusal carries its code, like the sleep endpoints' (#112)."""
     _review(client, world, world.mom)
     row = _row(db_session_factory, stopped_nap)
-    for woke in (row.start_at - M, datetime.now(UTC) + H):
+    refusals = (
+        (row.start_at - M, {"detail": WAKE_BEFORE_START, "code": "end_before_start"}),
+        (datetime.now(UTC) + H, {"detail": END_IN_FUTURE, "code": "end_in_future"}),
+    )
+    for woke, body in refusals:
         r = client.post(
             f"{_base(world)}/prompt/review",
             json={"sleep_id": stopped_nap, "answer": "woke_at", "woke_at": woke.isoformat()},
             headers=world.mom,
         )
         assert r.status_code == 409, r.text
+        assert r.json() == body
     after = _row(db_session_factory, stopped_nap)
     assert (after.end_at, after.reviewed_at) == (row.end_at, None)
 
@@ -644,6 +702,26 @@ def test_still_asleep_reopens_and_stops_again_later(
     r = client.post(f"{base}/stop", headers=world.mom)
     assert r.status_code == 200 and r.json()["end_reason"] == "button"
     assert _row(db_session_factory, stopped_nap).reviewed_at is None
+
+
+def test_still_asleep_then_an_end_typed_in_the_log_clears_the_answer_time(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
+) -> None:
+    """Review of #179: after "Still asleep", ending the sleep by editing it in the log (not
+    WAKE UP) clears ``reviewed_at`` too, as ``update_session`` does when it ends an open
+    sleep. The end typed in is the parent's, so nothing is asked about it."""
+    _review(client, world, world.mom)  # stopped at 13:00, asked at 13:30
+    assert _answer(client, world, stopped_nap, "still_asleep", world.mom) == 204
+    assert _row(db_session_factory, stopped_nap).reviewed_at is not None
+    woke = STOPPED_AT + 45 * M
+    r = client.patch(
+        f"{_base(world)}/{stopped_nap}", json={"end_at": woke.isoformat()}, headers=world.dad
+    )
+    assert r.status_code == 200, r.text
+    row = _row(db_session_factory, stopped_nap)
+    assert (row.end_at, row.end_reason, row.reviewed_at) == (woke, EndReason.MANUAL, None)
+    assert _review(client, world, world.mom) is None
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
 
 
 def test_a_typed_wake_up_at_the_stop_time_is_not_asked_about(
@@ -861,6 +939,29 @@ def test_missing_night_add_it(
     assert len(night) == 1
     assert _prompt(client, world, world.mom) is None
     assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_an_add_it_refused_for_an_overlap_keeps_the_question(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], morning: datetime
+) -> None:
+    """Review of #179: "Add it" with a night that overlaps a logged nap is refused (409)
+    like any added sleep, and saves nothing: neither the sleep nor the "answered" row, so
+    the question is still asked."""
+    before = client.get(_base(world), headers=world.mom).json()
+    sleep = {"start_at": at(D, 14).isoformat(), "end_at": at(MORNING, 6).isoformat()}
+    r = client.post(
+        f"{_base(world)}/prompt/missing-night",
+        json={"gap_key": D.isoformat(), "answer": "add", "sleep": sleep},
+        headers=world.mom,
+    )
+    assert r.status_code == 409, r.text
+    # With its code, so the Add sheet shows it in the app's words (#112).
+    assert r.json() == {"detail": OVERLAPS, "code": "overlaps_existing"}
+    assert client.get(_base(world), headers=world.mom).json() == before
+    with db_session_factory() as db:
+        assert db.scalars(select(PromptDismissal)).all() == []
+    p = _prompt(client, world, world.dad)
+    assert p is not None and p["kind"] == "missing_night" and p["night_date"] == D.isoformat()
 
 
 def _skip_night(client: TestClient, world: World, who: dict[str, str]) -> int:
