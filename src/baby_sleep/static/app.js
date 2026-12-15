@@ -13,7 +13,7 @@ const store = {
 };
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat", "bulk", "import", "trends"];
+  "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
@@ -605,6 +605,7 @@ function selectBaby(id) {
   // request never leaves one baby's numbers under another baby's name (#95).
   holdCardSpace($("dash-main"));
   hideEarlierLink();
+  hideUnread(); // the previous baby's "n new comments" (#20)
 }
 /** Empty the last-night card until the selected baby's numbers arrive (#95), but keep its
  *  height (CSS: `.dash.pending` is invisible), so the centred big button doesn't drop while
@@ -880,6 +881,7 @@ async function openMain() {
   await refreshStatus();
   syncTaps(); // taps kept on the phone while offline go now (#26)
   refreshInviteCard();
+  refreshUnread(); // "n new comments" (#20)
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30)
   // The card's wake window is "as of" the server's clock: refresh it every minute.
   clearInterval(state.dashTimer);
@@ -2090,6 +2092,156 @@ function drawTrends() {
   }
 }
 
+// ---------------- weekly summary (#23) ----------------
+// One page a consultant or parent can print, save as PDF or send: this week vs the week
+// before, from GET /stats/weekly (sleepstats.summarize, the same numbers as GET /stats and
+// GET /stats/compare), and the week's comments. summary.js builds the table and the text;
+// the "vs last week" lines are the main-screen card's own (comparisonHtml, #34).
+// "Send by email" is a mailto: link: the phone's own mail app opens with the summary filled
+// in and the baby's current members as recipients. Our server sends nothing (#172: Render
+// blocks SMTP; #177: invitations go through Supabase only).
+const weekly = { data: null, members: null, figures: null, share: null };
+
+function openWeekly() {
+  show("summary");
+  loadWeekly();
+}
+
+/** Fetch the summary (and the members, for the email's recipients), load summary.js, draw. */
+async function loadWeekly() {
+  const stale = startRequest("weekly");
+  weekly.data = null;
+  $("weekly").hidden = true;
+  $("weekly-actions").hidden = true;
+  $("weekly-retry").hidden = true;
+  $("weekly-note").textContent = t("common.loading");
+  let data, members, figures;
+  try {
+    [data, members, figures] = await Promise.all([
+      api(babyPath("/stats/weekly")),
+      // The recipients are extra: without them the email opens with an empty "To".
+      api(babyPath("/members")).catch(() => null),
+      import("/summary.js"),
+    ]);
+  } catch {
+    if (!stale()) {
+      $("weekly-note").textContent = t("weekly.loadFailed");
+      $("weekly-retry").hidden = false;
+    }
+    return;
+  }
+  if (stale()) return;
+  Object.assign(weekly, { data, members, figures });
+  drawWeekly();
+}
+
+/** "Mon 23 Nov – Sun 29 Nov" for a week from the API. */
+const weekRange = (w) => t("weekly.range", { from: fmtSleepDay(w.start), to: fmtSleepDay(w.end) });
+
+/** One comment's parts: its day, night / nap / general note, author (role), and text. */
+function weeklyComment(c) {
+  const where = c.night == null ? t("weekly.onNote") : t(c.night ? "weekly.onNight" : "weekly.onNap");
+  const role = c.author_role ? ` (${t(`role.badge.${c.author_role}`)})` : "";
+  return { day: fmtSleepDay(c.sleep_day), where, author: c.author_name, role, body: c.body };
+}
+/** A comment as one line of the email text: "Thu 3 Dec · nap · Dana (parent): text". */
+const commentLine = (c) => `${[c.day, c.where, c.author + c.role].join(" · ")}: ${c.body}`;
+/** A comment on the page. The name is typed text inside a line of the page, so isolate();
+ *  the comment is a block of typed text, so dir="auto" (#254): a Latin name or note in the
+ *  Hebrew page, or the reverse, keeps its punctuation in place. */
+function commentHtml(c) {
+  const meta = [escapeHtml(c.day), escapeHtml(c.where), `${isolate(escapeHtml(c.author))}${escapeHtml(c.role)}`].join(" · ");
+  return `<li><span class="weekly-comment-meta">${meta}</span><span class="weekly-comment-body" dir="auto">${escapeHtml(c.body)}</span></li>`;
+}
+
+/** "vs last week" on the page: the card's own lines (comparisonHtml, #34). When this week
+ *  has too few complete days to compare, one line says so, as on the card (weekHtml), rather
+ *  than "Last week: 7 of 7 days complete · not enough to compare yet". */
+function weeklyChangesHtml(thisWeek, c) {
+  if (thisWeek.complete_days < c.min_complete_days) {
+    return `<h5>${t(`week.vs.${c.against}`)}</h5><p class="dash-note">${t("week.tooFewAlone")}</p>`;
+  }
+  return comparisonHtml(c);
+}
+
+/** The "vs last week" lines as plain text, read from the HTML the card uses (#34), so the
+ *  email says exactly what the page shows. */
+function changeLines(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const items = [...box.querySelectorAll("li")].map((li) => li.textContent);
+  return items.length ? items : [...box.querySelectorAll(".dash-note")].map((p) => p.textContent);
+}
+
+function drawWeekly() {
+  const { data, members, figures } = weekly;
+  const table = figures.summaryRows(data, {
+    minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtHm, fmtDur, fmtNum,
+  });
+  if (!table) {
+    $("weekly-note").textContent = t("weekly.noData");
+    return;
+  }
+  $("weekly-note").textContent = "";
+  const baby = state.baby?.name ?? "";
+  const title = t("weekly.heading", { baby });
+  const range = t("weekly.ranges", { current: weekRange(data.this_week), previous: weekRange(data.previous_week) });
+  // isolate(): a Latin name keeps its place in the Hebrew heading (#254). The email and
+  // share text (`title`) keep the plain name: FSI/PDI marks are invisible on the screen,
+  // but some mail apps show them as boxes.
+  $("weekly-heading").textContent = t("weekly.heading", { baby: isolate(baby) });
+  $("weekly-range").textContent = range;
+
+  const tr = (label, cur, prev, key) =>
+    `<tr data-row="${key}"><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(cur)}</td><td>${escapeHtml(prev)}</td></tr>`;
+  $("weekly-rows").innerHTML = table.rows.map((r) => tr(r.label, r.current, r.previous, r.key)).join("")
+    + tr(t("weekly.complete"), table.complete.current, table.complete.previous, "complete");
+  const notes = table.sparse ? [t("weekly.sparse", { min: DASH_MIN_COMPLETE })] : [];
+  $("weekly-sparse").textContent = notes.join(" ");
+  $("weekly-sparse").hidden = !notes.length;
+
+  const changesHtml = data.changes ? weeklyChangesHtml(data.this_week, data.changes) : "";
+  $("weekly-changes").innerHTML = changesHtml;
+  $("weekly-changes").hidden = !changesHtml;
+
+  const comments = data.comments.map(weeklyComment);
+  // Only the newest comments come (WEEKLY_COMMENTS_MAX on the server); say how many more.
+  const moreLine = data.more_comments ? tn("weekly.moreComments", data.more_comments, { n: data.more_comments }) : "";
+  $("weekly-comments").innerHTML = comments.length
+    ? comments.map(commentHtml).join("") + (moreLine ? `<li class="dash-note">${escapeHtml(moreLine)}</li>` : "")
+    : `<li class="dash-note">${escapeHtml(t("weekly.noComments"))}</li>`;
+  $("weekly-footer").textContent = t("weekly.footer", { date: fmtDate(new Date().toISOString()) });
+
+  // The same text for the email and the share sheet; the email may be shortened (comments
+  // first, never the table), the share sheet always gets it whole.
+  const parts = figures.summaryParts(table, {
+    title, range, notes, translate: (key, vars) => t(key, vars),
+    changes: changesHtml ? changeLines(changesHtml) : [],
+    comments: [...comments.map(commentLine), ...(moreLine ? [moreLine] : [])],
+  });
+  const subject = t("weekly.subject", { baby, range: weekRange(data.this_week) });
+  const to = figures.recipients(members?.members);
+  try {
+    // Phones take long mailto: links; a desktop (Windows above all) may ignore one over
+    // about 2,000 characters, so there the cap is lower, with a one-line fallback body.
+    const phone = figures.isPhone(navigator, (q) => window.matchMedia?.(q));
+    $("weekly-email").href = figures.mailtoHref(
+      { to, subject, parts, shortened: t("weekly.shortened"), tooLong: phone ? null : t("weekly.tooLongForLink") },
+      phone ? figures.MAILTO_MAX_PHONE : figures.MAILTO_MAX_DESKTOP,
+    );
+  } catch {
+    // The email link is extra: whatever goes wrong building it, the page still shows, and
+    // the button opens an email to the same people with the subject only.
+    $("weekly-email").href = `mailto:${to.map((a) => encodeURIComponent(a).replace(/%40/g, "@")).join(",")}?subject=${encodeURIComponent(subject)}`;
+  }
+  weekly.share = { title: subject, text: figures.joinParts(parts) };
+  // The share sheet (Web Share API) where the phone has one: any mail or chat app, no
+  // recipients filled in.
+  $("weekly-share").hidden = typeof navigator.share !== "function";
+  $("weekly").hidden = false;
+  $("weekly-actions").hidden = false;
+}
+
 // ---------------- "some days look incomplete" (#36) ----------------
 // GET /stats/hints decides everything: which days had an implausibly long time awake for
 // the age (the "Did you forget to log a sleep?" check, #30) and which sleeps the automatic
@@ -2391,6 +2543,7 @@ async function openLog({ keepRange = false } = {}) {
   }
   // Parents have the card on the main screen; the consultant lands here instead (#32).
   if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
+  refreshUnread(); // "n new comments" in the header (#20)
   // A reload goes back to the oldest point already asked for, however many sleeps that is.
   const load = loadLogPage({ since: keep ? state.log.since : daysBefore(Date.now(), LOG_PAGE_DAYS), fresh: true, reload: keep });
   logLoading = load;
@@ -2676,6 +2829,13 @@ async function openSleep(entry) {
   $("sleep-dialog").showModal();
   await loadThread($("sleep-comments"), { sleep_session_id: entry.id });
 }
+/** The general notes sheet (from the log's "💬 Notes", or a badge's "in Notes", #20). */
+function openNotes() {
+  $("notes-form").reset();
+  $("notes-error").textContent = "";
+  $("notes-dialog").showModal();
+  loadThread($("notes-thread"), { general: true });
+}
 async function loadThread(el, params) {
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
@@ -2686,6 +2846,7 @@ async function loadThread(el, params) {
     <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
+  markThreadSeen(params, rows[rows.length - 1].created_at); // on screen now: read (#20)
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
     const id = b.closest(".bubble").dataset.id;
     try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); await loadThread(el, params); }
@@ -2703,6 +2864,87 @@ async function postComment(form, el, params, errEl) {
     await loadThread(el, params);
   } catch (e) { errEl.textContent = e.message; }
   finally { busy(btn, false); }
+}
+
+// ---------------- unread comments (#20) ----------------
+// "n new comments" on the main screen and in the log header: comments by others written
+// since the member last opened their thread (GET /comments/unread; the rule, with "never
+// your own" and "never an ended consultant's", is in services/unread_comments.py). Each
+// thread links to its sleep or to the general notes; opening a thread marks it read.
+// Threads listed in the badge; the rest are counted in "and n more".
+const UNREAD_SHOWN = 3;
+const UNREAD_BADGES = ["unread-main", "unread-log"];
+
+/** The badge's HTML for GET /comments/unread's answer, or "" when nothing is new. */
+function unreadHtml(data) {
+  if (!data?.count) return "";
+  const items = data.threads.slice(0, UNREAD_SHOWN).map((th) => {
+    // isolate(): a typed name keeps its own direction inside the translated line (#44).
+    const who = th.authors.map((a) => isolate(escapeHtml(a.name)) + (a.role === "consultant" ? ` (${t("role.badge.consultant")})` : "")).join(", ");
+    const where = th.sleep_session_id
+      ? t("unread.onSleep", { time: fmtTime(th.sleep_start_at), day: fmtDay(th.sleep_start_at) })
+      : t("unread.inNotes");
+    const n = th.count > 1 ? ` <span class="unread-n">${th.count}</span>` : "";
+    return `<li><button type="button" class="unread-item" data-sleep="${th.sleep_session_id ?? ""}" data-start="${th.sleep_start_at ?? ""}"><span class="unread-who">${who}</span> <span class="unread-where">${where}</span>${n}</button></li>`;
+  }).join("");
+  const more = data.threads.length - UNREAD_SHOWN;
+  return `<div class="unread-head"><strong>💬 ${tn("unread.count", data.count, { n: data.count })}</strong>`
+    + `<button type="button" class="link unread-all">${t("unread.markAll")}</button></div>`
+    + `<ul class="unread-list">${items}</ul>`
+    + (more > 0 ? `<p class="unread-more">${tn("unread.more", more, { n: more })}</p>` : "");
+}
+/** Load the selected baby's unread comments and draw both badges. The badge is extra: if the
+ *  request fails, what was shown stays (the screen's own request reports the problem). */
+async function refreshUnread() {
+  const stale = startRequest("unread");
+  let data;
+  try { data = await api(babyPath("/comments/unread")); } catch { return; }
+  if (stale()) return; // another baby was chosen meanwhile (#88, #89)
+  state.unread = data;
+  const html = unreadHtml(data);
+  for (const id of UNREAD_BADGES) { $(id).innerHTML = html; $(id).hidden = !html; }
+}
+/** Take the badges away (another baby was chosen) until its own answer arrives. */
+function hideUnread() {
+  state.unread = null;
+  for (const id of UNREAD_BADGES) { $(id).hidden = true; $(id).innerHTML = ""; }
+}
+/** A thread's comments are on screen: read up to the newest one shown (``upTo``, its
+ *  created_at as the server sent it), so a comment that arrives meanwhile stays new. Then the
+ *  badges update. ``params``: loadThread's ({ sleep_session_id } or { general: true }). */
+async function markThreadSeen(params, upTo) {
+  const body = { ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}), up_to: upTo };
+  try { await api(babyPath("/comments/seen"), { method: "POST", body }); } catch { return; } // marked next time it opens
+  refreshUnread();
+}
+/** A tap in a badge: "Mark all as read", or one thread. */
+async function onUnreadClick(ev) {
+  if (ev.target.closest(".unread-all")) {
+    try { await api(babyPath("/comments/seen-all"), { method: "POST" }); }
+    catch (e) { toast(e.message); return; }
+    return refreshUnread();
+  }
+  const item = ev.target.closest(".unread-item");
+  if (item) await openUnreadThread(item.dataset.sleep || null, item.dataset.start || null);
+}
+/** Open a thread from the badge: the general notes (no sleep), or the sleep's sheet over the
+ *  log, as when its row is tapped (so Edit and "Still asleep" work as usual there). */
+async function openUnreadThread(sleepId, startAt) {
+  if (!sleepId) return openNotes();
+  if ($("view-log").hidden) await openLog();
+  let row = state.log?.rows?.find((r) => r.id === sleepId);
+  if (!row) {
+    try { row = await findSleep(sleepId, startAt); } catch (e) { toast(e.message); return; }
+  }
+  if (!row) { toast(t("unread.sleepGone")); return refreshUnread(); } // deleted meanwhile
+  openSleep(row);
+}
+/** One sleep as the log shows it, older than the log's loaded days: the log's own request for
+ *  the sleeps around its start time. Null when it isn't there any more. */
+async function findSleep(sleepId, startAt) {
+  const until = new Date(new Date(startAt).getTime() + 1).toISOString();
+  const rows = await api(babyPath(`/sleep?${new URLSearchParams({ since: startAt, until, limit: "10" })}`));
+  return rows.find((r) => r.id === sleepId) ?? null;
 }
 
 /** "Still asleep: reopen": clear the end time of the most recent sleep (#18). */
@@ -3522,7 +3764,7 @@ async function onResume() {
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
-  if (!$("view-main").hidden) { await refreshStatus(); checkPrompt(); }
+  if (!$("view-main").hidden) { await refreshStatus(); refreshUnread(); checkPrompt(); }
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 }
 
@@ -3604,8 +3846,9 @@ $("sleep-reopen").addEventListener("click", onReopenSleep);
 $("delete-confirm").addEventListener("click", onConfirmDelete);
 $("delete-cancel").addEventListener("click", closeDeleteConfirm);
 $("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
-$("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("notes-error").textContent = ""; $("notes-dialog").showModal(); loadThread($("notes-thread"), { general: true }); });
+$("notes-btn").addEventListener("click", openNotes);
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());
+for (const id of UNREAD_BADGES) $(id).addEventListener("click", onUnreadClick); // #20
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
 $("trends-btn").addEventListener("click", openTrends);
@@ -3623,6 +3866,14 @@ $("trends-center").addEventListener("click", (ev) => {
   if (!center || !trends.data) return;
   store.set("dashCenter", center);
   drawTrends();
+});
+$("weekly-btn").addEventListener("click", openWeekly);
+$("weekly-back").addEventListener("click", () => openLog());
+$("weekly-retry").addEventListener("click", loadWeekly);
+$("weekly-print").addEventListener("click", () => window.print());
+$("weekly-share").addEventListener("click", () => {
+  // A closed share sheet rejects the promise; that is not an error worth showing.
+  if (weekly.share) navigator.share(weekly.share).catch(() => {});
 });
 $("export-btn").addEventListener("click", onExport);
 $("export-csv-btn").addEventListener("click", onExportCsv);

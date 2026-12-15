@@ -1,7 +1,8 @@
 """Dashboard stats endpoints: GET /api/babies/{baby_id}/stats?days=7|14|30,
 GET /api/babies/{baby_id}/stats/compare (this week vs last week and vs 30 days, #34),
-GET /api/babies/{baby_id}/stats/typical (typical ranges for the baby's age, #33), and
-GET /api/babies/{baby_id}/stats/hints?days=7|14|30 (data-quality hints, #36).
+GET /api/babies/{baby_id}/stats/typical (typical ranges for the baby's age, #33),
+GET /api/babies/{baby_id}/stats/hints?days=7|14|30 (data-quality hints, #36), and
+GET /api/babies/{baby_id}/stats/weekly (the shareable weekly summary, #23).
 
 Read-only, so parents and a consultant whose access hasn't ended may see it
 (``ReadAccess``); everyone else gets 404. The numbers come from ``sleepstats``
@@ -22,10 +23,12 @@ from baby_sleep.schemas import (
     StatsHintsOut,
     StatsOut,
     StatsTypicalOut,
+    WeeklySummaryOut,
 )
 from baby_sleep.services.data_quality import DataQualityService
 from baby_sleep.services.stats import StatsService
 from baby_sleep.services.typical import typical_ranges
+from baby_sleep.services.weekly_summary import WeeklySummaryService
 from baby_sleep.tuning import TYPICAL_RANGES_IN_PRODUCTION
 
 router = APIRouter(prefix="/api/babies/{baby_id}/stats", tags=["stats"])
@@ -81,3 +84,10 @@ def get_typical(
 ) -> StatsTypicalOut:
     """Typical ranges for the baby's age (guidelines and convention, never a target, #33)."""
     return typical_ranges(access.baby, now, shown=shown)
+
+
+@router.get("/weekly")
+def get_weekly(db: DB, access: ReadAccess, now: Now) -> WeeklySummaryOut:
+    """This week vs the previous week, with the week's comments (#23): the weekly summary
+    page a consultant or parent can print or send."""
+    return WeeklySummaryService(db, access).build(now)

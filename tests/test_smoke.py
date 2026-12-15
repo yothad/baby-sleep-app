@@ -40,6 +40,8 @@ SHELL = (
     # The trends screen (#33): its code and the chart library it loads when it opens.
     "/trends.js",
     "/vendor/plotly-basic-4.3.1.min.js",
+    # The weekly summary page (#23).
+    "/summary.js",
 )
 
 
@@ -91,8 +93,10 @@ def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ign
         f"{b}/stats/typical",
         f"{b}/members",
         f"{b}/comments",
+        f"{b}/comments/unread",  # "n new comments" (#20)
         f"{b}/sleep/export.csv",
         f"{b}/stats/hints",  # the dashboard's "some days look incomplete" (#36)
+        f"{b}/stats/weekly",  # the weekly summary page (#23)
     ):
         r = client.get(path, headers=h)
         assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"

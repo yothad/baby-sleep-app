@@ -6,6 +6,7 @@ users ──< baby_members >── babies ──< sleep_sessions
                               ├──< sleep_daily_stats  (derived from sleep_sessions)
                               ├──< invitations
                               ├──< comments
+                              │     (comment_reads: per member, which threads were opened, #20)
                               ├──< prompt_dismissals  ("don't ask this again", #30)
                               └──< chat_messages ──< chat_traces
 chat_requests: one row per chat request id the phone sent (#71), so a question sent twice
@@ -46,10 +47,12 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     false,
+    or_,
     text,
 )
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.types import TypeDecorator
 
 # Stable constraint names => clean, predictable Alembic migrations.
@@ -248,14 +251,33 @@ class BabyMember(TimestampMixin, Base):
     added_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Unread comments (#20): every comment written before this moment counts as read for
+    # this member. Set when they join, so a new member (a consultant starting with a family)
+    # isn't shown the family's whole history as "new"; moved to now by "Mark all as read".
+    # Kept as it is when an ended consultant is let back in, so what the family wrote while
+    # they were away shows as new (Yotam, 15 Dec, PR #229). Opening one thread is stored per
+    # thread, in ``comment_reads``.
+    comments_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     baby: Mapped[Baby] = relationship(back_populates="members")
     user: Mapped[User] = relationship(back_populates="memberships", foreign_keys=[user_id])
 
     def has_access(self, now: datetime | None = None) -> bool:
+        """Parents always; a consultant until ``access_until``. The same rule in SQL is
+        ``has_access_sql``: change both together."""
         if self.role != Role.CONSULTANT or self.access_until is None:
             return True
         return (now or utcnow()) < self.access_until
+
+    @staticmethod
+    def has_access_sql(member: "type[BabyMember]", now: datetime) -> ColumnElement[bool]:
+        """``has_access`` as a SQL condition on ``member`` (this model or an alias of it), for
+        queries that check many members at once (unread comments, #20)."""
+        return or_(
+            member.role != Role.CONSULTANT,
+            member.access_until.is_(None),
+            member.access_until > now,
+        )
 
 
 class SleepSession(TimestampMixin, Base):
@@ -409,6 +431,50 @@ class Comment(TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text)
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+
+
+class CommentRead(Base):
+    """When a member last opened one comment thread (#20): one sleep's comments, or the
+    general notes (``sleep_session_id`` NULL).
+
+    A comment by someone else is unread for a member when it was written after both their
+    ``baby_members.comments_seen_at`` and this thread's ``seen_at``
+    (``services/unread_comments.py``). One row per member and thread, kept by two partial
+    unique indexes: a plain unique constraint on (member, sleep) would let any number of
+    general-notes rows in, because NULL never equals NULL (on SQLite and Postgres alike).
+    The rows go with the membership (a member who leaves, a consultant removed) and with
+    the sleep (a deleted sleep takes its comments too).
+    """
+
+    __tablename__ = "comment_reads"
+    __table_args__ = (
+        Index(
+            "uq_comment_reads_member_sleep",
+            "member_id",
+            "sleep_session_id",
+            unique=True,
+            postgresql_where=text("sleep_session_id IS NOT NULL"),
+            sqlite_where=text("sleep_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_comment_reads_member_general",
+            "member_id",
+            unique=True,
+            postgresql_where=text("sleep_session_id IS NULL"),
+            sqlite_where=text("sleep_session_id IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # Indexed on its own: both unique indexes are partial, so they don't serve a lookup (or
+    # the cascade from baby_members) by member alone.
+    member_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("baby_members.id", ondelete="CASCADE"), index=True
+    )
+    sleep_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sleep_sessions.id", ondelete="CASCADE"), index=True
+    )
+    seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class LLMCall(Base):

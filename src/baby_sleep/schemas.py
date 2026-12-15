@@ -37,7 +37,7 @@ from baby_sleep.services.sleep import (
     AnyRefusalCode,
     SleepRefusalCode,
 )
-from baby_sleep.sleepstats.compare import WeekComparison
+from baby_sleep.sleepstats.compare import Comparison, WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
 from baby_sleep.timezones import canonical_timezone
@@ -295,6 +295,44 @@ class CommentOut(BaseModel):
     body: str
     created_at: datetime
     is_mine: bool
+
+
+class CommentsSeen(BaseModel):
+    """Body of POST /comments/seen (#20): the thread just opened. No sleep = the general
+    notes. ``up_to``: the ``created_at`` of the newest comment shown, so a comment that
+    arrives between loading the thread and this call stays unread; the server never stores
+    a time later than its own now. Without it: everything up to now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sleep_session_id: uuid.UUID | None = None
+    up_to: AwareDatetime | None = None
+
+
+class UnreadAuthor(BaseModel):
+    """Who wrote unread comments in a thread, as the comments screen names them."""
+
+    name: str
+    role: Role | None  # None: no longer a member of this baby (or the account is gone)
+
+
+class UnreadThreadOut(BaseModel):
+    """One thread with comments the member hasn't seen: a sleep's, or the general notes."""
+
+    sleep_session_id: uuid.UUID | None  # None = the general notes
+    sleep_start_at: datetime | None  # for "on the 14:05 sleep"; None for the general notes
+    count: int = Field(ge=1)
+    authors: list[UnreadAuthor]  # each author once, the one who wrote last first
+    latest_at: datetime
+
+
+class UnreadCommentsOut(BaseModel):
+    """GET /comments/unread (#20): comments by others the member hasn't seen yet, newest
+    thread first. Never the member's own comments, and never those of a consultant whose
+    access has ended."""
+
+    count: int = Field(ge=0)
+    threads: list[UnreadThreadOut]
 
 
 # ---------- sleep ----------
@@ -860,6 +898,39 @@ class StatsCompareOut(BaseModel):
     """
 
     week: WeekComparison | None
+
+
+class WeeklyCommentOut(CommentOut):
+    """One of the week's comments on the weekly summary (#23).
+
+    ``sleep_day``: the sleep day it belongs to: its sleep's day (``label_sleeps``, the one
+    day rule) or, for a general note, the sleep day it was written on. ``night``: whether
+    its sleep is night sleep; null for a general note.
+    """
+
+    sleep_day: date
+    night: bool | None
+
+
+class WeeklySummaryOut(BaseModel):
+    """GET /api/babies/{id}/stats/weekly: the shareable weekly summary (#23).
+
+    * ``this_week``: the 7 sleep days ending with the last completed night, exactly the
+      ``summary`` of ``GET /stats?days=7``.
+    * ``previous_week``: ``summarize()`` over the 7 sleep days before it.
+    * ``changes``: ``GET /stats/compare``'s "vs last week" comparison, unchanged, for the
+      plain-words lines (#34).
+    * ``comments``: the comments of this week's sleep days, oldest first: the newest
+      ``tuning.WEEKLY_COMMENTS_MAX`` of them; ``more_comments`` counts the ones left out.
+
+    All null (and no comments) until the baby has a completed night.
+    """
+
+    this_week: StatsSummaryOut | None
+    previous_week: StatsSummaryOut | None
+    changes: Comparison | None
+    comments: list[WeeklyCommentOut]
+    more_comments: int = Field(ge=0)
 
 
 # ---------- chat ----------

@@ -153,6 +153,7 @@ Under 70 characters, no full stop at the end. **The PR title follows the same fo
 - **The release agent** (`.claude/agents/release.md`, command `/release`) runs **every Monday morning** (scheduled, after the nightly cycle) and **on demand**. Two phases:
   1. **Tidy `dev`**, in at most 5 small PRs a week, each through QA and the reviewer: apply worthwhile review suggestions left over from merged PRs; remove stale notes and fix docs that drifted from the code; unify duplicated code; remove dead and deprecated code (checked with `vulture`, never chatbot logic or migrations); add missing tests (guided by a `pytest-cov` coverage report: unit, smoke, e2e); security updates for vulnerable packages (`pip-audit`); delete merged branches. Behaviour never changes in this phase.
   2. **Release:** bump the version (semantic: minor if any feature, patch otherwise) and open the **release PR** from `dev` into `main`, titled `release: vX.Y.Z (<date>)`, with release notes (grouped changes, coverage, suggestions not applied, steps after merging, what to try on the live app). After Yotam merges, the merge commit is tagged `vX.Y.Z`.
+- **From January 2027, before merging, Yotam backs up production on his PC** (`docs/SETUP.md` §4). From then on the release PR and the release report remind him every time.
 - Yotam merges it with a **regular merge commit, never squash**. Squashing would make `dev` and `main` look different to git, and every later release would conflict.
 - Nothing needs syncing back: after a release, `main` is a snapshot of `dev`.
 

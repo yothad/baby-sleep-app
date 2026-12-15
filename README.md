@@ -17,6 +17,8 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 | `parent` | ✅ | ✅ | ✅ | ✅ | partner or consultant |
 | `consultant` (until end date) | – | – | ✅ | ✅ | parents |
 
+**New comments:** when someone else has commented, the main screen and the log's header show "2 new comments" with who wrote them, each linking to its sleep or to the general notes. Opening the thread marks it read ("Mark all as read" clears everything). Your own comments never count, and nor do those of a consultant whose access has ended (#20).
+
 Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under the big button to log it "5 / 10 / 15 / 30 min ago" or at a picked time, and can fix the start of a sleep that's still going (log → the sleep → **Edit start time**).
 
 **Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
@@ -57,13 +59,13 @@ Support tasks from the command line (`uv run baby-sleep --help` lists them all):
 
 ## Deploying
 
-Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI and nightly encrypted backups. `main` deploys to the live app; `dev` deploys to a separate staging app with its own Supabase project ([docs/DEVELOPMENT.md §3](docs/DEVELOPMENT.md#3-branches-commits-and-pr-titles)).
+Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI. Backups are made by hand before each release (below). `main` deploys to the live app; `dev` deploys to a separate staging app with its own Supabase project ([docs/DEVELOPMENT.md §3](docs/DEVELOPMENT.md#3-branches-commits-and-pr-titles)).
 **Step-by-step setup: [docs/SETUP.md](docs/SETUP.md).**
 
 ```
 phones (installed web app) ──HTTPS──▶ Render (Dockerfile) ──▶ Supabase Postgres
                                           ▲                        │
-GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup ◀─────┘ (encrypted, 90 days)
+GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   Yotam's PC ◀─pg_dump─┘ (by hand before each release, from Jan 2027; encrypted, newest 5)
 ```
 
 ## Production safeguards
@@ -76,7 +78,7 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup
   - checks that `requirements.txt` matches `uv.lock`;
   - builds the Docker image.
   Render deploys only after CI passes.
-- **Nightly backup** (`.github/workflows/backup.yml`): `pg_dump`, encrypted with AES-256 using a passphrase only you have, and kept 90 days. Supabase's free plan has no backups of its own.
+- **Backups:** a `pg_dump` of production run by hand on Yotam's PC **before every release, from January 2027** (`docs/SETUP.md` §4); encrypted with `gpg` and kept on his PC (newest 5); the release PR reminds him. Supabase's free plan has no backups of its own, and there is no automatic backup: this repo is public, and anyone can download a public repo's Actions artifacts.
 - **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
 - **Sentry:** optional error reporting. Set `SENTRY_DSN` to turn it on. No personal data is sent.
@@ -135,6 +137,7 @@ src/baby_sleep/
   devtools.py        test user and fake sleep days
   chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)
   static/            the PWA: index.html, app.js, i18n.js, styles.css, sw.js, manifest,
+                     trends.js (trends charts), summary.js (weekly summary page),
                      locales/, icons, vendor/ (bundled supabase-js)
 migrations/          Alembic
 tests/
@@ -152,6 +155,7 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 - `users.auth_id` links to the Supabase Auth user. Someone signing up with an email that already exists claims that account.
 - Max 2 parents and 1 active consultant per baby. A consultant past `access_until` can't read anything but still sees the family listed as "Access ended".
+- Unread comments (#20): `baby_members.comments_seen_at` (everything before it is read for that member: set when they join, moved by "Mark all as read") and `comment_reads` (when a member last opened one thread: a sleep's comments, or the general notes when `sleep_session_id` is NULL; one row per member and thread). Rule in `services/unread_comments.py`.
 
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.
