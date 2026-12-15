@@ -13,7 +13,11 @@
 //   - a wake-up that really is in the future is refused before sending, with the translated
 //     message, judged by the clock at the moment of saving;
 //   - an empty time gets the translated "Pick a time." instead of the browser's tooltip, and so
-//     does a 5-digit year such as "20260-12-07T02:22" (#113; it used to throw, nothing shown).
+//     does a 5-digit year such as "20260-12-07T02:22" (#113; it used to throw, nothing shown);
+//   - a wake-up before the start is refused before sending, translated (#112), but an untouched
+//     sleep shorter than a minute can still be edited;
+//   - a server refusal with a code (a 409's `code`, a 422 problem's `type`) shows the app's own
+//     translated words, never the server's English (#112); one without a code shows as before.
 // Run by tests/test_manual_sheet.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -39,12 +43,21 @@ function constLine(name) {
   return m[0];
 }
 
+/** A multi-line top-level `const name = { ... };` from app.js. */
+function constBlock(name) {
+  const start = new RegExp(`^const ${name} = \\{$`, "m").exec(APP_JS);
+  assert.ok(start, `const ${name} not found in app.js`);
+  const end = /^\};$/m.exec(APP_JS.slice(start.index));
+  return APP_JS.slice(start.index, start.index + end.index + 2);
+}
+
 const CODE = [
   "let editing = null;",
   constLine("tz"),
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),
-  ...["openManual", "onSaveManual"].map(topLevel),
+  constBlock("BULK_PROBLEM_KEYS"),
+  ...["sleepRefusalText", "openManual", "onSaveManual"].map(topLevel),
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
 
@@ -186,4 +199,90 @@ test("a 5-digit year gets 'Pick a time.' instead of a silent RangeError (#113)",
   await s.save();
   assert.equal(s.$("manual-error").textContent, "when.err.pickTime");
   assert.equal(s.calls.length, 0);
+});
+
+/** An API refusal as apiFetch() throws it: the server's English text, the status, and the
+ *  code (a 409's `code`) or the 422 problems (`detail`). */
+function refusal(message, status, extra) {
+  return Object.assign(new Error(message), { status }, extra);
+}
+
+test("a wake-up before the start is refused before sending, translated (Add, #112)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  s.form.start_at.value = s.local(OPENED - 10 * MIN);
+  s.form.end_at.value = s.local(OPENED - 30 * MIN);
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "bulk.err.endBeforeStart");
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.$("manual-dialog").open, true);
+  s.form.end_at.value = s.form.start_at.value; // the same minute: not after the start either
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "bulk.err.endBeforeStart");
+  assert.equal(s.calls.length, 0);
+});
+
+test("the same on Edit: a start moved after the wake-up is refused before the PATCH", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual({ id: "s1", start_at: new Date(OPENED - 90 * MIN).toISOString(), end_at: new Date(OPENED - 30 * MIN).toISOString(), notes: null });
+  s.form.start_at.value = s.local(OPENED - 20 * MIN);
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "bulk.err.endBeforeStart");
+  assert.equal(s.calls.length, 0);
+});
+
+test("an untouched sleep shorter than a minute can still be edited (its exact times are sent)", async () => {
+  const s = sandbox(OPENED);
+  // 12:00:05 - 12:00:50: both fields show 12:00, but the times sent are the stored ones.
+  const start = new Date(Date.UTC(2026, 11, 7, 10, 0, 5)).toISOString();
+  const end = new Date(Date.UTC(2026, 11, 7, 10, 0, 50)).toISOString();
+  s.app.openManual({ id: "s1", start_at: start, end_at: end, notes: null });
+  s.form.notes.value = "a short one";
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "");
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].method, "PATCH");
+  assert.equal(s.calls[0].body.start_at, start);
+  assert.equal(s.calls[0].body.end_at, end);
+});
+
+test("a server refusal with a code shows the app's own words, not the server's English (#112)", async () => {
+  const cases = [
+    // A phone clock that runs fast: the server's clock says the wake-up is still to come.
+    [refusal("Wake-up time cannot be in the future", 409, { code: "end_in_future" }), "bulk.err.endFuture"],
+    [refusal("Start time cannot be in the future", 409, { code: "start_in_future" }), "bulk.err.startFuture"],
+    [refusal("Wake-up time must be after the sleep start", 409, { code: "end_before_start" }), "bulk.err.endBeforeStart"],
+    [refusal("Overlaps an existing sleep entry", 409, { code: "overlaps_existing" }), "bulk.err.overlapsLog"],
+    // Add's own check of the request (422): the code is the problem's type.
+    [refusal("Wake-up time cannot be in the future", 422, { detail: [{ type: "end_in_future", loc: ["body"], msg: "Wake-up time cannot be in the future" }] }), "bulk.err.endFuture"],
+    [refusal("A sleep time must be in the year 2000 or later.", 422, { detail: [
+      { type: "too_early", loc: ["body", "start_at"], msg: "x" }, { type: "too_early", loc: ["body", "end_at"], msg: "x" },
+    ] }), "when.err.tooEarly"],
+  ];
+  for (const [error, key] of cases) {
+    for (const entry of [null, { id: "s1", start_at: new Date(OPENED - 90 * MIN).toISOString(), end_at: new Date(OPENED - 30 * MIN).toISOString(), notes: null }]) {
+      const s = sandbox(OPENED);
+      s.ctx.api = async () => { throw error; };
+      s.app.openManual(entry);
+      s.form.end_at.value = s.local(OPENED - MIN);
+      await s.save();
+      assert.equal(s.$("manual-error").textContent, key, `${error.message} (${entry ? "Edit" : "Add"})`);
+      assert.equal(s.$("manual-dialog").open, true);
+    }
+  }
+});
+
+test("a refusal with a code the app doesn't know, or none, shows its own message", async () => {
+  for (const error of [
+    refusal("Something new", 409, { code: "not_a_known_code" }),
+    refusal("Two problems", 422, { detail: [{ type: "end_in_future", msg: "a" }, { type: "missing", msg: "b" }] }),
+    refusal("Couldn't reach the server", 0, {}),
+  ]) {
+    const s = sandbox(OPENED);
+    s.ctx.api = async () => { throw error; };
+    s.app.openManual();
+    s.form.end_at.value = s.local(OPENED - MIN);
+    await s.save();
+    assert.equal(s.$("manual-error").textContent, error.message);
+  }
 });

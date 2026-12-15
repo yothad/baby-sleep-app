@@ -53,6 +53,7 @@ from baby_sleep.services.auto_stop import (
 from baby_sleep.services.sleep import (
     NOT_SLEEPING,
     SLEEP_ENDED_MEANWHILE,
+    WAKE_BEFORE_START,
     SleepError,
     stop_sleep,
     update_session,
@@ -804,7 +805,7 @@ def _stop(
     if at_limit:
         body = {**(body or {}), "at_limit": True}
     r = client.post(f"{_base(world)}/stop", json=body, headers=world.dad)
-    return {"code": r.status_code, **r.json()}
+    return {"status": r.status_code, **r.json()}
 
 
 def _newest(client: TestClient, world: World) -> list[dict[str, object]]:
@@ -825,10 +826,10 @@ def test_wake_up_at_the_usual_limit_then_its_retry(
     exactly that time, which the app takes as its own tap."""
     limit = at(DAY, 13)
     first = _stop(client, world, limit, at_limit=True)
-    assert first["code"] == 200 and first["end_reason"] == "auto_limit"
+    assert first["status"] == 200 and first["end_reason"] == "auto_limit"
     assert datetime.fromisoformat(str(first["end_at"])) == limit
     retry = _stop(client, world, limit, at_limit=True)
-    assert retry == {"code": 409, "detail": "Baby is not sleeping"}
+    assert retry == {"status": 409, "detail": "Baby is not sleeping"}
     [newest, _] = _newest(client, world)
     assert newest["id"] == overdue_nap
     assert datetime.fromisoformat(str(newest["end_at"])) == limit
@@ -869,7 +870,7 @@ def test_the_popups_old_limit_after_the_start_was_edited_is_a_button_stop(
     r = client.patch(f"{_base(world)}/{overdue_nap}", json=edit, headers=world.mom)
     assert r.status_code == 200, r.text
     stopped = _stop(client, world, at(DAY, 13), at_limit=True)
-    assert stopped["code"] == 200 and stopped["end_reason"] == "button"
+    assert stopped["status"] == 200 and stopped["end_reason"] == "button"
     assert _row(db_session_factory, overdue_nap).end_at == at(DAY, 13)
     assert_stats_match_recompute(db_session_factory, world.baby_id)
 
@@ -889,7 +890,7 @@ def test_the_popups_signal_needs_a_time(
 ) -> None:
     """``at_limit`` without ``at`` makes no sense (the popup always sends the limit): 422, and
     the sleep keeps running."""
-    assert _stop(client, world, None, at_limit=True)["code"] == 422
+    assert _stop(client, world, None, at_limit=True)["status"] == 422
     assert _row(db_session_factory, overdue_nap).end_at is None
 
 
@@ -911,7 +912,7 @@ def test_a_wake_up_never_replaces_an_automatic_stop(
     the automatic end stays. The app then offers to fix the end through the edit below."""
     client.get(f"{_base(world)}/status", headers=world.mom)
     for tap in (at(DAY, 14).replace(microsecond=250000), at(DAY, 12), None):
-        assert _stop(client, world, tap) == {"code": 409, "detail": "Baby is not sleeping"}
+        assert _stop(client, world, tap) == {"status": 409, "detail": "Baby is not sleeping"}
     row = _row(db_session_factory, overdue_nap)
     assert (row.end_at, row.end_reason, row.ended_by_id) == (
         at(DAY, 13),
@@ -986,7 +987,7 @@ def test_fixing_an_automatic_stop_is_the_normal_edit_with_its_checks(
         r = client.patch(url, json={"end_at": end.isoformat()}, headers=world.dad)
         return r.status_code, str(r.json().get("detail", ""))
 
-    assert patch(at(DAY, 9)) == (409, "end_at must be after start_at")
+    assert patch(at(DAY, 9)) == (409, WAKE_BEFORE_START)  # the same words as Add (#112)
     assert patch(datetime.now(UTC) + H)[0] == 409
     r = client.post(
         base,
@@ -1023,7 +1024,7 @@ def test_an_edit_racing_an_automatic_stop_is_a_clean_409(
     end. The edit reads the row again under its lock, so it sees the end and says so (409),
     instead of writing only the start and hitting the end > start CHECK (a 500 before).
     The message says the sleep has ended (the app then closes its sheet and says so), not a
-    raw "end_at must be after start_at" that every retry would get again."""
+    raw "Wake-up time must be after the sleep start" that every retry would get again."""
     from baby_sleep.routers import sleep as sleep_router
 
     real_get_owned = sleep_router._get_owned
@@ -1062,7 +1063,7 @@ def test_an_edit_of_a_sleep_already_ended_keeps_its_usual_checks(
     _stop_it_from_the_other_phone(db_session_factory, world)
     url = f"{_base(world)}/{overdue_nap}"
     r = client.patch(url, json={"start_at": at(DAY, 13, 30).isoformat()}, headers=world.mom)
-    assert (r.status_code, r.json()["detail"]) == (409, "end_at must be after start_at")
+    assert (r.status_code, r.json()["detail"]) == (409, WAKE_BEFORE_START)
     r = client.patch(url, json={"start_at": at(DAY, 10, 30).isoformat()}, headers=world.mom)
     assert r.status_code == 200, r.text
     assert_stats_match_recompute(db_session_factory, world.baby_id)
@@ -1160,7 +1161,7 @@ def test_wake_up_after_an_automatic_stop_needs_it_to_be_the_latest_sleep(
         headers=world.mom,
     )
     assert r.status_code == 201
-    assert _stop(client, world, None) == {"code": 409, "detail": "Baby is not sleeping"}
+    assert _stop(client, world, None) == {"status": 409, "detail": "Baby is not sleeping"}
     assert _row(db_session_factory, overdue_nap).end_reason == EndReason.AUTO_LIMIT
 
 
@@ -1168,8 +1169,8 @@ def test_wake_up_never_reopens_a_sleep_that_ended_another_way(
     client: TestClient, world: World
 ) -> None:
     sid = _start(client, world, (datetime.now(UTC) - H).replace(microsecond=0))
-    assert _stop(client, world, None)["code"] == 200
-    assert _stop(client, world, None) == {"code": 409, "detail": "Baby is not sleeping"}
+    assert _stop(client, world, None)["status"] == 200
+    assert _stop(client, world, None) == {"status": 409, "detail": "Baby is not sleeping"}
     assert _newest(client, world)[0]["id"] == sid
 
 
@@ -1283,7 +1284,7 @@ def test_reopen_past_the_automatic_stop_time_is_refused(
         )
         assert r.status_code == 200
     else:
-        assert _stop(client, world, at(DAY, 11))["code"] == 200
+        assert _stop(client, world, at(DAY, 11))["status"] == 200
     before = _row(db_session_factory, overdue_nap)
     r = client.post(f"{base}/{overdue_nap}/reopen", headers=world.mom)
     assert r.status_code == 409
@@ -1308,7 +1309,7 @@ def test_reopen_within_the_automatic_stop_time_still_works(
     _set_birth(db_session_factory, world, 9)
     start = (datetime.now(UTC) - 50 * M).replace(microsecond=0)
     sid = _start(client, world, start)
-    assert _stop(client, world, start + 20 * M)["code"] == 200
+    assert _stop(client, world, start + 20 * M)["status"] == 200
     r = client.post(f"{_base(world)}/{sid}/reopen", headers=world.mom)
     assert r.status_code == 200 and r.json()["end_at"] is None
     status = client.get(f"{_base(world)}/status", headers=world.mom).json()

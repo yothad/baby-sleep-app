@@ -31,6 +31,7 @@ from baby_sleep.models import (
     Role,
     SleepSource,
 )
+from baby_sleep.services.sleep import END_IN_FUTURE, WAKE_BEFORE_START, SleepRefusalCode
 from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
@@ -349,10 +350,12 @@ class SleepManualCreate(SleepTags):
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
+        # A fixed code as the problem's ``type`` and the same words as Edit's 409 (#112), so
+        # the Add sheet shows its own translation, never "end_at ..." in English.
         if self.end_at <= self.start_at:
-            raise ValueError("end_at must be after start_at")
+            raise PydanticCustomError("end_before_start", WAKE_BEFORE_START)
         if self.end_at > datetime.now(UTC):
-            raise ValueError("end_at cannot be in the future")
+            raise PydanticCustomError("end_in_future", END_IN_FUTURE)
         return self
 
 
@@ -360,6 +363,14 @@ class SleepUpdate(SleepTags):
     start_at: SleepTime | None = None
     end_at: SleepTime | None = None
     notes: Text | None = Field(default=None, max_length=2000)
+
+
+class SleepRefusalOut(BaseModel):
+    """Body of a refused sleep change (409): the English ``detail`` as before, and the fixed
+    ``code`` the app translates (#112). A refusal with no code yet leaves ``code`` out."""
+
+    detail: str
+    code: SleepRefusalCode | None = None
 
 
 class SleepOut(ORMModel):
