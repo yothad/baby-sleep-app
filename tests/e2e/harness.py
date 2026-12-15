@@ -270,12 +270,16 @@ class App:
         path: str = "/",
         lang: str = "en",
         clock: bool = False,
+        phone: bool = False,
     ) -> Page:
         """A phone-sized page of the app, signed in as ``person`` (or signed out), loaded
         and past the loading screen. ``clock=True`` installs Playwright's fake clock (it
-        runs on time until the test pauses it with ``page.clock.pause_at``)."""
+        runs on time until the test pauses it with ``page.clock.pause_at``). ``phone=True``
+        emulates a touch phone (a finger as the main pointer), for what differs on a phone."""
         ctx = self.browser.new_context(
             viewport={"width": width, "height": height},
+            has_touch=phone,
+            is_mobile=phone,
             timezone_id=str(TZ),
             locale="en-GB",
             # The service worker caches the app shell; a test must always get the current files.

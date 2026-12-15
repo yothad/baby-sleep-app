@@ -135,6 +135,7 @@ src/baby_sleep/
   devtools.py        test user and fake sleep days
   chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)
   static/            the PWA: index.html, app.js, i18n.js, styles.css, sw.js, manifest,
+                     trends.js (trends charts), summary.js (weekly summary page),
                      locales/, icons, vendor/ (bundled supabase-js)
 migrations/          Alembic
 tests/
