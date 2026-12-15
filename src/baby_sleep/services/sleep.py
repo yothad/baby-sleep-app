@@ -42,6 +42,12 @@ from baby_sleep.tuning import AT_AUTO_STOP_TOLERANCE_S
 SleepRefusalCode = Literal[
     "start_in_future", "end_in_future", "end_before_start", "overlaps_existing"
 ]
+# Every code a 409 can carry: the sheet's four above, plus the big button's own. Kept apart
+# from ``SleepRefusalCode`` because "Add several" can never get these.
+#   different_sleep_open: a WAKE UP kept on the phone names the sleep the parent saw running,
+#   and another sleep is open now (the other parent ended that one and started a new one
+#   while this phone was offline; Yotam on #231). The waiting tap is then not saved.
+AnyRefusalCode = Literal[SleepRefusalCode, "different_sleep_open"]
 
 
 class SleepError(Exception):
@@ -51,7 +57,7 @@ class SleepError(Exception):
     app translates, or None for a refusal that has none yet.
     """
 
-    def __init__(self, message: str, code: SleepRefusalCode | None = None) -> None:
+    def __init__(self, message: str, code: AnyRefusalCode | None = None) -> None:
         super().__init__(message)
         self.code = code
 
@@ -81,6 +87,8 @@ STILL_OPEN = "Only a finished sleep can be undone"
 # the other phone, or their WAKE UP, #159). The app matches it (SLEEP_ENDED_MEANWHILE in app.js).
 SLEEP_ENDED_MEANWHILE = "This sleep has already ended"
 PAST_AUTO_STOP = "This sleep is past its automatic stop time; edit its end time instead"
+# A WAKE UP that names a sleep (``sleep_id``) while another one is open (code above).
+DIFFERENT_SLEEP_OPEN = "A different sleep is running now"
 
 
 # Where/how the baby fell asleep (#21), by column name: only the tags a request sent
@@ -184,11 +192,18 @@ def stop_sleep(
     at: datetime | None = None,
     tags: TagChanges | None = None,
     at_limit: bool = False,
+    sleep_id: uuid.UUID | None = None,
 ) -> SleepSession:
     """WAKE UP: end the open sleep at ``at`` (or now), ``end_reason = button``, setting any
     tags sent (#21). When the late WAKE UP popup's "At the automatic stop time" (#157) says
     so with ``at_limit`` and ``at`` is that time, it is ``auto_limit`` instead, so the end
     gets "Was this right?" (#30, #189).
+
+    ``sleep_id``: the sleep the parent saw running when they tapped, sent by a WAKE UP that
+    waited on the phone (the offline queue, #26). When another sleep is open now, the tap is
+    refused (``different_sleep_open``), so a WAKE UP synced hours late never ends the other
+    parent's newer sleep (Yotam on #231). Left out (online taps, older app versions): any
+    open sleep, as before.
 
     It never replaces an automatic stop (#29, Yotam on PR #157): when the app already
     stopped the sleep, this is "not sleeping" like any other WAKE UP with nothing open, and
@@ -198,6 +213,8 @@ def stop_sleep(
     session = get_open_session(db, baby.id, lock=True)
     if session is None:
         raise SleepError(NOT_SLEEPING)
+    if sleep_id is not None and session.id != sleep_id:
+        raise SleepError(DIFFERENT_SLEEP_OPEN, "different_sleep_open")
     _reject_future(at, END_IN_FUTURE, "end_in_future")
     end = at or _now()
     if end <= session.start_at:

@@ -263,8 +263,9 @@ def test_late_answers_are_dropped_in_status_and_log() -> None:
     assert 'startRequest("status")' in status
     # The error path is dropped too when stale (#89), before any toast or "Try again" (#96).
     assert status.index("if (stale()) return;") < status.index("toast(e.message)")
-    # The answer is checked before it replaces state.status (the big button reads it).
-    assert status.index("if (stale()) return;") < status.index("state.status = status")
+    # The answer is checked before it replaces state.status (the big button reads it; with
+    # any taps still waiting on the phone, #26).
+    assert status.index("if (stale()) return;") < status.index("state.status = withQueued(status)")
     page = _function("loadLogPage")
     assert 'startRequest("log")' in page
     catch = page[page.index("catch (e)") :]
