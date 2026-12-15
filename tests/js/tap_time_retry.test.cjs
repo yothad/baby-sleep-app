@@ -66,6 +66,7 @@ function constLine(name) {
 }
 
 const CODE = [
+  "function hideUnread() {} // the unread-comments badge (#20) has its own test",
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when"].map(constLine),

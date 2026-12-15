@@ -17,6 +17,8 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 | `parent` | ✅ | ✅ | ✅ | ✅ | partner or consultant |
 | `consultant` (until end date) | – | – | ✅ | ✅ | parents |
 
+**New comments:** when someone else has commented, the main screen and the log's header show "2 new comments" with who wrote them, each linking to its sleep or to the general notes. Opening the thread marks it read ("Mark all as read" clears everything). Your own comments never count, and nor do those of a consultant whose access has ended (#20).
+
 Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under the big button to log it "5 / 10 / 15 / 30 min ago" or at a picked time, and can fix the start of a sleep that's still going (log → the sleep → **Edit start time**).
 
 **Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
@@ -153,6 +155,7 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 - `users.auth_id` links to the Supabase Auth user. Someone signing up with an email that already exists claims that account.
 - Max 2 parents and 1 active consultant per baby. A consultant past `access_until` can't read anything but still sees the family listed as "Access ended".
+- Unread comments (#20): `baby_members.comments_seen_at` (everything before it is read for that member: set when they join, moved by "Mark all as read") and `comment_reads` (when a member last opened one thread: a sleep's comments, or the general notes when `sleep_session_id` is NULL; one row per member and thread). Rule in `services/unread_comments.py`.
 
 - `sleep_sessions.end_at IS NULL` means the baby is asleep now. A partial unique index allows **one open sleep per baby**, so two parents pressing at the same moment can't create two.
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.

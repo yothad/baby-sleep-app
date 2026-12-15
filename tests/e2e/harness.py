@@ -20,7 +20,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -260,6 +260,15 @@ class App:
         api.get("/api/me")  # the first call creates the account
         api.post(f"/api/invitations/{token}/accept")
         return api
+
+    def add_consultant(self, family: Family, days: int = 30) -> Person:
+        """A consultant invited by the family's parent and joined, with access for the next
+        ``days`` days (through the API, like ``new_family``)."""
+        consultant = self.auth.add(new_person("consultant", "consultant"))
+        self.join(
+            family, consultant, "consultant", (datetime.now(UTC) + timedelta(days=days)).isoformat()
+        )
+        return consultant
 
     def open(
         self,

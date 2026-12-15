@@ -112,7 +112,7 @@ function sandbox() {
     $, t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k),
     toast: (m, action) => toasts.push({ m, action }),
     undoMistap() {}, refreshStatus() {}, openLog() {},
-    show() {}, refreshInviteCard() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
+    show() {}, refreshInviteCard() {}, refreshUnread() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,

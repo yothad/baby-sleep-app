@@ -231,6 +231,7 @@ def accept_invitation(db: Session, inv: Invitation, user: User) -> BabyMember:
             db.commit()
             return member
         # A consultant whose access had ended, invited again: reactivate with the new date.
+        # Their read markers stay, so comments written while they were away show as new (#20).
         member.role, member.access_until = inv.role, inv.access_until
     else:
         # The invite reserved this seat; make sure nobody took it in the meantime.

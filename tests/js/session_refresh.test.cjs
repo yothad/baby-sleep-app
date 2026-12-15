@@ -88,6 +88,8 @@ async function refreshStatus() {
   catch (e) { screens.push("toast: " + e.message); }
 }
 function checkPrompt() {} // the questions about the log (#30) have their own test
+// The unread-comments badge (#20) has its own test; here only whether it is refreshed.
+function refreshUnread() { state.unreadRefreshes = (state.unreadRefreshes || 0) + 1; }
 `;
 
 const CODE = [
@@ -562,4 +564,13 @@ test("refresh failed and still failing: \"Try again\" keeps the session and the 
   assert.equal(w.app.screens.at(-1), "offline");
   assert.equal(w.saved()?.refresh_token, "refresh-0", "never signed out for a temporary failure");
   assert.ok(!w.requests.includes("POST logout"));
+});
+
+test("back to the app on the main screen: the unread-comments badge is refreshed too (#20)", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  assert.equal(w.app.screens.at(-1), "main");
+  const before = w.app.state.unreadRefreshes || 0;
+  await w.app.onResume();
+  assert.equal(w.app.state.unreadRefreshes, before + 1);
 });
