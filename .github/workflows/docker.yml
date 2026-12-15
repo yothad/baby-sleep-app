@@ -1,0 +1,50 @@
+# Checks that the Docker image still builds. Render builds this same Dockerfile to deploy
+# (render.yaml, runtime: docker), so a broken build would stop a deploy.
+#
+# Split out of ci.yml to save GitHub Actions minutes: app code is only copied into the
+# image, so a PR can break the build only by changing one of the files listed below.
+# - PRs: only when those files change (and the PR is ready, not a draft).
+# - Pushes to main (a release): always, as the last check before production deploys.
+# - Pushes to dev: never. A PR that changed those files already built the image, and it
+#   merges only when up to date with dev, so dev's image is the one that was checked;
+#   this keeps a merge into dev at about one CI minute (ci.yml's smoke job).
+name: Docker build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "design/**"
+      - "*.md"
+      - ".claude/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "alembic.ini"
+      - "README.md"            # the Dockerfile copies it
+      - ".github/workflows/docker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Docker image builds
+        run: docker build -t baby-sleep:ci .

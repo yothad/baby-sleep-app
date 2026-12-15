@@ -166,6 +166,7 @@ function sandbox() {
   const server = fakeServer(clock);
   const timers = [];
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k) => k, tn: (k, count) => (count === 1 ? `${k}.one` : k),
     // No sheet open: toastHome() puts the toast in the body (#151, toast_over_sheet.test.cjs).
     document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [] },

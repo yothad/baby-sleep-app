@@ -6,6 +6,7 @@ in the same transaction (see baby_sleep.sleepstats).
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -33,9 +34,26 @@ from baby_sleep.sleepstats.daily import (
 from baby_sleep.sleepstats.store import refresh_for_change
 from baby_sleep.tuning import AT_AUTO_STOP_TOLERANCE_S
 
+# Fixed codes for the refusals the Add / Edit sheet can get (#112), so the app shows its own
+# translated words instead of the English text below. "Add several"
+# (``schemas.SleepBulkProblem.type``) reuses this list, so both screens share the codes and
+# their translations. The other
+# refusals have no code yet (#163 may add them, for the big button's text matching).
+SleepRefusalCode = Literal[
+    "start_in_future", "end_in_future", "end_before_start", "overlaps_existing"
+]
+
 
 class SleepError(Exception):
-    """A request that conflicts with the current sleep state."""
+    """A request that conflicts with the current sleep state (409).
+
+    ``str(error)`` is the English text (the API's ``detail``); ``code`` is the fixed code the
+    app translates, or None for a refusal that has none yet.
+    """
+
+    def __init__(self, message: str, code: SleepRefusalCode | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _now() -> datetime:
@@ -44,7 +62,8 @@ def _now() -> datetime:
 
 
 # The same messages for the same mistake on every path (start, stop, edit, reopen, undo),
-# so the app can show them as they are (the "Earlier…" sheet, the toast, the log). The big
+# so the app can show them as they are (the "Earlier…" sheet, the toast, the log); the Add /
+# Edit sheet shows its own words for the ones with a code (``SleepRefusalCode``, #112). The big
 # button in app.js also tells the start/stop ones apart by their text (#16), so a change here
 # fails tests/test_tap_time_retry.py until app.js is changed with it.
 START_IN_FUTURE = "Start time cannot be in the future"
@@ -81,7 +100,7 @@ def _apply_tags(session: SleepSession, tags: TagChanges | None) -> None:
         setattr(session, name, value)
 
 
-def _reject_future(at: datetime | None, message: str) -> None:
+def _reject_future(at: datetime | None, message: str, code: SleepRefusalCode) -> None:
     """Refuse a time later than the server's clock (UTC); ``None`` means "now" and passes.
 
     Strict, with no tolerance for a phone clock that runs fast: a wake-up in the future
@@ -89,7 +108,7 @@ def _reject_future(at: datetime | None, message: str) -> None:
     ``SleepManualCreate``.
     """
     if at is not None and at > _now():
-        raise SleepError(message)
+        raise SleepError(message, code)
 
 
 def get_open_session(db: Session, baby_id: uuid.UUID, *, lock: bool = False) -> SleepSession | None:
@@ -130,7 +149,7 @@ def _check_overlap(
         q = q.where(SleepSession.id != exclude_id)
     clash = db.scalar(q.limit(1))
     if clash is not None:
-        raise SleepError(OVERLAPS)
+        raise SleepError(OVERLAPS, "overlaps_existing")
 
 
 def start_sleep(
@@ -138,7 +157,7 @@ def start_sleep(
 ) -> SleepSession:
     if get_open_session(db, baby.id) is not None:
         raise SleepError(ALREADY_SLEEPING)
-    _reject_future(at, START_IN_FUTURE)
+    _reject_future(at, START_IN_FUTURE, "start_in_future")
     start = at or _now()
     _check_overlap(db, baby.id, start, None)
     session = SleepSession(
@@ -179,10 +198,10 @@ def stop_sleep(
     session = get_open_session(db, baby.id, lock=True)
     if session is None:
         raise SleepError(NOT_SLEEPING)
-    _reject_future(at, END_IN_FUTURE)
+    _reject_future(at, END_IN_FUTURE, "end_in_future")
     end = at or _now()
     if end <= session.start_at:
-        raise SleepError(WAKE_BEFORE_START)
+        raise SleepError(WAKE_BEFORE_START, "end_before_start")
     session.end_at = end
     session.end_reason = (
         EndReason.AUTO_LIMIT
@@ -278,12 +297,13 @@ def update_session(
         raise SleepError(SLEEP_ENDED_MEANWHILE)
     # Only the times sent in this request are checked, so editing the notes of an older
     # entry still works even if it was saved with a future time before this rule.
-    _reject_future(start, START_IN_FUTURE)
-    _reject_future(end, END_IN_FUTURE)
+    _reject_future(start, START_IN_FUTURE, "start_in_future")
+    _reject_future(end, END_IN_FUTURE, "end_in_future")
     new_start = start or session.start_at
     new_end = end if end is not None else session.end_at
     if new_end is not None and new_end <= new_start:
-        raise SleepError("end_at must be after start_at")
+        # The same words and code as Add and WAKE UP (#112), not the field names.
+        raise SleepError(WAKE_BEFORE_START, "end_before_start")
     old = (session.start_at, session.end_at)
     # A note or tag change (e.g. each where/how chip, #21) moves no time: no overlap to check
     # and no stats row to rebuild.

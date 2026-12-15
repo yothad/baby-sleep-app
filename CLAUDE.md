@@ -18,13 +18,15 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 uv sync                                   # install (add --group rag / labeling for Track B)
 uv run uvicorn baby_sleep.main:app --reload --port 8000
 uv run ruff check . ; uv run ruff format --check . ; uv run mypy src
-uv run pytest                             # SQLite (leaves out the browser tests)
+uv run pytest                             # SQLite (leaves out the browser tests); add -n auto to run in parallel
 uv run pytest -m smoke                    # smoke: app starts, health, main pages, migrations (seconds)
 uv run pytest -m e2e                      # browser tests in tests/e2e (Chromium, fake sign-in, ~20 s)
 uv run playwright install chromium        # once, only where Chromium isn't there (cloud sessions have it)
 uv run baby-sleep qa-seed --json data/qa.json  # after `alembic upgrade head`: synthetic QA families
                                           # (2 parents, consultants, logs); local SQLite/Postgres only, never prod
 TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
+export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)  # local throwaway Postgres (cloud sessions have it)
+uv run pytest -n auto                     # ...then the final full check, once before a PR is marked ready
 uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
 uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
@@ -32,8 +34,8 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 ```
 
 ## Rules that matter most
-1. Branch from `dev` and open PRs into `dev`. The agent loop may squash-merge a PR into `dev` only when QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and there's no "Needs your OK" (DEVELOPMENT.md §4). Always bring the branch up to date with the latest `dev` before updating or merging a PR. Never push directly to `dev` or `main`, never merge into `main`, never deploy, never touch production data or settings.
-2. Write a test first. Run every check before saying something works.
+1. Branch from `dev` and open PRs into `dev`. The agent loop may squash-merge a PR into `dev` only when QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and there's no "Needs your OK" (DEVELOPMENT.md §4). Bring the branch up to date with the latest `dev` right before marking it ready and merging, not after every merge into `dev` (each push to a ready PR costs a CI run; DEVELOPMENT.md §4, "When the tests run"). Never push directly to `dev` or `main`, never merge into `main`, never deploy, never touch production data or settings.
+2. Write a test first. Run every check before saying something works. During the rounds run only the tests of the change; the full suite runs once, on local Postgres, right before a PR is marked ready (DEVELOPMENT.md §4, "When the tests run").
 3. Access: every baby endpoint uses `read_access` / `write_access`; consultants lose access at `access_until`.
 4. No real family data anywhere (tests, logs, issues, prompts, screenshots). Use synthetic babies.
 5. English and Hebrew together: every new UI string goes in both `static/locales/en.json` and `static/locales/he.json` (Yotam, 10 Dec); don't break Hebrew/RTL. Check at 360 px in both languages.
@@ -58,3 +60,4 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
 | Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |
+| MCP servers for agents (Playwright, Supabase staging, Render) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |

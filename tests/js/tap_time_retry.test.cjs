@@ -76,7 +76,7 @@ const CODE = [
     "tapQueue", "SYNC_RETRY_MS", "sync"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
-    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
+    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen", "endedMeanwhile",
     // The offline queue (#26).
@@ -95,6 +95,7 @@ function element(tag = "div", id = "") {
   let text = "";
   return {
     tag, id, hidden: false, disabled: false, innerHTML: "", attrs: {}, children: [], className: "", type: "",
+    style: {}, offsetHeight: 0, // holdCardSpace measures the card on a baby switch (#108)
     get textContent() { return text + this.children.map((c) => c.textContent).join(""); },
     set textContent(v) { text = String(v); this.children = []; },
     append(...nodes) { this.children.push(...nodes); },
@@ -176,7 +177,7 @@ function fakeServer(clock, ApiError) {
       const s = list.find((x) => x.id === tail);
       const end = new Date(body.end_at).toISOString();
       if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future");
-      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("end_at must be after start_at");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
       if (list.some((x) => x !== s && x.end_at && Date.parse(x.start_at) < Date.parse(end) && Date.parse(x.end_at) > Date.parse(s.start_at))) {
         refuse("Overlaps an existing sleep entry");
       }
@@ -230,6 +231,7 @@ function sandbox({ store = null, userId = null } = {}) {
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
     fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k),
     tn: (k, n) => `${k} ${n}`,
     navigator: {},
@@ -1221,7 +1223,7 @@ test("an edit of the start from a phone that still showed the sleep running (it 
   // finds it ended, so the server gives its usual refusal for a start after the end.
   const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
   editingStart(s, nap);
-  s.faults.push({ match: "/sleep/nap", kind: { status: 409, message: "end_at must be after start_at" } });
+  s.faults.push({ match: "/sleep/nap", kind: { status: 409, message: "Wake-up time must be after the sleep start" } });
   await s.ctx.saveWhen(iso(T0 - 3600e3)); await s.tick();
   assert.equal(s.$("when-dialog").open, false);
   assert.equal(s.$("when-error").textContent, "");

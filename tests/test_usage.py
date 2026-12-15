@@ -282,8 +282,9 @@ def test_rate_limits_are_read_from_the_error_text() -> None:
     assert rate_limits_in(GROQ_500) == {}  # other errors aren't rate limits
     assert rate_limits_in("Groq: LLM request failed (429): x") == {"groq": 1}  # any case
     assert rate_limits_in("") == {}
-    # A retry with no earlier error: pipeline.py writes "retry: …" at the start.
-    assert rate_limits_in(f"retry: {GROQ_429}") == {"groq": 1}
+    # A retry with no earlier error: pipeline.py writes " retry: …" after the empty error,
+    # so the text starts with a space, then "retry: ".
+    assert rate_limits_in(f" retry: {GROQ_429}") == {"groq": 1}
 
 
 def test_provider_names_with_spaces_or_slashes_are_kept_whole() -> None:
@@ -314,12 +315,22 @@ def test_a_two_word_provider_name_lands_on_its_configured_lines(
 # showing 0 rate limits. They import the chatbot modules only; nothing there is changed.
 
 
+# A 429 message as Groq writes it (synthetic numbers). Its "; " is what pins the ";" left
+# out of the provider name in RATE_LIMIT_ERROR (review of #185): without it, the text from
+# "Requested ..." up to the next provider's ": LLM request failed (429)" (no ":" in between)
+# would be read as one provider name.
+GROQ_RATE_LIMIT_MESSAGE = (
+    "Rate limit reached for model `synthetic-model` in organization `org_synthetic` service"
+    " tier `on_demand` on tokens per minute (TPM); Requested 1200, please try again in 2s"
+)
+
+
 def _provider_answering(status: int) -> OpenAICompatibleProvider:
     """A real OpenAICompatibleProvider whose HTTP calls get ``status`` from a fake server."""
     body = (
         {"choices": [{"message": {"content": "An answer."}}], "usage": {}}
         if status == 200
-        else {"error": {"message": "Rate limit reached"}}
+        else {"error": {"message": GROQ_RATE_LIMIT_MESSAGE}}
     )
     p = OpenAICompatibleProvider("https://llm.example/v1", "test-key")
     p._client = httpx.Client(

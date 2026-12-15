@@ -29,6 +29,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
+from typing import Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -40,9 +41,14 @@ from baby_sleep.schemas import (
     SleepBulkProblem,
     SleepBulkRow,
     SleepBulkRowResult,
-    require_tz,
 )
-from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, START_IN_FUTURE, WAKE_BEFORE_START
+from baby_sleep.services.sleep import (
+    END_IN_FUTURE,
+    OVERLAPS,
+    START_IN_FUTURE,
+    WAKE_BEFORE_START,
+    SleepRefusalCode,
+)
 from baby_sleep.sleepstats.store import refresh_for_change
 
 OVERLAPS_ROW = "Overlaps row {n} of this batch"
@@ -65,8 +71,12 @@ class _Span:
     end: datetime
 
 
+# The codes ``_problem`` can give: Add / Edit's four, and the two only a batch can have.
+BulkCheckCode = Literal[SleepRefusalCode, "naive_time", "overlaps_row"]
+
+
 def _problem(
-    index: int, field: str, kind: str, msg: str, other: int | None = None
+    index: int, field: str, kind: BulkCheckCode, msg: str, other: int | None = None
 ) -> SleepBulkProblem:
     """One problem of row ``index``, on ``field`` ("start_at" or "end_at"), in the shape of
     FastAPI's own validation errors. ``kind`` is the code the app translates, ``msg`` the
@@ -82,13 +92,13 @@ def _problem(
 
 
 def _is_aware(dt: datetime) -> bool:
-    """Whether ``dt`` carries a timezone offset: the same check as the API's ``AwareDatetime``
-    (``schemas.require_tz``), asked here instead of raised, so it can be listed per row."""
-    try:
-        require_tz(dt)
-    except ValueError:
-        return False
-    return True
+    """Whether ``dt`` carries a timezone offset: the same test as the API's ``AwareDatetime``
+    (``schemas.require_tz``), asked here instead of raised, so it can be listed per row.
+
+    Only the offset, not ``require_tz`` itself: that also refuses a time that overflows UTC,
+    which isn't a missing offset (``SleepBulkRow`` already refuses those, ``schemas.fits_utc``).
+    """
+    return dt.tzinfo is not None and dt.utcoffset() is not None
 
 
 def _own_problems(index: int, row: SleepBulkRow, now: datetime) -> list[SleepBulkProblem]:

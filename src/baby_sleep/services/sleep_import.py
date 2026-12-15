@@ -43,11 +43,13 @@ from baby_sleep import tuning
 from baby_sleep.models import Baby, FellAsleepHow, FellAsleepWhere, User
 from baby_sleep.schemas import (
     BULK_MAX_ROWS,
+    TOO_EARLY,
     SleepBulkProblem,
     SleepBulkRow,
     SleepImportFileProblem,
     SleepImportOut,
     SleepImportRow,
+    is_too_early,
 )
 from baby_sleep.services import sleep_bulk
 from baby_sleep.services.export import FORMULA_START, STILL_ASLEEP
@@ -283,6 +285,15 @@ def _cut_reading(value: object, tz: ZoneInfo, rounded: datetime | None) -> datet
 
 def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime | None:
     """A "Fell asleep" / "Woke up" cell as an instant, or None with the problem noted."""
+    try:
+        return _parse_time(value, tz, line, name)
+    except OverflowError:  # past year 9999 in UTC, e.g. 9999-12-31 23:00 in New York (#156)
+        line.problems.append((name, "bad_time", BAD_TIME))
+        return None
+
+
+def _parse_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime | None:
+    """``_read_time`` itself; may raise ``OverflowError`` at the far end of the calendar."""
     if isinstance(value, datetime):  # a real date cell in Excel: a wall-clock time
         # Excel keeps times as fractions of a day, so 20:00 can come back a hair early.
         wall = (value + timedelta(microseconds=500_000)).replace(tzinfo=None, microsecond=0)
@@ -305,10 +316,16 @@ def _read_time(value: object, tz: ZoneInfo, line: _Line, name: str) -> datetime 
         except ValueError:
             line.problems.append((name, "bad_time", BAD_TIME))
             return None
-        if parsed.tzinfo is not None:
-            return parsed
-        wall = parsed.replace(microsecond=0)
-    aware = _on_baby_clock(wall, tz)
+        # A time with its own offset is kept as written; one without is on the baby's clock.
+        wall = parsed if parsed.tzinfo is not None else parsed.replace(microsecond=0)
+    # The same rule as the API's (``schemas.not_too_early``), on the time as the file gives it,
+    # before any conversion: year 1 would overflow when converted to UTC (#156).
+    if is_too_early(wall):
+        line.problems.append((name, "too_early", TOO_EARLY))
+        return None
+    aware = wall if wall.tzinfo is not None else _on_baby_clock(wall, tz)
+    if aware is not None:
+        aware.astimezone(UTC)  # every later step works in UTC: overflow here, not later
     if aware is None:
         line.problems.append((name, "clock_gap", CLOCK_GAP))
     return aware

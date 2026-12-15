@@ -4,16 +4,17 @@ ticking, so tests that log sleeps "hours ago" can run at a fixed time of day."""
 import time
 from datetime import UTC, datetime, timedelta
 
+from baby_sleep import clock
 from baby_sleep.models import utcnow
 from baby_sleep.routers.stats import get_now
-from baby_sleep.services import auto_stop, export, sleep, sleep_import
+from baby_sleep.services import export, sleep, sleep_import
 from tests.conftest import ClockAt, today_at
 
 
 def test_every_app_clock_reads_the_moment(clock_at: ClockAt) -> None:
     moment = today_at(14)
     clock_at(moment)
-    for read in (sleep._now, utcnow, get_now, lambda: auto_stop.datetime.now(UTC)):
+    for read in (clock.server_now, sleep._now, utcnow, get_now):
         assert abs(read() - moment) < timedelta(seconds=5)
 
 

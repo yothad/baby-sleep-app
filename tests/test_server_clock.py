@@ -8,14 +8,18 @@ holds ``…10.617``, so the start it sent was 0.299 ms before the saved end, and
 overlap check refused it. Every "now" the server saves goes through ``server_now``.
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta, tzinfo
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep import clock
+from baby_sleep.models import Baby, EndReason, SleepSession, SleepSource
 from baby_sleep.routers.stats import get_now
 from baby_sleep.services import auto_stop, sleep
+from baby_sleep.tuning import STILL_ASLEEP_EXTRA_MIN
 from tests.conftest import World
 
 # A server-clock moment with microseconds, as in the issue.
@@ -46,13 +50,102 @@ def test_server_now_drops_the_microseconds() -> None:
 
 @pytest.mark.usefixtures("odd_clock")
 def test_every_saved_now_comes_from_server_now() -> None:
-    """The sleep service (start, stop, reopen), the prompts' clock (``get_now``: "Still
-    asleep" and the automatic stop it runs first) and the automatic stop's default all
-    read the same truncated clock."""
+    """The sleep service (start, stop, reopen) and the prompts' clock (``get_now``: "Still
+    asleep" and the automatic stop it runs first) read the same truncated clock. What the
+    automatic stop and "Still asleep" save is checked below, on the saved rows."""
     expected = ODD.replace(microsecond=617000)
     assert sleep._now() == expected
     assert get_now() == expected
-    assert auto_stop.server_now() == expected
+
+
+# ---- what is saved, read back from the database (review of #213) ----
+# A daytime moment (12:00:10.617299 in Israel), so the sleeps below are naps: their automatic
+# stop is start + limit (a night's could land on the whole-hour 09:00 clock cap instead,
+# which would hide a missing truncation).
+NOON = datetime(2026, 12, 8, 10, 0, 10, 617299, tzinfo=UTC)
+NOON_MS = NOON.replace(microsecond=617000)
+
+
+class _NoonClock(datetime):
+    """``datetime`` whose ``now()`` is ``NOON``."""
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+        return NOON.astimezone(tz) if tz else NOON.replace(tzinfo=None)
+
+
+@pytest.fixture
+def noon_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(clock, "datetime", _NoonClock)
+
+
+def _saved(factory: sessionmaker[Session], sid: str) -> SleepSession:
+    with factory() as db:
+        row = db.get(SleepSession, uuid.UUID(sid))
+        assert row is not None
+        return row
+
+
+def _close_overdue_at(factory: sessionmaker[Session], world: World, now: datetime) -> None:
+    with factory() as db:
+        baby = db.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        assert auto_stop.close_overdue(db, baby, now=now) is not None
+
+
+@pytest.mark.usefixtures("noon_clock")
+def test_the_automatic_stop_saves_whole_milliseconds(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A SLEEP with no time starts on the server's clock; its automatic stop (start + the
+    nap limit) is saved with whole milliseconds too."""
+    base = f"/api/babies/{world.baby_id}/sleep"
+    started = client.post(f"{base}/start", headers=world.mom)
+    assert started.status_code == 201, started.text
+    sid = str(started.json()["id"])
+    _close_overdue_at(db_session_factory, world, NOON + timedelta(days=1))
+    row = _saved(db_session_factory, sid)
+    assert row.start_at == NOON_MS
+    assert row.end_reason == EndReason.AUTO_LIMIT and row.end_at is not None
+    assert _whole_ms(row.end_at)
+
+
+@pytest.mark.usefixtures("noon_clock")
+def test_still_asleep_saves_whole_milliseconds(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """ "Still asleep" saves the answer's time (``reviewed_at``) from the server's clock, and
+    the automatic stop counted from it (``reviewed_at`` + STILL_ASLEEP_EXTRA_MIN) keeps
+    whole milliseconds."""
+    # A nap stopped automatically 5 minutes ago (whole seconds, as a phone would never send
+    # microseconds): its start + the nap limit is the stop time.
+    stopped = NOON.replace(microsecond=0) - timedelta(minutes=5)
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        nap = auto_stop.limits_for_sleep(baby, stopped).nap
+        row = SleepSession(
+            baby_id=baby.id,
+            start_at=stopped - nap,
+            end_at=stopped,
+            source=SleepSource.BUTTON,
+            end_reason=EndReason.AUTO_LIMIT,
+        )
+        db.add(row)
+        db.commit()
+        sid = str(row.id)
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep/prompt/review",
+        json={"sleep_id": sid, "answer": "still_asleep"},
+        headers=world.mom,
+    )
+    assert r.status_code == 204, r.text
+    reviewed = _saved(db_session_factory, sid).reviewed_at
+    assert reviewed == NOON_MS and _whole_ms(reviewed)
+    _close_overdue_at(db_session_factory, world, NOON + timedelta(days=1))
+    end = _saved(db_session_factory, sid).end_at
+    assert end == NOON_MS + timedelta(minutes=STILL_ASLEEP_EXTRA_MIN)
+    assert _whole_ms(end)
 
 
 def _js_ms(iso: str) -> str:

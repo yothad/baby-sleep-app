@@ -40,6 +40,7 @@ dev = [
     "playwright>=1.63,<1.64",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.3",
 ]
 rag = [
