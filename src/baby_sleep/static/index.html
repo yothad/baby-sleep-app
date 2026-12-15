@@ -220,6 +220,17 @@
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
 
+    <!-- Waiting taps the server refused (the offline queue, Yotam on #231): listed on this phone
+         only, for this person and baby, until dismissed. Filled by renderDroppedTaps(). Under
+         the bottom buttons, like the cards below, so the big button never moves for it (#17). -->
+    <div id="dropped-taps" class="nudge dropped-taps" role="status" hidden>
+      <div class="nudge-text">
+        <strong id="dropped-title"></strong>
+        <ul class="dropped-list" id="dropped-list"></ul>
+      </div>
+      <button class="nudge-close" id="dropped-dismiss" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+    </div>
+
     <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
          Below the bottom buttons, like the card under it: the big button and the three actions
          stay on screen without scrolling (#17), even on a short phone. -->

@@ -31,7 +31,12 @@ from baby_sleep.models import (
     Role,
     SleepSource,
 )
-from baby_sleep.services.sleep import END_IN_FUTURE, WAKE_BEFORE_START, SleepRefusalCode
+from baby_sleep.services.sleep import (
+    END_IN_FUTURE,
+    WAKE_BEFORE_START,
+    AnyRefusalCode,
+    SleepRefusalCode,
+)
 from baby_sleep.sleepstats.compare import WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
@@ -331,10 +336,13 @@ class SleepStop(SleepTags):
     """WAKE UP. ``at``: when the baby woke (now if left out). ``at_limit``: sent only by the
     late WAKE UP popup's "At the automatic stop time" (#157, #189), which sends the sleep's
     automatic stop time as ``at``. That end is the app's guess, so it is saved as an automatic
-    stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit."""
+    stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit.
+    ``sleep_id``: the sleep the parent saw running, sent only by a WAKE UP that waited on the
+    phone (#26); another sleep open now is refused with ``different_sleep_open``."""
 
     at: SleepTime | None = None
     at_limit: bool = False
+    sleep_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _limit_needs_a_time(self) -> Self:
@@ -370,7 +378,7 @@ class SleepRefusalOut(BaseModel):
     ``code`` the app translates (#112). A refusal with no code yet leaves ``code`` out."""
 
     detail: str
-    code: SleepRefusalCode | None = None
+    code: AnyRefusalCode | None = None
 
 
 class SleepOut(ORMModel):

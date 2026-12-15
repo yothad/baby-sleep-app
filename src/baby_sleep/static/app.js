@@ -3,7 +3,7 @@
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
-import { TapQueue, projectStatus, syncQueue } from "/tapqueue.js";
+import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -980,10 +980,17 @@ async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = st
 }
 /** POST /sleep/stop (isSleeping) or /sleep/start for ``babyId``, with ``at`` if given; returns
  *  the saved sleep. */
-function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false, onlyIf = null }) {
-  // atLimit: the late WAKE UP popup's "At the automatic stop time" (#189), with ``at`` = the
-  // limit. The server then saves that end as an automatic stop ("Was this right?" follows).
-  const body = at ? (atLimit ? { at, at_limit: true } : { at }) : undefined;
+function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false, sleepId = null, onlyIf = null }) {
+  let body;
+  if (at) {
+    body = { at };
+    // atLimit: the late WAKE UP popup's "At the automatic stop time" (#189), with ``at`` = the
+    // limit. The server then saves that end as an automatic stop ("Was this right?" follows).
+    if (atLimit) body.at_limit = true;
+    // sleepId: a waiting WAKE UP's sleep (the offline queue, Yotam on #231): the server ends
+    // only that one, never a newer sleep the other parent started meanwhile.
+    if (isSleeping && sleepId) body.sleep_id = sleepId;
+  }
   return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs, onlyIf });
 }
 /** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
@@ -1234,7 +1241,10 @@ async function saveTap(tap) {
  *  above; the offline queue's sync uses it too, #26). Only then is tapThatLanded worth asking. */
 function mayHaveLanded(tap, e) {
   const hints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
-  return e instanceof ApiError && e.status === 409 && hints.includes(e.message);
+  // A waiting WAKE UP that names its sleep (#231) gets "a different sleep is running" when it
+  // landed and the other parent started a new sleep after it.
+  const landedThenNewer = tap.isSleeping && e?.code === "different_sleep_open";
+  return e instanceof ApiError && e.status === 409 && (hints.includes(e.message) || landedThenNewer);
 }
 /** The server refused the tap. A WAKE UP refused as "not sleeping" is "ended" (no toast yet):
  *  the sleep has ended meanwhile, maybe stopped automatically (#29), and onBigButton says how
@@ -1342,6 +1352,8 @@ function hideTapRetrying() {
 // No duplicates: a waiting tap that already landed (only its answer was lost) is refused by
 // the server with 409, and sendQueued recognises it as this tap, like the retry does.
 const tapQueue = new TapQueue(store);
+// Waiting taps the server refused, listed on this phone only until dismissed (Yotam on #231).
+const droppedTaps = new DroppedTaps(store);
 // After a sync that left taps waiting, try again this long after, doubling each time up to the max.
 const SYNC_RETRY_MS = 5000, SYNC_RETRY_MAX_MS = 60_000;
 const sync = { running: false, timer: null, delayMs: 0 };
@@ -1361,7 +1373,10 @@ function withQueued(status) {
  *  says what it said before the queue existed. */
 function keepTap(tap) {
   if (!state.me?.id || !tap.at) return false;
-  const item = tapQueue.add({ userId: state.me.id, babyId: tap.babyId, isSleeping: tap.isSleeping, at: tap.at, atLimit: tap.atLimit });
+  // sleepId: the sleep on screen when WAKE UP was tapped (null when that sleep was itself
+  // waiting on the phone: the sync names it once its SLEEP is sent).
+  const item = tapQueue.add({ userId: state.me.id, babyId: tap.babyId, isSleeping: tap.isSleeping, at: tap.at,
+    atLimit: tap.atLimit, sleepId: tap.sleepId });
   if (!item) return false;
   hideTapRetrying();
   if (state.baby?.id === tap.babyId) state.status = withQueued(state.status);
@@ -1376,6 +1391,28 @@ function renderSyncStatus() {
   const line = $("sync-status");
   line.hidden = !n;
   line.textContent = n ? tn("sync.waiting", n, { n }) : "";
+  renderDroppedTaps();
+}
+/** The notice under it: "1 tap not saved: see the log", with each refused tap's kind, time and
+ *  why, for the person signed in and the baby on screen; hidden when there is none. */
+function renderDroppedTaps() {
+  const list = state.me?.id && state.baby ? droppedTaps.forBaby(state.me.id, state.baby.id) : [];
+  $("dropped-taps").hidden = !list.length;
+  $("dropped-title").textContent = list.length ? tn("sync.notSaved", list.length, { n: list.length }) : "";
+  const ul = $("dropped-list");
+  ul.textContent = "";
+  for (const x of list) {
+    const li = document.createElement("li");
+    li.textContent = t("sync.notSavedItem", { kind: t(x.isSleeping ? "main.wakeUp" : "main.sleep"),
+      when: `${fmtDay(x.at)} ${fmtTime(x.at)}`, why: t(`sync.why.${x.kind}`) });
+    ul.append(li);
+  }
+}
+/** Dismiss: forget this person's not-saved taps for this baby (only on the phone: they were
+ *  never on the server). */
+function dismissDroppedTaps() {
+  if (state.me?.id && state.baby) droppedTaps.dismiss(state.me.id, state.baby.id);
+  renderDroppedTaps();
 }
 /** Try the waiting taps again a little later (unless a try is already planned or running). */
 function scheduleSync() {
@@ -1401,6 +1438,8 @@ async function syncTaps() {
   let result;
   try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS, ownTap); }
   finally { sync.running = false; }
+  // Listed on the phone for the person who tapped, also if they signed out meanwhile.
+  for (const { item, kind } of result.dropped) droppedTaps.add(item, kind);
   // Signed out meanwhile: nothing of theirs to show. Someone else signed in: their own
   // waiting taps couldn't start while this sync ran, so plan a try for them (QA on #231).
   if (state.me?.id !== userId) { if (state.me) scheduleSync(); return; }
@@ -1418,7 +1457,8 @@ async function syncTaps() {
  *  Never resent without its time: hours later, the server's "now" would be wrong. */
 async function sendQueued(item) {
   const onlyIf = () => ownTap(item); // and never with someone else's session (apiFetch's 401)
-  try { return await postStartOrStop(item.isSleeping, item.at, { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit, onlyIf }); }
+  const opts = { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit, sleepId: item.sleepId, onlyIf };
+  try { return await postStartOrStop(item.isSleeping, item.at, opts); }
   catch (e) {
     // Not for the check either once someone else has signed in: syncQueue then keeps it.
     if (!mayHaveLanded(item, e) || !ownTap(item)) throw e;
@@ -3508,6 +3548,7 @@ $("offline-retry").addEventListener("click", retryOffline);
 $("loading-retry").addEventListener("click", () => location.reload());
 window.addEventListener("online", onOnline);
 window.addEventListener("online", syncTaps); // waiting taps go as soon as the phone is back (#26)
+$("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("add-family-btn").addEventListener("click", openAddFamily);

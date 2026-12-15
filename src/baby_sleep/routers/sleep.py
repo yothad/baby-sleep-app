@@ -124,6 +124,7 @@ def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut
             at=body.at,
             tags=body.tag_changes(),
             at_limit=body.at_limit,
+            sleep_id=body.sleep_id,
         )
     except svc.SleepError as e:
         raise _conflict(e) from e

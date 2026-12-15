@@ -220,3 +220,111 @@ test("a refusal that arrives after another person signed in is not a reason to d
   assert.deepEqual(result.dropped, []);
   assert.equal(q.forUser("A").length, 1);
 });
+
+// ---------- a waiting WAKE UP names the sleep it saw (Yotam on #231, question c) ----------
+
+test("a WAKE UP keeps the id of the sleep the parent saw; old items without one still load", () => {
+  const store = memoryStore();
+  const q = new mod.TapQueue(store);
+  q.add(tap({ isSleeping: true, sleepId: "s1" }));
+  q.add(tap({ isSleeping: true, at: "2026-12-07T02:00:00.000Z" })); // seen sleep was itself waiting
+  assert.deepEqual(new mod.TapQueue(store).forUser("u1").map((i) => i.sleepId), ["s1", null]);
+  // An item stored by the previous version has no sleepId at all.
+  store.set(mod.TAP_QUEUE_KEY, JSON.stringify([
+    { id: "1", userId: "u1", babyId: "baby-a", isSleeping: true, at: "2026-12-07T01:12:00.250Z" },
+    { id: "2", userId: "u1", babyId: "baby-a", isSleeping: true, at: "2026-12-07T01:12:00.250Z", sleepId: 7 },
+  ]));
+  assert.deepEqual(new mod.TapQueue(store).all().map((i) => i.id), ["1"], "a sleepId that isn't text is not ours");
+});
+
+test("a SLEEP sent by the sync names its sleep for the WAKE UP waiting behind it", async () => {
+  const store = memoryStore();
+  const q = new mod.TapQueue(store);
+  q.add(tap());
+  q.add(tap({ babyId: "baby-b" })); // another baby's SLEEP in between
+  q.add(tap({ isSleeping: true, at: "2026-12-07T02:00:00.000Z" }));
+  const sent = [];
+  let n = 0;
+  // The WAKE UP fails (no answer) on this sync: the id must still be there next time.
+  const send = async (item) => {
+    sent.push([item.babyId, item.isSleeping, item.sleepId ?? null]);
+    if (item.isSleeping) throw apiError("x", 0);
+    return { id: `new-${++n}` };
+  };
+  await mod.syncQueue(q, "u1", send, FUTURE);
+  assert.deepEqual(sent, [["baby-a", false, null], ["baby-b", false, null], ["baby-a", true, "new-1"]]);
+  assert.equal(new mod.TapQueue(store).forUser("u1")[0].sleepId, "new-1", "kept on the phone");
+});
+
+test("a WAKE UP that already names a sleep keeps it", async () => {
+  const q = new mod.TapQueue(memoryStore());
+  q.add(tap({ isSleeping: true, sleepId: "seen" }));
+  const sent = [];
+  await mod.syncQueue(q, "u1", async (item) => { sent.push(item.sleepId); return { id: "other" }; }, FUTURE);
+  assert.deepEqual(sent, ["seen"]);
+});
+
+test("a 409 different_sleep_open drops the WAKE UP as \"otherSleep\"", async () => {
+  const q = new mod.TapQueue(memoryStore());
+  q.add(tap({ isSleeping: true, sleepId: "s1" }));
+  const refused = Object.assign(apiError("A different sleep is running now", 409), { code: "different_sleep_open" });
+  const result = await mod.syncQueue(q, "u1", async () => { throw refused; }, FUTURE);
+  assert.deepEqual(result.dropped.map((d) => d.kind), ["otherSleep"]);
+  assert.deepEqual(q.all(), []);
+});
+
+// ---------- dropped taps, listed on the phone only (Yotam on #231, question a) ----------
+
+const dropped = (over = {}) => ({ item: { id: "x", ...tap(over) }, kind: "refused" });
+
+test("dropped taps are kept per person and baby, newest last, and survive a reload", () => {
+  const store = memoryStore();
+  const d = new mod.DroppedTaps(store);
+  d.add(dropped().item, "refused");
+  d.add(dropped({ isSleeping: true, at: "2026-12-07T02:00:00.000Z" }).item, "otherSleep");
+  d.add(dropped({ babyId: "baby-b" }).item, "access");
+  d.add(dropped({ userId: "u2" }).item, "future");
+  const again = new mod.DroppedTaps(store);
+  assert.deepEqual(again.forBaby("u1", "baby-a").map((x) => [x.isSleeping, x.at, x.kind]), [
+    [false, "2026-12-07T01:12:00.250Z", "refused"],
+    [true, "2026-12-07T02:00:00.000Z", "otherSleep"],
+  ]);
+  assert.equal(again.forBaby("u1", "baby-b").length, 1);
+  assert.equal(again.forBaby("u2", "baby-a").length, 1);
+  assert.deepEqual(Object.keys(again.forBaby("u1", "baby-a")[0]).sort(),
+    ["at", "babyId", "isSleeping", "kind", "userId"], "only what the notice shows");
+});
+
+test("at most a few dropped taps per person and baby: the oldest go first", () => {
+  const d = new mod.DroppedTaps(memoryStore());
+  for (let i = 0; i < mod.DROPPED_TAPS_MAX + 3; i++) {
+    d.add(dropped({ at: new Date(Date.UTC(2026, 11, 7, 1, i)).toISOString() }).item, "refused");
+  }
+  d.add(dropped({ babyId: "baby-b" }).item, "refused");
+  const kept = d.forBaby("u1", "baby-a");
+  assert.equal(kept.length, mod.DROPPED_TAPS_MAX);
+  assert.equal(kept.at(-1).at, new Date(Date.UTC(2026, 11, 7, 1, mod.DROPPED_TAPS_MAX + 2)).toISOString());
+  assert.equal(d.forBaby("u1", "baby-b").length, 1, "another baby's list has its own cap");
+});
+
+test("dismiss clears one person's list for one baby only", () => {
+  const d = new mod.DroppedTaps(memoryStore());
+  d.add(dropped().item, "refused");
+  d.add(dropped({ babyId: "baby-b" }).item, "refused");
+  d.add(dropped({ userId: "u2" }).item, "refused");
+  d.dismiss("u1", "baby-a");
+  assert.deepEqual(d.forBaby("u1", "baby-a"), []);
+  assert.equal(d.forBaby("u1", "baby-b").length, 1);
+  assert.equal(d.forBaby("u2", "baby-a").length, 1);
+});
+
+test("broken dropped-taps storage is ignored, and a phone that stores nothing doesn't throw", () => {
+  const store = memoryStore();
+  store.set(mod.DROPPED_TAPS_KEY, "not json");
+  assert.deepEqual(new mod.DroppedTaps(store).forBaby("u1", "baby-a"), []);
+  store.set(mod.DROPPED_TAPS_KEY, JSON.stringify([{ userId: "u1", babyId: "baby-a", isSleeping: false, at: "bad", kind: "refused" }, 3]));
+  assert.deepEqual(new mod.DroppedTaps(store).forBaby("u1", "baby-a"), []);
+  const none = new mod.DroppedTaps(memoryStore({ broken: true }));
+  none.add(dropped().item, "refused");
+  assert.deepEqual(none.forBaby("u1", "baby-a"), []);
+});

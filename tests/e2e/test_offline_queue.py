@@ -9,12 +9,12 @@ The queue's logic and the app's side are tested in node (``tests/test_offline_qu
 """
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import App, en
+from tests.e2e.harness import App, en, new_person
 
 API = "**/api/**"
 # A first tap is kept after its retry and last look: about 5 s (TAP_RETRY_MS + TAP_CHECK_WAIT_MS).
@@ -121,3 +121,49 @@ def test_a_tap_kept_offline_is_sent_when_the_app_reopens(app: App) -> None:
     [sleep] = family.api.sleeps(family.baby_id)
     assert _when(sleep["start_at"]) == _when(tap["at"])
     assert _waiting(page) == []
+
+
+def test_a_waiting_wake_up_never_ends_the_other_parents_newer_sleep(app: App) -> None:
+    """Yotam on #231: (c) a WAKE UP kept offline names the sleep the parent saw, so after the
+    other parent ended it and started another, the server refuses it instead of ending theirs;
+    (a) the refused tap is then listed on the phone ("1 tap not saved: see the log") with its
+    kind and time, until dismissed. Nothing about it is sent anywhere."""
+    family = app.new_family()
+    dad = app.join(family, app.auth.add(new_person("dad")), "parent")
+    base = f"/api/babies/{family.baby_id}/sleep"
+    seen = family.api.post(
+        f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
+    )
+    page = app.open(family.parent)
+    big = page.locator("#big-btn")
+    expect(big).to_have_class("big-btn sleeping")
+    _offline(page)
+
+    big.click()  # WAKE UP, kept after the retry
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    [wake] = _waiting(page)
+    assert wake["isSleeping"] and wake["sleepId"] == seen["id"]
+    # Meanwhile, on dad's phone: he ended that sleep and started a new one.
+    dad.post(f"{base}/stop", json={"at": (datetime.now(UTC) - timedelta(minutes=30)).isoformat()})
+    newer = dad.post(
+        f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(seconds=2)).isoformat()}
+    )
+
+    _back_online(page)
+    expect(page.locator("#toast")).to_have_text(en("sync.dropped.otherSleep"))
+    notice = page.locator("#dropped-taps")
+    expect(notice).to_be_visible()
+    expect(page.locator("#dropped-title")).to_have_text(en("sync.notSaved.one"))
+    expect(page.locator("#dropped-list li")).to_have_count(1)
+    expect(page.locator("#dropped-list li")).to_contain_text(en("main.wakeUp"))
+    expect(page.locator("#dropped-list li")).to_contain_text(en("sync.why.otherSleep"))
+    expect(big).to_have_class("big-btn sleeping")  # dad's sleep, still running
+    rows = family.api.sleeps(family.baby_id)
+    assert [r["id"] for r in rows if r["end_at"] is None] == [newer["id"]]
+    assert _waiting(page) == []
+
+    page.reload()  # kept on the phone, until dismissed
+    expect(notice).to_be_visible()
+    page.locator("#dropped-dismiss").click()
+    expect(notice).to_be_hidden()
+    assert page.evaluate("localStorage.getItem('droppedTaps')") is None

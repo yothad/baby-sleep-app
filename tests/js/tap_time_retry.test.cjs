@@ -73,19 +73,22 @@ const CODE = [
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when",
-    "tapQueue", "SYNC_RETRY_MS", "sync"].map(constLine),
+    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen", "endedMeanwhile",
     // The offline queue (#26).
-    "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap"].map((n) => topLevel(n)),
+    "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap",
+    "renderDroppedTaps", "dismissDroppedTaps"].map((n) => topLevel(n)),
+  // The "not saved" notice's Dismiss button, wired as at the bottom of app.js (#231).
+  ...APP_JS.split("\n").filter((line) => line.startsWith('$("dropped-')),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("overdue-')),
   // The "Earlier…" sheet's Save and Cancel, which the "stopped automatically" question reuses.
   ...APP_JS.split("\n").filter((line) => ['$("when-form")', '$("when-cancel")', '$("when-close")'].some((p) => line.startsWith(p))),
-  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue, stopSync };",
+  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue, stopSync, droppedTaps };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast). */
@@ -128,7 +131,8 @@ const T0 = Date.parse("2026-12-07T01:12:00.250Z"); // 03:12 in Israel, the 03:00
 function fakeServer(clock, ApiError) {
   const sleeps = { "baby-a": [], "baby-b": [] };
   let n = 0;
-  const refuse = (msg, status = 409) => { throw new ApiError(msg, status); };
+  // A 409 may carry a fixed code (#112), like the real one's ``code``.
+  const refuse = (msg, status = 409, code = null) => { throw Object.assign(new ApiError(msg, status), code ? { code } : {}); };
   const open = (baby) => sleeps[baby].find((s) => !s.end_at);
   const out = (s) => ({ ...s, comment_count: 0, notes: null,
     duration_minutes: s.end_at ? (Date.parse(s.end_at) - Date.parse(s.start_at)) / 6e4 : null });
@@ -164,6 +168,8 @@ function fakeServer(clock, ApiError) {
       // Never replaces an automatic stop (#29, Yotam on PR #157): only an open sleep.
       const s = open(baby);
       if (!s) refuse("Baby is not sleeping");
+      // A waiting WAKE UP names the sleep it saw (Yotam on #231): another open sleep is refused.
+      if (body?.sleep_id && body.sleep_id !== s.id) refuse("A different sleep is running now", 409, "different_sleep_open");
       if (at && Date.parse(at) > clock.server) refuse("Wake-up time cannot be in the future");
       const end = at ?? now;
       if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
@@ -227,7 +233,7 @@ function sandbox({ store = null, userId = null } = {}) {
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {},
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
-    fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    fmtTime: (iso) => iso, fmtClock: () => "0:00", fmtDay: (iso) => `day(${iso})`,
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
     fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
@@ -1727,4 +1733,102 @@ test("queue: a waiting tap is sent with a check that its person is still the one
   assert.equal(checks[0](), true);
   s.ctx.state.me = { id: "u2", babies: BABIES };
   assert.equal(checks[0](), false);
+});
+
+// ---------- a waiting WAKE UP names its sleep; refused taps listed on the phone (Yotam on #231) ----------
+
+/** Baby A asleep in sleep ``id`` (started an hour before T0), on the main screen as u1. */
+async function asleepOnQueue(id = "seen") {
+  const s = await queueOnMain();
+  s.server.sleeps["baby-a"].push({ id, baby_id: "baby-a", start_at: iso(T0 - 60 * 6e4), end_at: null });
+  await s.app.refreshStatus();
+  assert.equal(s.$("big-text").textContent, "main.wakeUp");
+  return s;
+}
+
+test("queue (c): a waiting WAKE UP never ends the other parent's newer sleep; it is listed as not saved", async () => {
+  const s = await asleepOnQueue();
+  await tapWhileUnreachable(s); // WAKE UP at T0, kept
+  assert.deepEqual(s.queued().map((i) => [i.isSleeping, i.sleepId]), [[true, "seen"]], "names the sleep on screen");
+  // Meanwhile the other parent ended that sleep and started a new one.
+  s.server.sleeps["baby-a"][0].end_at = iso(T0 - 30 * 6e4);
+  s.server.sleeps["baby-a"].push({ id: "newer", baby_id: "baby-a", start_at: iso(T0 - 10 * 6e4), end_at: null });
+
+  await s.app.syncTaps(); await s.tick();
+  assert.deepEqual(plain(s.posts("/stop").at(-1).body), { at: iso(T0), sleep_id: "seen" });
+  assert.equal(s.server.sleeps["baby-a"][1].end_at, null, "their new sleep is still running");
+  assert.deepEqual(s.queued(), []);
+  assert.equal(s.lastToast(), "sync.dropped.otherSleep");
+  // The notice on the phone (question a): how many, and each tap's kind and time.
+  assert.equal(s.$("dropped-taps").hidden, false);
+  assert.equal(s.$("dropped-title").textContent, "sync.notSaved 1");
+  assert.deepEqual(s.$("dropped-list").children.map((li) => li.textContent),
+    [`sync.notSavedItem ${JSON.stringify({ kind: "main.wakeUp", when: `day(${iso(T0)}) ${iso(T0)}`, why: "sync.why.otherSleep" })}`]);
+});
+
+test("queue (c): SLEEP and WAKE UP both waiting: the WAKE UP names the sleep its SLEEP just made", async () => {
+  const s = await queueOnMain();
+  s.ctx.navigator.onLine = false; // both taps go straight to the queue
+  await s.app.onBigButton(); await s.tick();
+  s.clock.phone += 20 * 6e4; s.clock.server += 20 * 6e4;
+  await s.app.onBigButton(); await s.tick();
+  assert.deepEqual(s.queued().map((i) => [i.isSleeping, i.sleepId]), [[false, null], [true, null]],
+    "the sleep on screen was itself waiting: no id yet");
+  s.ctx.navigator.onLine = true;
+  await s.app.syncTaps(); await s.tick();
+  const [sleep] = s.server.sleeps["baby-a"];
+  assert.equal(plain(s.posts("/stop").at(-1).body).sleep_id, sleep.id);
+  assert.equal(Date.parse(sleep.end_at), s.clock.phone);
+  assert.equal(s.lastToast(), "sync.done");
+  assert.equal(s.$("dropped-taps").hidden, true);
+});
+
+test("queue (c): a WAKE UP that landed, then a newer sleep by the other parent: counted as sent, not listed", async () => {
+  const s = await asleepOnQueue();
+  s.ctx.navigator.onLine = false;
+  await s.app.onBigButton(); await s.tick();
+  // It reached the server after all (only the answer was lost), and the other parent started again.
+  s.server.sleeps["baby-a"][0].end_at = iso(T0).replace("Z", "000+00:00");
+  s.server.sleeps["baby-a"].push({ id: "newer", baby_id: "baby-a", start_at: iso(T0 + 6e4), end_at: null });
+  s.clock.phone += 5 * 6e4; s.clock.server += 5 * 6e4;
+  s.ctx.navigator.onLine = true;
+  await s.app.syncTaps(); await s.tick();
+  assert.deepEqual(s.queued(), []);
+  assert.equal(s.lastToast(), "sync.done");
+  assert.equal(s.$("dropped-taps").hidden, true);
+  assert.equal(s.server.sleeps["baby-a"][1].end_at, null);
+});
+
+test("queue (a): the not-saved notice is per baby, and Dismiss clears it without asking the server", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  s.faults.push({ match: "/sleep/start", kind: { status: 403, message: "No access to this baby" } });
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.$("dropped-taps").hidden, false);
+  assert.equal(s.$("dropped-list").children.length, 1);
+  assert.match(s.$("dropped-list").children[0].textContent, /main\.sleep.*sync\.why\.access/);
+
+  s.app.selectBaby("baby-b");
+  await s.app.refreshStatus(); await s.tick();
+  assert.equal(s.$("dropped-taps").hidden, true, "baby B has nothing dropped");
+  s.app.selectBaby("baby-a");
+  await s.app.refreshStatus(); await s.tick();
+  assert.equal(s.$("dropped-taps").hidden, false, "still there for baby A until dismissed");
+
+  const before = s.requests.length;
+  s.$("dropped-dismiss").click(); await s.tick();
+  assert.equal(s.$("dropped-taps").hidden, true);
+  assert.deepEqual(s.app.droppedTaps.all(), []);
+  assert.equal(s.requests.length, before, "nothing sent: the list lives on the phone only");
+});
+
+test("queue (a): another person signed in on the phone doesn't see the first one's not-saved taps", async () => {
+  const s = await queueOnMain();
+  await tapWhileUnreachable(s);
+  s.faults.push({ match: "/sleep/start", kind: { status: 404, message: "Baby not found" } });
+  await s.app.syncTaps(); await s.tick();
+  assert.equal(s.$("dropped-taps").hidden, false);
+  s.ctx.state.me = { id: "u2", babies: BABIES };
+  await s.app.refreshStatus(); await s.tick();
+  assert.equal(s.$("dropped-taps").hidden, true);
 });

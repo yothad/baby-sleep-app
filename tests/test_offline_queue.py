@@ -40,6 +40,13 @@ KEYS = (
     "sync.dropped.access",
     "sync.dropped.future",
     "sync.dropped.refused",
+    "sync.dropped.otherSleep",
+    "sync.notSaved",
+    "sync.notSaved.one",
+    "sync.why.access",
+    "sync.why.future",
+    "sync.why.refused",
+    "sync.why.otherSleep",
 )
 
 
@@ -115,6 +122,9 @@ def test_strings_in_english_and_hebrew() -> None:
         for key in KEYS:
             assert strings.get(key), (lang, key)
         assert "{n}" in strings["sync.waiting"], lang
+        assert "{n}" in strings["sync.notSaved"], lang
+        # Each not-saved tap: its kind, time and why, in the order this language reads them.
+        assert all(f"{{{v}}}" in strings["sync.notSavedItem"] for v in ("kind", "when", "why"))
     he = json.loads((STATIC / "locales" / "he.json").read_text("utf-8"))
     assert all(re.search(r"[֐-׿]", he[k]) for k in KEYS), "Hebrew, not English"
 
@@ -122,8 +132,77 @@ def test_strings_in_english_and_hebrew() -> None:
 def test_status_line_and_service_worker() -> None:
     html = (STATIC / "index.html").read_text("utf-8")
     assert 'id="sync-status"' in html
+    assert 'id="dropped-taps"' in html and 'id="dropped-dismiss"' in html
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 61
+    assert version >= 67
     assert '"/tapqueue.js"' in sw, "the queue module works offline too"
     assert 'from "/tapqueue.js"' in APP_JS
+
+
+# ---------- a waiting WAKE UP names the sleep it saw (Yotam on #231, question c) ----------
+
+
+def test_a_waiting_wake_up_never_ends_the_other_parents_newer_sleep(
+    client: TestClient, world: World
+) -> None:
+    """Mom's phone saw sleep 1 running and kept her WAKE UP offline. Meanwhile dad ended
+    sleep 1 and started sleep 2. When mom's WAKE UP syncs, it names sleep 1, so the server
+    refuses it (409 with a fixed code) instead of ending dad's sleep 2 at mom's tap time."""
+    base = f"/api/babies/{world.baby_id}/sleep"
+    first = client.post(f"{base}/start", json={"at": _tap(120)}, headers=world.mom).json()
+    mom_wake = _tap(30)  # kept on mom's phone, not sent yet
+    client.post(f"{base}/stop", json={"at": _tap(60)}, headers=world.dad)
+    second = client.post(f"{base}/start", json={"at": _tap(20)}, headers=world.dad).json()
+
+    r = client.post(
+        f"{base}/stop", json={"at": mom_wake, "sleep_id": first["id"]}, headers=world.mom
+    )
+    assert r.status_code == 409
+    assert r.json()["code"] == "different_sleep_open"
+    assert r.json()["detail"] == "A different sleep is running now"
+    still = client.get(f"{base}/status", headers=world.mom).json()
+    assert still["is_sleeping"] and still["current"]["id"] == second["id"], (
+        "dad's sleep is untouched"
+    )
+
+
+def test_a_wake_up_that_names_the_open_sleep_ends_it(client: TestClient, world: World) -> None:
+    base = f"/api/babies/{world.baby_id}/sleep"
+    sleep = client.post(f"{base}/start", json={"at": _tap(60)}, headers=world.mom).json()
+    wake = _tap(5)
+    r = client.post(f"{base}/stop", json={"at": wake, "sleep_id": sleep["id"]}, headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == sleep["id"] and _same_instant(r.json()["end_at"], wake)
+
+
+def test_a_wake_up_without_a_sleep_id_works_as_before(client: TestClient, world: World) -> None:
+    """The field is optional: online taps and older app versions send no id."""
+    base = f"/api/babies/{world.baby_id}/sleep"
+    client.post(f"{base}/start", json={"at": _tap(60)}, headers=world.mom)
+    assert client.post(f"{base}/stop", json={"at": _tap(5)}, headers=world.mom).status_code == 200
+    client.post(f"{base}/start", headers=world.mom)
+    assert client.post(f"{base}/stop", headers=world.mom).status_code == 200
+
+
+def test_a_named_sleep_with_nothing_open_is_still_not_sleeping(
+    client: TestClient, world: World
+) -> None:
+    """Already ended (maybe by this very tap, its answer lost): the usual "not sleeping", which
+    the app checks against its own tap having landed."""
+    base = f"/api/babies/{world.baby_id}/sleep"
+    sleep = client.post(f"{base}/start", json={"at": _tap(60)}, headers=world.mom).json()
+    wake = _tap(5)
+    body = {"at": wake, "sleep_id": sleep["id"]}
+    assert client.post(f"{base}/stop", json=body, headers=world.mom).status_code == 200
+    again = client.post(f"{base}/stop", json=body, headers=world.mom)
+    assert again.status_code == 409
+    assert again.json() == {"detail": "Baby is not sleeping"}
+
+
+def test_a_sleep_id_that_is_not_an_id_is_refused(client: TestClient, world: World) -> None:
+    base = f"/api/babies/{world.baby_id}/sleep"
+    client.post(f"{base}/start", json={"at": _tap(60)}, headers=world.mom)
+    r = client.post(f"{base}/stop", json={"sleep_id": "nope"}, headers=world.mom)
+    assert r.status_code == 422
+    assert client.get(f"{base}/status", headers=world.mom).json()["is_sleeping"]
