@@ -57,13 +57,13 @@ Support tasks from the command line (`uv run baby-sleep --help` lists them all):
 
 ## Deploying
 
-Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI and nightly encrypted backups. `main` deploys to the live app; `dev` deploys to a separate staging app with its own Supabase project ([docs/DEVELOPMENT.md §3](docs/DEVELOPMENT.md#3-branches-commits-and-pr-titles)).
+Production runs on **Render** (app) + **Supabase** (Postgres), with GitHub Actions for CI. Backups are made by hand before each release (below). `main` deploys to the live app; `dev` deploys to a separate staging app with its own Supabase project ([docs/DEVELOPMENT.md §3](docs/DEVELOPMENT.md#3-branches-commits-and-pr-titles)).
 **Step-by-step setup: [docs/SETUP.md](docs/SETUP.md).**
 
 ```
 phones (installed web app) ──HTTPS──▶ Render (Dockerfile) ──▶ Supabase Postgres
                                           ▲                        │
-GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup ◀─────┘ (encrypted, 90 days)
+GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   Yotam's PC ◀─pg_dump─┘ (by hand before each release, from Jan 2027; encrypted, newest 5)
 ```
 
 ## Production safeguards
@@ -76,7 +76,7 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   nightly backup
   - checks that `requirements.txt` matches `uv.lock`;
   - builds the Docker image.
   Render deploys only after CI passes.
-- **Nightly backup** (`.github/workflows/backup.yml`): `pg_dump`, encrypted with AES-256 using a passphrase only you have, and kept 90 days. Supabase's free plan has no backups of its own.
+- **Backups:** a `pg_dump` of production run by hand on Yotam's PC **before every release, from January 2027** (`docs/SETUP.md` §4); encrypted with `gpg` and kept on his PC (newest 5); the release PR reminds him. Supabase's free plan has no backups of its own, and there is no automatic backup: this repo is public, and anyone can download a public repo's Actions artifacts.
 - **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS and security headers, and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
 - **Sentry:** optional error reporting. Set `SENTRY_DSN` to turn it on. No personal data is sent.
