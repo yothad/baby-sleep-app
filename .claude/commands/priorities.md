@@ -9,7 +9,7 @@ Run a priorities session with Yotam (`docs/DEVELOPMENT.md` §4).
 3. Go through them **one at a time** (questions first if they block work):
    - what it is in plain words, how big (small / medium / large), which milestone in `docs/product/ROADMAP.md` it serves (or none), and whether it touches a flagged area (DEVELOPMENT.md §2);
    - for a large feature: suggest `needs-spec` (a PRD before building, `docs/prd/README.md`);
-   - your suggested **milestone** (every triaged issue gets one; agents build only the current milestone, so a bug in today's app usually goes in the current one) and priority inside it (P1 next, P2 soon, P3 last), or recommended option, with one line why;
+   - your suggested **milestone** (every triaged issue gets one, DEVELOPMENT.md §4 "What gets worked on, in order"; a bug in today's app usually goes in the current one) and priority inside it (P1 next, P2 soon, P3 last), or recommended option, with one line why;
    - wait for Yotam's answer before moving on. Group similar small items if he prefers.
 4. Apply his answers on GitHub: milestone (REST: `PATCH /repos/yothad/baby-sleep-app/issues/{n}` with `milestone=<number>`), priority label, remove `needs-triage`; for questions, post his answer as a comment and remove `needs-decision`. Close duplicates or items he rejects, with a one-line reason.
 5. If the order of features changed, update `docs/BACKLOG.md` on a `docs/` branch and open a PR. If the milestones changed, update `docs/product/ROADMAP.md` (and its change log) in the same PR. If an answer sets a lasting rule, add a decision record (`docs/decisions/`).

@@ -23,21 +23,16 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
 5. **Scope:**
    - Only this issue. Branch name and PR title follow DEVELOPMENT.md §3.
    - No chatbot logic changed (the chat screen is fine).
-   - Flagged areas (database, access, deploy/CI, deleting data, env vars, services; DEVELOPMENT.md §2): the PR's "Needs your OK" section states the plan and every question with the chosen option, and the code matches it. Point out any question the developer missed.
-   - Shared files touched → the chatbot check passed (run it yourself: DEVELOPMENT.md §2).
-   - Shared files explained.
+   - Flagged areas (DEVELOPMENT.md §2): "Needs your OK" states the plan and every question with the chosen option, and the code matches it. Point out any question the developer missed.
+   - Shared files explained, and the chatbot check passed (run it yourself, DEVELOPMENT.md §2).
    - New dependencies listed with a reason, free and open source; no paid services.
 6. **UI:** strings are in `locales/en.json` and `locales/he.json` (none hard-coded), Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
-7. **Readability and structure** (DEVELOPMENT.md §6):
-   - Could the owner (a data scientist) follow this in six months? Docstrings, why-comments, type hints.
-   - No duplicated code: search for similar logic elsewhere; anything repeated belongs in one shared place.
-   - Classes used the Python way: models, schemas, services; route handlers and small helpers stay functions.
-   - Simplest design that works? Docs updated?
-8. **App logic and done:** every change in behaviour is in `docs/APP_LOGIC.md`, marked 🟡 dev only with the production behaviour next to it (a PR that changes behaviour without it is a **must fix**); every point of the issue's **Done when** is met.
+7. **Readability and structure** (DEVELOPMENT.md §6 "Code standards"): could the owner (a data scientist) follow this in six months? Search for similar logic elsewhere (no duplicated code). Simplest design that works? Docs updated?
+8. **App logic and done:** `docs/APP_LOGIC.md` updated as the definition of done says (DEVELOPMENT.md §6; missing for a change in behaviour is a **must fix**); every point of the issue's **Done when** is met.
 
 **Check that the new tests fail without the change.** Undo the PR's code changes while keeping its tests: `git diff origin/dev...HEAD -- src/ migrations/ > /tmp/pr.diff && git apply -R /tmp/pr.diff`, run the new and changed tests (they must fail, for the reason the issue describes), then put the code back with `git apply /tmp/pr.diff` and run them again (they must pass). Check `git status` is clean of stray changes afterwards. A new test that passes without the change proves nothing: that's a **must fix**. Pure refactors and docs PRs say so and skip this.
 
-Run `uv run baby-sleep recompute-stats` on your working database, then run the checks yourself rather than trusting the PR text: `ruff`, `mypy`, and the PR's new and changed test files plus the existing tests of the code it touches. Not the whole suite: the orchestrator runs it once, on local Postgres, before the PR is marked ready (DEVELOPMENT.md §4, "When the tests run").
+Run `uv run baby-sleep recompute-stats` on your working database (DEVELOPMENT.md §4 "Every agent run starts with fresh stats"), then run the checks yourself rather than trusting the PR text: `ruff`, `mypy`, and the PR's new and changed test files plus the existing tests of the code it touches. Not the whole suite (DEVELOPMENT.md §4 "When the tests run").
 
 ## Verdict
 Comment on the PR with:
