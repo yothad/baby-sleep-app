@@ -402,33 +402,40 @@ def test_two_phones_opening_the_same_thread_at_once(
         assert db.query(CommentRead).count() == 1
 
 
-def test_a_consultant_let_back_in_starts_afresh(
+def test_a_consultant_let_back_in_sees_what_was_written_while_away(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """An ended consultant whose access a parent extends again (or who accepts a new
-    invitation) isn't shown everything written while they were away as new, like a new
-    member. Their own old unread comments stay new for the parents (never read)."""
+    """An ended consultant whose access a parent extends again keeps their old read markers
+    (Yotam, 15 Dec, PR #229 question 5: "if a client shared info, they want the consultant
+    to see all"): what the family wrote while they were away shows as new, and what they
+    had already read before the end stays read. Their own old comments that a parent never
+    read stay new for the parents."""
     future = datetime.now(UTC) + timedelta(days=30)
+    _comment(client, world, world.mom, "read before the end")
+    _seen(client, world, world.consultant)
     _comment(client, world, world.consultant, "before the end")
     _end_consultant(db_session_factory, world)
     _comment(client, world, world.mom, "written while they were away")
+    sid = _sleep(client, world)
+    _comment(client, world, world.dad, "on a sleep while they were away", sid)
     r = client.patch(
         f"/api/babies/{world.baby_id}/members/{world.consultant_member_id}",
         json={"access_until": future.isoformat()},
         headers=world.mom,
     )
     assert r.status_code == 200, r.text
-    assert _unread(client, world, world.consultant)["count"] == 0
-    assert _unread(client, world, world.mom)["count"] == 1  # the consultant's, never read
+    back = _unread(client, world, world.consultant)
+    assert back["count"] == 2  # the two gap comments, not the one read before the end
+    assert {th["sleep_session_id"] for th in back["threads"]} == {None, sid}
+    assert _unread(client, world, world.mom)["count"] == 2  # the consultant's, and dad's
     _comment(client, world, world.dad, "after they came back")
-    assert _unread(client, world, world.consultant)["count"] == 1
+    assert _unread(client, world, world.consultant)["count"] == 3
 
 
 def test_extending_an_active_consultant_keeps_their_unread(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """Only a return after an end starts afresh: a new end date for an active consultant
-    changes nothing they haven't read."""
+    """A new end date for an active consultant changes nothing they haven't read."""
     _set_consultant_until(
         db_session_factory, world.consultant_member_id, datetime.now(UTC) + timedelta(days=3)
     )
@@ -443,10 +450,11 @@ def test_extending_an_active_consultant_keeps_their_unread(
     assert _unread(client, world, world.consultant)["count"] == 1
 
 
-def test_a_consultant_invited_again_after_the_end_starts_afresh(
+def test_a_consultant_invited_again_after_the_end_sees_what_was_written_while_away(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """The other way back (family.accept_invitation): a new invitation, accepted."""
+    """The other way back (family.accept_invitation): a new invitation, accepted. The same
+    as a new end date: the comments written while they were away show as new (question 5)."""
     from tests.test_family import accept, invite
 
     _end_consultant(db_session_factory, world)
@@ -457,4 +465,4 @@ def test_a_consultant_invited_again_after_the_end_starts_afresh(
     )
     assert r.status_code == 201, r.text
     assert accept(client, world.consultant, r.json()["link"]).status_code == 200
-    assert _unread(client, world, world.consultant)["count"] == 0
+    assert _unread(client, world, world.consultant)["count"] == 1

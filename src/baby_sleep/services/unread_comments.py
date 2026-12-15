@@ -13,8 +13,9 @@ what is new for them. The rule, for one member of one baby:
   trigger anything (the issue's "done when"); the rule is ``BabyMember.has_access_sql``,
   the SQL twin of ``has_access``. A consultant who is still active, a parent, and a comment
   whose author's account is gone ("Former member") all count.
-* ``comments_seen_at`` starts when the member joins, starts again when an ended consultant
-  is let back in (``BabyMember.start_comments_afresh``), and moves with "Mark all as read".
+* ``comments_seen_at`` starts when the member joins and moves with "Mark all as read". It is
+  kept when an ended consultant is let back in, so the comments written while they were
+  away show as new to them (Yotam, 15 Dec: the consultant should see everything shared).
 
 Access is checked by the router (``read_access``): a consultant whose access has ended
 reaches none of this.

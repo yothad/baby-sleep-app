@@ -254,7 +254,9 @@ class BabyMember(TimestampMixin, Base):
     # Unread comments (#20): every comment written before this moment counts as read for
     # this member. Set when they join, so a new member (a consultant starting with a family)
     # isn't shown the family's whole history as "new"; moved to now by "Mark all as read".
-    # Opening one thread is stored per thread, in ``comment_reads``.
+    # Kept as it is when an ended consultant is let back in, so what the family wrote while
+    # they were away shows as new (Yotam, 15 Dec, PR #229). Opening one thread is stored per
+    # thread, in ``comment_reads``.
     comments_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     baby: Mapped[Baby] = relationship(back_populates="members")
@@ -276,12 +278,6 @@ class BabyMember(TimestampMixin, Base):
             member.access_until.is_(None),
             member.access_until > now,
         )
-
-    def start_comments_afresh(self) -> None:
-        """Count every comment so far as read for this member (#20): on joining (the column's
-        default) and when an ended consultant's access starts again, so they aren't shown
-        everything written while they were away as "new"."""
-        self.comments_seen_at = utcnow()
 
 
 class SleepSession(TimestampMixin, Base):

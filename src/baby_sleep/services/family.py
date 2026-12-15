@@ -125,12 +125,9 @@ def update_consultant_access(
         target.access_until = utcnow()
     else:
         # Re-activating an ended consultant must still respect the consultant limit.
-        ended = not target.has_access()
-        if ended and _seats_left(db, target.baby_id, Role.CONSULTANT) <= 0:
+        if not target.has_access() and _seats_left(db, target.baby_id, Role.CONSULTANT) <= 0:
             raise FamilyError("This family already has an active consultant")
         target.access_until = access_until
-        if ended and target.has_access():
-            target.start_comments_afresh()  # back after a gap: nothing old is "new" (#20)
     db.commit()
     return target
 
@@ -234,8 +231,8 @@ def accept_invitation(db: Session, inv: Invitation, user: User) -> BabyMember:
             db.commit()
             return member
         # A consultant whose access had ended, invited again: reactivate with the new date.
+        # Their read markers stay, so comments written while they were away show as new (#20).
         member.role, member.access_until = inv.role, inv.access_until
-        member.start_comments_afresh()  # back after a gap: nothing old is "new" (#20)
     else:
         # The invite reserved this seat; make sure nobody took it in the meantime.
         taken = len(active_members(db, inv.baby_id, inv.role))
