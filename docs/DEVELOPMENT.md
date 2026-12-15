@@ -215,7 +215,7 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 ### What gets worked on, in order
 
-**One milestone at a time.** Every triaged issue belongs to a GitHub Milestone ([roadmap](product/ROADMAP.md)). The *current milestone* is the open one with the lowest number. Agents build only issues in the current milestone; an issue in a later milestone waits, whatever its priority, and an issue with no milestone isn't built. The next milestone starts only when Yotam closes the current one (all its issues closed and its exit criteria met). Yotam may move an issue between milestones in a priorities session; agents never do.
+**One milestone at a time.** Every triaged issue belongs to a GitHub Milestone ([roadmap](product/ROADMAP.md)). The *current milestone* is the open one with the lowest number. Agents build only issues in the current milestone; an issue in a later milestone waits, whatever its priority, and an issue with no milestone isn't built. The next milestone starts only when Yotam closes the current one (all its issues closed and its exit criteria met). Yotam may move an issue between milestones in a priorities session; agents never do. **When the current milestone is Yotam's own work** (Milestone 2, the chatbot), agents still QA, fix the bugs and chat-screen issues filed in it, and run the weekly release; they don't start the next milestone ([decision 0015](decisions/0015-one-milestone-at-a-time.md)).
 
 1. Anything Yotam put under **"Do first"** in [BACKLOG.md](BACKLOG.md).
 2. **S1** bugs not triaged yet, immediately (no triage needed). Once Yotam has given an S1 a milestone and priority, those win (e.g. a consultant-only S1 waits for the consultant milestone).
@@ -259,7 +259,7 @@ SQLite isn't run on PRs: production runs Postgres, and the agents' full check al
 ### When it runs and where the report goes
 
 - **Nightly** as a scheduled task ("Baby Sleep nightly agent cycle", 01:42 Israel time, in the cloud environment `baby-sleep-app`, while Claude's usage limit is fresh), and **on demand** whenever Yotam asks for a cycle.
-- **Each cycle keeps going** (next task, next PR) until 2 PRs are waiting, nothing triaged is left, or the usage limit is reached.
+- **Each cycle keeps going** (next task, next PR) until nothing triaged is left in the current milestone (or only tasks needing Yotam's OK while 2 PRs already wait for it), or the usage limit is reached.
 - **The report:** each nightly run continues in Yotam's Claude Code session for this project (no phone notification). The report waits there, and Yotam can answer in that session ("#14: option B", "priorities"). Everything it mentions is also on GitHub, so it can equally be picked up in any other session.
 
 ### Severity (QA uses this in every bug)

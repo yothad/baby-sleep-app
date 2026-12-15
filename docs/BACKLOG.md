@@ -15,17 +15,17 @@ Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's own steps: #270.
 - **P1:** #190 analysis: Claude Code token usage of the agent cycles
 - **P2, bugs:** #13 three inputs crash the server (item 3 left: an email-change clash at sign-in) · #155 two saves of the same sleep at the same moment *(the old list said done in #179; check and close)* · #118 flaky chat test around 04:08
 - **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at`
-- **P2, docs and settings** (one PR): #131 · #138 · #134
+- **P2, docs and settings** (one PR): #131 · #138
 - **P2, features:** #19 change a baby's timezone · #259 free-tier watch with real Supabase numbers
-- **P3:** #39 account deletion (`needs-spec`: [PRD 0001](prd/0001-39-account-deletion.md)) · #40 privacy policy (after #269) · #261 Log out with taps waiting · #164 Send button and Add several warning · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 · #92
+- **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #261 Log out with taps waiting · #164 Send button and Add several warning · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 · #92
 - **P3, tidy-up (the release agent):** #129 · #130 · #152
-- **To triage:** #269 privacy research · #271 note can't be cleared · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #194 · #220 · #222 · #232 · #234 · #236 · #237 · #244 · #245 · #246 · #247 · #253 · #257 · #263 · #242 · #243 · #248 · #249
+- **To triage:** #269 privacy research · #271 note can't be cleared · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #194 · #220 · #222 · #232 · #234 · #236 · #237 · #244 · #245 · #246 · #247 · #253 · #257 · #263 · #242 · #243 · #248 · #249 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md))
 
 ### Later milestones (not worked on until the one before is closed)
-- **Milestone 2, chatbot (Track B, Yotam):** #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
+- **Milestone 2, chatbot (Track B, Yotam):** #276 emergency reply for harmless questions (S2, to triage) · #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
 - **Milestone 3, consultant:** #8 consultant undoes "End access now" (S1; fix chosen in [decision 0014](decisions/0014-parent-end-access-is-final.md)) · #15 consultants invite only the first parent ([decision 0012](decisions/0012-consultants-invite-first-parent-only.md)) · #22 reminder before access ends · #35 consultant overview · #27 automatic weekly email · #183 CLI `add-member --until` uses UTC · #225 consultant's log edges · #256 previous family's card · #262 unread comments per family · #275 consultant can't cancel an invitation
 - **Milestone 4, sleep plans** and **Milestone 5, charging money:** no issues yet
-- **Milestone 6, Google Play:** #41 own domain ([decision 0013](decisions/0013-own-domain.md))
+- **Milestone 6, Google Play:** #283 account deletion web link (slice 5) · #41 own domain ([decision 0013](decisions/0013-own-domain.md))
 
 ### Backlog (no milestone; Yotam decides when)
 #37 analysis: "stable" thresholds from real data (when there's enough data) · #24 per-baby night window (after #37) · #260 usage analytics · an invitation email fallback when Supabase isn't available (since [decision 0010](decisions/0010-invitations-through-supabase.md), there's only the copy link)

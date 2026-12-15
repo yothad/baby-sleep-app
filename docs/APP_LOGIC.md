@@ -172,7 +172,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 
 - **A comment** belongs to one sleep, or to the baby's "general notes". Parents and consultants with access can read and write them (outsiders and ended consultants get 404). Comments are the one thing a consultant writes.
 - **Writing:** 1–4,000 characters. No editing: only add or delete. **Only the author can delete** (403 otherwise). A comment on a sleep of another baby, or one that doesn't exist → 404.
-- **Listing:** oldest first (up to 500), with the author's name and role; an author whose account is gone shows as "Former member".
+- **Listing:** oldest first (up to 200; the API allows up to 500, the app asks for the default), with the author's name and role; an author whose account is gone shows as "Former member".
 - **Deleting a sleep deletes its comments** (the app warns first, §4).
 - **Unread** for a member: written by someone else, after the member's starting point (`comments_seen_at`, set when they join), and after they last opened that thread. Comments by a consultant whose access ended never count as unread.
 - **Opening a thread** marks it read up to the newest comment the phone showed; markers never move back. **"Mark all as read"** moves the starting point to now.

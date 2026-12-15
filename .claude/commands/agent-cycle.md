@@ -1,10 +1,10 @@
 ---
-description: Run a Track A cycle (QA → developer → QA re-test → reviewer), keep going while there's room, then report.
+description: Run a Track A cycle (QA, then per task spec → developer → QA re-test → security & privacy if flagged → reviewer), keep going while there's room, then report.
 ---
 
 Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT.md` §4.
 
-**Current milestone** (DEVELOPMENT.md §4 "What gets worked on, in order"): `gh api repos/yothad/baby-sleep-app/milestones -q 'sort_by(.title)[0].title'`. Build only its issues; say its name and how many of its issues are open at the top of the report.
+**Current milestone** (DEVELOPMENT.md §4 "What gets worked on, in order"): `gh api repos/yothad/baby-sleep-app/milestones -q 'sort_by(.number)[0] | "\(.title): \(.open_issues) open"'`. Build only its issues; say its name and how many of its issues are open at the top of the report.
 
 0. **Fresh stats** (DEVELOPMENT.md §4 "Every agent run starts with fresh stats"): set up the working database (migrations, synthetic data) and run `uv run baby-sleep recompute-stats`.
 1. **Status check:**
@@ -16,7 +16,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
 3. **Review Yotam's chatbot PRs:** any open PR labelled `track:chatbot` or on a `*/chat-*` branch, without a review of its latest commit gets `qa` then `reviewer` (comments only; see their Track B sections). Doesn't count toward the 2-PR limit.
 4. **Update waiting PRs** (only those Yotam answered or commented on; leave the others alone, DEVELOPMENT.md §4 "Limits"): make the changes Yotam asked for, then bring the branch up to date with the latest `dev` (rebase, or merge `dev` in) and rerun the local checks. If his answers removed every "Needs your OK" item and QA + reviewer approve the result, it may be merged like any other PR (step 5.6).
 5. **Build** (keep going while there are tasks; at most 2 PRs may wait for Yotam's OK):
-   1. Pick the next task in the order of DEVELOPMENT.md §4 "What gets worked on, in order": "Do first" in `docs/BACKLOG.md`, then an S1 without a priority label, then the current milestone's triaged issues, alternating bug and feature (start with a bug). If 2 PRs already wait for Yotam's OK, skip tasks that would need his OK (flagged areas, §2). When the current milestone has nothing left to build, stop building and say so; never start the next milestone yourself.
+   1. Pick the next task in the order of DEVELOPMENT.md §4 "What gets worked on, in order": "Do first" in `docs/BACKLOG.md` (only items in the current milestone), then an S1 without a priority label, then the current milestone's triaged issues, alternating bug and feature (start with a bug). If 2 PRs already wait for Yotam's OK, skip tasks that would need his OK (flagged areas, §2). When the current milestone has nothing left to build, stop building and say so; never start the next milestone yourself.
    2. **Spec check:** run the `spec` agent on the task. If the issue says clearly what to build and has a checkable **Done when**, it says "ready" and you go on. If it had to park a question (`needs-decision`), take the next task.
    3. Flagged areas and open questions don't stop the build: the developer plans **and** codes, with the plan and questions under "Needs your OK" (DEVELOPMENT.md §2, §5).
    4. `developer` builds it and opens a draft PR (label `agent`).
