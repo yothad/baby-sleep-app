@@ -19,9 +19,10 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - access goes through `read_access` / `write_access`;
    - API models live in `schemas.py`;
    - UI strings go in both `static/locales/en.json` and `static/locales/he.json`, Hebrew alongside English (never hard-coded).
-6. **Check everything:**
-   - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src`;
-   - `uv run pytest`, plus Postgres if you touched queries or migrations;
+6. **Check the change** (not the whole suite: that runs once, before the PR is marked ready, DEVELOPMENT.md §4 "When the tests run"):
+   - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src` (seconds);
+   - the tests of this change: the new and changed test files, and the existing test files for the code you touched (`uv run pytest tests/test_sleep.py tests/test_stats_api.py`, or `-k <keyword>`); the e2e files for a changed screen or flow (`uv run pytest -m e2e tests/e2e/test_sleep_log.py`);
+   - on Postgres too if you touched queries or migrations (`export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)`), the same files only;
    - migrations: upgrade → check → downgrade → upgrade;
    - for UI changes, screenshots at 360 px in English, saved in the session's scratchpad (never committed, synthetic data only); list their full paths in your report, so the orchestrator can show them to Yotam;
    - bump the service-worker cache version if `static/` changed.
@@ -38,7 +39,7 @@ Fix each comment or answer it with a reason. Up to 3 review rounds; after that t
 - Flagged areas (DEVELOPMENT.md §2): database, who-can-see-what, deploy/CI, deleting data, environment variables and outside services. **Plan and build** (don't wait): put the plan and every question, with the option you chose and why, at the top of the PR under "Needs your OK", and label the PR `needs-decision`. Never change settings in Supabase, Render, GitHub or LLM providers yourself.
 - `sleepstats/` changes: update `docs/SLEEP_METRICS.md` if a definition changed, say in the PR that `recompute-stats` is needed, and run the chatbot check (DEVELOPMENT.md §2).
 - Never push directly to `dev` or `main`, merge (the orchestrator merges into `dev` by the rule in DEVELOPMENT.md §4), deploy, or touch production data or settings.
-- Before pushing new commits to a PR, bring the branch up to date with the latest `dev` (other PRs may have been merged during the cycle) and rerun the checks.
+- Don't bring the branch up to date with `dev` after every merge into `dev`: the orchestrator does it once, right before marking the PR ready (DEVELOPMENT.md §4, "When the tests run"). Do it earlier only when you need something that was just merged, or when it conflicts with your change. Push only when there's something to hand over (to QA, the reviewer, or a progress note), never just to start CI.
 - New Python packages are allowed if free and open source: list each under "New dependencies" in the PR with why. Never anything paid.
 - If your usage limit runs out, leave a progress note in the PR (done / next step) so the next session resumes from it.
 - Never weaken or skip a test to make CI pass.
