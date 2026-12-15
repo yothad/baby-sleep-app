@@ -27,3 +27,4 @@ One file per decision that should still be understood six months from now: a pro
 | [0013](0013-own-domain.md) | 2026-12-15 | app | The app gets its own domain before Google Play, paid by Yotam |
 | [0014](0014-parent-end-access-is-final.md) | 2026-12-15 | app | When a parent ends a consultant's access, only a parent can give it back |
 | [0015](0015-one-milestone-at-a-time.md) | 2026-12-15 | process | One milestone at a time, in order |
+| [0016](0016-baby-name-in-examples.md) | 2026-12-15 | app | The name "Gili" stays in existing examples and tests for now; nothing new adds real details |
