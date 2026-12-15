@@ -58,6 +58,9 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Browser tests, fake sign-in, live server | `tests/e2e/` (`harness.py`, `fake_supabase.js`), `tests/live_server.py` |
 | QA families (for tests and QA scripts) | `src/baby_sleep/services/qa_seed.py`, `uv run baby-sleep qa-seed` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
+| Where the app is going (milestones) | `docs/product/ROADMAP.md` (Yotam changes it; agents read it) |
+| Specs for large features | `docs/prd/` (issues labelled `needs-spec` aren't built until their PRD is approved) |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |
-| Open decisions | GitHub issues labelled `needs-decision` (agents), `docs/decisions/` (chatbot) |
+| Open decisions | GitHub issues labelled `needs-decision`, "Needs your OK" in PRs |
+| Decisions made (and why) | `docs/decisions/` (app, process and chatbot; agents never change `chatbot` records) |
 | MCP servers for agents (Playwright, Supabase staging, Render) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |

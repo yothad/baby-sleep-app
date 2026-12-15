@@ -11,4 +11,6 @@ labels: feature, track:app, needs-triage
 
 **Done when** (how we'll know it works)
 
-**Size guess** (small / medium / large) and any flagged area it touches (DEVELOPMENT.md §2)
+**Milestone** (which one in docs/product/ROADMAP.md it serves, or none)
+
+**Size guess** (small / medium / large; large needs a PRD first, docs/prd/README.md) and any flagged area it touches (DEVELOPMENT.md §2)

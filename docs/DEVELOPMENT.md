@@ -22,7 +22,8 @@ Two tracks run in parallel on one codebase:
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
    - **When Claude's usage limit runs out:** stop cleanly, write where things stand (in the PR or issue: done, next step), and resume from that note after the 5-hour reset. Never switch to a paid option to keep going.
    - **Watch the free tiers:** every agent cycle checks usage of Supabase (database size, egress), Render (hours, bandwidth), Groq and Gemini (calls/tokens from `llm_calls`) and GitHub (Actions minutes), and alerts Yotam when one gets near its limit, so there's time to decide before anything stops working (backlog S0.10).
-9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it opens a question issue on GitHub (§5) and moves on instead of guessing or waiting. In Track B, every real design choice gets a decision record ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
+9. **Decisions are written down.** When an agent hits a question only Yotam can answer, it opens a question issue on GitHub (§5) and moves on instead of guessing or waiting. When Yotam's answer sets a lasting rule, and in Track B for every real design choice, a decision record is added ([decisions/](decisions/)), so six months later it's clear why things are the way they are.
+10. **Big features are specified first.** The [roadmap](product/ROADMAP.md) says which milestone comes next; a large feature gets a short PRD ([prd/](prd/)) that Yotam approves before it is built in slices.
 
 ### If a release breaks the live app
 
@@ -42,6 +43,7 @@ Lowercase words joined by hyphens. A family of related values gets a `family:val
 | `found-by:qa`, `found-by:yotam` | where it came from | QA |
 | `needs-triage` | new, waiting for a priorities session; agents don't build it | QA (removed by Claude in the session) |
 | `needs-decision` | a question only Yotam can answer; the task is parked | any agent (removed when Yotam answers) |
+| `needs-spec` | a large feature that needs an approved PRD ([prd/](prd/)) before it is built | Yotam, in a priorities session (removed when the PRD is approved) |
 | `P1` / `P2` / `P3` | priority: next / soon / someday | Yotam, in a priorities session |
 | `S1`–`S4` | severity: data lost or exposed / main flow broken / workaround or rare / cosmetic | QA |
 | `agent` | a PR opened by the developer agent | developer |
@@ -57,7 +59,7 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 | **App** | `routers/` (except `chat.py`), `services/`, `static/`, `cli.py`, `devtools.py`, app tests, `docs/BACKLOG.md`, `docs/SETUP.md` | change freely |
 | **Shared** | `models.py`, `migrations/`, `config.py`, `deps.py`, `security.py`, `schemas.py`, `sleepstats/`, `static/locales/`, `pyproject.toml` / `uv.lock`, `.github/` | allowed, but the PR explains why under **"Shared files touched"**, and the chatbot check (below) must pass |
 | **Chatbot: what the user sees** | the chat screen in `static/` (layout, buttons, loading/error states, text strings) | fix freely, like app code |
-| **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, open a question issue (§5) and move on |
+| **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` records with `Track: chatbot` | **don't change.** If a fix needs it, open a question issue (§5) and move on |
 
 **Chatbot data read by the app.** These files belong to the chatbot track, but app screens read them, so a change there also changes what parents see:
 
@@ -197,7 +199,7 @@ Every new issue starts as **`needs-triage`**. Agents don't build untriaged work,
 
 ### Priorities sessions (Yotam + Claude)
 
-Whenever the report shows new `needs-triage` issues or open `needs-decision` questions, Yotam opens a session and says "priorities" (`.claude/commands/priorities.md`). Claude goes through them one by one: what it is, how big, a suggested priority. Yotam decides; Claude labels each issue **`P1`** (next), **`P2`** (soon) or **`P3`** (someday), removes `needs-triage`, records answers on the decision issues, and updates [BACKLOG.md](BACKLOG.md) if the order of features changed.
+Whenever the report shows new `needs-triage` issues or open `needs-decision` questions, Yotam opens a session and says "priorities" (`.claude/commands/priorities.md`). Claude goes through them one by one: what it is, how big, which [roadmap](product/ROADMAP.md) milestone it serves, a suggested priority, and for a large feature whether it needs a PRD (`needs-spec`). Yotam decides; Claude labels each issue **`P1`** (next), **`P2`** (soon) or **`P3`** (someday), removes `needs-triage`, records answers on the decision issues, and updates [BACKLOG.md](BACKLOG.md) if the order of features changed.
 
 ### Roles (agent definitions in `.claude/agents/`)
 
@@ -215,7 +217,7 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 2. **S1** bugs, immediately (no triage needed), unless Yotam has given the issue a priority, which then wins.
 3. Triaged issues by priority: **P1**, then **P2**, then **P3**, in the order of the work queue in [BACKLOG.md](BACKLOG.md). Within a priority, bugs before features, and tasks whose question Yotam just answered first.
 
-Never anything labelled `needs-triage` or `needs-decision`.
+Never anything labelled `needs-triage`, `needs-decision` or `needs-spec`.
 
 **Alternate bug and feature.** The loop alternates: after a bug, the top feature; after a feature, the top bug (Yotam, 5 Dec). If one kind has nothing triaged left, take the other. An S1 without a priority label is still built immediately.
 
