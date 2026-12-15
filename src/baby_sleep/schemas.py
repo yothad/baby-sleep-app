@@ -473,11 +473,10 @@ class SleepBulkProblem(BaseModel):
 
     loc: list[str | int]
     type: Literal[
+        # The four codes Add / Edit also answer with (#112), from one list, so the two
+        # screens can't drift apart.
+        SleepRefusalCode,
         "naive_time",
-        "end_before_start",
-        "start_in_future",
-        "end_in_future",
-        "overlaps_existing",
         "overlaps_row",
         # Only from an uploaded file (``services.sleep_import``), where ``loc`` is
         # ``["file", "rows", <index>, <field>]``: a cell left empty, a cell that isn't a date

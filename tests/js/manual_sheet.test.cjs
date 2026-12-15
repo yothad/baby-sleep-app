@@ -161,7 +161,7 @@ test("a wake-up that really is in the future is refused before sending, translat
   s.setNow(OPENED + 2 * MIN);
   s.form.end_at.value = s.local(OPENED + 4 * MIN); // two minutes after the save
   assert.equal(await s.save(), "submitted"); // our own check, not the browser's tooltip
-  assert.equal(s.$("manual-error").textContent, "when.err.future");
+  assert.equal(s.$("manual-error").textContent, "bulk.err.endFuture");
   assert.equal(s.calls.length, 0);
   assert.equal(s.$("manual-dialog").open, true);
 });

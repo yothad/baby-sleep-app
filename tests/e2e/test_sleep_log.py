@@ -100,7 +100,7 @@ def test_add_refuses_a_wake_up_in_the_future(app: App) -> None:
         "#manual-form input[name=end_at]", local_input(datetime.now(UTC) + timedelta(hours=2))
     )
     page.click("#manual-form button[type=submit]")
-    expect(page.locator("#manual-error")).to_have_text(en("when.err.future"))
+    expect(page.locator("#manual-error")).to_have_text(en("bulk.err.endFuture"))
     expect(page.locator("#manual-dialog")).to_be_visible()
     assert family.api.sleeps(family.baby_id) == []
 

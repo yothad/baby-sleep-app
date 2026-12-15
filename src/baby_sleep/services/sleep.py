@@ -35,8 +35,9 @@ from baby_sleep.sleepstats.store import refresh_for_change
 from baby_sleep.tuning import AT_AUTO_STOP_TOLERANCE_S
 
 # Fixed codes for the refusals the Add / Edit sheet can get (#112), so the app shows its own
-# translated words instead of the English text below. The same codes as "Add several"
-# (``schemas.SleepBulkProblem.type``), which already has translations for them. The other
+# translated words instead of the English text below. "Add several"
+# (``schemas.SleepBulkProblem.type``) reuses this list, so both screens share the codes and
+# their translations. The other
 # refusals have no code yet (#163 may add them, for the big button's text matching).
 SleepRefusalCode = Literal[
     "start_in_future", "end_in_future", "end_before_start", "overlaps_existing"

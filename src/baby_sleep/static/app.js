@@ -1432,7 +1432,7 @@ function onWhenSubmit(ev) {
 /** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
  *  that sleep has ended since (#159): an automatic stop or the other parent's WAKE UP. The
  *  server says so when it happened during the edit itself; when this phone was simply out of
- *  date, it gives the usual 409 ("end_at must be after start_at", an overlap), so the status
+ *  date, it gives the usual 409 (WAKE_BEFORE_START, an overlap), so the status
  *  is read to tell. False when that read fails: the server's message then shows, as before. */
 async function endedMeanwhile(sleep, e) {
   if (!(e instanceof ApiError && e.status === 409)) return false;
@@ -2570,7 +2570,8 @@ async function onSaveManual(ev) {
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
-  if (endMs > Date.now()) { err.textContent = t("when.err.future"); return; }
+  // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
+  if (endMs > Date.now()) { err.textContent = t("bulk.err.endFuture"); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).

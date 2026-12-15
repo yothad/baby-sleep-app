@@ -169,7 +169,7 @@ function fakeServer(clock, ApiError) {
       const s = list.find((x) => x.id === tail);
       const end = new Date(body.end_at).toISOString();
       if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future");
-      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("end_at must be after start_at");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
       if (list.some((x) => x !== s && x.end_at && Date.parse(x.start_at) < Date.parse(end) && Date.parse(x.end_at) > Date.parse(s.start_at))) {
         refuse("Overlaps an existing sleep entry");
       }
@@ -1211,7 +1211,7 @@ test("an edit of the start from a phone that still showed the sleep running (it 
   // finds it ended, so the server gives its usual refusal for a start after the end.
   const { s, nap } = await overdueOnMain({ stoppedMeanwhile: true });
   editingStart(s, nap);
-  s.faults.push({ match: "/sleep/nap", kind: { status: 409, message: "end_at must be after start_at" } });
+  s.faults.push({ match: "/sleep/nap", kind: { status: 409, message: "Wake-up time must be after the sleep start" } });
   await s.ctx.saveWhen(iso(T0 - 3600e3)); await s.tick();
   assert.equal(s.$("when-dialog").open, false);
   assert.equal(s.$("when-error").textContent, "");
