@@ -35,7 +35,7 @@ There are two kinds of servers here:
 - read metrics (`get_metrics`): response times, bandwidth, and instance count.
 
 On **production** it's used for two read-only jobs:
-- **After a release** (the release agent's next run, or the next nightly cycle): did the production deploy go live without a failed health check, are there new errors in the logs in the hours since, and did response times get worse? Problems go to you at the top of the report, with the rollback steps (DEVELOPMENT.md §1).
+- **After a release** (the release agent's next run, or the next nightly cycle): did the production deploy go live without a failed health check, are there new errors in the logs in the hours since, and did response times get worse? The result is the first section of the agents' report in your Claude Code session ("OK", or what's wrong and what to do), not a comment on the merged PR.
 - **Free-tier watch** (every cycle): production and staging bandwidth, and an estimate of Render's free instance hours from the instance-count metric (both services share 750 h/month).
 
 ## Setting it up (Yotam, once, about 15 minutes)
