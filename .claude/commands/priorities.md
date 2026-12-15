@@ -15,4 +15,4 @@ Run a priorities session with Yotam (`docs/DEVELOPMENT.md` §4).
 5. If the order of features changed, update `docs/BACKLOG.md` on a `docs/` branch and open a PR. If the milestones changed, update `docs/product/ROADMAP.md` (and its change log) in the same PR. If an answer sets a lasting rule, add a decision record (`docs/decisions/`).
 6. End with the new top of the queue (P1, in order) and what the next agent cycle will pick up.
 
-Yotam decides; never set a priority he hasn't confirmed.
+Yotam decides; never set a priority he hasn't confirmed. An issue without a **Done when** gets one written with Yotam before it gets a priority.

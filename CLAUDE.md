@@ -58,6 +58,7 @@ uv run baby-sleep usage                   # free-tier use vs limits (read-only; 
 | Browser tests, fake sign-in, live server | `tests/e2e/` (`harness.py`, `fake_supabase.js`), `tests/live_server.py` |
 | QA families (for tests and QA scripts) | `src/baby_sleep/services/qa_seed.py`, `uv run baby-sleep qa-seed` |
 | Synthetic babies with known numbers | `src/baby_sleep/chateval/scenarios.py` |
+| How the app works: every rule as built, staging vs production | `docs/APP_LOGIC.md` (updated in the same PR as any behaviour change) |
 | Where the app is going (milestones) | `docs/product/ROADMAP.md` (Yotam changes it; agents read it) |
 | Specs for large features | `docs/prd/` (issues labelled `needs-spec` aren't built until their PRD is approved) |
 | Backlog / bugs | GitHub Issues, `docs/BACKLOG.md` |

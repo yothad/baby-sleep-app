@@ -12,6 +12,8 @@ labels: bug, track:app, needs-triage
 
 **Actual**
 
+**Done when** (what must be true to close it: usually the expected behaviour, pinned by a test)
+
 **Evidence** (test output, screenshot, log excerpt; never real family data)
 
 **Suspected area** (files, if obvious)

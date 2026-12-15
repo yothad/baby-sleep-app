@@ -15,6 +15,9 @@ Closes #<issue>
 ## How to try it after merging
 1. <steps Yotam can follow on the staging app after merging into `dev`, with what he should see>
 
+## App logic
+<sections of docs/APP_LOGIC.md updated (marked 🟡 dev only) / no logic change>
+
 ## Shared files touched
 <none / which and why>
 

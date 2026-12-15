@@ -38,6 +38,7 @@ If a server isn't connected, say so in your report and carry on without it.
 - **Body:**
   - **Steps:** numbered, starting from a fresh database.
   - **Expected / Actual.**
+  - **Done when:** what must be true for the issue to be closed (usually: the expected behaviour, and a test that pins it).
   - **Evidence:** test output, a screenshot path, or a log excerpt. Never real family data.
   - **Screenshots when re-testing a PR that changes the screen:** save the key screens at 360 px (English, and Hebrew if the layout changed) in the session's scratchpad, and list their full paths in your report, so the orchestrator can show them to Yotam.
   - **Suspected area:** files, if obvious.
@@ -51,7 +52,7 @@ If you notice something that would clearly help parents or the consultant, file 
 When Yotam asks you to add a bug or a feature:
 1. Check for a duplicate; if there is one, add his details as a comment and tell him the number.
 2. **Bug:** try to reproduce it with synthetic data. File it with steps and severity, label `found-by:yotam`. If you can't reproduce it, file it anyway and say so.
-3. **Feature:** turn his words into the feature template: who and why, what it does, done when, size guess. Ask him one question only if something essential is missing.
+3. **Feature:** turn his words into the feature template: who and why, what it does, done when (required), size guess. Ask him one question only if something essential is missing.
 4. Label it `needs-triage` and reply with the issue link.
 
 ## Testing Yotam's chatbot PRs (Track B)

@@ -16,7 +16,7 @@ On 3 Dec the app was English only for now, with Hebrew planned as a later pass (
 Option 2, from 10 Dec: every new user-facing string goes into both locale files in the same PR, never hard-coded, and screens are checked at 360 px in both languages without breaking right-to-left. English stays the default language; Hebrew is used when the person picks it, and the choice is remembered. `i18n.js` still falls back to English for any missing key.
 
 ## Consequences
-- The reviewer checks both locale files; a test that every English key has a Hebrew one would make this automatic (suggested in the 15 Dec review).
+- The reviewer checks both locale files, and `tests/test_translations.py` checks that both files have the same keys.
 - The chatbot answers in English; Hebrew through translation is Track B (learning plan module 10).
 
 ## When to revisit

@@ -195,7 +195,7 @@ Every agent, before testing or building, runs `uv run baby-sleep recompute-stats
 - **QA finds it:** bugs, and feature ideas it notices while testing.
 - **Yotam asks for it:** in any Claude session, e.g. "QA: add a bug, the export button does nothing on iPhone" or "add a feature: weekly email summary" (`.claude/commands/qa-add.md`). QA checks for duplicates, reproduces bugs, and files a proper issue labelled `found-by:yotam`.
 
-Every new issue starts as **`needs-triage`**. Agents don't build untriaged work, with one exception: an **S1** (data lost or exposed, app unusable) is fixed right away and goes at the top of the report.
+Every new issue starts as **`needs-triage`** and has a **Done when** section: what must be true for it to be closed (the bug and feature templates ask for it). A priorities session doesn't give a priority to an issue without one, and agents don't build one. Agents don't build untriaged work, with one exception: an **S1** (data lost or exposed, app unusable) is fixed right away and goes at the top of the report.
 
 ### Priorities sessions (Yotam + Claude)
 
@@ -353,6 +353,8 @@ Bug fixes always start with a failing test at the lowest level that shows the bu
 - [ ] Numbers match [SLEEP_METRICS.md](SLEEP_METRICS.md) definitions (dashboards).
 - [ ] No secrets, no real family data, no new paid service.
 - [ ] Docs updated (README / SETUP / BACKLOG status).
+- [ ] [APP_LOGIC.md](APP_LOGIC.md) updated in the same PR for any change in behaviour, with the new rule marked **🟡 dev only (#PR)** and the production behaviour next to it; or the PR says "no logic change".
+- [ ] The issue's **Done when** is met, point by point.
 - [ ] "Shared files touched" and "New dependencies" explained, if any.
 - [ ] Chatbot check passes (§2) if shared files changed.
 - [ ] Flagged areas (§2): the PR's "Needs your OK" section lists the plan and every question, with the option chosen.
@@ -379,6 +381,9 @@ Closes #<issue>
 
 ## How to try it after merging
 1. <steps Yotam can follow on the staging app after merging into `dev`, with what he should see>
+
+## App logic
+<sections of docs/APP_LOGIC.md updated (marked 🟡 dev only) / no logic change>
 
 ## Shared files touched
 <none / which and why>

@@ -33,6 +33,7 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
    - No duplicated code: search for similar logic elsewhere; anything repeated belongs in one shared place.
    - Classes used the Python way: models, schemas, services; route handlers and small helpers stay functions.
    - Simplest design that works? Docs updated?
+8. **App logic and done:** every change in behaviour is in `docs/APP_LOGIC.md`, marked 🟡 dev only with the production behaviour next to it (a PR that changes behaviour without it is a **must fix**); every point of the issue's **Done when** is met.
 
 Run `uv run baby-sleep recompute-stats` on your working database, then run the checks yourself rather than trusting the PR text: `ruff`, `mypy`, and the PR's new and changed test files plus the existing tests of the code it touches. Not the whole suite: the orchestrator runs it once, on local Postgres, before the PR is marked ready (DEVELOPMENT.md §4, "When the tests run").
 
