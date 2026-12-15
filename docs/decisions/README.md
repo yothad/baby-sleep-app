@@ -9,3 +9,4 @@ One file per decision that should still be understood six months from now: a pro
 
 ## Index
 <!-- newest last: NNNN · date · track · decision -->
+0001 · 2026-12-15 · app · [Keep a leaving family's baby log for research, with consent and without identifying details](0001-keep-baby-logs-for-research.md)
