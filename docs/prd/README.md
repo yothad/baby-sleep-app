@@ -16,3 +16,6 @@ A PRD says **what** a large feature does and **why**, before anyone builds it: w
 5. **Changes later:** small ones are edited in place with a line in the PRD's change log; a real change of direction gets a decision record ([../decisions/](../decisions/)).
 
 Agents never build an issue labelled `needs-spec`.
+
+## Index
+- [0001: Account deletion](0001-39-account-deletion.md) · #39 · Milestone 1 · draft
