@@ -9,22 +9,57 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import sentry_sdk
 from fastapi import FastAPI, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 from sqlalchemy import text
 
 from baby_sleep import __version__
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.deps import DB
-from baby_sleep.routers import babies, chat, comments, invitations, me, sleep, stats
-from baby_sleep.services.invite_delivery import holds_invite_token
+from baby_sleep.routers import (
+    babies,
+    chat,
+    comments,
+    invitations,
+    me,
+    prompts,
+    sleep,
+    stats,
+    unread_comments,
+)
+from baby_sleep.routers.sleep import SleepConflict
+from baby_sleep.schemas import SleepRefusalOut
+from baby_sleep.services.invite_redaction import (
+    TOKEN_VARIABLE_NAMES,
+    holds_invite_token,
+    mask_invite_tokens_in_access_log,
+    scrub_invite_tokens,
+    stripped_event,
+)
 
 STATIC_DIR = Path(__file__).parent / "static"
 # App icons that have a marked twin in static/icons/staging/ (same file names).
 ICON_FILES = ("icon-192.png", "icon-512.png", "icon-maskable-512.png")
 STAGING_SUFFIX = " (staging)"
 log = logging.getLogger("baby_sleep")
+
+# Every API router, in the order they are added (tests read this list too).
+API_ROUTERS = (
+    me.router,
+    babies.router,
+    invitations.router,
+    prompts.router,  # /sleep/prompt..., before /sleep/{sleep_id} so it is never read as an id
+    sleep.router,
+    stats.router,
+    comments.router,
+    unread_comments.router,  # /comments/unread, /comments/seen (#20)
+    chat.router,
+)
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -47,6 +82,26 @@ def drop_invite_breadcrumbs(crumb: dict[str, Any], hint: dict[str, Any]) -> dict
     return None if holds_invite_token(where) else crumb
 
 
+def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str, Any]:
+    """Sentry ``before_send``: mask our invite tokens in an error event (#178). An error
+    while answering ``/?invite=<token>`` or ``/api/invitations/<token>`` carries the token
+    in the request URL and query, and in the stack frames' local variables.
+
+    If masking itself fails, a stripped-down event (error types and code locations only)
+    is sent instead: the error is still seen, and nothing that may hold a token goes out."""
+    try:
+        return scrub_invite_tokens(event)
+    except Exception:
+        return stripped_event(event)
+
+
+def _event_scrubber() -> EventScrubber:
+    """Sentry's own scrubber, with its default list plus the local variable names that
+    hold an invite token while one is created (#178): their values become
+    ``[Filtered]``. That token is in no URL yet, so ``scrub_invite_events`` can't find it."""
+    return EventScrubber(denylist=[*DEFAULT_DENYLIST, *TOKEN_VARIABLE_NAMES])
+
+
 def sentry_options(settings: Settings) -> dict[str, Any]:
     """The options ``sentry_sdk.init`` gets (a function, so a test can check them)."""
     return {
@@ -56,21 +111,62 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "send_default_pii": False,  # don't ship emails / IPs / request bodies to Sentry
         "traces_sample_rate": 0.0,  # errors only
         "before_breadcrumb": drop_invite_breadcrumbs,
+        "before_send": scrub_invite_events,
+        "event_scrubber": _event_scrubber(),
     }
 
 
 def _init_sentry(settings: Settings) -> None:
     if not settings.sentry_dsn:
         return
-    import sentry_sdk  # imported lazily: only needed when a DSN is configured
-
     sentry_sdk.init(**sentry_options(settings))
     log.info("Sentry error reporting enabled")
+
+
+class AsciiJSONResponse(JSONResponse):
+    """JSON with every non-ASCII character written as a ``\\uXXXX`` escape.
+
+    Still the same JSON for the client (``res.json()`` reads it back unchanged), but encoding
+    can't fail: a lone surrogate such as ``\\ud800`` has no UTF-8 form, so the normal
+    ``JSONResponse`` raised a ``UnicodeEncodeError`` (a 500) when one reached a message (#145).
+    """
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 for a request that fails validation: FastAPI's usual ``{"detail": [...]}`` without
+    each error's ``input`` (#145).
+
+    FastAPI's own handler copies back what the client sent as ``input``. Nobody reads it (the
+    app uses ``loc``, ``msg`` and ``ctx``), it can be a whole request body, and a lone surrogate
+    in it made the response impossible to encode, turning the 422 into a 500.
+    """
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+    return AsciiJSONResponse(
+        {"detail": jsonable_encoder(errors)},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+    )
+
+
+async def sleep_refused(request: Request, exc: SleepConflict) -> JSONResponse:
+    """409 for a refused sleep change: ``{"detail": <English text>, "code": <code>}``.
+
+    FastAPI's own handler would send only ``detail``. The ``code`` lets the app show its own
+    translated words (the Add / Edit sheet, #112) instead of the English text. A refusal with
+    no code yet answers exactly as before, ``{"detail": ...}`` only.
+    """
+    body = SleepRefusalOut(detail=str(exc.detail), code=exc.code)
+    return JSONResponse(
+        body.model_dump(exclude_none=True), status_code=exc.status_code, headers=exc.headers
+    )
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     _init_sentry(settings)
+    mask_invite_tokens_in_access_log()  # here, so plain `uvicorn baby_sleep.main:app` gets it
 
     app = FastAPI(
         title="Baby Sleep Log",
@@ -80,6 +176,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         openapi_url=None if settings.is_prod else "/openapi.json",
     )
+
+    app.exception_handler(RequestValidationError)(validation_error)
+    app.exception_handler(SleepConflict)(sleep_refused)
 
     @app.middleware("http")
     async def security_headers(
@@ -91,15 +190,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
-    for r in (
-        me.router,
-        babies.router,
-        invitations.router,
-        sleep.router,
-        stats.router,
-        comments.router,
-        chat.router,
-    ):
+    for r in API_ROUTERS:
         app.include_router(r)
 
     @app.get("/api/health", tags=["meta"], response_model=None)

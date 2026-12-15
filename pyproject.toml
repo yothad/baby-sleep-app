@@ -1,6 +1,6 @@
 [project]
 name = "baby-sleep"
-version = "0.2.1"
+version = "0.3.0"
 description = "Baby sleep log: parents record sleep, a sleep consultant views it."
 readme = "README.md"
 authors = [{ name = "Yotam Hadar" }]
@@ -37,8 +37,10 @@ build-backend = "uv_build"
 dev = [
     "httpx>=0.28.1",
     "mypy>=2.4.1",
+    "playwright>=1.63,<1.64",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.17.3",
 ]
 rag = [
@@ -65,7 +67,14 @@ ignore = ["B008"] # FastAPI's Depends() in defaults is idiomatic
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+# The browser tests (tests/e2e, marked e2e) are left out of a plain `uv run pytest`: they
+# need Chromium and take about a minute. Run them with `uv run pytest -m e2e` (a later -m
+# replaces this one). CLAUDE.md, "Commands".
+addopts = "-q -m 'not e2e'"
+markers = [
+    "smoke: the app starts, health check, main pages, migrations on an empty database (#42)",
+    "e2e: browser tests with Playwright and the fake sign-in, in tests/e2e (#42)",
+]
 
 [tool.mypy]
 python_version = "3.12"

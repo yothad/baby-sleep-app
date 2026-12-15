@@ -3,26 +3,13 @@
 import uuid
 
 from fastapi import APIRouter, HTTPException, Query, status
-from sqlalchemy import select
 
 from baby_sleep.deps import DB, ReadAccess
-from baby_sleep.models import BabyMember, Comment, Role, SleepSession, User
+from baby_sleep.models import Comment, SleepSession
 from baby_sleep.schemas import CommentCreate, CommentOut
+from baby_sleep.services.comments import comment_out, comments_query
 
 router = APIRouter(prefix="/api/babies/{baby_id}/comments", tags=["comments"])
-
-
-def _out(c: Comment, author: User | None, role: Role | None, me: uuid.UUID) -> CommentOut:
-    return CommentOut(
-        id=c.id,
-        sleep_session_id=c.sleep_session_id,
-        author_id=c.author_id,
-        author_name=author.display_name if author else "Former member",
-        author_role=role,
-        body=c.body,
-        created_at=c.created_at,
-        is_mine=c.author_id == me,
-    )
 
 
 @router.get("")
@@ -33,21 +20,13 @@ def list_comments(
     general: bool = Query(default=False, description="Only comments not tied to a sleep"),
     limit: int = Query(default=200, ge=1, le=500),
 ) -> list[CommentOut]:
-    q = (
-        select(Comment, User, BabyMember.role)
-        .outerjoin(User, User.id == Comment.author_id)
-        .outerjoin(
-            BabyMember,
-            (BabyMember.user_id == Comment.author_id) & (BabyMember.baby_id == Comment.baby_id),
-        )
-        .where(Comment.baby_id == access.baby.id)
-    )
+    q = comments_query(access.baby.id)
     if sleep_session_id is not None:
         q = q.where(Comment.sleep_session_id == sleep_session_id)
     elif general:
         q = q.where(Comment.sleep_session_id.is_(None))
     rows = db.execute(q.order_by(Comment.created_at).limit(limit)).all()
-    return [_out(c, u, r, access.user.id) for c, u, r in rows]
+    return [comment_out(c, u, r, access.user.id) for c, u, r in rows]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -64,7 +43,7 @@ def add_comment(db: DB, access: ReadAccess, body: CommentCreate) -> CommentOut:
     )
     db.add(c)
     db.commit()
-    return _out(c, access.user, access.role, access.user.id)
+    return comment_out(c, access.user, access.role, access.user.id)
 
 
 @router.delete("/{comment_id}", status_code=status.HTTP_204_NO_CONTENT)

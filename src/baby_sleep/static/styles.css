@@ -122,12 +122,19 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .status { text-align: center; margin-top: 4vh; }
 .status-label { color: var(--muted); margin: 0; font-size: 1rem; }
 .status-timer { font-size: 2.6rem; font-variant-numeric: tabular-nums; margin: 6px 0 0; font-weight: 300; }
+/* "1 change waiting to sync" (#26): taps kept on the phone until the server answers. */
+.sync-status { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); }
+.sync-status::before { content: "⟳ "; }
 
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
 .earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
-/* Until the selected baby's status loads (#95): keeps its space, so nothing below jumps. */
-.earlier-link.pending { visibility: hidden; }
+/* While the selected baby's answers load after a switch: invisible (can't be focused or
+   tapped, screen readers skip it) but keeping its space, so the big button and what's below
+   don't jump. The "Earlier…" link waits for the status (#95); the last-night card (empty,
+   holding the previous card's height: holdCardSpace in app.js) and the invite card wait for
+   their own answers (#108). */
+.earlier-link.pending, .dash.pending, .nudge.pending { visibility: hidden; }
 .big-btn {
   width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
   display: grid; place-content: center; gap: 10px; justify-items: center;
@@ -145,6 +152,14 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 @keyframes breathe { 50% { box-shadow: 0 0 0 22px rgba(91,108,255,.08), 0 18px 60px rgba(91,108,255,.45); } }
 @media (prefers-reduced-motion: reduce) { .big-btn.sleeping { animation: none; } }
+/* Loading screen while the server wakes up (#137): a small spinner before the line, so it's
+   clear something is happening. Logical margin, so it sits before the text in Hebrew too. */
+.loading-text::before { content: ""; display: inline-block; width: .9em; height: .9em; margin-inline-end: .5em;
+  vertical-align: -.1em; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%;
+  animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-more { position: absolute; top: 100%; inset-inline: 0; display: grid; gap: 12px; padding-top: 12px; }
+@media (prefers-reduced-motion: reduce) { .loading-text::before { animation: none; } }
 .big-text { font-size: 1.6rem; font-weight: 700; letter-spacing: .03em; }
 .big-icon { font-size: 2.6rem; line-height: 1; }
 /* After .big-btn so it wins. */
@@ -176,6 +191,10 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .dash-changes li { overflow-wrap: anywhere; }
 .dash-changes .change-up, .dash-changes .change-down { font-weight: 600; }
 .dash-changes .change-same, .dash-changes .change-none { color: var(--muted); }
+/* "Some days look incomplete" (#36): a quiet footnote, not an error (no red, no icon). */
+.dash-hints { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
+.dash-hint-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-size: .88rem; color: var(--muted); }
+.dash-hint-list li { overflow-wrap: anywhere; }
 .dash-toggle { display: inline-flex; background: var(--bg); border-radius: 999px; padding: 2px; }
 .dash-toggle button { background: none; border: 0; border-radius: 999px; padding: 5px 10px; font-size: .78rem; color: var(--muted); }
 .dash-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
@@ -191,6 +210,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .nudge-text strong { color: var(--text); font-size: .9rem; }
 .btn-small-accent { background: var(--accent); color: #17132b; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
 .nudge-close { background: none; border: 0; color: var(--muted); padding: 6px; }
+/* not-saved taps (#231): the card's own list, aligned with its title, start-to-start in Hebrew */
+.dropped-taps { align-items: flex-start; }
+.dropped-list { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; }
 /* where/how chips after WAKE UP (#21): a compact card under the bottom buttons (so it never pushes
    them off a short screen, #17), above the "last night" card; chips wrap at 320-360 px */
 .tags-card {
@@ -226,6 +248,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .log-title { margin: 16px 0 8px; font-weight: 600; }
 .log-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* With ⬇ CSV the chips wrap onto a second line at 360 px: keep a gap above the first day. */
+.log-head { margin-bottom: 12px; }
 .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
 /* "Show older" under the oldest day (#50): full width, an easy target at 320 px. */
@@ -276,6 +300,16 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .bubble .who .role { color: var(--accent); }
 .bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble .del { background: none; border: 0; color: var(--muted); font-size: .75rem; padding: 0; margin-inline-start: auto; }
+/* "n new comments" on the main screen and in the log header (#20). */
+.unread { background: var(--surface); border-radius: 14px; border-inline-start: 4px solid var(--accent); padding: 8px 12px; margin: 10px 0 12px; display: grid; gap: 2px; min-width: 0; }
+.unread-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .95rem; }
+.unread-head .link { font-size: .8rem; padding: 6px 0; }
+.unread-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.unread-item { display: block; width: 100%; background: none; border: 0; border-top: 1px solid var(--line); color: var(--text); font: inherit; font-size: .88rem; text-align: start; padding: 8px 0; overflow-wrap: anywhere; cursor: pointer; }
+.unread-who { font-weight: 600; }
+.unread-where { color: var(--muted); }
+.unread-n { display: inline-block; min-width: 1.4em; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: .75rem; font-weight: 700; text-align: center; }
+.unread-more { margin: 0; color: var(--muted); font-size: .8rem; }
 .comment-form { display: flex !important; gap: 8px; align-items: end; }
 /* A textarea's default width (about 20 columns) set the comment row's minimum width, which pushed
    the sheet wider than the screen at 320-360 px; in Hebrew the extra width went off the left edge
@@ -286,6 +320,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
    instead of wrapping to a half-hidden second line (#49). */
 .chat-form textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A text box with dir="auto" follows what is typed: English left to right, also in Hebrew (#44).
+   Empty, the browser would make it left to right, so its hint follows the page instead. */
+:is(input, textarea)[dir="auto"]:placeholder-shown { direction: inherit; }
 
 /* members */
 .member-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: 14px; overflow: hidden; }
@@ -401,3 +438,66 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #view-bulk { padding-bottom: 16px; }
 .bulk-footer .error:empty { display: none; }
 .bulk-summary { margin: 0; }
+/* Upload a file (#38, slice 2): the button and the template links under the hint. */
+.bulk-file { display: grid; gap: 4px; justify-items: start; padding: 4px 0 8px; }
+.bulk-template { margin: 0; }
+.bulk-template .link { padding: 4px 2px; }
+#view-import { padding-bottom: 16px; }
+/* "Choose another file" and "Import 12 sleeps" share the width at 360 px (and wrap their own
+   text at 320 px) instead of pushing the second button off the screen. */
+#view-import .sheet-actions .spacer { display: none; }
+#view-import .sheet-actions button { flex: 1 1 0; min-width: 0; white-space: normal; }
+.import-row { gap: 6px; }
+.import-row p { margin: 0; overflow-wrap: anywhere; }
+.bulk-status.new { color: #9be3b0; }
+.bulk-status.problem { color: #ff8b8f; }
+
+/* ---------- trends screen (#33) ---------- */
+.trends-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin: 4px 0 8px; }
+.trends-note { margin: 0 0 8px; }
+.trends-charts { display: grid; gap: 12px; }
+.trend-card { background: var(--surface); border-radius: var(--radius); padding: 12px 12px 6px; display: grid; gap: 2px; min-width: 0; }
+.trend-card h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+.trend-center, .trend-band { margin: 0; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.trend-center { color: var(--text); }
+.trend-center::before { content: ""; display: inline-block; width: 14px; margin-inline-end: 6px; vertical-align: middle; border-top: 2px dashed var(--text); }
+.trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgba(154, 148, 179, .35); border-radius: 2px; }
+/* The chart itself always reads left to right (oldest day on the left), also in Hebrew. */
+.trend-plot { direction: ltr; min-height: 180px; width: 100%; }
+
+/* ---------- weekly summary (#23) ---------- */
+.weekly { background: var(--surface); border-radius: var(--radius); padding: 14px 12px; display: grid; gap: 10px; min-width: 0; margin-top: 4px; }
+.weekly-heading { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.weekly-range { margin: 0; color: var(--muted); font-size: .85rem; }
+.weekly-table { width: 100%; border-collapse: collapse; font-size: .92rem; table-layout: fixed; }
+.weekly-table th, .weekly-table td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.weekly-table thead th { color: var(--muted); font-size: .78rem; font-weight: 600; }
+.weekly-table tbody th { font-weight: 400; color: var(--muted); width: 38%; }
+.weekly-table td { font-variant-numeric: tabular-nums; }
+.weekly-table tbody tr:last-child th, .weekly-table tbody tr:last-child td { border-bottom: 0; }
+.weekly-comments h3 { margin: 0 0 6px; font-size: .95rem; }
+.weekly-comment-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.weekly-comment-list li { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.weekly-comment-meta { color: var(--muted); font-size: .78rem; }
+.weekly-comment-body { white-space: pre-wrap; font-size: .92rem; }
+.weekly-footer { margin: 0; color: var(--muted); font-size: .75rem; }
+.weekly-actions { display: grid; gap: 8px; margin-top: 12px; }
+.weekly-actions .btn-primary { display: block; text-align: center; text-decoration: none; }
+
+/* Printing the summary (browser "Print" or "Save as PDF"): one A4 page, black on white,
+   only the summary itself. The app's other screens are hidden anyway; the bars, buttons and
+   toasts are taken out here. */
+@page { size: A4; margin: 15mm; }
+@media print {
+  :root { color-scheme: light; }
+  html, body { background: #fff !important; color: #000; height: auto; }
+  #view-summary .topbar, .weekly-actions, #weekly-note, #weekly-retry, .install-bar, #toast, dialog { display: none !important; }
+  .view { min-height: 0; padding: 0; }
+  .weekly { background: none; padding: 0; border-radius: 0; gap: 8px; }
+  .weekly, .weekly-table, .weekly-table th, .weekly-table td, .weekly .dash-changes li { color: #000 !important; }
+  .weekly-range, .weekly-table thead th, .weekly-table tbody th, .weekly .dash-note, .weekly-comment-meta,
+  .weekly-footer, .weekly .dash-week h5 { color: #444 !important; }
+  .weekly-table th, .weekly-table td, .weekly .dash-week { border-color: #bbb; }
+  .weekly-table { font-size: 11pt; }
+  .weekly-table tr, .weekly-comment-list li { break-inside: avoid; }
+}

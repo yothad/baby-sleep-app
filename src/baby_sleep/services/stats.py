@@ -50,6 +50,7 @@ def build_centers(c: WindowCenters) -> StatsCentersOut:
         ),
         naps_count=MeanMedian(mean=c.naps_mean, median=c.naps_median),
         nap_min_total=MeanMedian(mean=c.nap_total_mean_min, median=c.nap_total_median_min),
+        total_sleep_min=MeanMedian(mean=c.total_sleep_mean_min, median=c.total_sleep_median_min),
     )
 
 

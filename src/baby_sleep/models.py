@@ -6,6 +6,8 @@ users ──< baby_members >── babies ──< sleep_sessions
                               ├──< sleep_daily_stats  (derived from sleep_sessions)
                               ├──< invitations
                               ├──< comments
+                              │     (comment_reads: per member, which threads were opened, #20)
+                              ├──< prompt_dismissals  ("don't ask this again", #30)
                               └──< chat_messages ──< chat_traces
 chat_requests: one row per chat request id the phone sent (#71), so a question sent twice
     (automatic retry, "Try again") is asked once
@@ -45,10 +47,12 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     false,
+    or_,
     text,
 )
 from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.types import TypeDecorator
 
 # Stable constraint names => clean, predictable Alembic migrations.
@@ -138,7 +142,7 @@ class FellAsleepHow(enum.StrEnum):
     OTHER = "other"
 
 
-def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
+def _tag_column_type(enum_cls: type[enum.StrEnum], name: str, length: int = 16) -> Enum:
     """A short text column limited to ``enum_cls``'s values by a CHECK constraint.
 
     Not a native Postgres enum type (unlike ``sleep_source``): the categories are new and
@@ -151,7 +155,7 @@ def _tag_column_type(enum_cls: type[enum.StrEnum], name: str) -> Enum:
         name=name,
         native_enum=False,
         create_constraint=True,
-        length=16,
+        length=length,
         values_callable=lambda e: [m.value for m in e],
     )
 
@@ -247,14 +251,33 @@ class BabyMember(TimestampMixin, Base):
     added_by_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Unread comments (#20): every comment written before this moment counts as read for
+    # this member. Set when they join, so a new member (a consultant starting with a family)
+    # isn't shown the family's whole history as "new"; moved to now by "Mark all as read".
+    # Kept as it is when an ended consultant is let back in, so what the family wrote while
+    # they were away shows as new (Yotam, 15 Dec, PR #229). Opening one thread is stored per
+    # thread, in ``comment_reads``.
+    comments_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
     baby: Mapped[Baby] = relationship(back_populates="members")
     user: Mapped[User] = relationship(back_populates="memberships", foreign_keys=[user_id])
 
     def has_access(self, now: datetime | None = None) -> bool:
+        """Parents always; a consultant until ``access_until``. The same rule in SQL is
+        ``has_access_sql``: change both together."""
         if self.role != Role.CONSULTANT or self.access_until is None:
             return True
         return (now or utcnow()) < self.access_until
+
+    @staticmethod
+    def has_access_sql(member: "type[BabyMember]", now: datetime) -> ColumnElement[bool]:
+        """``has_access`` as a SQL condition on ``member`` (this model or an alias of it), for
+        queries that check many members at once (unread comments, #20)."""
+        return or_(
+            member.role != Role.CONSULTANT,
+            member.access_until.is_(None),
+            member.access_until > now,
+        )
 
 
 class SleepSession(TimestampMixin, Base):
@@ -301,6 +324,13 @@ class SleepSession(TimestampMixin, Base):
     fell_asleep_how: Mapped[FellAsleepHow | None] = mapped_column(
         _tag_column_type(FellAsleepHow, "fell_asleep_how")
     )
+    # When a parent answered "Was this right?" about an automatic stop (#30, approved by
+    # Yotam on 7 Dec). NULL = not answered: an auto_limit sleep with NULL here is asked
+    # about the next time a parent opens the app. On a sleep reopened with "Still asleep",
+    # it is the moment of that answer, and the automatic stop counts again from it
+    # (services/auto_stop.py, ``STILL_ASLEEP_EXTRA_MIN``); a new automatic stop, a WAKE UP or
+    # an end typed in clears it again. It means something only on those two kinds of row.
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     baby: Mapped[Baby] = relationship(back_populates="sleep_sessions")
 
@@ -309,6 +339,45 @@ class SleepSession(TimestampMixin, Base):
         if self.end_at is None:
             return None
         return round((self.end_at - self.start_at).total_seconds() / 60, 1)
+
+
+class PromptKind(enum.StrEnum):
+    """The questions the main screen asks a parent about the log (#30)."""
+
+    REVIEW_AUTO_STOP = "review_auto_stop"  # "Was this right?" after an automatic stop
+    MISSING_NIGHT = "missing_night"  # "No night sleep logged for last night. Add it now?"
+    FORGOT_SLEEP = "forgot_sleep"  # "Awake 6 h, longer than usual. Did you forget a sleep?"
+
+
+class PromptDismissal(Base):
+    """A question about the log that has been answered, so nobody is asked it again (#30).
+
+    Approved by Yotam on 7 Dec (baby, kind, which gap, who, when). One row per baby, kind
+    and gap, whoever answered first (either parent), whatever the answer ("add it" or
+    "no"): the unique constraint makes a second answer to the same question a no-op.
+
+    ``gap_key`` says which gap the question was about:
+
+    * ``missing_night``: the sleep day whose night was missing, as ``YYYY-MM-DD``;
+    * ``forgot_sleep``: the id of the sleep the long time awake started after.
+
+    "Was this right?" after an automatic stop is stored on the sleep itself
+    (``sleep_sessions.reviewed_at``), not here.
+    """
+
+    __tablename__ = "prompt_dismissals"
+    __table_args__ = (
+        UniqueConstraint("baby_id", "kind", "gap_key", name="uq_prompt_dismissals_baby_kind_gap"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    baby_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("babies.id", ondelete="CASCADE"))
+    kind: Mapped[PromptKind] = mapped_column(_tag_column_type(PromptKind, "prompt_kind", 24))
+    gap_key: Mapped[str] = mapped_column(String(64))
+    dismissed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    dismissed_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Invitation(TimestampMixin, Base):
@@ -362,6 +431,50 @@ class Comment(TimestampMixin, Base):
     body: Mapped[str] = mapped_column(Text)
 
     author: Mapped[User | None] = relationship(foreign_keys=[author_id])
+
+
+class CommentRead(Base):
+    """When a member last opened one comment thread (#20): one sleep's comments, or the
+    general notes (``sleep_session_id`` NULL).
+
+    A comment by someone else is unread for a member when it was written after both their
+    ``baby_members.comments_seen_at`` and this thread's ``seen_at``
+    (``services/unread_comments.py``). One row per member and thread, kept by two partial
+    unique indexes: a plain unique constraint on (member, sleep) would let any number of
+    general-notes rows in, because NULL never equals NULL (on SQLite and Postgres alike).
+    The rows go with the membership (a member who leaves, a consultant removed) and with
+    the sleep (a deleted sleep takes its comments too).
+    """
+
+    __tablename__ = "comment_reads"
+    __table_args__ = (
+        Index(
+            "uq_comment_reads_member_sleep",
+            "member_id",
+            "sleep_session_id",
+            unique=True,
+            postgresql_where=text("sleep_session_id IS NOT NULL"),
+            sqlite_where=text("sleep_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_comment_reads_member_general",
+            "member_id",
+            unique=True,
+            postgresql_where=text("sleep_session_id IS NULL"),
+            sqlite_where=text("sleep_session_id IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    # Indexed on its own: both unique indexes are partial, so they don't serve a lookup (or
+    # the cascade from baby_members) by member alone.
+    member_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("baby_members.id", ondelete="CASCADE"), index=True
+    )
+    sleep_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("sleep_sessions.id", ondelete="CASCADE"), index=True
+    )
+    seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class LLMCall(Base):

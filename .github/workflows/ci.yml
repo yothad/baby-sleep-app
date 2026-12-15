@@ -1,17 +1,78 @@
-# Runs on every push and pull request. Render is set to deploy only when this passes.
+# Runs on pull requests that are ready for review and on every push to main and dev.
+# Render deploys main (production) and dev (staging) only when this passes.
+#
+# Kept cheap on purpose: the repo is private, so every minute counts against the free
+# GitHub Actions allowance (2,000 minutes a month), and the nightly agent cycle opens
+# many PRs. What runs when (DEVELOPMENT.md §4, "When the tests run"):
+#
+#   | event                     | jobs                                                   |
+#   |---------------------------|--------------------------------------------------------|
+#   | draft PR                  | nothing (the agents run every check locally)           |
+#   | PR ready for review       | test (lint, mypy, Postgres, migrations) + e2e          |
+#   | push to dev (a merge)     | smoke only (~1 min): the PR's own run already tested    |
+#   |                           | this exact code, since a PR merges only when up to     |
+#   |                           | date with dev; the run exists so Render's checksPass   |
+#   |                           | deploy has a check to wait for                         |
+#   | push to main (a release)  | everything: SQLite and Postgres, e2e (docker.yml too)  |
+#   | docs-only change          | nothing (paths-ignore below)                           |
+#
+# The SQLite suite isn't repeated on PRs: the agents run it locally before a PR is ready,
+# and Postgres is what production runs. The tests run in parallel (pytest-xdist, `-n auto`).
+# The Docker build is in docker.yml.
 name: CI
 
 on:
   push:
     branches: [main, dev]   # Render deploys main (production) and dev (staging) after this passes
+    paths-ignore: # changes only to these files skip CI
+      - "docs/**"
+      - "design/**"
+      - "*.md"              # README, CLAUDE.md at the top level (not src/, knowledge/)
+      - ".claude/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
   pull_request:
+    # ready_for_review: a draft that is marked ready gets its first run then.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: # the same list as above
+      - "docs/**"
+      - "design/**"
+      - "*.md"              # README, CLAUDE.md at the top level (not src/, knowledge/)
+      - ".claude/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+  workflow_dispatch: # "Run workflow" by hand, e.g. to check a draft or a docs-only branch
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Pushes to dev only: the app starts, health check, main pages, migrations on an empty
+  # database (`-m smoke`, SQLite). About a minute.
+  smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Smoke tests
+        run: uv run pytest -m smoke
+
   test:
+    # Ready PRs, pushes to main, manual runs. Not drafts, not pushes to dev (see the top).
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -46,13 +107,17 @@ jobs:
       - name: Type check (mypy)
         run: uv run mypy src
 
+      # -n auto: one worker per CPU core (pytest-xdist). Each worker gets its own SQLite
+      # files, and on Postgres its own database (tests/conftest.py, pytest_configure).
+      # SQLite only on main and manual runs: on PRs the agents ran it locally (top of file).
       - name: Tests on SQLite
-        run: uv run pytest
+        if: github.event_name != 'pull_request'
+        run: uv run pytest -n auto
 
       - name: Tests on Postgres
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/test_db
-        run: uv run pytest
+        run: uv run pytest -n auto
 
       - name: Migrations apply cleanly on Postgres and match the models
         env:
@@ -69,10 +134,53 @@ jobs:
           uv export --no-dev --no-hashes --no-emit-project -o /tmp/req.txt -q
           diff <(grep -v '^#' requirements.txt) <(grep -v '^#' /tmp/req.txt)
 
-  docker:
+  # Browser tests (#42): the real app started as a process on a database built by the
+  # migrations, then driven in Chromium with the fake sign-in (tests/e2e). Runs next to
+  # `test` (which already runs the smoke tests), so CI takes no longer. About a minute.
+  e2e:
+    # The same events as `test`: every ready PR, pushes to main, manual runs.
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - name: Docker image builds
-        run: docker build -t baby-sleep:ci .
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # Playwright's Chromium is cached per Playwright version (pinned in uv.lock), so it is
+      # downloaded again only when that version changes.
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(uv run --no-sync python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}
+
+      # The headless Chromium (skipped when the cache has it) and the system libraries it
+      # needs (always: they aren't cached).
+      - name: Install Chromium
+        run: uv run --no-sync playwright install --with-deps --only-shell chromium
+
+      - name: Browser tests (e2e)
+        run: uv run --no-sync pytest -m e2e
+
+      # Only when a test failed: each failed test's Playwright traces and screenshots
+      # (open a trace with `uv run playwright show-trace trace0.zip`).
+      - name: Upload traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failures
+          path: test-results/e2e/
+          retention-days: 7
+          if-no-files-found: ignore

@@ -2,7 +2,8 @@
 // Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
-import { t, tn, lang, locale, applyStatic, setLang } from "/i18n.js";
+import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
+import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -12,10 +13,12 @@ const store = {
 };
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat", "bulk"];
+  "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
-  tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null };
+  tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
+  // Questions about the log (#30): the one on screen, and those already shown in this run.
+  prompt: null, promptsShown: new Set(), addingFor: null };
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -27,16 +30,39 @@ function escapeHtml(s) {
 function emailHtml(email) {
   return `<bdi>${escapeHtml(email).replace("@", "<wbr>@")}</bdi>`;
 }
+/** Where the toast goes: inside the open sheet if there is one, else the page body (#151).
+ *  A sheet is a <dialog> opened with showModal(), which the browser puts in its top layer,
+ *  above every z-index: a toast outside it is hidden behind it (or dimmed by its backdrop), so
+ *  "Link copied" on the Family sheet was never seen. With two sheets open (the delete
+ *  confirmation over the Add/Edit sheet, the access date over the Family sheet) the one on top
+ *  has the focus, since showModal() moves it there and nothing behind can take it; Safari
+ *  doesn't focus a tapped button, so without focus in a sheet the last open one in the page is
+ *  used (both pairs open in page order). */
+function toastHome() {
+  const open = [...document.querySelectorAll("dialog[open]")];
+  if (!open.length) return document.body;
+  return document.activeElement?.closest?.("dialog[open]") ?? open[open.length - 1];
+}
+/** A sheet closed with the toast still showing inside it: move the toast to the sheet below or
+ *  the page body, so it stays on screen for the rest of its time (#151). The "Earlier…" sheet
+ *  shows "Sleep started" / "Start time updated" and then closes itself, and a parent may close
+ *  a sheet while an Undo is showing. Moving the element keeps its timer and its Undo listener. */
+function onSheetClose(ev) {
+  const box = $("toast");
+  if (!box.hidden && ev.target.contains(box)) toastHome().append(box);
+}
 // How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
 const UNDO_MS = 8000;
-/** Show a short message at the bottom. ``action`` ({ label, run }) adds a button (the Undo
- *  after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
+/** Show a short message under the top bar, inside the open sheet if there is one (toastHome,
+ *  #151). ``action`` ({ label, run }) adds a button (the Undo after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
  *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
  *  with it. The button also checks the clock: a phone that froze the page (locked screen)
  *  also freezes the timer, so a toast shown again later must not act on an old tap.
  *  ``ms`` overrides how long it stays (the big button's "trying again", #16). */
 function toast(msg, action = null, ms = null) {
   const box = $("toast");
+  const home = toastHome();
+  if (box.parentNode !== home) home.append(box);
   box.textContent = "";
   const text = document.createElement("span");
   text.textContent = msg;
@@ -63,6 +89,7 @@ function hideUndo() {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  stopLoadingNotice(); // the loading screen is only ever the first one (#137)
   if (view !== "offline") stopOfflineRetry();
   if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
@@ -247,23 +274,29 @@ function forgetFailedRefresh() {
  * whole call: getting a fresh access token from Supabase, the request, and the refresh and
  * resend after a 401 (review on #122), so the button can't stay disabled for minutes.
  * `signal` is that limit, passed on to the resend after a 401 (callers use `timeoutMs`). */
-async function apiFetch(path, { method = "GET", body, retry = true, auth = true, timeoutMs = null, signal = null } = {}) {
-  if (timeoutMs) return withTimeLimit(timeoutMs, (limit) => apiFetch(path, { method, body, retry, auth, signal: limit }));
+async function apiFetch(path, { method = "GET", body, retry = true, auth = true, timeoutMs = null, signal = null, onlyIf = null } = {}) {
+  if (timeoutMs) return withTimeLimit(timeoutMs, (limit) => apiFetch(path, { method, body, retry, auth, signal: limit, onlyIf }));
   const headers = {};
   // Never name a local `t`: it would hide the translation function t() (issue #9).
   const accessToken = auth ? await beforeDeadline(token(), signal) : null;
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  // A file to upload (FormData) goes as it is: the browser sets its own Content-Type (#38).
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   let res;
-  try { res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal }); }
+  try { res = await fetch(path, { method, headers, body: body === undefined || isForm ? body : JSON.stringify(body), signal }); }
   // fetch only throws when no response arrived (or it was given up on). Its own text ("Failed
   // to fetch") means nothing to a parent (issue #48).
   catch { throw noAnswer(signal); }
   if (res.status === 401 && accessToken) {
+    // ``onlyIf``: the request belongs to one person (a tap waiting on the phone, #26). If
+    // someone else has signed in meanwhile, refreshing would refresh *their* session and
+    // resend with it, and signing out would sign them out: count it as unanswered instead.
+    if (onlyIf && !onlyIf()) throw noAnswer(signal);
     if (retry) {
       // Our server refused the access token: get a new one and send the request once more.
       const { data, error } = await beforeDeadline(state.sb.auth.refreshSession(), signal);
-      if (data.session) return apiFetch(path, { method, body, retry: false, auth, signal });
+      if (data.session) return apiFetch(path, { method, body, retry: false, auth, signal, onlyIf });
       // No network or Supabase down: keep the session; the caller shows "try again" (#28).
       const failure = refreshFailure(error);
       if (failure) throw failure;
@@ -278,10 +311,19 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   // user ("Internal Server Error", "Bad Gateway"): say so kindly instead (issue #48).
   if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
-    const d = (await res.json().catch(() => ({}))).detail;
-    const e = new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
+    const answer = await res.json().catch(() => ({}));
+    const d = answer.detail;
+    // Each problem as text: the app's own translation for a code it knows (a time before 2000,
+    // #156), else the server's English text. Each text once: a start and an end refused for
+    // the same reason say it once.
+    const text = (x) => (x.type === "too_early" ? t("when.err.tooEarly") : String(x.msg || "").replace(/^Value error, /, ""));
+    const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
+    // A refused sleep change's fixed code (a 409's `code`), for a screen with its own words for
+    // it (the Add / Edit sheet, sleepRefusalText, #112). The message stays the server's text:
+    // the big button still tells its refusals apart by it (#16, #163).
+    if (typeof answer.code === "string") e.code = answer.code;
     throw e;
   }
   return res;
@@ -390,8 +432,41 @@ function stopOfflineRetry() {
   offline.retry = null; offline.delayMs = 0;
 }
 
+// ---------------- the loading screen while the server wakes up (issue #137) ----------------
+// On the Render free plan a server that has been idle sleeps, and the first request waits for it
+// to wake: up to about a minute (staging and the demo account). The loading screen used to show
+// only the logo all that time, as if the app were stuck. A normal start takes well under a
+// second, so the logo alone comes first (a flash of text would look jumpy); after LOADING_SLOW_MS
+// a line says the server is waking up. After LOADING_STUCK_MS it says this is taking longer than
+// usual and shows "Try again", which reloads the app: the requests a waking server is holding
+// have no time limit, so starting over is the clean way to retry. A request that fails outright
+// still opens the "can't reach the server" screen (#62), which retries by itself.
+const LOADING_SLOW_MS = 2500;
+const LOADING_STUCK_MS = 60000;
+const loadingNotice = { slow: null, stuck: null };
+/** Starts the two timers above; called once, at boot, while the loading screen shows.
+ *  `sinceOpenMs`: how long ago the app was opened (performance.now()). The waits count from
+ *  then, because that's what the person sees: when the server is asleep, the service worker
+ *  first waits ~3 s for it before opening the saved copy (sw.js), so app.js starts late and the
+ *  line should show at once rather than 2.5 s later. */
+function startLoadingNotice(sinceOpenMs = 0) {
+  loadingNotice.slow = setTimeout(() => { $("loading-text").hidden = false; }, LOADING_SLOW_MS - sinceOpenMs);
+  loadingNotice.stuck = setTimeout(() => {
+    $("loading-text").textContent = t("loading.stuck");
+    $("loading-text").hidden = false;
+    $("loading-retry").hidden = false;
+  }, LOADING_STUCK_MS - sinceOpenMs);
+}
+/** Called by show() when any screen opens: the loading screen is gone, so stop its timers. */
+function stopLoadingNotice() {
+  clearTimeout(loadingNotice.slow);
+  clearTimeout(loadingNotice.stuck);
+  loadingNotice.slow = loadingNotice.stuck = null;
+}
+
 // ---------------- boot / routing ----------------
 async function boot() {
+  startLoadingNotice(performance.now());
   captureInviteFromUrl();
   await connect();
 }
@@ -457,7 +532,7 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -528,10 +603,25 @@ function selectBaby(id) {
   // The last-night card and the "Woke up / Fell asleep earlier…" link are the previous
   // baby's too: hide them until this baby's own answers arrive, so a slow or failed
   // request never leaves one baby's numbers under another baby's name (#95).
-  const card = $("dash-main");
-  card.hidden = true;
-  card.innerHTML = "";
+  holdCardSpace($("dash-main"));
   hideEarlierLink();
+  hideUnread(); // the previous baby's "n new comments" (#20)
+}
+/** Empty the last-night card until the selected baby's numbers arrive (#95), but keep its
+ *  height (CSS: `.dash.pending` is invisible), so the centred big button doesn't drop while
+ *  they load and then come back up: it moves at most once, when the new card is drawn
+ *  (#108). A card that was already hidden (no numbers) holds no space. fillDashboard, or a
+ *  failed load, ends the hold (releaseCardSpace). */
+function holdCardSpace(card) {
+  // Measured before emptying it; box-sizing is border-box, so this is the whole box.
+  if (!card.hidden) card.style.minHeight = `${card.offsetHeight}px`;
+  card.classList.add("pending");
+  card.innerHTML = "";
+}
+/** End holdCardSpace: the card takes its own content's height again (or is hidden). */
+function releaseCardSpace(card) {
+  card.classList.remove("pending");
+  card.style.minHeight = "";
 }
 
 // ---------------- auth screens ----------------
@@ -544,7 +634,7 @@ async function showAuth(notice = "") {
   const banner = $("invite-banner");
   if (inv && inv.status === "pending") {
     banner.hidden = false;
-    banner.innerHTML = t("auth.inviteBanner", { who: escapeHtml(inv.invited_by || t("common.someone")), baby: escapeHtml(inv.baby_name), role: roleWords(inv.role) });
+    banner.innerHTML = t("auth.inviteBanner", { who: isolate(escapeHtml(inv.invited_by || t("common.someone"))), baby: isolate(escapeHtml(inv.baby_name)), role: roleWords(inv.role) });
     $("signup-form").email.value = inv.email;
     $("login-form").email.value = inv.email;
     $("signup-form").querySelector(`input[value="${inv.role === "consultant" ? "consultant" : "parent"}"]`).checked = true;
@@ -606,9 +696,11 @@ async function onSignup(ev) {
   // Supabase returns a user with no identities when the email is already registered.
   const existing = data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
   $("check-email-title").textContent = t(existing ? "email.existingTitle" : "email.checkTitle");
+  // isolate(): an address that starts with digits ("0501234567@…") flipped around its "@" in Hebrew (#44).
+  const shown = isolate(escapeHtml(email));
   $("check-email-text").innerHTML = existing
-    ? t("email.existingText", { email: escapeHtml(email) })
-    : t("email.confirmText", { email: escapeHtml(email) });
+    ? t("email.existingText", { email: shown })
+    : t("email.confirmText", { email: shown });
   show("check-email");
 }
 
@@ -620,7 +712,7 @@ async function onForgot(ev) {
   busy(btn, false);
   if (error) { $("forgot-error").textContent = authErrorText(error); return; }
   $("check-email-title").textContent = t("email.checkTitle");
-  $("check-email-text").innerHTML = t("email.resetText", { email: escapeHtml(f.email.value.trim()) });
+  $("check-email-text").innerHTML = t("email.resetText", { email: isolate(escapeHtml(f.email.value.trim())) });
   show("check-email");
 }
 
@@ -657,11 +749,11 @@ function showInvite(inv) {
   }
   $("invite-accept").hidden = false;
   $("invite-decline").textContent = t("invite.notNow");
-  $("invite-title").textContent = t("invite.joinTitle", { baby: inv.baby_name });
-  let text = t("invite.invitedAs", { who: inv.invited_by || t("common.someone"), role: roleWords(inv.role) });
+  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
+  let text = t("invite.invitedAs", { who: isolate(inv.invited_by || t("common.someone")), role: roleWords(inv.role) });
   if (inv.role === "consultant" && inv.access_until) text += t("invite.accessUntil", { date: fmtDate(inv.access_until) });
   if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
-    text += t("invite.otherEmail", { to: inv.email, me: state.me.email });
+    text += t("invite.otherEmail", { to: isolate(inv.email), me: isolate(state.me.email) });
   }
   $("invite-text").textContent = text;
 }
@@ -672,7 +764,7 @@ async function onAcceptInvite() {
     const baby = await api(`/api/invitations/${encodeURIComponent(inviteToken)}/accept`, { method: "POST" });
     store.del("pendingInvite");
     store.set("babyId", baby.id);
-    toast(t("invite.joined", { baby: baby.name }));
+    toast(t("invite.joined", { baby: isolate(baby.name) }));
     await route();
   } catch (e) { $("invite-error").textContent = e.message; }
   finally { busy($("invite-accept"), false); }
@@ -712,7 +804,9 @@ function openClients() {
     if (b.role === "parent") sub = t("clients.yourBaby");
     else if (!b.has_access) sub = `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
     else sub = b.access_until ? t("clients.accessUntil", { date: fmtDate(b.access_until) }) : t("clients.noEndDate");
-    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
+    // isolate(), not dir="auto": the name keeps its own order but stays on the list's side,
+    // in line with the "access until" line under it (dir="auto" moved English names left in Hebrew, #44).
+    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${isolate(escapeHtml(b.name))}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
   }).join("");
   list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
     const b = state.me.babies.find((x) => x.id === el.dataset.id);
@@ -785,7 +879,10 @@ async function openMain() {
   show("main");
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
+  syncTaps(); // taps kept on the phone while offline go now (#26)
   refreshInviteCard();
+  refreshUnread(); // "n new comments" (#20)
+  checkPrompt(); // "Was this right?" / "Did you forget…?" (#30)
   // The card's wake window is "as of" the server's clock: refresh it every minute.
   clearInterval(state.dashTimer);
   state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
@@ -808,6 +905,8 @@ async function refreshStatus({ auto = false } = {}) {
     // button offers "Try again". A press that failed on a network error may still have
     // reached the server; keeping the old status is safe, as the server refuses a wrong
     // start/stop with 409 ("already sleeping" / "not sleeping").
+    // Taps waiting on the phone (#26) give a status even when none could be loaded.
+    state.status = withQueued(state.status);
     if (state.status) return renderStatus();
     showStatusFailed();
     // Only while the main screen is shown: show() for another screen cancels the retry,
@@ -819,7 +918,7 @@ async function refreshStatus({ auto = false } = {}) {
   }
   // Never keep another baby's status: the big button acts on state.status (#89).
   if (stale()) return;
-  state.status = status;
+  state.status = withQueued(status); // with any taps still waiting on the phone (#26)
   renderStatus();
   renderDashboard($("dash-main"));
 }
@@ -847,6 +946,7 @@ function showStatusFailed() {
   $("status-label").textContent = t("main.statusFailed");
   $("status-timer").innerHTML = "&nbsp;";
   hideEarlierLink();
+  renderSyncStatus();
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn");
@@ -867,6 +967,7 @@ function renderStatus() {
     const tick = () => ($("status-timer").textContent = fmtClock(Date.now() - new Date(since)));
     tick(); state.timer = setInterval(tick, 1000);
   } else $("status-timer").innerHTML = "&nbsp;";
+  renderSyncStatus();
 }
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
 /** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
@@ -881,9 +982,18 @@ async function logStartOrStop(isSleeping, at = null, { undo = false, babyId = st
 }
 /** POST /sleep/stop (isSleeping) or /sleep/start for ``babyId``, with ``at`` if given; returns
  *  the saved sleep. */
-function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null }) {
-  const body = at ? { at } : undefined;
-  return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs });
+function postStartOrStop(isSleeping, at, { babyId, timeoutMs = null, atLimit = false, sleepId = null, onlyIf = null }) {
+  let body;
+  if (at) {
+    body = { at };
+    // atLimit: the late WAKE UP popup's "At the automatic stop time" (#189), with ``at`` = the
+    // limit. The server then saves that end as an automatic stop ("Was this right?" follows).
+    if (atLimit) body.at_limit = true;
+    // sleepId: a waiting WAKE UP's sleep (the offline queue, Yotam on #231): the server ends
+    // only that one, never a newer sleep the other parent started meanwhile.
+    if (isSleeping && sleepId) body.sleep_id = sleepId;
+  }
+  return api(`/api/babies/${babyId}/sleep/${isSleeping ? "stop" : "start"}`, { method: "POST", body, timeoutMs, onlyIf });
 }
 /** The "Sleep started" / "Woke up — logged" toast for a saved start or stop, with Undo after a
  *  big-button WAKE UP that ended a seconds-long sleep (#76). */
@@ -926,8 +1036,8 @@ async function undoMistap(sleep) {
 // Yotam (5 Dec): the big button sends the time of the tap on the phone, so a slow request
 // (bad Wi-Fi at 03:00, a server waking up) logs when the parent tapped, not when the request
 // arrived. If sending fails for a temporary reason (no answer, a timeout, a 5xx), it says so
-// and tries once more, a few seconds later, with the same time. No queue that keeps taps for
-// later: that is a separate issue.
+// and tries once more, a few seconds later, with the same time. If that fails too, the tap is
+// kept on the phone and sent later (the offline queue, #26, below cancelTap).
 //
 // A phone clock that runs fast would send a time in the future, which the server refuses
 // (strictly, #11/#109). Then the app sends the tap again without a time, and the server's own
@@ -957,6 +1067,9 @@ const FUTURE_REFUSALS = ["Start time cannot be in the future", "Wake-up time can
 // (a stop then comes before their new start; a start overlaps the sleep they ended).
 const ALREADY_SLEEPING = "Baby is already sleeping", NOT_SLEEPING = "Baby is not sleeping";
 const WAKE_BEFORE_START = "Wake-up time must be after the sleep start", OVERLAPS = "Overlaps an existing sleep entry";
+// An edit of a sleep's start refused because the sleep has ended meanwhile (an automatic stop
+// or the other parent's WAKE UP, #159): services/sleep.py's SLEEP_ENDED_MEANWHILE.
+const SLEEP_ENDED_MEANWHILE = "This sleep has already ended";
 
 async function onBigButton() {
   const btn = $("big-btn");
@@ -983,6 +1096,9 @@ async function onBigButton() {
   // the end (fixAutoStop below).
   const pressedAt = tappedAt, sleepId = isSleeping ? state.status.current?.id : null;
   const limit = isSleeping ? state.status.auto_stop_at : null;
+  // Only "At the automatic stop time" says so to the server (#189): an exact signal, so a
+  // WAKE UP that merely lands within a second of the limit stays a button stop.
+  let atLimit = false;
   if (limit && tappedAt >= Date.parse(limit)) {
     const choice = await askOverdue(state.status.current.start_at, limit, tappedAt);
     // Another baby, another screen or signed out meanwhile (cancelTap): that screen draws itself.
@@ -991,12 +1107,24 @@ async function onBigButton() {
     if (!choice) { if (state.status) renderStatus(); else showStatusFailed(); return; }
     if (choice === "limit") at = new Date(limit).toISOString();
     tappedAt = Date.now(); // the retry's age limit counts from the answer, not the question
+    atLimit = choice === "limit";
   }
-  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, cancelled: false, timer: null, wake: null };
+  const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, atLimit, cancelled: false, timer: null, wake: null };
   state.tap = tap;
   let result;
-  try { result = await saveTap(tap); }
-  finally { if (state.tap === tap) state.tap = null; }
+  try {
+    // Taps already waiting on the phone (#26): this one goes behind them, never ahead (a
+    // WAKE UP sent before its SLEEP would be refused). The phone knows it is offline: no
+    // point trying. Either way it is sent by the next sync.
+    if ((queuedTaps().length || navigator.onLine === false) && keepTap(tap)) {
+      result = "queued";
+      // Online: send the waiting taps now, this one last, rather than after the backoff.
+      if (navigator.onLine !== false) { tap.behind = true; syncTaps(); }
+    }
+    result ??= await saveTap(tap);
+    // Not sent after the retry: keep it on the phone instead of "Not saved. Tap again." (#26).
+    if ((result === "failed" || result === "unconfirmed") && keepTap(tap)) result = "queued";
+  } finally { if (state.tap === tap) state.tap = null; }
   // Switched baby, left the screen or signed out meanwhile: that screen loads its own status.
   if (tap.cancelled) return;
   // Now out of date: if reloading it fails, "Try again" (#96). Only for the baby pressed
@@ -1007,6 +1135,11 @@ async function onBigButton() {
   // there would invite a tap for the wrong baby (review on #122). state.tap is already null
   // then, so cancelTap couldn't stop this one.
   if (state.baby?.id !== tap.babyId || $("view-main").hidden) return;
+  if (result === "queued") {
+    // The sync started for a tap behind others may have sent it already ("All changes synced").
+    if (queuedTaps().length) toast(t(tap.behind ? "sync.queuedBehind" : "sync.queued"), null, 6000);
+    return;
+  }
   // A WAKE UP whose sleep the app has just stopped automatically (#29): the server never
   // replaces that end with the tap (Yotam on PR #157), so offer to fix it with the tap time.
   if (tap.isSleeping && (result === "ended" || result === "failed") && state.status && !state.status.is_sleeping) {
@@ -1093,8 +1226,7 @@ async function saveTap(tap) {
     // then the retry is refused (see ALREADY_SLEEPING above). It was our own tap if one of the
     // baby's newest sleeps starts (or ended) exactly at the tap time: no duplicate, and no
     // error for a tap that was saved. Otherwise the server's message is shown.
-    const landedHints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
-    if (e instanceof ApiError && e.status === 409 && landedHints.includes(e.message)) {
+    if (mayHaveLanded(tap, e)) {
       let sleep;
       try { sleep = await tapThatLanded(tap); }
       // Can't tell whether it was ours: the server's "already sleeping" would sound sure.
@@ -1106,6 +1238,15 @@ async function saveTap(tap) {
     noteTimeout(tap, e);
   }
   return lastLook(tap);
+}
+/** Whether ``e`` is a 409 that a repeated tap gets when its first request landed (see saveTap
+ *  above; the offline queue's sync uses it too, #26). Only then is tapThatLanded worth asking. */
+function mayHaveLanded(tap, e) {
+  const hints = tap.isSleeping ? [NOT_SLEEPING, WAKE_BEFORE_START] : [ALREADY_SLEEPING, OVERLAPS];
+  // A waiting WAKE UP that names its sleep (#231) gets "a different sleep is running" when it
+  // landed and the other parent started a new sleep after it.
+  const landedThenNewer = tap.isSleeping && e?.code === "different_sleep_open";
+  return e instanceof ApiError && e.status === 409 && (hints.includes(e.message) || landedThenNewer);
 }
 /** The server refused the tap. A WAKE UP refused as "not sleeping" is "ended" (no toast yet):
  *  the sleep has ended meanwhile, maybe stopped automatically (#29), and onBigButton says how
@@ -1154,7 +1295,7 @@ function tapPause(tap, ms) {
  *  would need the server's clock, which the app doesn't know. */
 async function sendTap(tap) {
   const opts = { babyId: tap.babyId, timeoutMs: TAP_TIMEOUT_MS };
-  try { return await postStartOrStop(tap.isSleeping, tap.at, opts); }
+  try { return await postStartOrStop(tap.isSleeping, tap.at, { ...opts, atLimit: tap.atLimit }); }
   catch (e) {
     if (!(tap.at && e instanceof ApiError && e.status === 409 && FUTURE_REFUSALS.includes(e.message))) throw e;
     if (tap.cancelled) throw e;
@@ -1183,8 +1324,10 @@ function cancelTap() {
   // The later status reload after "Couldn't confirm" is for the screen the tap was made on.
   clearTimeout(state.tapRecheck); state.tapRecheck = null;
   answerOverdue(null); // and so is the "end it now or at the limit?" question (#29)
-  // and the "stopped automatically: when did the baby wake up?" sheet (#29)
-  if (when.mode === "fixEnd" && $("when-dialog").open) $("when-dialog").close();
+  // and the "stopped automatically: when did the baby wake up?" sheet (#29), and the
+  // questions about the log (#30): they are about the baby they were asked for.
+  if ((when.mode === "fixEnd" || when.mode === "review") && $("when-dialog").open) $("when-dialog").close();
+  if ($("prompt-dialog").open) $("prompt-dialog").close();
   const tap = state.tap;
   if (!tap) return;
   tap.cancelled = true;
@@ -1192,9 +1335,139 @@ function cancelTap() {
   tap.wake?.();
   state.tap = null;
   // "Trying again…" would stay up to ~30 s over the next screen, though nothing will be tried
-  // (QA on #122). Any other toast (e.g. the Undo, which hideUndo handles) stays.
+  // (QA on #122).
+  hideTapRetrying();
+}
+/** Take "Couldn't save — trying again…" away once nothing more will be tried. Any other toast
+ *  (e.g. the Undo, which hideUndo handles) stays. */
+function hideTapRetrying() {
   const box = $("toast");
   if (!box.hidden && box.textContent === t("main.tapRetrying")) { clearTimeout(toast._t); box.hidden = true; }
+}
+
+// ---------------- the offline queue: taps kept on the phone (#26) ----------------
+// A SLEEP / WAKE UP that couldn't be sent, even after the retry above, is kept in localStorage
+// (tapqueue.js) and sent later, in order, with its own tap time: when the phone is back online,
+// when the app opens or comes back to the screen, and on a timer meanwhile. The status line
+// says "1 change waiting to sync", and the button follows the waiting taps (after a waiting
+// SLEEP it offers WAKE UP). Only these two taps are queued, never an edit or a delete.
+// No duplicates: a waiting tap that already landed (only its answer was lost) is refused by
+// the server with 409, and sendQueued recognises it as this tap, like the retry does.
+const tapQueue = new TapQueue(store);
+// Waiting taps the server refused, listed on this phone only until dismissed (Yotam on #231).
+const droppedTaps = new DroppedTaps(store);
+// After a sync that left taps waiting, try again this long after, doubling each time up to the max.
+const SYNC_RETRY_MS = 5000, SYNC_RETRY_MAX_MS = 60_000;
+const sync = { running: false, timer: null, delayMs: 0 };
+
+/** The signed-in person's waiting taps, oldest first; only ``babyId``'s if given. */
+function queuedTaps(babyId = null) {
+  if (!state.me?.id) return [];
+  const items = tapQueue.forUser(state.me.id);
+  return babyId ? items.filter((i) => i.babyId === babyId) : items;
+}
+/** ``status`` (the server's, or null) as the selected baby's waiting taps leave it. */
+function withQueued(status) {
+  return state.baby ? projectStatus(status, queuedTaps(state.baby.id)) : status;
+}
+/** Keep a big-button tap on the phone. False when it can't be kept (no tap time after the
+ *  fast-clock fallback, nobody signed in, or a phone that stores nothing): the caller then
+ *  says what it said before the queue existed. */
+function keepTap(tap) {
+  if (!state.me?.id || !tap.at) return false;
+  // sleepId: the sleep on screen when WAKE UP was tapped (null when that sleep was itself
+  // waiting on the phone: the sync names it once its SLEEP is sent).
+  const item = tapQueue.add({ userId: state.me.id, babyId: tap.babyId, isSleeping: tap.isSleeping, at: tap.at,
+    atLimit: tap.atLimit, sleepId: tap.sleepId });
+  if (!item) return false;
+  hideTapRetrying();
+  if (state.baby?.id === tap.babyId) state.status = withQueued(state.status);
+  renderSyncStatus();
+  scheduleSync();
+  return true;
+}
+/** The line under the status: "1 change waiting to sync" for the baby on screen (another
+ *  baby's taps are counted on that baby's screen), hidden when nothing waits. */
+function renderSyncStatus() {
+  const n = state.baby ? queuedTaps(state.baby.id).length : 0;
+  const line = $("sync-status");
+  line.hidden = !n;
+  line.textContent = n ? tn("sync.waiting", n, { n }) : "";
+  renderDroppedTaps();
+}
+/** The notice under it: "1 tap not saved: see the log", with each refused tap's kind, time and
+ *  why, for the person signed in and the baby on screen; hidden when there is none. */
+function renderDroppedTaps() {
+  const list = state.me?.id && state.baby ? droppedTaps.forBaby(state.me.id, state.baby.id) : [];
+  $("dropped-taps").hidden = !list.length;
+  $("dropped-title").textContent = list.length ? tn("sync.notSaved", list.length, { n: list.length }) : "";
+  const ul = $("dropped-list");
+  ul.textContent = "";
+  for (const x of list) {
+    const li = document.createElement("li");
+    li.textContent = t("sync.notSavedItem", { kind: t(x.isSleeping ? "main.wakeUp" : "main.sleep"),
+      when: `${fmtDay(x.at)} ${fmtTime(x.at)}`, why: t(`sync.why.${x.kind}`) });
+    ul.append(li);
+  }
+}
+/** Dismiss: forget this person's not-saved taps for this baby (only on the phone: they were
+ *  never on the server). */
+function dismissDroppedTaps() {
+  if (state.me?.id && state.baby) droppedTaps.dismiss(state.me.id, state.baby.id);
+  renderDroppedTaps();
+}
+/** Try the waiting taps again a little later (unless a try is already planned or running). */
+function scheduleSync() {
+  if (sync.timer || sync.running) return;
+  sync.delayMs = Math.min(Math.max(sync.delayMs * 2, SYNC_RETRY_MS), SYNC_RETRY_MAX_MS);
+  sync.timer = setTimeout(syncTaps, sync.delayMs);
+}
+/** Forget the planned try and start the backoff afresh (signed out: nothing of theirs to send). */
+function stopSync() {
+  clearTimeout(sync.timer);
+  sync.timer = null; sync.delayMs = 0;
+}
+/** Whether ``item`` belongs to the person signed in now: requests go out with the current
+ *  sign-in, so another person's tap must never be sent with it (QA on #231). */
+function ownTap(item) { return state.me?.id === item.userId; }
+/** Send the waiting taps now (one sync at a time). Then: "All changes synced", or why a tap
+ *  was dropped; the status reloaded if anything changed; another try later if some still wait. */
+async function syncTaps() {
+  clearTimeout(sync.timer); sync.timer = null;
+  if (sync.running || !state.me?.id) return;
+  const userId = state.me.id;
+  sync.running = true;
+  let result;
+  try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS, ownTap); }
+  finally { sync.running = false; }
+  // Listed on the phone for the person who tapped, also if they signed out meanwhile.
+  for (const { item, kind } of result.dropped) droppedTaps.add(item, kind);
+  // Signed out meanwhile: nothing of theirs to show. Someone else signed in: their own
+  // waiting taps couldn't start while this sync ran, so plan a try for them (QA on #231).
+  if (state.me?.id !== userId) { if (state.me) scheduleSync(); return; }
+  renderSyncStatus();
+  if (result.waiting) scheduleSync(); else sync.delayMs = 0;
+  if (!result.sent.length && !result.dropped.length) return;
+  if (state.baby && !$("view-main").hidden) await refreshStatus();
+  // After the reload, whose own error toast would otherwise replace this one.
+  const dropped = result.dropped.at(-1);
+  if (dropped) toast(t(`sync.dropped.${dropped.kind}`), null, 8000);
+  else if (!result.waiting) toast(t("sync.done"));
+}
+/** Send one waiting tap with its own time; returns the saved sleep. A 409 that is this tap
+ *  having landed already (an earlier try whose answer was lost) counts as sent: no duplicate.
+ *  Never resent without its time: hours later, the server's "now" would be wrong. */
+async function sendQueued(item) {
+  const onlyIf = () => ownTap(item); // and never with someone else's session (apiFetch's 401)
+  const opts = { babyId: item.babyId, timeoutMs: TAP_TIMEOUT_MS, atLimit: item.atLimit, sleepId: item.sleepId, onlyIf };
+  try { return await postStartOrStop(item.isSleeping, item.at, opts); }
+  catch (e) {
+    // Not for the check either once someone else has signed in: syncQueue then keeps it.
+    if (!mayHaveLanded(item, e) || !ownTap(item)) throw e;
+    const sleep = await tapThatLanded(item); // a failed check is temporary: kept for later
+    if (sleep) return sleep;
+    throw e;
+  }
 }
 
 // ---------------- "Earlier…": fell asleep / woke up X min ago, fix an ongoing start (#17) ----------------
@@ -1205,6 +1478,8 @@ function cancelTap() {
 //   "editStart" – "Edit start time" on an ongoing sleep     (PATCH /sleep/{id}, start_at only, stays open)
 //   "fixEnd"    – a WAKE UP met a sleep the app had just stopped automatically (#29): "When did
 //                 the baby wake up?", prefilled with the tap time (PATCH /sleep/{id}, end_at only)
+//   "review"    – "Was this right?" about an automatic stop, asked when the app opens (#30):
+//                 That's right / Still asleep / a wake-up time (POST /sleep/prompt/review)
 const EARLIER_MINUTES = [5, 10, 15, 30];
 // earliest: the first allowed time (ms) or null if unknown; strict: the time must be *after* it.
 // pressedAt: for "fixEnd", when WAKE UP was tapped (that minute may be picked, though it is now).
@@ -1238,8 +1513,10 @@ async function openWhen(sleepToEdit = null) {
     when.strict = false;
   }
 
-  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: isolate(state.baby.name) });
+  $("when-close").hidden = true;
   $("when-pick-label").textContent = t("when.pickTime");
+  $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
   // "Now" is only offered for start/stop: moving a running sleep's start to "now" would
   // wipe out the sleep so far, which is never the fix a parent is after.
@@ -1269,10 +1546,15 @@ async function openWhen(sleepToEdit = null) {
 function fixAutoStop(sleep, pressedAt) {
   when.mode = "fixEnd"; when.sleep = sleep; when.busy = false; when.pressedAt = pressedAt;
   when.earliest = Date.parse(sleep.start_at); when.strict = true;
-  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: state.baby.name });
+  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: isolate(state.baby.name) });
   $("when-pick-label").textContent = t("when.wokeAt");
+  $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
   $("when-options").innerHTML = "";
+  $("when-close").hidden = false; // only this question has the ✕ (#159)
+  // Both WAKE UP tries may have failed first: their "trying again…" would stay up to ~30 s
+  // behind the sheet, though nothing more is tried (#159).
+  hideTapRetrying();
   const f = $("when-form");
   f.at.value = toBabyInput(pressedAt);
   f.at.max = toBabyInput(Math.max(pressedAt, Date.now()));
@@ -1285,7 +1567,10 @@ function whenProblem(ms) {
   if (ms > Date.now()) return t("when.err.future");
   if (when.earliest === null) return null;
   if (when.strict ? ms <= when.earliest : ms < when.earliest) {
-    const key = when.mode === "stop" || when.mode === "fixEnd" ? "when.err.beforeStart" : "when.err.beforeLastWake";
+    // "Was this right?" about an earlier day names the start's day too (#196).
+    const startDay = when.mode === "review" ? state.prompt?.started_on : null;
+    if (startDay) return t("when.err.beforeStartOnDay", { day: fmtSleepDay(startDay), time: fmtTime(when.earliest) });
+    const key = ["stop", "fixEnd", "review"].includes(when.mode) ? "when.err.beforeStart" : "when.err.beforeLastWake";
     return t(key, { time: fmtTime(when.earliest) });
   }
   return null;
@@ -1309,6 +1594,9 @@ function onWhenSubmit(ev) {
   let ms = fromBabyInput(value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
   if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
+  if (when.mode === "review" && Math.floor(ms / 6e4) === Math.floor(Date.parse(when.sleep.end_at) / 6e4)) {
+    return answerReview("right"); // the time left as the app stopped it: nothing to change (#30)
+  }
   if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
     // The tap's own minute (the prefill): the exact tap time, which is never in the future.
     ms = when.pressedAt;
@@ -1323,34 +1611,174 @@ function onWhenSubmit(ev) {
   }
   const problem = whenProblem(ms);
   if (problem) { $("when-error").textContent = problem; return; }
+  if (when.mode === "review") return answerReview("woke_at", new Date(ms).toISOString());
   saveWhen(new Date(ms).toISOString());
 }
 
+/** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
+ *  that sleep has ended since (#159): an automatic stop or the other parent's WAKE UP. The
+ *  server says so when it happened during the edit itself; when this phone was simply out of
+ *  date, it gives the usual 409 (WAKE_BEFORE_START, an overlap), so the status
+ *  is read to tell. False when that read fails: the server's message then shows, as before. */
+async function endedMeanwhile(sleep, e) {
+  if (!(e instanceof ApiError && e.status === 409)) return false;
+  if (e.message === SLEEP_ENDED_MEANWHILE) return true;
+  try {
+    const st = await api(`/api/babies/${sleep.baby_id}/sleep/status`);
+    return st?.current?.id !== sleep.id;
+  } catch { return false; }
+}
 /** Send the chosen time (ISO, or null for "now"); show the server's message if it refuses. */
 async function saveWhen(at) {
   if (when.busy) return; // a double tap must not log twice
+  const sleep = when.sleep;
   when.busy = true;
   $("when-error").textContent = "";
+  let fixed = null; // the sleep whose end "stopped automatically" fixed (#159)
   try {
     if (when.mode === "editStart") {
       await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { start_at: at } });
       toast(t("when.startUpdated"));
     } else if (when.mode === "fixEnd") {
-      await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
+      fixed = await api(babyPath(`/sleep/${when.sleep.id}`), { method: "PATCH", body: { end_at: at } });
       toast(t("when.endUpdated"));
     } else {
       await logStartOrStop(when.mode === "stop", at);
     }
-  } catch (e) { $("when-error").textContent = e.message; return; }
+  } catch (e) {
+    if (when.mode === "editStart" && await endedMeanwhile(when.sleep, e)) {
+      // The sheet is about a sleep that is no longer running: every retry would be refused
+      // again. Close it, say so in plain words, and show what the server has now (#159).
+      if (!$("when-dialog").open || when.sleep?.id !== sleep.id) return; // closed meanwhile
+      $("when-dialog").close();
+      toast(t("when.endedMeanwhile"));
+      $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
+      return;
+    }
+    $("when-error").textContent = e.message; return;
+  }
   finally { when.busy = false; }
   $("when-dialog").close();
+  // That wake-up gets the where/how chips, as a WAKE UP just logged does (#21, #159); not
+  // after a baby switch while saving: the card would show on the other baby's screen.
+  if (fixed && state.baby?.id === fixed.baby_id && !$("view-main").hidden) offerSleepTags(fixed);
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
+// ---------------- questions about the log (#30) ----------------
+// When a parent opens the app (or comes back to it), the server may have one question:
+//   "review_auto_stop" – "Was this right?" after an automatic stop (#29): the "Earlier…" sheet
+//                        in "review" mode (That's right / Still asleep / a wake-up time);
+//   "missing_night"    – "No night sleep logged for last night. Add it now?";
+//   "forgot_sleep"     – "Awake 6h 10m, longer than usual. Did you forget to log a sleep?".
+// The last two use #prompt-dialog; "Add it" opens the Add sheet, prefilled, which then saves
+// through the question's endpoint. Whoever answers first resolves it for both parents (the
+// server). "Not now" (or closing the sheet) waits until the app is next opened from scratch:
+// each question is shown at most once per run (state.promptsShown). Consultants never get one.
+// The server's answer when the other parent has answered first (services/prompts.py, 409);
+// tests/test_log_prompts.py keeps the two equal.
+const ALREADY_ANSWERED = "This question has already been answered";
+const promptKey = (p) => `${state.baby.id}:${p.kind}:${p.gap_key}`;
+const promptPath = (p) => babyPath(`/sleep/prompt/${p.kind === "missing_night" ? "missing-night" : "forgot-sleep"}`);
+
+/** Ask the question the server has for this baby, if any, on the main screen. Quiet on any
+ *  failure (the question can wait for the next open), and never over another sheet or while
+ *  a big-button tap is still being saved. */
+async function checkPrompt() {
+  const busyScreen = () => $("view-main").hidden || state.tap || document.querySelector("dialog[open]");
+  if (!isParent() || busyScreen()) return;
+  const stale = startRequest("prompt");
+  let res;
+  try { res = await api(babyPath("/sleep/prompt")); } catch { return; }
+  const p = res?.prompt;
+  if (stale() || !p || busyScreen() || state.promptsShown.has(promptKey(p))) return;
+  state.promptsShown.add(promptKey(p));
+  state.prompt = p;
+  if (p.kind === "review_auto_stop") openReview(p);
+  else openGapPrompt(p);
+}
+
+/** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" ("… nap on Mon 7 Dec
+ *  at 14:30 …" for an earlier day, #196) in the "Earlier…"
+ *  sheet: the picker holds the automatic end; "That's right" and "Still asleep" (only when the
+ *  server says the sleep can be reopened) are the quick buttons. */
+function openReview(p) {
+  const sleep = p.sleep;
+  when.mode = "review"; when.sleep = sleep; when.busy = false; when.pressedAt = null;
+  when.earliest = Date.parse(sleep.start_at); when.strict = true;
+  // A stop on an earlier day names its day (#196): beside a running sleep, "at 13:00" alone
+  // reads as today. The server decides when (stopped_on, by the sleep-day rules).
+  const key = `prompt.review.${p.night ? "night" : "nap"}${p.stopped_on ? "OnDay" : ""}`;
+  const day = p.stopped_on ? { day: fmtSleepDay(p.stopped_on) } : {};
+  $("when-title").textContent = t(key, { baby: isolate(state.baby.name), ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
+  $("when-pick-label").textContent = t("when.wokeAt");
+  $("when-cancel").textContent = t("prompt.notNow");
+  $("when-close").hidden = true;
+  $("when-error").textContent = "";
+  const answers = [["right", "prompt.review.right"]].concat(p.can_still_asleep ? [["still_asleep", "prompt.review.stillAsleep"]] : []);
+  $("when-options").innerHTML = answers.map(([a, key]) => `<button type="button" class="btn-option" data-answer="${a}">${t(key)}</button>`).join("");
+  $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => answerReview(b.dataset.answer)));
+  const f = $("when-form");
+  f.at.value = toBabyInput(sleep.end_at);
+  f.at.max = toBabyInput(Date.now() - 6e4);
+  f.at.min = toBabyInput(when.earliest);
+  $("when-dialog").showModal();
+}
+
+/** Send the answer to "Was this right?" ("right", "woke_at" with an ISO time, "still_asleep"). */
+async function answerReview(answer, wokeAt = null) {
+  if (when.busy) return; // a double tap must not answer twice
+  when.busy = true;
+  $("when-error").textContent = "";
+  const body = { sleep_id: when.sleep.id, answer, ...(answer === "woke_at" ? { woke_at: wokeAt } : {}) };
+  try { await api(babyPath("/sleep/prompt/review"), { method: "POST", body }); }
+  catch (e) {
+    if (e.message !== ALREADY_ANSWERED) { $("when-error").textContent = e.message; return; }
+    answer = "answered";
+  } finally { when.busy = false; }
+  $("when-dialog").close();
+  toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered" }[answer]));
+  refreshStatus();
+}
+
+/** "No night sleep logged for last night" / "Awake 6h 10m, longer than usual…": Add it / No. */
+function openGapPrompt(p) {
+  const night = p.kind === "missing_night";
+  $("prompt-question").textContent = night
+    ? t("prompt.night.question", { baby: isolate(state.baby.name), day: fmtSleepDay(p.night_date) })
+    : t("prompt.forgot.question", { baby: isolate(state.baby.name), dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
+  $("prompt-add").textContent = t("prompt.add");
+  $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: isolate(state.baby.name) });
+  $("prompt-error").textContent = "";
+  $("prompt-dialog").showModal();
+}
+
+/** "No": the log is right as it is; not asked again, on either parent's phone. */
+async function onPromptNo() {
+  const p = state.prompt, btn = $("prompt-no");
+  busy(btn, true);
+  try { await api(promptPath(p), { method: "POST", body: { gap_key: p.gap_key, answer: "no" } }); }
+  catch (e) { if (e.message !== ALREADY_ANSWERED) { $("prompt-error").textContent = e.message; return; } }
+  finally { busy(btn, false); }
+  $("prompt-dialog").close();
+}
+
+/** "Add it": the Add sheet, prefilled with the server's suggestion, saving through the question. */
+function onPromptAdd() {
+  const p = state.prompt;
+  $("prompt-dialog").close();
+  openManual(null, p);
+}
+
 async function refreshInviteCard() {
   const card = $("invite-card");
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) { card.hidden = true; return; }
+  // While this baby's members load, a card on screen stays invisible but keeps its space
+  // (CSS: `.nudge.pending`): hiding it for that moment moved the big button down and back
+  // up on a baby switch (#108). It can't be tapped while invisible.
+  card.classList.add("pending");
+  try { state.members = await api(babyPath("/members")); } catch { card.hidden = true; return; }
+  finally { card.classList.remove("pending"); }
   card.hidden = true;
-  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) return;
-  try { state.members = await api(babyPath("/members")); } catch { return; }
   const m = state.members;
   const parents = m.members.filter((x) => x.role === "parent").length;
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
@@ -1384,31 +1812,37 @@ async function renderDashboard(el) {
   // Only the newest render for the baby still selected may touch the card (#88): each
   // card element is its own kind, so the main screen's and the log's don't cancel out.
   const stale = startRequest(el);
-  let data, week;
+  let data, week, hints;
   try {
-    // The week comparison (#34) is optional: if only it fails, the card still shows.
-    [data, week] = await Promise.all([
+    // The week comparison (#34) and the data-quality hints (#36) are optional: if only
+    // they fail, the card still shows.
+    [data, week, hints] = await Promise.all([
       api(babyPath(`/stats?days=${DASH_DAYS}`)),
       api(babyPath("/stats/compare")).then((r) => r.week, () => null),
+      api(babyPath(`/stats/hints?days=${DASH_DAYS}`)).catch(() => null),
     ]);
   } catch {
-    if (!stale()) el.hidden = true; // the card is extra: never block the screen on it
+    if (stale()) return;
+    releaseCardSpace(el);
+    el.hidden = true; // the card is extra: never block the screen on it
     return;
   }
   if (stale()) return;
-  fillDashboard(el, data, week);
+  fillDashboard(el, data, week, hints);
 }
-function fillDashboard(el, data, week) {
+function fillDashboard(el, data, week, hints) {
   // The card already says "n of 7 days complete" for the same 7 days; the week block
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
-  const html = dashboardHtml(data) + (week ? weekHtml(week, cardCount) : "");
+  const unsaved = unsavedStop(hints, { parent: isParent() });
+  const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: isolate(state.baby?.name) });
+  releaseCardSpace(el);
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
   el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
     store.set("dashCenter", b.dataset.center);
-    fillDashboard(el, data, week);
+    fillDashboard(el, data, week, hints);
   }));
 }
 
@@ -1416,8 +1850,10 @@ function dashStat(label, value, typical) {
   return `<div class="dash-stat"><dt>${label}</dt><dd>${value}${typical ? `<span class="typical">${typical}</span>` : ""}</dd></div>`;
 }
 
-/** The card's HTML, or "" when there's nothing to show (then the card is hidden). */
-function dashboardHtml(data) {
+/** The card's HTML, or "" when there's nothing to show (then the card is hidden).
+ *  ``unsaved``: an automatic stop shown but not saved yet (``unsavedStop``, #199), which
+ *  these numbers leave out; the card then says so under them. */
+function dashboardHtml(data, unsaved = null) {
   const { summary: sum, centers, today } = data;
   const { today: calToday, yesterday } = calendarDays();
   const center = dashCenter();
@@ -1448,7 +1884,9 @@ function dashboardHtml(data) {
       </dl>`);
     const notes = [t("card.complete", { n: sum.complete_days, days: sum.days })];
     if (!showTypical) notes.push(t("card.tooFew"));
-    if (today.night_pending) notes.push(t("card.pending"));
+    // A night stopped automatically but not saved yet is over in the log the consultant
+    // reads (#176): the note below says why the card doesn't have it, not "once it's over".
+    if (today.night_pending && !unsaved?.night) notes.push(t("card.pending"));
     parts.push(`<p class="dash-note">${notes.join(" · ")}</p>`);
   }
 
@@ -1465,7 +1903,27 @@ function dashboardHtml(data) {
     }
     parts.push(`<div class="dash-today"><h4>${title}</h4><dl class="dash-grid">${stats.join("")}</dl></div>`);
   }
+  if (parts.length) parts.push(unsavedStopHtml(unsaved));
   return parts.join("");
+}
+
+// ---------------- a stop shown but not saved yet (#199) ----------------
+// A consultant's read never saves anything, so a forgotten sleep past its automatic stop
+// shows stopped in their log (#176) while the card's numbers, from the saved stats, leave it
+// out until a parent opens the app. GET /stats/hints already has that stop, marked
+// ``running`` (shown, not saved): the card reuses it to say so (Yotam's option 3), in line
+// with the hints block (#36). A parent's own read saves the stop first, so they never get it.
+
+/** The automatic stop that is shown but not saved yet, from GET /stats/hints, or null: for
+ *  a parent (``parent``), when there is none, or when the hints didn't load. */
+function unsavedStop(hints, { parent = false } = {}) {
+  if (parent || !Array.isArray(hints?.auto_stopped)) return null;
+  return hints.auto_stopped.find((h) => h?.running) ?? null;
+}
+/** The card's note for ``stop`` (``unsavedStop``), or "" without one. */
+function unsavedStopHtml(stop) {
+  if (!stop) return "";
+  return `<p class="dash-note dash-unsaved">${t(stop.night ? "card.unsavedNight" : "card.unsavedNap")}</p>`;
 }
 
 // ---------------- this week vs last week, in plain words (#34) ----------------
@@ -1509,10 +1967,323 @@ function weekHtml(week, cardCount) {
   return `<div class="dash-week">${title}<p class="dash-note">${complete}</p>${week.comparisons.map(comparisonHtml).join("")}</div>`;
 }
 
+// ---------------- trends screen (#33) ----------------
+// Charts of the last 7 / 14 / 30 sleep days from GET /stats (the same numbers as the card,
+// sleepstats), with the typical range for the baby's age from GET /stats/typical (staging,
+// and production while tuning.TYPICAL_RANGES_IN_PRODUCTION is on). trends.js builds the
+// figures; the chart library (Plotly, about 1 MB) is loaded only when this screen first opens, and
+// the service worker keeps it for offline use (sw.js, VENDOR_CACHE).
+const PLOTLY_SRC = "/vendor/plotly-basic-4.3.1.min.js";
+const TRENDS_PERIODS = [7, 14, 30];
+// Plotly settings for a phone: no toolbar, no zoom or pan (a swipe scrolls the page), and
+// every number is also written above its chart, so nothing is only in the tap-up box.
+const PLOTLY_CONFIG = { displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false };
+const trends = { days: 7, data: null, typical: null, plotly: null, figures: null };
+let plotlyLoading = null;
+
+/** The chart library, loaded once with a <script> tag (it sets window.Plotly). A failed
+ *  load (offline before it was ever saved) is forgotten, so "Try again" loads it again. */
+function loadPlotly() {
+  if (globalThis.Plotly) return Promise.resolve(globalThis.Plotly);
+  plotlyLoading ??= new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = PLOTLY_SRC;
+    s.onload = () => resolve(globalThis.Plotly);
+    s.onerror = () => { plotlyLoading = null; s.remove(); reject(new Error("chart library didn't load")); };
+    document.head.append(s);
+  });
+  return plotlyLoading;
+}
+
+/** A day under a chart: "Fri" for a week, "4 Dec" for longer windows; days = 0 is the full
+ *  "Fri 4 Dec" (in the box a tap shows). */
+function trendsTick(d, days) {
+  if (days === 0) return fmtSleepDay(d);
+  if (days <= 7) return fmtWeekday(d);
+  return new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+function openTrends() {
+  show("trends");
+  const saved = Number(store.get("trendsDays"));
+  trends.days = TRENDS_PERIODS.includes(saved) ? saved : 7;
+  loadTrends();
+}
+
+/** Fetch the window (and the typical range), load the chart code, then draw. */
+async function loadTrends() {
+  const stale = startRequest("trends");
+  trends.data = null;
+  $("trends-charts").innerHTML = "";
+  $("trends-center").hidden = true;
+  $("trends-faded").hidden = true;
+  $("trends-retry").hidden = true;
+  $("trends-note").textContent = t("common.loading");
+  markPressed("trends-days", "days", String(trends.days));
+  let data, typical, plotly, figures;
+  try {
+    [data, typical, plotly, figures] = await Promise.all([
+      api(babyPath(`/stats?days=${trends.days}`)),
+      // The typical range is extra: without it the charts still show.
+      api(babyPath("/stats/typical")).then((r) => r.range, () => null),
+      loadPlotly(),
+      // A failed dynamic import stays failed in the browser until the page reloads, so
+      // "Try again" can't recover this one part. It is unlikely: trends.js is in the
+      // service worker's app shell, saved with the other app files at install.
+      import("/trends.js"),
+    ]);
+  } catch {
+    if (!stale()) showTrendsFailed();
+    return;
+  }
+  if (stale()) return;
+  Object.assign(trends, { data, typical, plotly, figures });
+  drawTrends();
+}
+
+/** "Couldn't load the charts" with Try again, instead of the charts. */
+function showTrendsFailed() {
+  $("trends-charts").innerHTML = "";
+  $("trends-center").hidden = true;
+  $("trends-faded").hidden = true;
+  $("trends-note").textContent = t("trends.loadFailed");
+  $("trends-retry").hidden = false;
+}
+
+/** Show which button of a toggle group is on. */
+function markPressed(groupId, attr, value) {
+  $(groupId).querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset[attr] === value)));
+}
+
+/** Draw (or redraw, after the mean / median toggle) the charts from the data already loaded. */
+function drawTrends() {
+  const { data, typical, plotly, figures } = trends;
+  const center = dashCenter(); // the same choice as the main-screen card, remembered on this phone
+  const built = figures.buildTrends(data, typical, {
+    center, minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtDur, fmtHm, fmtNum, fmtTick: trendsTick,
+  });
+  const box = $("trends-charts");
+  box.innerHTML = "";
+  if (!built) {
+    $("trends-note").textContent = t("trends.noData");
+    return;
+  }
+  const notes = [t("card.complete", { n: built.complete, days: built.days })];
+  if (!built.enough) notes.push(t("card.tooFew"));
+  $("trends-note").textContent = notes.join(" · ");
+  $("trends-center").hidden = !built.enough;
+  $("trends-faded").hidden = !built.faded;
+  markPressed("trends-center", "center", center);
+  try {
+    for (const chart of built.charts) {
+      const card = document.createElement("section");
+      card.className = "trend-card";
+      card.dataset.chart = chart.key;
+      card.innerHTML = `<h3>${escapeHtml(chart.title)}</h3>${
+        chart.center ? `<p class="trend-center">${escapeHtml(chart.center)}</p>` : ""}${
+        chart.band ? `<p class="trend-band">${escapeHtml(chart.band)}</p>` : ""}<div class="trend-plot"></div>`;
+      box.append(card);
+      plotly.react(card.querySelector(".trend-plot"), chart.data, chart.layout, PLOTLY_CONFIG);
+    }
+  } catch {
+    // The library loaded but couldn't draw (a damaged saved copy, an old phone browser):
+    // offer Try again rather than leaving half-drawn charts.
+    showTrendsFailed();
+  }
+}
+
+// ---------------- weekly summary (#23) ----------------
+// One page a consultant or parent can print, save as PDF or send: this week vs the week
+// before, from GET /stats/weekly (sleepstats.summarize, the same numbers as GET /stats and
+// GET /stats/compare), and the week's comments. summary.js builds the table and the text;
+// the "vs last week" lines are the main-screen card's own (comparisonHtml, #34).
+// "Send by email" is a mailto: link: the phone's own mail app opens with the summary filled
+// in and the baby's current members as recipients. Our server sends nothing (#172: Render
+// blocks SMTP; #177: invitations go through Supabase only).
+const weekly = { data: null, members: null, figures: null, share: null };
+
+function openWeekly() {
+  show("summary");
+  loadWeekly();
+}
+
+/** Fetch the summary (and the members, for the email's recipients), load summary.js, draw. */
+async function loadWeekly() {
+  const stale = startRequest("weekly");
+  weekly.data = null;
+  $("weekly").hidden = true;
+  $("weekly-actions").hidden = true;
+  $("weekly-retry").hidden = true;
+  $("weekly-note").textContent = t("common.loading");
+  let data, members, figures;
+  try {
+    [data, members, figures] = await Promise.all([
+      api(babyPath("/stats/weekly")),
+      // The recipients are extra: without them the email opens with an empty "To".
+      api(babyPath("/members")).catch(() => null),
+      import("/summary.js"),
+    ]);
+  } catch {
+    if (!stale()) {
+      $("weekly-note").textContent = t("weekly.loadFailed");
+      $("weekly-retry").hidden = false;
+    }
+    return;
+  }
+  if (stale()) return;
+  Object.assign(weekly, { data, members, figures });
+  drawWeekly();
+}
+
+/** "Mon 23 Nov – Sun 29 Nov" for a week from the API. */
+const weekRange = (w) => t("weekly.range", { from: fmtSleepDay(w.start), to: fmtSleepDay(w.end) });
+
+/** One comment's parts: its day, night / nap / general note, author (role), and text. */
+function weeklyComment(c) {
+  const where = c.night == null ? t("weekly.onNote") : t(c.night ? "weekly.onNight" : "weekly.onNap");
+  const role = c.author_role ? ` (${t(`role.badge.${c.author_role}`)})` : "";
+  return { day: fmtSleepDay(c.sleep_day), where, author: c.author_name, role, body: c.body };
+}
+/** A comment as one line of the email text: "Thu 3 Dec · nap · Dana (parent): text". */
+const commentLine = (c) => `${[c.day, c.where, c.author + c.role].join(" · ")}: ${c.body}`;
+/** A comment on the page. The name is typed text inside a line of the page, so isolate();
+ *  the comment is a block of typed text, so dir="auto" (#254): a Latin name or note in the
+ *  Hebrew page, or the reverse, keeps its punctuation in place. */
+function commentHtml(c) {
+  const meta = [escapeHtml(c.day), escapeHtml(c.where), `${isolate(escapeHtml(c.author))}${escapeHtml(c.role)}`].join(" · ");
+  return `<li><span class="weekly-comment-meta">${meta}</span><span class="weekly-comment-body" dir="auto">${escapeHtml(c.body)}</span></li>`;
+}
+
+/** "vs last week" on the page: the card's own lines (comparisonHtml, #34). When this week
+ *  has too few complete days to compare, one line says so, as on the card (weekHtml), rather
+ *  than "Last week: 7 of 7 days complete · not enough to compare yet". */
+function weeklyChangesHtml(thisWeek, c) {
+  if (thisWeek.complete_days < c.min_complete_days) {
+    return `<h5>${t(`week.vs.${c.against}`)}</h5><p class="dash-note">${t("week.tooFewAlone")}</p>`;
+  }
+  return comparisonHtml(c);
+}
+
+/** The "vs last week" lines as plain text, read from the HTML the card uses (#34), so the
+ *  email says exactly what the page shows. */
+function changeLines(html) {
+  const box = document.createElement("div");
+  box.innerHTML = html;
+  const items = [...box.querySelectorAll("li")].map((li) => li.textContent);
+  return items.length ? items : [...box.querySelectorAll(".dash-note")].map((p) => p.textContent);
+}
+
+function drawWeekly() {
+  const { data, members, figures } = weekly;
+  const table = figures.summaryRows(data, {
+    minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtHm, fmtDur, fmtNum,
+  });
+  if (!table) {
+    $("weekly-note").textContent = t("weekly.noData");
+    return;
+  }
+  $("weekly-note").textContent = "";
+  const baby = state.baby?.name ?? "";
+  const title = t("weekly.heading", { baby });
+  const range = t("weekly.ranges", { current: weekRange(data.this_week), previous: weekRange(data.previous_week) });
+  // isolate(): a Latin name keeps its place in the Hebrew heading (#254). The email and
+  // share text (`title`) keep the plain name: FSI/PDI marks are invisible on the screen,
+  // but some mail apps show them as boxes.
+  $("weekly-heading").textContent = t("weekly.heading", { baby: isolate(baby) });
+  $("weekly-range").textContent = range;
+
+  const tr = (label, cur, prev, key) =>
+    `<tr data-row="${key}"><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(cur)}</td><td>${escapeHtml(prev)}</td></tr>`;
+  $("weekly-rows").innerHTML = table.rows.map((r) => tr(r.label, r.current, r.previous, r.key)).join("")
+    + tr(t("weekly.complete"), table.complete.current, table.complete.previous, "complete");
+  const notes = table.sparse ? [t("weekly.sparse", { min: DASH_MIN_COMPLETE })] : [];
+  $("weekly-sparse").textContent = notes.join(" ");
+  $("weekly-sparse").hidden = !notes.length;
+
+  const changesHtml = data.changes ? weeklyChangesHtml(data.this_week, data.changes) : "";
+  $("weekly-changes").innerHTML = changesHtml;
+  $("weekly-changes").hidden = !changesHtml;
+
+  const comments = data.comments.map(weeklyComment);
+  // Only the newest comments come (WEEKLY_COMMENTS_MAX on the server); say how many more.
+  const moreLine = data.more_comments ? tn("weekly.moreComments", data.more_comments, { n: data.more_comments }) : "";
+  $("weekly-comments").innerHTML = comments.length
+    ? comments.map(commentHtml).join("") + (moreLine ? `<li class="dash-note">${escapeHtml(moreLine)}</li>` : "")
+    : `<li class="dash-note">${escapeHtml(t("weekly.noComments"))}</li>`;
+  $("weekly-footer").textContent = t("weekly.footer", { date: fmtDate(new Date().toISOString()) });
+
+  // The same text for the email and the share sheet; the email may be shortened (comments
+  // first, never the table), the share sheet always gets it whole.
+  const parts = figures.summaryParts(table, {
+    title, range, notes, translate: (key, vars) => t(key, vars),
+    changes: changesHtml ? changeLines(changesHtml) : [],
+    comments: [...comments.map(commentLine), ...(moreLine ? [moreLine] : [])],
+  });
+  const subject = t("weekly.subject", { baby, range: weekRange(data.this_week) });
+  const to = figures.recipients(members?.members);
+  try {
+    // Phones take long mailto: links; a desktop (Windows above all) may ignore one over
+    // about 2,000 characters, so there the cap is lower, with a one-line fallback body.
+    const phone = figures.isPhone(navigator, (q) => window.matchMedia?.(q));
+    $("weekly-email").href = figures.mailtoHref(
+      { to, subject, parts, shortened: t("weekly.shortened"), tooLong: phone ? null : t("weekly.tooLongForLink") },
+      phone ? figures.MAILTO_MAX_PHONE : figures.MAILTO_MAX_DESKTOP,
+    );
+  } catch {
+    // The email link is extra: whatever goes wrong building it, the page still shows, and
+    // the button opens an email to the same people with the subject only.
+    $("weekly-email").href = `mailto:${to.map((a) => encodeURIComponent(a).replace(/%40/g, "@")).join(",")}?subject=${encodeURIComponent(subject)}`;
+  }
+  weekly.share = { title: subject, text: figures.joinParts(parts) };
+  // The share sheet (Web Share API) where the phone has one: any mail or chat app, no
+  // recipients filled in.
+  $("weekly-share").hidden = typeof navigator.share !== "function";
+  $("weekly").hidden = false;
+  $("weekly-actions").hidden = false;
+}
+
+// ---------------- "some days look incomplete" (#36) ----------------
+// GET /stats/hints decides everything: which days had an implausibly long time awake for
+// the age (the "Did you forget to log a sleep?" check, #30) and which sleeps the automatic
+// stop ended (#29) with nobody confirming the time yet. This code only words them, gently:
+// they are hints at the bottom of the card, never errors.
+// An open sleep past its limit comes as stopped (``running``), and is worded as stopped:
+// that is how the log shows it to a consultant (#176) and how a parent's next read saves it.
+
+/** The hints block's HTML, or "" when there is nothing to say (or the hints didn't load).
+ * ``canEdit``: a parent, who is told how to fix things in the log; a consultant can't edit,
+ * so they get the facts only. ``baby``: the baby's name, for "set when {baby} woke up". */
+function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
+  // Extra on the card: a malformed answer must never take the rest of the card with it.
+  try {
+    if (!hints) return "";
+    const fix = canEdit ? ` ${t("hints.autoFix", { baby })}` : "";
+    const items = [
+      ...hints.long_awake.map((h) => ({ date: h.date, text: t("hints.longAwake", { day: fmtSleepDay(h.date), dur: fmtDur(h.longest_awake_min), usual: fmtDur(h.usual_max_min) }) })),
+      ...hints.auto_stopped.map((h) => ({
+        date: h.date,
+        text: t(h.night ? "hints.autoNight" : "hints.autoNap", { day: fmtSleepDay(h.date), dur: fmtDur(h.minutes) }) + fix,
+      })),
+    ];
+    if (!items.length) return "";
+    // Oldest day first, as the log reads; a stable sort keeps a day's own order.
+    items.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    const list = items.map((i) => `<li>${escapeHtml(i.text)}</li>`).join("");
+    const footer = canEdit ? `<p class="dash-note">${t("hints.footer")}</p>` : "";
+    return `<div class="dash-hints"><h4>${t("hints.title")}</h4><ul class="dash-hint-list">${list}</ul>${footer}</div>`;
+  } catch {
+    return "";
+  }
+}
+
 // ---------------- chat (sleep assistant) ----------------
+/** One chat message as HTML. The bubble follows the page (its side of the screen and its
+ *  rounded corner); the text inside has dir="auto", so an English question or answer reads
+ *  left to right with "?" at its end also in Hebrew, and a Hebrew one right to left (#44).
+ *  A "not sent" line added later (markChatFailed) sits outside the text, in the app's language. */
 function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
-  return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
+  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(m.content)}</div></div>`;
 }
 /** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
  * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
@@ -1772,6 +2543,7 @@ async function openLog({ keepRange = false } = {}) {
   }
   // Parents have the card on the main screen; the consultant lands here instead (#32).
   if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
+  refreshUnread(); // "n new comments" in the header (#20)
   // A reload goes back to the oldest point already asked for, however many sleeps that is.
   const load = loadLogPage({ since: keep ? state.log.since : daysBefore(Date.now(), LOG_PAGE_DAYS), fresh: true, reload: keep });
   logLoading = load;
@@ -1895,7 +2667,7 @@ function entryHtml(r, now) {
     ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
   // Ended by the app at the age limit (#29), not by WAKE UP: the time is a guess.
   const auto = r.end_reason === "auto_limit" ? `<span class="auto-stopped">${t("log.autoStopped")}</span>` : null;
-  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? isolate(escapeHtml(r.notes)) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
@@ -1986,7 +2758,7 @@ function offerSleepTags(sleep) {
   // keeps. ``saved``: the tags the server has; ``pending``: taps per row not answered yet.
   state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve(),
     saved: sleepTags(sleep), pending: { where: 0, how: 0 } };
-  $("tags-title").textContent = t("tags.title", { baby: state.baby.name });
+  $("tags-title").textContent = t("tags.title", { baby: isolate(state.baby.name) });
   drawOfferedChips(sleepTags(sleep));
   const last = lastSleepTags(sleep.baby_id);
   const same = $("tags-same");
@@ -2043,20 +2815,26 @@ async function openSleep(entry) {
   const ongoing = !entry.end_at;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
   $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes),
-    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), entry.notes].filter(Boolean).join(" · ");
+    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), isolate(entry.notes)].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
-  // "Still asleep: reopen" only on the most recent sleep, when it has ended (#18); the log is
-  // newest first, so that's the first row. Not on a sleep the app stopped automatically: it is
-  // past its stop time, so a reopen would be ended again at once (#29); the parent edits the
-  // end instead. The server checks all of it again (409, its message shown below the sheet).
-  $("sleep-reopen").hidden = !isParent() || ongoing || state.log?.rows?.[0]?.id !== entry.id
-    || entry.end_reason === "auto_limit";
+  // "Still asleep: reopen" (#18) only where the server says it would accept it: the log row's
+  // can_reopen, worked out by the reopen endpoint's own rule (#175). That is the most recent
+  // sleep, ended, with nothing running, before its automatic stop time (#29); later the parent
+  // edits the end instead. A row without the flag (an older cached log) gets no button.
+  $("sleep-reopen").hidden = !isParent() || ongoing || entry.can_reopen !== true;
   $("sleep-error").textContent = "";
   $("sleep-comment-form").reset();
   $("sleep-dialog").showModal();
   await loadThread($("sleep-comments"), { sleep_session_id: entry.id });
+}
+/** The general notes sheet (from the log's "💬 Notes", or a badge's "in Notes", #20). */
+function openNotes() {
+  $("notes-form").reset();
+  $("notes-error").textContent = "";
+  $("notes-dialog").showModal();
+  loadThread($("notes-thread"), { general: true });
 }
 async function loadThread(el, params) {
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
@@ -2065,9 +2843,10 @@ async function loadThread(el, params) {
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
   el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
-    <div class="who"><span>${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
-    <p>${escapeHtml(c.body)}</p></div>`).join("");
+    <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
+    <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
+  markThreadSeen(params, rows[rows.length - 1].created_at); // on screen now: read (#20)
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
     const id = b.closest(".bubble").dataset.id;
     try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); await loadThread(el, params); }
@@ -2087,13 +2866,103 @@ async function postComment(form, el, params, errEl) {
   finally { busy(btn, false); }
 }
 
+// ---------------- unread comments (#20) ----------------
+// "n new comments" on the main screen and in the log header: comments by others written
+// since the member last opened their thread (GET /comments/unread; the rule, with "never
+// your own" and "never an ended consultant's", is in services/unread_comments.py). Each
+// thread links to its sleep or to the general notes; opening a thread marks it read.
+// Threads listed in the badge; the rest are counted in "and n more".
+const UNREAD_SHOWN = 3;
+const UNREAD_BADGES = ["unread-main", "unread-log"];
+
+/** The badge's HTML for GET /comments/unread's answer, or "" when nothing is new. */
+function unreadHtml(data) {
+  if (!data?.count) return "";
+  const items = data.threads.slice(0, UNREAD_SHOWN).map((th) => {
+    // isolate(): a typed name keeps its own direction inside the translated line (#44).
+    const who = th.authors.map((a) => isolate(escapeHtml(a.name)) + (a.role === "consultant" ? ` (${t("role.badge.consultant")})` : "")).join(", ");
+    const where = th.sleep_session_id
+      ? t("unread.onSleep", { time: fmtTime(th.sleep_start_at), day: fmtDay(th.sleep_start_at) })
+      : t("unread.inNotes");
+    const n = th.count > 1 ? ` <span class="unread-n">${th.count}</span>` : "";
+    return `<li><button type="button" class="unread-item" data-sleep="${th.sleep_session_id ?? ""}" data-start="${th.sleep_start_at ?? ""}"><span class="unread-who">${who}</span> <span class="unread-where">${where}</span>${n}</button></li>`;
+  }).join("");
+  const more = data.threads.length - UNREAD_SHOWN;
+  return `<div class="unread-head"><strong>💬 ${tn("unread.count", data.count, { n: data.count })}</strong>`
+    + `<button type="button" class="link unread-all">${t("unread.markAll")}</button></div>`
+    + `<ul class="unread-list">${items}</ul>`
+    + (more > 0 ? `<p class="unread-more">${tn("unread.more", more, { n: more })}</p>` : "");
+}
+/** Load the selected baby's unread comments and draw both badges. The badge is extra: if the
+ *  request fails, what was shown stays (the screen's own request reports the problem). */
+async function refreshUnread() {
+  const stale = startRequest("unread");
+  let data;
+  try { data = await api(babyPath("/comments/unread")); } catch { return; }
+  if (stale()) return; // another baby was chosen meanwhile (#88, #89)
+  state.unread = data;
+  const html = unreadHtml(data);
+  for (const id of UNREAD_BADGES) { $(id).innerHTML = html; $(id).hidden = !html; }
+}
+/** Take the badges away (another baby was chosen) until its own answer arrives. */
+function hideUnread() {
+  state.unread = null;
+  for (const id of UNREAD_BADGES) { $(id).hidden = true; $(id).innerHTML = ""; }
+}
+/** A thread's comments are on screen: read up to the newest one shown (``upTo``, its
+ *  created_at as the server sent it), so a comment that arrives meanwhile stays new. Then the
+ *  badges update. ``params``: loadThread's ({ sleep_session_id } or { general: true }). */
+async function markThreadSeen(params, upTo) {
+  const body = { ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}), up_to: upTo };
+  try { await api(babyPath("/comments/seen"), { method: "POST", body }); } catch { return; } // marked next time it opens
+  refreshUnread();
+}
+/** A tap in a badge: "Mark all as read", or one thread. */
+async function onUnreadClick(ev) {
+  if (ev.target.closest(".unread-all")) {
+    try { await api(babyPath("/comments/seen-all"), { method: "POST" }); }
+    catch (e) { toast(e.message); return; }
+    return refreshUnread();
+  }
+  const item = ev.target.closest(".unread-item");
+  if (item) await openUnreadThread(item.dataset.sleep || null, item.dataset.start || null);
+}
+/** Open a thread from the badge: the general notes (no sleep), or the sleep's sheet over the
+ *  log, as when its row is tapped (so Edit and "Still asleep" work as usual there). */
+async function openUnreadThread(sleepId, startAt) {
+  if (!sleepId) return openNotes();
+  if ($("view-log").hidden) await openLog();
+  let row = state.log?.rows?.find((r) => r.id === sleepId);
+  if (!row) {
+    try { row = await findSleep(sleepId, startAt); } catch (e) { toast(e.message); return; }
+  }
+  if (!row) { toast(t("unread.sleepGone")); return refreshUnread(); } // deleted meanwhile
+  openSleep(row);
+}
+/** One sleep as the log shows it, older than the log's loaded days: the log's own request for
+ *  the sleeps around its start time. Null when it isn't there any more. */
+async function findSleep(sleepId, startAt) {
+  const until = new Date(new Date(startAt).getTime() + 1).toISOString();
+  const rows = await api(babyPath(`/sleep?${new URLSearchParams({ since: startAt, until, limit: "10" })}`));
+  return rows.find((r) => r.id === sleepId) ?? null;
+}
+
 /** "Still asleep: reopen": clear the end time of the most recent sleep (#18). */
 async function onReopenSleep() {
   const entry = state.openSleep, btn = $("sleep-reopen");
   busy(btn, true);
   $("sleep-error").textContent = "";
   try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
-  catch (e) { $("sleep-error").textContent = e.message; return; }
+  catch (e) {
+    // 409: the screen is out of date (the stop time has passed, or a newer sleep was logged
+    // meanwhile). Every such refusal means the same to the parent, so one translated message
+    // rather than the server's English (#175, #112), and the button goes. The sheet stays
+    // open for Edit. Anything else (offline) keeps its own message and the button.
+    const refused = e?.status === 409;
+    $("sleep-error").textContent = refused ? t("sleep.reopenRefused") : e.message;
+    if (refused) btn.hidden = true;
+    return;
+  }
   finally { busy(btn, false); }
   $("sleep-dialog").close();
   toast(t("sleep.reopened"));
@@ -2102,15 +2971,20 @@ async function onReopenSleep() {
 
 // ---------------- manual add / edit ----------------
 let editing = null;
-function openManual(entry = null) {
+/** The Add / Edit sheet. ``entry``: the sleep to edit, or null to add one. ``prompt``: a
+ *  "missing_night" / "forgot_sleep" question (#30) whose "Add it" opened the sheet: its title,
+ *  the server's suggested times, and saving through the question's endpoint. */
+function openManual(entry = null, prompt = null) {
   editing = entry;
+  state.addingFor = prompt; // the question answered with "Add it" (#30), or null
   const f = $("manual-form");
-  $("manual-title").textContent = t(entry ? "manual.editTitle" : "manual.addTitle");
+  $("manual-title").textContent = t(entry ? "manual.editTitle"
+    : prompt ? (prompt.kind === "missing_night" ? "prompt.night.addTitle" : "prompt.forgot.addTitle") : "manual.addTitle");
   $("manual-delete").hidden = !entry;
-  $("manual-several").hidden = Boolean(entry); // "Add several" is for adding only (#38)
+  $("manual-several").hidden = Boolean(entry || prompt); // "Add several" is for adding only (#38)
   $("manual-error").textContent = "";
-  const end = entry ? new Date(entry.end_at) : new Date();
-  const start = entry ? new Date(entry.start_at) : new Date(end - 60 * 6e4);
+  const end = entry ? new Date(entry.end_at) : prompt?.suggested_end ? new Date(prompt.suggested_end) : new Date();
+  const start = entry ? new Date(entry.start_at) : prompt?.suggested_start ? new Date(prompt.suggested_start) : new Date(end - 60 * 6e4);
   // On the baby's clock, like the log (#12).
   f.start_at.value = toBabyInput(start);
   f.end_at.value = toBabyInput(end);
@@ -2127,13 +3001,15 @@ async function onSaveManual(ev) {
   err.textContent = "";
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
-  // tooltips. The server keeps its own future check (by its clock) and shows its message.
+  // tooltips. The server keeps its own checks (the future by its clock, overlaps); their
+  // refusals come with a code, shown in the app's words too (sleepRefusalText, #112).
   // The fields are on the baby's clock (#12): turn them into real instants before comparing.
   const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
-  if (endMs > Date.now()) { err.textContent = t("when.err.future"); return; }
+  // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
+  if (endMs > Date.now()) { err.textContent = t("bulk.err.endFuture"); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
@@ -2145,10 +3021,18 @@ async function onSaveManual(ev) {
     // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
     ...tagsBody(readTagChips($("manual-tags"))),
   };
+  // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
+  // than a minute whose fields both show the same minute can still be edited (#112).
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(BULK_PROBLEM_KEYS.end_before_start); return; }
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
+    else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
     else await api(babyPath("/sleep"), { method: "POST", body });
-  } catch (e) { err.textContent = e.message; return; }
+  } catch (e) {
+    // The other parent answered first: nothing was added (the server checked), just close.
+    if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
+    err.textContent = sleepRefusalText(e); return;
+  }
   // "Same as last time" follows the newest finished sleep (the log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
   if (!editing || state.log?.rows?.find((r) => r.end_at)?.id === editing.id) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
@@ -2172,12 +3056,14 @@ function onDeleteManual() {
 const BULK_MAX_ROWS = 200;
 /** A row longer than this (minutes) is flagged before sending: "14:30 → 14:15" typed for
  *  15:15 would otherwise become a 23 h 45 min sleep (the next-morning rule). It is a warning,
- *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night. */
+ *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night.
+ *  BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines (tests keep them equal). */
 const BULK_LONG_MIN = 16 * 60;
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
-// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row.
+// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row. The
+// Add / Edit sheet uses the same words for the same codes (sleepRefusalText, #112).
 const BULK_PROBLEM_KEYS = {
   naive_time: "bulk.err.naive",
   end_before_start: "bulk.err.endBeforeStart",
@@ -2185,7 +3071,26 @@ const BULK_PROBLEM_KEYS = {
   end_in_future: "bulk.err.endFuture",
   overlaps_existing: "bulk.err.overlapsLog",
   overlaps_row: "bulk.err.overlapsRow",
+  // Only from an uploaded file (#38, slice 2).
+  missing_value: "import.err.missing",
+  bad_time: "import.err.badTime",
+  clock_gap: "import.err.clockGap",
+  bad_tag: "import.err.badTag",
+  note_too_long: "import.err.noteTooLong",
+  still_asleep: "import.err.stillAsleep",
+  // From the API too (manual add, edit, "Add several"): a time before 2000 (#156).
+  too_early: "when.err.tooEarly",
 };
+/** What the Add / Edit sheet says when the server refused the sleep (#112): the app's own
+ *  translated words for a refusal code it knows (a 409's `code`, or the type of each problem
+ *  of a 422), else the error's message as before (no connection, another refusal). So a parent
+ *  never sees the server's English ("end_at cannot be in the future"), whatever the language. */
+function sleepRefusalText(e) {
+  const codes = e.code ? [e.code] : (e.detail || []).map((p) => p.type);
+  const keys = codes.map((c) => BULK_PROBLEM_KEYS[c]);
+  if (!keys.length || !keys.every(Boolean)) return e.message;
+  return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
+}
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
 // A row's `problems` are { text } (shown as is) or, for an overlap with another row,
@@ -2238,11 +3143,12 @@ function bulkProblemText(problem, sent, rows) {
 /** The texts shown under a row. An overlap names the other row by its number now; one whose
  *  other row was removed is dropped (there is nothing left on the screen to overlap). */
 function bulkProblemLines(row) {
-  return row.problems.flatMap((p) => {
+  const lines = row.problems.flatMap((p) => {
     if (!p.other) return [p.text];
     const n = bulk.rows.indexOf(p.other);
     return n < 0 ? [] : [t(p.key, { n: n + 1 })];
   });
+  return [...new Set(lines)]; // each text once: a start and an end before 2000 say it once (#156)
 }
 /** What a row's times are, to tell whether the parent changed them after a warning. */
 function bulkTimesKey(row) {
@@ -2273,7 +3179,7 @@ function openBulk() {
     bulk = { babyId: state.baby.id, rows: [bulkEmptyRow(toBabyInput(Date.now()).slice(0, 10))], result: null };
   }
   show("bulk");
-  $("bulk-hint").textContent = t("bulk.hint", { baby: state.baby.name });
+  $("bulk-hint").textContent = t("bulk.hint", { baby: isolate(state.baby.name) });
   $("bulk-error").textContent = "";
   renderBulk();
 }
@@ -2295,7 +3201,7 @@ function renderBulk() {
         <label><span>${escapeHtml(t("field.fellAsleep"))}</span>${field(i, "start", "time", r.start)}</label>
         <label><span>${escapeHtml(t("field.wokeUp"))}</span>${field(i, "end", "time", r.end)}</label>
       </div>
-      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
+      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" dir="auto" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
       ${lines.map((p) => `<p class="error bulk-problem">${escapeHtml(p)}</p>`).join("")}
       ${r.warning && !lines.length ? `<p class="bulk-warning">${escapeHtml(r.warning)}</p>` : ""}
     </fieldset>`; }).join("");
@@ -2368,6 +3274,161 @@ async function onSaveBulk() {
   renderBulk(); // the summary under the rows says what was saved (no toast over the buttons)
 }
 
+// ---------------- upload a file of sleeps (#38, slice 2) ----------------
+// From the "Add several" screen: pick a CSV or Excel file (the template, or an exported file
+// edited), see the server's preview (POST /sleep/import?dry_run=true: each line "will add",
+// "duplicate, skipped" or its problems; nothing saved), then Import. The server reads the
+// times on the baby's clock and saves all or nothing, with the same checks as "Add several";
+// a very long sleep is flagged as on the form (a warning, not a block).
+
+// The file picked and the server's answer: { babyId, file, answer, saved }. A new pick, or
+// leaving for another baby, starts afresh; an answer for an older pick is dropped.
+let upload = null;
+// Whole-file problems from the server (SleepImportFileProblem.type) -> the text shown.
+const IMPORT_FILE_KEYS = {
+  too_big: "import.err.tooBig",
+  unreadable: "import.err.unreadable",
+  missing_columns: "import.err.missingColumns",
+  no_rows: "import.err.noRows",
+  too_many_rows: "import.err.tooManyRows",
+  too_many_new: "import.err.tooManyNew",
+};
+// The file's own column names (English, as in the export and the template), named in a
+// line's problem so the parent finds the cell.
+const IMPORT_COLUMNS = {
+  start_at: "Fell asleep", end_at: "Woke up", notes: "Notes",
+  fell_asleep_where: "Fell asleep where", fell_asleep_how: "Fell asleep how",
+};
+
+/** The picked file as the request body (multipart, field "file"). */
+function uploadBody(file) {
+  const form = new FormData();
+  form.append("file", file);
+  return form;
+}
+/** "Upload a file": the hidden file input changed. */
+function onImportFile(ev) {
+  const file = ev.target.files?.[0];
+  ev.target.value = ""; // so picking the same file again (after fixing it) is a change too
+  if (file) previewUpload(file);
+}
+/** Send the file for a preview and show the import screen with the answer. */
+async function previewUpload(file) {
+  const mine = { babyId: state.baby.id, file, answer: null, saved: false };
+  upload = mine;
+  show("import");
+  $("import-hint").textContent = t("import.hint", { file: isolate(file.name), baby: isolate(state.baby.name) });
+  $("import-rows").innerHTML = "";
+  $("import-error").textContent = "";
+  $("import-summary").textContent = t("import.reading");
+  renderUploadButtons();
+  let answer;
+  try { answer = await api(babyPath("/sleep/import?dry_run=true"), { method: "POST", body: uploadBody(file) }); }
+  catch (e) {
+    if (upload !== mine) return;
+    $("import-summary").textContent = "";
+    $("import-error").textContent = uploadErrorText(e);
+    return;
+  }
+  if (upload !== mine) return;
+  mine.answer = answer;
+  renderUpload();
+}
+/** A failed upload as one sentence: a whole-file problem in the app's language, else the
+ *  error's own text (no connection, server error). */
+function uploadErrorText(e) {
+  const p = e.status === 422 && e.detail?.length === 1 && e.detail[0].loc?.length === 1 ? e.detail[0] : null;
+  const key = p && IMPORT_FILE_KEYS[p.type];
+  // Numbers in the reader's own way: "2,000" (the limits now reach the thousands).
+  const num = (x) => (typeof x === "number" ? fmtNum(x) : x);
+  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows) }) : e.message;
+}
+/** One problem of a line as text: the column, then what's wrong. An overlap names the other
+ *  line by the number the file gives it. */
+function uploadProblemText(p, rows) {
+  const column = IMPORT_COLUMNS[p.loc?.[3]];
+  const key = BULK_PROBLEM_KEYS[p.type];
+  let text;
+  if (p.type === "overlaps_row") text = t("import.err.overlapsLine", { n: rows[p.ctx?.other_row]?.line ?? "?" });
+  else text = key ? t(key) : String(p.msg || "");
+  // Times and tags name their column; an overlap or the future is about the whole sleep.
+  const whole = ["overlaps_row", "overlaps_existing", "end_before_start"].includes(p.type);
+  return column && !whole ? `${column}: ${text}` : text;
+}
+/** A line of the file as a card: its line number and status, the sleep (or the cells as
+ *  written, when they couldn't be read), the note and tags, problems and the long warning. */
+function uploadRowHtml(r, rows) {
+  const status = { new: "import.status.new", added: "bulk.status.added", duplicate: "bulk.status.duplicate", problem: "import.status.problem" }[r.status];
+  const minutes = r.start_at && r.end_at ? (Date.parse(r.end_at) - Date.parse(r.start_at)) / 6e4 : null;
+  const when = minutes !== null
+    ? `${fmtDay(r.start_at)} · ${fmtTime(r.start_at)} – ${fmtTime(r.end_at)} · ${fmtDur(minutes)}`
+    : `${r.start_text || "—"} – ${r.end_text || "—"}`; // "–", not an arrow: right in Hebrew too
+  const extra = [isolate(r.notes), sleepTagsText(r)].filter(Boolean).join(" · ");
+  const problems = r.problems.map((p) => uploadProblemText(p, rows));
+  const cls = problems.length ? " has-problem" : r.long ? " has-warning" : "";
+  return `<div class="bulk-row import-row${cls}">
+      <div class="bulk-row-head">
+        <span class="bulk-num">${escapeHtml(t("import.line", { n: r.line }))}</span>
+        <span class="bulk-status ${escapeHtml(r.status)}">${escapeHtml(t(status))}</span>
+      </div>
+      <p class="import-when"><bdi>${escapeHtml(when)}</bdi></p>
+      ${extra ? `<p class="hint import-extra">${escapeHtml(extra)}</p>` : ""}
+      ${problems.map((x) => `<p class="error bulk-problem">${escapeHtml(x)}</p>`).join("")}
+      ${r.long && !problems.length ? `<p class="bulk-warning">${escapeHtml(t("bulk.warn.long", { dur: fmtDur(minutes) }))}</p>` : ""}
+    </div>`;
+}
+/** "12 to add · 2 duplicates, skipped · 1 line with a problem" (the preview). */
+function uploadSummary({ added, skipped, problems }) {
+  if (!added && !skipped && !problems) return "";
+  if (!added && !problems) return tn("import.nothingNew", skipped, { n: skipped });
+  const parts = [tn("import.willAdd", added, { n: added })];
+  if (skipped) parts.push(tn("import.duplicates", skipped, { n: skipped }));
+  if (problems) parts.push(tn("import.problemLines", problems, { n: problems }));
+  return parts.join(" · ");
+}
+/** Draw the preview, or after saving, what was saved. */
+function renderUpload() {
+  const { answer, saved } = upload;
+  $("import-rows").innerHTML = answer.rows.map((r) => uploadRowHtml(r, answer.rows)).join("");
+  $("import-summary").textContent = saved ? bulkSummary(answer) : uploadSummary(answer);
+  $("import-error").textContent = !saved && answer.problems ? t("import.err.fixFile") : "";
+  renderUploadButtons();
+  if (!saved && answer.problems) $("import-rows").querySelector?.(".has-problem")?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+}
+/** Import N sleeps only when the preview has no problem and something to add; after saving,
+ *  View log. */
+function renderUploadButtons() {
+  const answer = upload?.answer, saved = Boolean(upload?.saved);
+  const save = $("import-save");
+  save.hidden = saved || !answer || answer.problems > 0 || answer.added === 0;
+  save.textContent = answer ? tn("import.save", answer.added, { n: answer.added }) : "";
+  $("import-done").hidden = !saved;
+  $("import-other").hidden = saved;
+}
+/** "Import N sleeps": send the same file again, this time to save. If the log changed since
+ *  the preview (the other parent added a sleep), nothing is saved: show the new preview. */
+async function onImportSave() {
+  const btn = $("import-save"), mine = upload;
+  if (btn.disabled || !mine?.answer || mine.saved) return; // a second tap while saving
+  $("import-error").textContent = "";
+  busy(btn, true);
+  let answer, failure;
+  try { answer = await api(babyPath("/sleep/import"), { method: "POST", body: uploadBody(mine.file) }); }
+  catch (e) { failure = e; }
+  finally { busy(btn, false); }
+  if (upload !== mine) return;
+  if (failure) {
+    if (failure.status === 422 && failure.detail?.some((p) => p.loc?.[1] === "rows")) {
+      await previewUpload(mine.file);
+      if (upload?.file === mine.file) $("import-error").textContent = t("import.err.changed");
+    } else $("import-error").textContent = uploadErrorText(failure);
+    return;
+  }
+  mine.answer = answer;
+  mine.saved = true;
+  renderUpload();
+}
+
 // ---------------- delete a sleep: ask first (#18) ----------------
 // Deleting a sleep also deletes its note and every comment on it, the consultant's too (the
 // database cascades), and it can't be undone. So "Delete this sleep?" asks first, and says
@@ -2415,7 +3476,7 @@ function closeDeleteConfirm() { deleting = null; $("delete-dialog").close(); }
 
 // ---------------- family sheet ----------------
 async function openFamily(preselectRole) {
-  $("family-title").textContent = t("family.titleOf", { baby: state.baby.name });
+  $("family-title").textContent = t("family.titleOf", { baby: isolate(state.baby.name) });
   $("family-error").textContent = "";
   $("invite-result").hidden = true;
   if (!$("family-dialog").open) $("family-dialog").showModal();
@@ -2445,11 +3506,11 @@ async function renderFamily(preselectRole) {
     if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${t(x.has_access ? "family.changeDate" : "family.extend")}</button>`);
     if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">${t("family.remove")}</button>`);
     if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">${t("family.leave")}</button>`);
-    return `<li><span class="who"><span>${escapeHtml(x.display_name)}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
+    return `<li><span class="who"><span>${isolate(escapeHtml(x.display_name))}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
   }).join("");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: isolate(escapeHtml(i.invited_by)) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
 
   const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
   const f = $("invite-form");
@@ -2494,7 +3555,7 @@ async function onInvite(ev) {
  * what really happened (#172): when the email didn't go, for any reason, the inviter is asked
  * to send the link themselves. `i`: the invitation's place in the list wireCopyButtons gets. */
 function inviteResultHtml(inv, i) {
-  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })}`
+  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: isolate(escapeHtml(inv.email)) })}`
     + `<div class="copy"><button class="act" type="button" data-copy="${i}">${t("family.copyLink")}</button></div></div>`;
 }
 /** Makes each copy button from inviteResultHtml copy its invitation's link. */
@@ -2518,7 +3579,7 @@ async function onMemberAction(act, id, me) {
     await api(babyPath(`/members/${id}`), { method: "DELETE" });
     if (act === "leave") {
       $("family-dialog").close();
-      toast(t("family.left", { baby: state.baby.name }));
+      toast(t("family.left", { baby: isolate(state.baby.name) }));
       store.del("babyId");
       return route();
     }
@@ -2536,7 +3597,7 @@ function openUntil(member) {
   const self = member.self || member.is_me;
   $("until-text").textContent = self
     ? t("until.selfText")
-    : t("until.otherText", { name: member.display_name, baby: state.baby.name });
+    : t("until.otherText", { name: isolate(member.display_name), baby: isolate(state.baby.name) });
   f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
   const current = member.access_until && new Date(member.access_until) > new Date() ? new Date(member.access_until) : new Date(Date.now() + 28 * 864e5);
   f.access_until.value = toDateInput(current);
@@ -2573,7 +3634,7 @@ async function onEndNow() {
 // ---------------- account ----------------
 function openAccount() {
   $("password-form").reset(); $("account-error").textContent = "";
-  $("account-email").textContent = state.me ? `${state.me.email} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
+  $("account-email").textContent = state.me ? `${isolate(state.me.email)} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
   $("name-form").display_name.value = state.me?.display_name || "";
   $("lang-select").value = lang();
   $("account-dialog").showModal();
@@ -2592,22 +3653,44 @@ async function onChangePassword(ev) {
   f.reset(); $("account-dialog").close(); toast(t("account.passwordChanged"));
 }
 
-// ---------------- Excel export ----------------
-async function onExport() {
-  const btn = $("export-btn");
+// ---------------- downloads: the export (Excel, CSV) and the upload template ----------------
+/** The file name in a Content-Disposition `header`, or `fallbackName` (#61). A Hebrew (or any
+ *  non-ASCII) name comes in `filename*=UTF-8''<percent-encoded>` (RFC 6266 / 5987), next to an
+ *  ASCII `filename="…"` for old clients: the first wins, decoded; a broken one is skipped.
+ *  Slashes are replaced, so a name never points into a folder. */
+function downloadName(header, fallbackName) {
+  const h = header || "";
+  const star = /filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(h)?.[1];
+  let name = "";
+  if (star) { try { name = decodeURIComponent(star); } catch { name = ""; } }
+  if (!name) name = /filename\s*=\s*"([^"]+)"/i.exec(h)?.[1] || "";
+  return name.replace(/[\/\\]/g, "_") || fallbackName;
+}
+/** Download a file from the baby's API (`path` under /api/babies/<id>) and save it on the
+ *  phone under the server's file name (or `fallbackName`), then say `doneText`. */
+async function downloadFile(btn, path, fallbackName, doneText) {
   busy(btn, true);
   try {
     // apiFetch() words "no connection" and server errors like every other screen (issue #48).
-    const res = await apiFetch(babyPath("/sleep/export.xlsx"));
+    const res = await apiFetch(babyPath(path));
     const blob = await res.blob();
-    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "")?.[1] || "sleep-log.xlsx";
+    const name = downloadName(res.headers.get("Content-Disposition"), fallbackName);
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement("a"), { href: url, download: name });
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
-    toast(t("log.excelDownloaded"));
+    toast(doneText);
   } catch (e) { toast(e.status === 404 ? t("log.notAvailable") : e.message); }
   finally { busy(btn, false); }
+}
+function onExport() {
+  return downloadFile($("export-btn"), "/sleep/export.xlsx", "sleep-log.xlsx", t("log.excelDownloaded"));
+}
+function onExportCsv() {
+  return downloadFile($("export-csv-btn"), "/sleep/export.csv", "sleep-log.csv", t("log.csvDownloaded"));
+}
+function onTemplate(ext) {
+  return downloadFile($(`template-${ext}`), `/sleep/import-template.${ext}`, `sleep-log-template.${ext}`, t("import.templateDownloaded"));
 }
 
 // ---------------- language ----------------
@@ -2681,7 +3764,7 @@ async function onResume() {
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
-  if (!$("view-main").hidden) refreshStatus();
+  if (!$("view-main").hidden) { await refreshStatus(); refreshUnread(); checkPrompt(); }
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 }
 
@@ -2704,7 +3787,10 @@ $("reset-form").addEventListener("submit", onReset);
 $("check-email-back").addEventListener("click", () => { showAuth(); setAuthTab("login"); });
 $("invite-accept").addEventListener("click", onAcceptInvite);
 $("offline-retry").addEventListener("click", retryOffline);
+$("loading-retry").addEventListener("click", () => location.reload());
 window.addEventListener("online", onOnline);
+window.addEventListener("online", syncTaps); // waiting taps go as soon as the phone is back (#26)
+$("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("add-family-btn").addEventListener("click", openAddFamily);
@@ -2714,10 +3800,14 @@ $("big-btn").addEventListener("click", onBigButton);
 $("earlier-btn").addEventListener("click", () => openWhen());
 $("when-form").addEventListener("submit", onWhenSubmit);
 $("when-cancel").addEventListener("click", () => $("when-dialog").close());
+$("when-close").addEventListener("click", () => $("when-dialog").close());
 $("overdue-now").addEventListener("click", () => answerOverdue("now"));
 $("overdue-limit").addEventListener("click", () => answerOverdue("limit"));
 $("overdue-cancel").addEventListener("click", () => answerOverdue(null));
 $("overdue-dialog").addEventListener("close", () => answerOverdue(null));
+$("prompt-add").addEventListener("click", onPromptAdd);
+$("prompt-no").addEventListener("click", onPromptNo);
+$("prompt-later").addEventListener("click", () => $("prompt-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);
@@ -2741,6 +3831,14 @@ $("bulk-add").addEventListener("click", onBulkAddRow);
 $("bulk-save").addEventListener("click", onSaveBulk);
 $("bulk-more").addEventListener("click", openBulk);
 $("bulk-done").addEventListener("click", () => openLog());
+$("import-pick").addEventListener("click", () => $("import-file").click());
+$("import-file").addEventListener("change", onImportFile);
+$("template-csv").addEventListener("click", () => onTemplate("csv"));
+$("template-xlsx").addEventListener("click", () => onTemplate("xlsx"));
+$("import-back").addEventListener("click", openBulk);
+$("import-other").addEventListener("click", () => $("import-file").click());
+$("import-save").addEventListener("click", onImportSave);
+$("import-done").addEventListener("click", () => openLog());
 $("sleep-close").addEventListener("click", () => { $("sleep-dialog").close(); openLog({ keepRange: true }); });
 $("sleep-edit").addEventListener("click", () => { $("sleep-dialog").close(); openManual(state.openSleep); });
 $("sleep-edit-start").addEventListener("click", () => { $("sleep-dialog").close(); openWhen(state.openSleep); });
@@ -2748,11 +3846,37 @@ $("sleep-reopen").addEventListener("click", onReopenSleep);
 $("delete-confirm").addEventListener("click", onConfirmDelete);
 $("delete-cancel").addEventListener("click", closeDeleteConfirm);
 $("sleep-comment-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("sleep-comments"), { sleep_session_id: state.openSleep.id }, $("sleep-error")); });
-$("notes-btn").addEventListener("click", () => { $("notes-form").reset(); $("notes-error").textContent = ""; $("notes-dialog").showModal(); loadThread($("notes-thread"), { general: true }); });
+$("notes-btn").addEventListener("click", openNotes);
 $("notes-close").addEventListener("click", () => $("notes-dialog").close());
+for (const id of UNREAD_BADGES) $(id).addEventListener("click", onUnreadClick); // #20
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
+$("trends-btn").addEventListener("click", openTrends);
+$("trends-back").addEventListener("click", () => openLog());
+$("trends-retry").addEventListener("click", loadTrends);
+$("trends-days").addEventListener("click", (ev) => {
+  const days = Number(ev.target.closest("button")?.dataset.days);
+  if (!TRENDS_PERIODS.includes(days) || days === trends.days) return;
+  trends.days = days;
+  store.set("trendsDays", String(days));
+  loadTrends();
+});
+$("trends-center").addEventListener("click", (ev) => {
+  const center = ev.target.closest("button")?.dataset.center;
+  if (!center || !trends.data) return;
+  store.set("dashCenter", center);
+  drawTrends();
+});
+$("weekly-btn").addEventListener("click", openWeekly);
+$("weekly-back").addEventListener("click", () => openLog());
+$("weekly-retry").addEventListener("click", loadWeekly);
+$("weekly-print").addEventListener("click", () => window.print());
+$("weekly-share").addEventListener("click", () => {
+  // A closed share sheet rejects the promise; that is not an error worth showing.
+  if (weekly.share) navigator.share(weekly.share).catch(() => {});
+});
 $("export-btn").addEventListener("click", onExport);
+$("export-csv-btn").addEventListener("click", onExportCsv);
 $("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });
 $("invite-form").addEventListener("submit", onInvite);
 $("invite-role").addEventListener("change", syncInviteRole);
@@ -2760,6 +3884,8 @@ $("until-form").addEventListener("submit", onSaveUntil);
 $("until-cancel").addEventListener("click", () => $("until-dialog").close());
 $("until-end-now").addEventListener("click", onEndNow);
 document.querySelectorAll(".account-open").forEach((b) => b.addEventListener("click", openAccount));
+// A toast showing in a sheet that closes moves out with it, rather than closing with it (#151).
+document.querySelectorAll("dialog").forEach((d) => d.addEventListener("close", onSheetClose));
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
@@ -2772,6 +3898,7 @@ for (const id of ["baby-select", "baby-select-log"]) {
   $(id).addEventListener("change", (ev) => { hideUndo(); selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
 }
 document.addEventListener("visibilitychange", onResume);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncTaps(); }); // #26
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") hideUndo(); });
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

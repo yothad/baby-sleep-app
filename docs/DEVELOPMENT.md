@@ -13,11 +13,11 @@ Two tracks run in parallel on one codebase:
 ## 1. Golden rules (both tracks)
 
 1. **`main` is production; `dev` is staging.** All work merges into `dev`, which deploys to a staging app only Yotam uses. Yotam releases `dev` to `main` when it makes sense, and `main` deploys to the live app families use. Both must always work: only tested, working code goes into `dev`, and a feature that isn't finished yet is hidden behind a setting (feature flag) rather than kept out for weeks.
-2. **Yotam approves what matters; agents may merge the rest into `dev`.** Nothing reaches `main` (production) without Yotam's merge of a release PR. Into `dev` (staging), the agent loop may **squash-merge its own PR** when all of these hold: QA passed, the reviewer approved, CI is green on the latest `dev`, the chatbot check passes, and the PR has **no "Needs your OK"** items. Anything with "Needs your OK" (or `review-unresolved`) waits for Yotam. Agents never push directly to `dev` or `main`, never merge into `main`, never deploy (§4).
+2. **Yotam approves what matters; agents may merge the rest into `dev`.** Nothing reaches `main` (production) without Yotam's merge of a release PR. Into `dev` (staging), the agent loop may **squash-merge its own PR** when all of these hold: QA passed, the reviewer approved, CI is green on the latest `dev` (CI skips draft PRs, so the PR is marked ready first and that run must pass; docs-only PRs run no CI), the chatbot check passes, and the PR has **no "Needs your OK"** items. Anything with "Needs your OK" (or `review-unresolved`) waits for Yotam. Agents never push directly to `dev` or `main`, never merge into `main`, never deploy (§4).
 3. **One concern per PR**: one bug, or one slice of a feature. A small PR is quick to review, safe to undo without losing unrelated work, and when something breaks after a merge it's clear which change caused it.
 4. **A test first.** A bug fix starts with a test that fails because of the bug. A feature starts with tests describing the behaviour.
 5. **Baby data is private.** Every endpoint goes through `read_access` / `write_access`. No real family data in tests, logs, fixtures, screenshots, LLM prompts or issues. Use synthetic babies (`devtools` and `chateval/scenarios.py`).
-6. **English only, for now.** Every user-facing string goes through `static/locales/en.json`, never hard-coded. New strings go only in `en.json`; the Hebrew screen shows the English text until a translation is added (`i18n.js` falls back to English). Don't break what already works in Hebrew and right-to-left. A full Hebrew pass is a later backlog task.
+6. **English and Hebrew together.** Every user-facing string goes through `static/locales/`, never hard-coded. New strings are added to `en.json` and `he.json` together, Hebrew alongside English (Yotam, 10 Dec); `i18n.js` still falls back to English for any key that is missing. Don't break what already works in Hebrew and right-to-left. A full Hebrew review is a later backlog task.
 7. **Migrations only add; they never rewrite history.** Never edit a merged migration. Before creating one, rebase on the latest `dev` (one migration head only). Every migration must run down cleanly (CI checks this).
 8. **No money.** No paid APIs, no plan upgrades, no new paid services, free tiers only. Two consequences:
    - **When Claude's usage limit runs out:** stop cleanly, write where things stand (in the PR or issue: done, next step), and resume from that note after the 5-hour reset. Never switch to a paid option to keep going.
@@ -58,6 +58,14 @@ Agents (Track A) may change **app** files freely, **shared** files carefully, an
 | **Shared** | `models.py`, `migrations/`, `config.py`, `deps.py`, `security.py`, `schemas.py`, `sleepstats/`, `static/locales/`, `pyproject.toml` / `uv.lock`, `.github/` | allowed, but the PR explains why under **"Shared files touched"**, and the chatbot check (below) must pass |
 | **Chatbot: what the user sees** | the chat screen in `static/` (layout, buttons, loading/error states, text strings) | fix freely, like app code |
 | **Chatbot: logic** | `chat/`, `rag/`, `llm/`, `labeling/`, `chateval/`, `planning/`, `knowledge/`, `evaluation/`, `config/raters*`, `scripts/chat_eval.py`, `scripts/llm_label_agreement.py`, prompts, safety rules, chatbot docs, `docs/decisions/` | **don't change.** If a fix needs it, open a question issue (§5) and move on |
+
+**Chatbot data read by the app.** These files belong to the chatbot track, but app screens read them, so a change there also changes what parents see:
+
+| File | Read by | What a change does |
+|---|---|---|
+| `planning/data/age_bands.json` (and the `AgeBand` contract in `planning/contracts.py`) | the trends screen's typical ranges (`services/typical.py`, #33) | changes the shaded ranges parents see. The bands are shown in production **as they are** in the file, whatever their `needs_review` flag (Yotam, 10 Dec; off switch: `tuning.TYPICAL_RANGES_IN_PRODUCTION`), so a chatbot PR that changes the values changes what parents see. Validating the values is tracked in #215 |
+
+Agents only read these files. A chatbot PR that changes one **must run the app tests** (`uv run pytest`, which includes `tests/test_stats_typical.py`) and say so in the PR, including that parents will see the new values.
 
 **`sleepstats/`** may be changed by agents. The dashboards and the chatbot both read it, so a change there must: update `docs/SLEEP_METRICS.md` if a definition changed, note in the PR that `recompute-stats` is needed after merging, and pass the chatbot check.
 
@@ -145,6 +153,7 @@ Under 70 characters, no full stop at the end. **The PR title follows the same fo
 - **The release agent** (`.claude/agents/release.md`, command `/release`) runs **every Monday morning** (scheduled, after the nightly cycle) and **on demand**. Two phases:
   1. **Tidy `dev`**, in at most 5 small PRs a week, each through QA and the reviewer: apply worthwhile review suggestions left over from merged PRs; remove stale notes and fix docs that drifted from the code; unify duplicated code; remove dead and deprecated code (checked with `vulture`, never chatbot logic or migrations); add missing tests (guided by a `pytest-cov` coverage report: unit, smoke, e2e); security updates for vulnerable packages (`pip-audit`); delete merged branches. Behaviour never changes in this phase.
   2. **Release:** bump the version (semantic: minor if any feature, patch otherwise) and open the **release PR** from `dev` into `main`, titled `release: vX.Y.Z (<date>)`, with release notes (grouped changes, coverage, suggestions not applied, steps after merging, what to try on the live app). After Yotam merges, the merge commit is tagged `vX.Y.Z`.
+- **From January 2027, before merging, Yotam backs up production on his PC** (`docs/SETUP.md` §4). From then on the release PR and the release report remind him every time.
 - Yotam merges it with a **regular merge commit, never squash**. Squashing would make `dev` and `main` look different to git, and every later release would conflict.
 - Nothing needs syncing back: after a release, `main` is a snapshot of `dev`.
 
@@ -214,9 +223,32 @@ Never anything labelled `needs-triage` or `needs-decision`.
 
 - **Agents merge into `dev` when nothing needs Yotam (Yotam, 5 Dec).** A PR that passed QA, got `Review: approve`, has green CI and a passing chatbot check, and has **no "Needs your OK"** items is squash-merged into `dev` by the loop (with the PR title as the commit message), and lands on staging. It shows up in the cycle report with short notes (what changed, how it was tested, the reviewer's unapplied suggestions and follow-ups, what to try on staging) and in the next release PR, which Yotam merges into `main`.
 - **At most 2 PRs waiting for Yotam** (with "Needs your OK", or `review-unresolved`). When 2 are waiting, the loop doesn't start another task that would need Yotam's OK, but it keeps building tasks that don't, and merging them. Code is never built ahead without a PR: a cloud session's copy is wiped when it ends.
-- **Always on the latest `dev`.** Agents merge into `dev` during a cycle, so before any update to a PR (new commits, answering a review, re-testing, merging), the branch is first brought up to date with the latest `dev` (rebase, or merge `dev` in if a rebase is messy), the checks rerun, and only then is the PR updated or merged. A PR whose branch is behind `dev` is never merged.
-- **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved`, puts the reviewer's open points at the top of the PR, and marks it ready for Yotam anyway. Yotam decides: merge, ask for specific changes, or close.
+- **CI runs on ready PRs, not drafts** (see "When the tests run" below). While a PR is a draft, the agents' own local checks are the gate; marking it ready starts CI, and the loop merges only after that run is green. PRs waiting for Yotam stay drafts. Anyone can still start CI on any branch by hand (Actions → CI → Run workflow).
+- **Up to date with `dev` once, right before the merge.** A PR whose branch is behind `dev` is never merged. But a branch isn't updated after every merge into `dev`, because every push to a ready PR costs a CI run: the loop brings it up to date once, right before marking it ready, reruns the local checks, waits for CI, and merges. PRs are merged one at a time. A draft is updated earlier only when it needs something just merged, or conflicts with it.
+- **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved` and `ready-for-yotam`, and puts the reviewer's open points at the top of the PR (it stays a draft). Yotam decides: merge, ask for specific changes, or close.
 - **Nothing lives only in a session.** Issues, questions, plans and code are always on GitHub, so any later session (or Yotam) can pick up where the last one stopped.
+
+### When the tests run
+
+The repo is private, so GitHub Actions has 2,000 free minutes a month, and paying for more breaks rule 8. So tests run in the agents' cloud sessions (free) as much as possible, and GitHub runs them about once per PR.
+
+**In the agents' sessions** (free; no GitHub minutes):
+- **During the rounds** (developer, QA, reviewer, each round): only the tests of the change: the new and changed test files, the existing tests of the code it touches, and the e2e files of a changed screen. Plus ruff and mypy, which take seconds. SQLite is fine here: it needs no server and makes a fresh database per test in milliseconds.
+- **Once, after the last round, right before marking ready** (the orchestrator): the branch is brought up to date with `dev`, then the full check: ruff, mypy, the whole suite on a **local throwaway Postgres** (the same engine as production; `export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)`, then `uv run pytest -n auto` and `uv run pytest -m e2e`). If it fails, the PR goes back to the developer, and the full check runs again after the fix.
+
+Postgres for that check runs inside the session (`scripts/local-postgres.sh`), never on Supabase: the tests create and wipe their own databases, staging holds the demo data, and the Supabase MCP is read-only (docs/MCP.md).
+
+**On GitHub** (`.github/workflows/ci.yml`, `docker.yml`):
+
+| Event | What runs | About |
+|---|---|---|
+| Draft PR, any push | nothing | 0 min |
+| PR marked ready, and pushes after that | lint, mypy, **Postgres** tests, migrations, requirements sync; e2e; Docker build only if its input files changed | 4–6 min |
+| Push to `dev` (a merge) | **smoke tests only**: the PR's own run already tested this exact code; the run exists so Render's `checksPass` deploy has a check to wait for | ~1 min |
+| Push to `main` (a release) | everything: SQLite **and** Postgres, e2e, Docker build | ~8 min |
+| Docs-only change (`docs/`, `design/`, `.claude/`, top-level `.md`, templates) | nothing | 0 min |
+
+SQLite isn't run on PRs: production runs Postgres, and the agents' full check already ran on it. CI uses its own throwaway Postgres too, never Supabase.
 
 ### When it runs and where the report goes
 
@@ -279,7 +311,7 @@ Keep as plain functions what Python and FastAPI expect as functions: route handl
 | **Unit** | one function or class, no network, fast | `tests/`, plain pytest; sleep rules and date logic tested against hand-worked examples |
 | **API / integration** | an endpoint with a real database (SQLite, and Postgres in CI), access rules included | `tests/` with the FastAPI test client |
 | **Smoke** | the app starts, health check, main pages and endpoints answer, migrations apply on an empty database | marked `@pytest.mark.smoke`; run first, and against a deploy |
-| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42, not built yet: until then, cover flows with API tests); for every change to a flow or a screen |
+| **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42; `uv run pytest -m e2e`, how it works in `tests/e2e/harness.py`); for every change to a flow or a screen |
 
 Bug fixes always start with a failing test at the lowest level that shows the bug.
 
@@ -298,12 +330,11 @@ Bug fixes always start with a failing test at the lowest level that shows the bu
 - [ ] No duplicated code: shared logic lives in one place.
 - [ ] Classes used the Python way (§6): models, schemas, services; route handlers thin.
 - [ ] Validation: Pydantic models with constraints on every input and output; database constraints for data rules.
-- [ ] Locally and in CI:
+- [ ] Checks (during the rounds: the tests of the change; once before ready: everything, §4 "When the tests run"; then CI):
   - `uv run ruff check .`
   - `uv run ruff format --check .`
   - `uv run mypy src`
-  - `uv run pytest`
-  - the tests on Postgres (`TEST_DATABASE_URL=…`)
+  - the tests of the change during the rounds; the whole suite on local Postgres (`scripts/local-postgres.sh`) before ready
 - [ ] Migrations:
   - `alembic upgrade head` → `alembic check` → `downgrade` → `upgrade` all pass;
   - one head only;
@@ -340,7 +371,7 @@ Closes #<issue>
 
 ## How it was tested
 - [ ] failing test added first: `<test name>`
-- [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
+- [ ] ruff · mypy · tests of the change · alembic check (the full suite on local Postgres runs once before ready)
 - [ ] chatbot check (if shared files changed): tests · `chat_eval --fake` · notes
 - [ ] UI checked: 360 px · English · empty/sparse states (screenshots shown in the cycle report)
 

@@ -73,10 +73,11 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
   const calls = [];
   const fmt = (k, v = {}) => (v.n !== undefined ? `${k}:${v.n}` : v.dur !== undefined ? `${k}:${v.dur}` : k);
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     state: { baby: { id: "baby-a", name: "Mia", timezone } },
     VIEWS: ["main", "bulk"], window: { scrollTo() {} }, document: {},
-    stopOfflineRetry() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
+    stopOfflineRetry() {}, stopLoadingNotice() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
     babyPath: (p) => `/api/babies/baby-a${p}`,
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(opts.body); },
     Date: FakeDate, Math, Number, Promise, Intl, Map, String, JSON, Array, Object,
@@ -336,6 +337,7 @@ function apiSandbox(answer) {
     "globalThis.run = { apiFetch, ApiError };",
   ].join("\n");
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k) => k, state: { sb: null },
     token: async () => "synthetic-token", beforeDeadline: (p) => p, noAnswer: () => new Error("no answer"),
     withTimeLimit: () => { throw new Error("not used"); }, refreshFailure: () => null,
@@ -359,6 +361,25 @@ test("apiFetch: a 422 with a list keeps the list in e.detail and joins the messa
   assert.equal(e.status, 422);
   assert.deepEqual(plain(e.detail), detail);
   assert.equal(e.message, "Overlaps row 2 of this batch; Wake-up time cannot be in the future");
+});
+
+test("apiFetch: a time before 2000 is said once, in the app's own words (#156)", async () => {
+  const msg = "a sleep time must be in the year 2000 or later";
+  const detail = [
+    { loc: ["body", "start_at"], type: "too_early", msg, ctx: { year: 2000 } },
+    { loc: ["body", "end_at"], type: "too_early", msg, ctx: { year: 2000 } },
+  ];
+  const { apiFetch } = apiSandbox(response(422, { detail }));
+  const e = await apiFetch("/api/babies/b/sleep", { method: "POST", body: {} }).then(() => null, (x) => x);
+  assert.equal(e.message, "when.err.tooEarly"); // t() is the identity here: the locale key
+});
+
+test("bulkProblemLines: the same text twice on a row is shown once (#156)", () => {
+  const s = sandbox();
+  s.app.openBulk();
+  const row = s.app.bulk.rows[0];
+  row.problems = [{ text: "when.err.tooEarly" }, { text: "when.err.tooEarly" }, { text: "other" }];
+  assert.deepEqual(plain(s.app.bulkProblemLines(row)), ["when.err.tooEarly", "other"]);
 });
 
 test("apiFetch: an error with a text detail has no e.detail", async () => {

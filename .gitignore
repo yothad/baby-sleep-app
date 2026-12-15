@@ -38,3 +38,6 @@ desktop.ini
 
 # --- Logs ---
 *.log
+
+# --- Browser-test traces and screenshots of failed tests (tests/e2e) ---
+/test-results/

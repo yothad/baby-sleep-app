@@ -1,0 +1,344 @@
+"""The browser-test harness (#42): fake sign-in, test people, and pages of the real app.
+
+Pieces, from the bottom up:
+
+* ``Person``: a synthetic account (email, password, Supabase id).
+* ``FakeAuth``: plays Supabase Auth for the page. The page's supabase-js is replaced by
+  ``fake_supabase.js``, which asks ``FakeAuth.handle`` to sign in, sign up or refresh; the
+  answer carries an access token signed with the test server's secret, so the real API
+  checks a real token. Nothing goes to Supabase.
+* ``Api``: the same person calling our API directly, to set up data and check results
+  faster and more exactly than through the screens.
+* ``App``: opens pages of the live server as a phone would (360 x 780, Israel time,
+  English, service worker blocked), signed in as a person or signed out.
+
+Everything is synthetic: ``@example.com`` addresses and made-up names.
+"""
+
+import itertools
+import json
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+from zoneinfo import ZoneInfo
+
+import httpx
+from playwright.sync_api import Browser, BrowserContext, Page
+
+from tests.conftest import make_token
+
+HERE = Path(__file__).resolve().parent
+STATIC = HERE.parents[1] / "src" / "baby_sleep" / "static"
+FAKE_SUPABASE_JS = (HERE / "fake_supabase.js").read_text(encoding="utf-8")
+# Where the fake library keeps the session (same key as in fake_supabase.js).
+SESSION_KEY = "e2e-fake-supabase-session"
+# The babies' and the browser's timezone: the same, so "the baby's clock" and "the phone's
+# clock" agree (#12 is about them differing; that gets its own test when needed).
+TZ = ZoneInfo("Asia/Jerusalem")
+PASSWORD = "e2e-Password-1"
+# How long a test waits for something to appear before failing (milliseconds). Generous for
+# a slow CI machine; a passing test never waits this long.
+WAIT_MS = 10_000
+_EN: dict[str, str] = json.loads((STATIC / "locales" / "en.json").read_text(encoding="utf-8"))
+_HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
+_counter = itertools.count(1)
+
+
+def _fill(text: str, values: dict[str, object]) -> str:
+    """``text`` with its ``{placeholders}`` filled from ``values`` (like t() in i18n.js)."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), text)
+
+
+def en(key: str, **values: object) -> str:
+    """The English UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
+    return _fill(_EN[key], values)
+
+
+def he(key: str, **values: object) -> str:
+    """The Hebrew UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
+    return _fill(_HE[key], values)
+
+
+def isolated(text: str) -> str:
+    """``text`` as app.js puts a typed name or note into a sentence: between the Unicode
+    marks FSI and PDI (isolate() in i18n.js, #44), so its direction can't mix with the
+    sentence's. Use it for the ``baby=`` / ``name=`` values of ``en()`` and ``he()``."""
+    return f"\u2068{text}\u2069"
+
+
+def local_input(dt: datetime) -> str:
+    """``dt`` as a datetime-local field value on the baby's clock ("2026-12-08T13:05")."""
+    return dt.astimezone(TZ).strftime("%Y-%m-%dT%H:%M")
+
+
+def days_ago_at(days: int, hh: int, mm: int = 0) -> datetime:
+    """A time ``days`` days ago at hh:mm on the baby's clock. A sleep more than a day ago
+    keeps the main screen's "Did you forget to log a sleep?" question away (it only asks
+    about the last 24 hours, services/prompts.py)."""
+    day = datetime.now(TZ).date() - timedelta(days=days)
+    return datetime(day.year, day.month, day.day, hh, mm, tzinfo=TZ)
+
+
+@dataclass
+class Person:
+    """A synthetic account. ``auth_id`` is the Supabase id in their tokens."""
+
+    email: str
+    name: str
+    account_type: str = "parent"
+    password: str = PASSWORD
+    auth_id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+    def token(self) -> str:
+        return make_token(self.auth_id, self.email, name=self.name, account_type=self.account_type)
+
+
+def new_person(tag: str, account_type: str = "parent") -> Person:
+    """A brand-new person with a unique address, so tests never share an account."""
+    n = next(_counter)
+    return Person(
+        f"e2e.{tag}.{n}.{uuid.uuid4().hex[:6]}@example.com", f"E2E {tag} {n}", account_type
+    )
+
+
+class FakeAuth:
+    """Supabase Auth, as far as the app needs it, for the people it knows."""
+
+    def __init__(self) -> None:
+        self.people: dict[str, Person] = {}
+
+    def add(self, person: Person) -> Person:
+        self.people[person.email] = person
+        return person
+
+    def session(self, person: Person) -> dict[str, Any]:
+        """A supabase-js session for ``person`` (what it keeps in localStorage)."""
+        token = person.token()
+        expires_in = 3600
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "expires_in": expires_in,
+            "expires_at": int(datetime.now().timestamp()) + expires_in,
+            "refresh_token": f"fake-refresh-{uuid.uuid4().hex}",
+            "user": self._user(person),
+        }
+
+    @staticmethod
+    def _user(person: Person) -> dict[str, Any]:
+        return {
+            "id": str(person.auth_id),
+            "email": person.email,
+            "aud": "authenticated",
+            "role": "authenticated",
+            "user_metadata": {"display_name": person.name, "account_type": person.account_type},
+            "identities": [{"id": str(person.auth_id), "provider": "email"}],
+        }
+
+    def handle(self, action: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Answer one question from fake_supabase.js: ``{session | user | error}``."""
+        email = str(payload.get("email", "")).strip().lower()
+        person = self.people.get(email)
+        if action == "signIn":
+            if person is None or payload.get("password") != person.password:
+                return {"error": "Invalid login credentials"}
+            return {"session": self.session(person)}
+        if action == "signUp":
+            if person is not None:
+                # Supabase's answer for an address that already has an account.
+                return {"user": {**self._user(person), "identities": []}}
+            data = payload.get("data") or {}
+            person = self.add(
+                Person(
+                    email,
+                    str(data.get("display_name") or email.split("@")[0]),
+                    str(data.get("account_type") or "parent"),
+                    str(payload.get("password")),
+                )
+            )
+            return {"session": self.session(person)}
+        if person is None:
+            return {"error": "User not found"}
+        if action == "refresh":
+            return {"session": self.session(person)}
+        if action == "updateUser":
+            if payload.get("password"):
+                person.password = str(payload["password"])
+            name = (payload.get("data") or {}).get("display_name")
+            if name:
+                person.name = str(name)
+            return {"user": self._user(person)}
+        return {"error": f"fake_supabase: unknown action {action}"}
+
+
+class Api:
+    """Our API as one person: ``Api(url, person).post(f"/api/babies/{id}/sleep", json=...)``.
+    Raises on any non-2xx answer, so a broken setup step fails loudly."""
+
+    def __init__(self, base_url: str, person: Person) -> None:
+        self.client = httpx.Client(
+            base_url=base_url, headers={"Authorization": f"Bearer {person.token()}"}, timeout=10
+        )
+
+    def close(self) -> None:
+        self.client.close()
+
+    def get(self, path: str, **kw: Any) -> Any:
+        r = self.client.get(path, **kw)
+        r.raise_for_status()
+        return r.json()
+
+    def post(self, path: str, **kw: Any) -> Any:
+        r = self.client.post(path, **kw)
+        r.raise_for_status()
+        return r.json() if r.content else None
+
+    def sleeps(self, baby_id: str) -> list[dict[str, Any]]:
+        """The baby's sleeps of the last 30 days, newest first (the log's own call)."""
+        rows: list[dict[str, Any]] = self.get(f"/api/babies/{baby_id}/sleep")
+        return rows
+
+    def add_sleep(self, baby_id: str, start: datetime, end: datetime | None = None) -> Any:
+        """Log a finished sleep, or (``end`` None) start one at ``start``."""
+        if end is None:
+            return self.post(f"/api/babies/{baby_id}/sleep/start", json={"at": start.isoformat()})
+        body = {"start_at": start.isoformat(), "end_at": end.isoformat()}
+        return self.post(f"/api/babies/{baby_id}/sleep", json=body)
+
+
+@dataclass
+class Family:
+    """A fresh family made for one test: a parent (known to FakeAuth) and their baby."""
+
+    parent: Person
+    baby_id: str
+    baby_name: str
+    api: Api
+
+
+class App:
+    """Opens the live app in Chromium. One per test; ``close()`` closes its pages."""
+
+    def __init__(self, browser: Browser, base_url: str, auth: FakeAuth) -> None:
+        self.browser = browser
+        self.base_url = base_url
+        self.auth = auth
+        self.contexts: list[BrowserContext] = []
+        self.apis: list[Api] = []
+        self.page_errors: list[str] = []
+
+    def api(self, person: Person) -> Api:
+        """An ``Api`` for ``person``, closed with the app at the end of the test."""
+        api = Api(self.base_url, person)
+        self.apis.append(api)
+        return api
+
+    def new_family(self, baby_name: str = "Test Baby") -> Family:
+        """A new parent and baby, made through the API (fast; the screens are tested
+        elsewhere)."""
+        parent = self.auth.add(new_person("parent"))
+        api = self.api(parent)
+        api.get("/api/me")  # the first call creates the account
+        baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
+        return Family(parent, baby["id"], baby_name, api)
+
+    def join(self, family: Family, person: Person, role: str, until: str | None = None) -> Api:
+        """Invite ``person`` to the family's baby as ``role`` (a consultant until ``until``,
+        an ISO time) and accept it through the API; returns their ``Api``. A second parent is
+        a new account invited by the first, as in the app (``new_family()`` would make a
+        family of their own)."""
+        body: dict[str, Any] = {"email": person.email, "role": role}
+        if until is not None:
+            body["access_until"] = until
+        invite = family.api.post(f"/api/babies/{family.baby_id}/invitations", json=body)
+        [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+        api = self.api(person)
+        api.get("/api/me")  # the first call creates the account
+        api.post(f"/api/invitations/{token}/accept")
+        return api
+
+    def add_consultant(self, family: Family, days: int = 30) -> Person:
+        """A consultant invited by the family's parent and joined, with access for the next
+        ``days`` days (through the API, like ``new_family``)."""
+        consultant = self.auth.add(new_person("consultant", "consultant"))
+        self.join(
+            family, consultant, "consultant", (datetime.now(UTC) + timedelta(days=days)).isoformat()
+        )
+        return consultant
+
+    def open(
+        self,
+        person: Person | None = None,
+        *,
+        width: int = 360,
+        height: int = 780,
+        path: str = "/",
+        lang: str = "en",
+        clock: bool = False,
+        phone: bool = False,
+    ) -> Page:
+        """A phone-sized page of the app, signed in as ``person`` (or signed out), loaded
+        and past the loading screen. ``clock=True`` installs Playwright's fake clock (it
+        runs on time until the test pauses it with ``page.clock.pause_at``). ``phone=True``
+        emulates a touch phone (a finger as the main pointer), for what differs on a phone."""
+        ctx = self.browser.new_context(
+            viewport={"width": width, "height": height},
+            has_touch=phone,
+            is_mobile=phone,
+            timezone_id=str(TZ),
+            locale="en-GB",
+            # The service worker caches the app shell; a test must always get the current files.
+            service_workers="block",
+        )
+        ctx.set_default_timeout(WAIT_MS)
+        # A trace (each step with a screenshot and the page's DOM) is kept only if the test
+        # fails (close(failed_dir=...)); open it with `uv run playwright show-trace`.
+        ctx.tracing.start(screenshots=True, snapshots=True)
+        self.contexts.append(ctx)
+        ctx.expose_function("__e2eAuth", self.auth.handle)
+        ctx.route("**/vendor/supabase-*.js", self._serve_fake_supabase)
+        # Nothing may reach a real Supabase project.
+        ctx.route(re.compile(r"https://[^/]*supabase\.co/.*"), lambda route: route.abort())
+        session = self.auth.session(person) if person else None
+        # Only on the first load of this browser tab: a reload after "Log out" must stay
+        # signed out (sessionStorage lives as long as the tab).
+        ctx.add_init_script(
+            script=f"""
+            if (!sessionStorage.getItem("e2e-started")) {{
+              sessionStorage.setItem("e2e-started", "1");
+              const s = {json.dumps(session)};
+              if (s) localStorage.setItem("{SESSION_KEY}", JSON.stringify(s));
+              localStorage.setItem("lang", "{lang}");
+              localStorage.setItem("installHintDismissed", "1");
+            }}"""
+        )
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: self.page_errors.append(str(e)))
+        if clock:
+            page.clock.install()
+        page.goto(self.base_url + path)
+        page.wait_for_selector("#view-loading", state="hidden")
+        return page
+
+    @staticmethod
+    def _serve_fake_supabase(route: Any) -> None:
+        route.fulfill(status=200, content_type="text/javascript", body=FAKE_SUPABASE_JS)
+
+    def close(self, failed_dir: Path | None = None) -> None:
+        """Close the pages and API clients. ``failed_dir``: the test failed, so save each
+        page's trace and a screenshot there (CI uploads them)."""
+        for i, ctx in enumerate(self.contexts):
+            if failed_dir is None:
+                ctx.tracing.stop()
+            else:
+                failed_dir.mkdir(parents=True, exist_ok=True)
+                for j, page in enumerate(ctx.pages):
+                    page.screenshot(path=failed_dir / f"page{i}-{j}.png", full_page=True)
+                ctx.tracing.stop(path=failed_dir / f"trace{i}.zip")
+            ctx.close()
+        for api in self.apis:
+            api.close()

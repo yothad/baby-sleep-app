@@ -23,8 +23,17 @@
   </div>
 
   <!-- ===== Loading ===== -->
+  <!-- After a couple of seconds a line says the server is waking up; after about a minute,
+       "Try again" (issue #137). Both start hidden: a normal start shows only the logo. -->
   <section id="view-loading" class="view center">
-    <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
+    <div class="card-narrow text-center">
+      <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
+      <!-- Under the logo, out of the flow, so the logo stays put when the line appears. -->
+      <div class="loading-more">
+        <p class="muted loading-text" id="loading-text" role="status" aria-live="polite" data-i18n="loading.slow" hidden>Waking up the server. This can take up to a minute…</p>
+        <button class="btn-primary" id="loading-retry" data-i18n="offline.retry" hidden>Try again</button>
+      </div>
+    </div>
   </section>
 
   <!-- ===== Can't reach the server (issue #62): shown instead of log in, retries by itself ===== -->
@@ -65,7 +74,7 @@
           <label><input type="radio" name="account_type" value="parent" checked><span data-i18n="role.parent">Parent</span></label>
           <label><input type="radio" name="account_type" value="consultant"><span data-i18n="role.consultant">Sleep consultant</span></label>
         </fieldset>
-        <label><span data-i18n="field.yourName">Your name</span><input name="display_name" required maxlength="100" autocomplete="name"></label>
+        <label><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.email">Email</span><input name="email" type="email" required autocomplete="username"></label>
         <label><span data-i18n="field.password">Password</span><input name="password" type="password" required minlength="8" autocomplete="new-password">
           <span class="hint" data-i18n="auth.passwordHint">At least 8 characters</span></label>
@@ -99,7 +108,7 @@
     <div class="card-narrow">
       <h2 id="reset-title" data-i18n="reset.title">Set a new password</h2>
       <form id="reset-form" class="stack">
-        <label id="reset-name" hidden><span data-i18n="field.yourName">Your name</span><input name="display_name" maxlength="100" autocomplete="name"></label>
+        <label id="reset-name" hidden><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.newPassword">New password</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
         <label><span data-i18n="field.repeatPassword">Repeat new password</span><input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
         <button type="submit" class="btn-primary" data-i18n="reset.save">Save password</button>
@@ -132,7 +141,7 @@
       <h2 data-i18n="addBaby.title">Add your baby</h2>
       <p class="muted" data-i18n="addBaby.intro">You can invite your partner and sleep consultant next.</p>
       <form id="add-baby-form" class="stack">
-        <label><span data-i18n="field.babyName">Baby's name</span><input name="name" required maxlength="100"></label>
+        <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
         <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date"></label>
         <button type="submit" class="btn-primary" data-i18n="addBaby.start">Start logging</button>
         <p class="error" id="add-baby-error" role="alert"></p>
@@ -162,7 +171,7 @@
       <span class="topbar-spacer"></span>
     </header>
     <form id="add-family-form" class="stack card-narrow">
-      <label><span data-i18n="field.babyName">Baby's name</span><input name="name" required maxlength="100"></label>
+      <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
       <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date"></label>
       <label><span data-i18n="field.yourAccessUntil">Your access until</span><input name="access_until" type="date" required>
         <span class="hint" data-i18n="addFamily.accessHint">After this date you won't see this family's log. Parents can extend it.</span></label>
@@ -183,6 +192,7 @@
     <div class="status">
       <p class="status-label" id="status-label">&nbsp;</p>
       <p class="status-timer" id="status-timer">&nbsp;</p>
+      <p class="sync-status" id="sync-status" role="status" hidden></p>
     </div>
 
     <div class="big-wrap">
@@ -209,6 +219,20 @@
       <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ Log</button>
       <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
     </nav>
+
+    <!-- "n new comments" (#20): comments by others since this parent last opened their thread,
+         each linking to its sleep or the general notes. Filled by refreshUnread(). -->
+    <div id="unread-main" class="unread" role="status" aria-live="polite" hidden></div>
+    <!-- Waiting taps the server refused (the offline queue, Yotam on #231): listed on this phone
+         only, for this person and baby, until dismissed. Filled by renderDroppedTaps(). Under
+         the bottom buttons, like the cards below, so the big button never moves for it (#17). -->
+    <div id="dropped-taps" class="nudge dropped-taps" role="status" hidden>
+      <div class="nudge-text">
+        <strong id="dropped-title"></strong>
+        <ul class="dropped-list" id="dropped-list"></ul>
+      </div>
+      <button class="nudge-close" id="dropped-dismiss" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+    </div>
 
     <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
          Below the bottom buttons, like the card under it: the big button and the three actions
@@ -243,7 +267,7 @@
     <div class="chat-footer">
       <p class="error" id="chat-error" role="alert"></p>
       <form id="chat-form" class="comment-form chat-form">
-        <textarea name="message" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
+        <textarea name="message" dir="auto" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
     </div>
@@ -259,14 +283,84 @@
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
       <div class="log-actions">
+        <button class="chip" id="trends-btn" data-i18n="log.trends">📊 Trends</button>
+        <button class="chip" id="weekly-btn" data-i18n="weekly.open">🗓 Weekly summary</button>
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
         <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
         <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
+        <button class="chip" id="export-csv-btn" data-i18n="log.csv" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file">⬇ CSV</button>
       </div>
     </div>
+    <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
+    <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
     <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
     <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
+  </section>
+
+  <!-- ===== Trends (#33): charts of the last 7 / 14 / 30 sleep days, from GET /stats.
+       Filled by loadTrends() and drawTrends(); the chart library loads only when this screen opens. ===== -->
+  <section id="view-trends" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="trends-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="trends.title">Trends</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <div class="trends-controls">
+      <div class="dash-toggle" id="trends-days" role="group" data-i18n-aria="trends.daysAria" aria-label="Period">
+        <button type="button" data-days="7" data-i18n="trends.days7">7 days</button>
+        <button type="button" data-days="14" data-i18n="trends.days14">14 days</button>
+        <button type="button" data-days="30" data-i18n="trends.days30">30 days</button>
+      </div>
+      <div class="dash-toggle" id="trends-center" role="group" data-i18n-aria="card.toggleAria" aria-label="Show the median or the mean" hidden>
+        <button type="button" data-center="median" data-i18n="card.median">Median</button>
+        <button type="button" data-center="mean" data-i18n="card.mean">Mean</button>
+      </div>
+    </div>
+    <p class="dash-note trends-note" id="trends-note" role="status" aria-live="polite"></p>
+    <p class="dash-note trends-note" id="trends-faded" data-i18n="trends.faded" hidden>Faded: incomplete days, not in the average</p>
+    <button type="button" class="btn-ghost" id="trends-retry" data-i18n="offline.retry" hidden>Try again</button>
+    <div id="trends-charts" class="trends-charts"></div>
+  </section>
+
+  <!-- ===== Weekly summary (#23): this week vs the week before, from GET /stats/weekly.
+       Filled by loadWeekly() and drawWeekly(); prints on one A4 page (print CSS hides the rest). ===== -->
+  <section id="view-summary" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="weekly-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="weekly.title">Weekly summary</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <p class="dash-note" id="weekly-note" role="status" aria-live="polite"></p>
+    <button type="button" class="btn-ghost" id="weekly-retry" data-i18n="offline.retry" hidden>Try again</button>
+    <article class="weekly" id="weekly" hidden>
+      <h2 class="weekly-heading" id="weekly-heading"></h2>
+      <p class="weekly-range" id="weekly-range"></p>
+      <table class="weekly-table">
+        <thead>
+          <tr>
+            <th scope="col"></th>
+            <th scope="col"><span data-i18n="weekly.thisWeek">This week</span></th>
+            <th scope="col"><span data-i18n="weekly.previousWeek">Previous week</span></th>
+          </tr>
+        </thead>
+        <tbody id="weekly-rows"></tbody>
+      </table>
+      <p class="dash-note" id="weekly-how" data-i18n="weekly.how">Bedtime, wake-up and longest stretch are medians; the others are averages a day. Complete days only.</p>
+      <p class="dash-note" id="weekly-sparse" hidden></p>
+      <section class="dash-week weekly-changes" id="weekly-changes"></section>
+      <section class="weekly-comments">
+        <h3 data-i18n="weekly.comments">Comments this week</h3>
+        <ul class="weekly-comment-list" id="weekly-comments"></ul>
+      </section>
+      <p class="weekly-footer" id="weekly-footer"></p>
+    </article>
+    <div class="weekly-actions" id="weekly-actions" hidden>
+      <a class="btn-primary" id="weekly-email" href="mailto:" data-i18n="weekly.email">✉ Send by email</a>
+      <button type="button" class="btn-ghost" id="weekly-share" data-i18n="weekly.share" hidden>Share…</button>
+      <button type="button" class="btn-ghost" id="weekly-print" data-i18n="weekly.print">🖨 Print or save as PDF</button>
+      <p class="dash-note" data-i18n="weekly.emailHow">Opens your own email app with the summary filled in, addressed to the baby's current members. Nothing is sent until you press Send there.</p>
+    </div>
   </section>
 
   <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->
@@ -277,6 +371,15 @@
       <span class="topbar-spacer"></span>
     </header>
     <p class="hint" id="bulk-hint"></p>
+    <!-- Upload a file of sleeps instead (#38, slice 2): the template, or an exported file. -->
+    <div class="bulk-file">
+      <button type="button" class="btn-ghost" id="import-pick" data-i18n="import.pick">⬆ Upload a file (CSV or Excel)</button>
+      <input type="file" id="import-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+      <p class="hint bulk-template"><span data-i18n="import.template">Empty file to fill in:</span>
+        <button type="button" class="link" id="template-csv" data-i18n="import.templateCsv">CSV</button>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="link" id="template-xlsx" data-i18n="import.templateXlsx">Excel</button></p>
+    </div>
     <div id="bulk-rows" class="bulk-rows"></div>
     <div class="bulk-footer">
       <p class="error" id="bulk-error" role="alert"></p>
@@ -291,13 +394,34 @@
     </div>
   </section>
 
+  <!-- ===== Upload a file of sleeps: preview, then import (#38, slice 2) ===== -->
+  <section id="view-import" class="view" hidden>
+    <header class="topbar">
+      <button class="link" id="import-back" data-i18n="nav.back">‹ Back</button>
+      <span class="topbar-title" data-i18n="import.title">Upload sleeps</span>
+      <span class="topbar-spacer"></span>
+    </header>
+    <p class="hint" id="import-hint"></p>
+    <div id="import-rows" class="bulk-rows"></div>
+    <div class="bulk-footer">
+      <p class="error" id="import-error" role="alert"></p>
+      <p class="bulk-summary" id="import-summary" role="status"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="import-other" data-i18n="import.other">Choose another file</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn-primary" id="import-save" hidden></button>
+        <button type="button" class="btn-primary" id="import-done" data-i18n="bulk.viewLog" hidden>View log</button>
+      </div>
+    </div>
+  </section>
+
   <!-- ===== Manual entry / edit sheet ===== -->
   <dialog id="manual-dialog" class="sheet">
     <form id="manual-form" method="dialog" novalidate>
       <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
       <label><span data-i18n="field.fellAsleep">Fell asleep</span><input type="datetime-local" name="start_at" required></label>
       <label><span data-i18n="field.wokeUp">Woke up</span><input type="datetime-local" name="end_at" required></label>
-      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
+      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" dir="auto" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <!-- Where / How the baby fell asleep, optional (#21). Filled by fillTagChips(). -->
       <div id="manual-tags" class="manual-tags"></div>
       <p class="error" id="manual-error" role="alert"></p>
@@ -329,7 +453,11 @@
   <!-- ===== "Earlier…": fell asleep / woke up X minutes ago, or fix the start of an ongoing sleep (#17) ===== -->
   <dialog id="when-dialog" class="sheet">
     <form id="when-form" method="dialog" novalidate>
-      <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
+      <!-- The ✕ is only on the "stopped automatically" question (#159); Cancel and Back close it too. -->
+      <div class="sheet-head">
+        <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
+        <button type="button" class="nudge-close" id="when-close" data-i18n-aria="common.close" aria-label="Close" hidden>✕</button>
+      </div>
       <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
       <label><span id="when-pick-label" data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
       <p class="error" id="when-error" role="alert"></p>
@@ -356,6 +484,24 @@
     </div>
   </dialog>
 
+  <!-- ===== Questions about the log, asked when the app opens (#30) ===== -->
+  <!-- "No night sleep logged for last night" / "Did you forget to log a sleep?". Filled by
+       openGapPrompt(); "Was this right?" uses the "Earlier…" sheet. -->
+  <dialog id="prompt-dialog" class="sheet">
+    <div class="sheet-body">
+      <h3 id="prompt-question"></h3>
+      <div class="overdue-choices">
+        <button type="button" class="btn-primary" id="prompt-add"></button>
+        <button type="button" class="btn-ghost" id="prompt-no"></button>
+      </div>
+      <p class="error" id="prompt-error" role="alert"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-ghost" id="prompt-later" data-i18n="prompt.notNow">Not now</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ===== One sleep: details + comments ===== -->
   <dialog id="sleep-dialog" class="sheet">
     <div class="sheet-body">
@@ -369,7 +515,7 @@
       </div>
       <div id="sleep-comments" class="thread"></div>
       <form id="sleep-comment-form" class="comment-form">
-        <textarea name="body" rows="1" maxlength="4000" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
+        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
       <p class="error" id="sleep-error" role="alert"></p>
@@ -384,7 +530,7 @@
       <p class="muted small" data-i18n="notes.intro">General notes between the parents and the consultant.</p>
       <div id="notes-thread" class="thread"></div>
       <form id="notes-form" class="comment-form">
-        <textarea name="body" rows="1" maxlength="4000" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
+        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
       <p class="error" id="notes-error" role="alert"></p>
@@ -445,7 +591,7 @@
         </select>
       </label>
       <form id="name-form" class="inline-form">
-        <label class="grow"><span data-i18n="field.yourName">Your name</span><input name="display_name" required maxlength="100"></label>
+        <label class="grow"><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100"></label>
         <button type="submit" class="btn-ghost" data-i18n="common.save">Save</button>
       </form>
       <form id="password-form" class="stack">

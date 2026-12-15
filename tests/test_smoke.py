@@ -1,0 +1,120 @@
+"""Smoke tests (#42): the app starts, answers its health check, serves its main pages, and
+its migrations build an empty database. Marked ``smoke``: ``uv run pytest -m smoke`` runs
+only these, in a few seconds, before anything slower (CI's e2e job runs them first).
+
+Two levels:
+* ``test_real_server_*`` start the app as its own process (uvicorn), on a database made
+  from nothing by ``alembic upgrade head``, exactly as a deploy does.
+* the rest use the in-process test client, for the pages and endpoints one by one.
+"""
+
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from fastapi.testclient import TestClient
+from sqlalchemy import inspect
+
+from baby_sleep.db import make_engine
+from baby_sleep.models import Base
+from tests.conftest import auth_headers
+from tests.live_server import LiveServer, alembic_config, migrate
+
+pytestmark = pytest.mark.smoke
+
+# The files the phone app needs to open (index.html loads these).
+SHELL = (
+    "/",
+    "/app.js",
+    "/i18n.js",
+    "/styles.css",
+    "/locales/en.json",
+    "/locales/he.json",
+    "/manifest.webmanifest",
+    "/sw.js",
+    # The trends screen (#33): its code and the chart library it loads when it opens.
+    "/trends.js",
+    "/vendor/plotly-basic-4.3.1.min.js",
+    # The weekly summary page (#23).
+    "/summary.js",
+)
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[LiveServer]:
+    with LiveServer(tmp_path_factory.mktemp("smoke")) as s:
+        yield s
+
+
+def test_real_server_starts_and_is_healthy(server: LiveServer) -> None:
+    r = httpx.get(f"{server.url}/api/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+
+def test_real_server_serves_the_app_and_signs_people_in(server: LiveServer) -> None:
+    page = httpx.get(f"{server.url}/")
+    assert page.status_code == 200
+    assert 'id="big-btn"' in page.text
+    cfg = httpx.get(f"{server.url}/api/config").json()
+    assert cfg["supabase_url"].startswith("https://")
+    # A signed test token is accepted, and the first call creates the account.
+    me = httpx.get(f"{server.url}/api/me", headers=auth_headers(uuid.uuid4(), "smoke@example.com"))
+    assert me.status_code == 200, me.text
+    assert me.json()["babies"] == []
+    assert httpx.get(f"{server.url}/api/me").status_code == 401
+
+
+@pytest.mark.parametrize("path", SHELL)
+def test_app_shell_files(client: TestClient, path: str) -> None:
+    r = client.get(path)
+    assert r.status_code == 200, path
+    assert r.content
+
+
+def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ignore[no-untyped-def]
+    """The calls behind the main screen, the log and the dashboard, on a new baby."""
+    h = signup("smoke.parent@example.com")
+    baby = client.post("/api/babies", json={"name": "Smoke Baby"}, headers=h)
+    assert baby.status_code == 201, baby.text
+    b = f"/api/babies/{baby.json()['id']}"
+    for path in (
+        "/api/me",
+        f"{b}/sleep/status",
+        f"{b}/sleep",
+        f"{b}/sleep/prompt",
+        f"{b}/stats",
+        f"{b}/stats?days=30",
+        f"{b}/stats/typical",
+        f"{b}/members",
+        f"{b}/comments",
+        f"{b}/comments/unread",  # "n new comments" (#20)
+        f"{b}/sleep/export.csv",
+        f"{b}/stats/hints",  # the dashboard's "some days look incomplete" (#36)
+        f"{b}/stats/weekly",  # the weekly summary page (#23)
+    ):
+        r = client.get(path, headers=h)
+        assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"
+
+
+def test_migrations_build_an_empty_database(tmp_path: Path) -> None:
+    """``alembic upgrade head`` on an empty file gives exactly the tables in models.py, and
+    the database can go all the way down and up again."""
+    url = f"sqlite:///{tmp_path / 'empty.db'}"
+    migrate(url)
+    engine = make_engine(url)
+    try:
+        assert set(Base.metadata.tables) <= set(inspect(engine).get_table_names())
+        with engine.connect() as conn:
+            diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+        assert diff == [], f"models.py and the migrations differ: {diff}"
+    finally:
+        engine.dispose()
+    cfg = alembic_config(url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")

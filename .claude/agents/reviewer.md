@@ -27,14 +27,14 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
    - Shared files touched → the chatbot check passed (run it yourself: DEVELOPMENT.md §2).
    - Shared files explained.
    - New dependencies listed with a reason, free and open source; no paid services.
-6. **UI:** strings are in `locales/en.json` (none hard-coded), existing Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
+6. **UI:** strings are in `locales/en.json` and `locales/he.json` (none hard-coded), Hebrew/RTL isn't broken, 360 px works, empty/error states are handled, there are screenshots, and the SW cache version is bumped.
 7. **Readability and structure** (DEVELOPMENT.md §6):
    - Could the owner (a data scientist) follow this in six months? Docstrings, why-comments, type hints.
    - No duplicated code: search for similar logic elsewhere; anything repeated belongs in one shared place.
    - Classes used the Python way: models, schemas, services; route handlers and small helpers stay functions.
    - Simplest design that works? Docs updated?
 
-Run `uv run baby-sleep recompute-stats` on your working database, then run the checks yourself (`ruff`, `mypy`, `pytest`) rather than trusting the PR text.
+Run `uv run baby-sleep recompute-stats` on your working database, then run the checks yourself rather than trusting the PR text: `ruff`, `mypy`, and the PR's new and changed test files plus the existing tests of the code it touches. Not the whole suite: the orchestrator runs it once, on local Postgres, before the PR is marked ready (DEVELOPMENT.md §4, "When the tests run").
 
 ## Verdict
 Comment on the PR with:

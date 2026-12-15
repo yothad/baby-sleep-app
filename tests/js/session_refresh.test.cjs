@@ -70,6 +70,7 @@ const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }
 const $ = (id) => views[id];
 function show(view) { screens.push(view); }
 function cancelTap() {}
+function stopSync() {} // the offline queue (#26) has its own tests
 function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }
 // The offline screen without its timer (tests/js/offline_retry.test.cjs covers the timer): it
 // records the step to retry, and the real retryOffline() below runs it.
@@ -87,6 +88,9 @@ async function refreshStatus() {
   try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
   catch (e) { screens.push("toast: " + e.message); }
 }
+function checkPrompt() {} // the questions about the log (#30) have their own test
+// The unread-comments badge (#20) has its own test; here only whether it is refreshed.
+function refreshUnread() { state.unreadRefreshes = (state.unreadRefreshes || 0) + 1; }
 `;
 
 const CODE = [
@@ -561,4 +565,13 @@ test("refresh failed and still failing: \"Try again\" keeps the session and the 
   assert.equal(w.app.screens.at(-1), "offline");
   assert.equal(w.saved()?.refresh_token, "refresh-0", "never signed out for a temporary failure");
   assert.ok(!w.requests.includes("POST logout"));
+});
+
+test("back to the app on the main screen: the unread-comments badge is refreshed too (#20)", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  assert.equal(w.app.screens.at(-1), "main");
+  const before = w.app.state.unreadRefreshes || 0;
+  await w.app.onResume();
+  assert.equal(w.app.state.unreadRefreshes, before + 1);
 });

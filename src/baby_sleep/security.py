@@ -102,10 +102,16 @@ def verify_access_token(token: str, settings: Settings | None = None) -> AuthCla
 
 # ---------- invite tokens ----------
 
+# Random bytes in an invite token. ``token_urlsafe(32)`` gives 43 characters from
+# ``A-Z a-z 0-9 - _``; the log and Sentry masking (``services/invite_redaction.py``) hunts
+# for exactly that shape.
+INVITE_TOKEN_BYTES = 32
+INVITE_TOKEN_LENGTH = 43
+
 
 def new_invite_token() -> tuple[str, str]:
     """Return (raw token for the link, hash to store)."""
-    raw = secrets.token_urlsafe(32)
+    raw = secrets.token_urlsafe(INVITE_TOKEN_BYTES)
     return raw, hash_invite_token(raw)
 
 

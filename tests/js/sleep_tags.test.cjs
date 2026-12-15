@@ -108,10 +108,12 @@ function sandbox() {
   const storage = new Map();
   const calls = [], toasts = [];
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k, p) => (p ? `${k} ${JSON.stringify(p)}` : k),
     toast: (m, action) => toasts.push({ m, action }),
     undoMistap() {}, refreshStatus() {}, openLog() {},
-    show() {}, refreshInviteCard() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
+    show() {}, refreshInviteCard() {}, refreshUnread() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
+    syncTaps() {}, // the offline queue (#26) has its own tests
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,

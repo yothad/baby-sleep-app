@@ -2,21 +2,27 @@
 
 Parents (WriteAccess) can start/stop/add/edit/delete/reopen/undo; the consultant
 (ReadAccess) can only read, and only until their access ends. A consultant never changes
-the log, not even through a read: only a parent's read closes an overdue sleep (#29).
+the log, not even through a read: only a parent's read closes an overdue sleep (#29). The
+consultant is shown it as the parents will see it, ending at its automatic stop (#176).
 """
 
+import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
 
+from baby_sleep import tuning
 from baby_sleep.deps import DB, BabyAccess, ReadAccess, WriteAccess
-from baby_sleep.models import Role, SleepSession
+from baby_sleep.models import Baby, Role, SleepSession
 from baby_sleep.schemas import (
     AwareDatetime,
     SleepBulkCreate,
     SleepBulkOut,
+    SleepImportOut,
     SleepLogOut,
     SleepManualCreate,
     SleepOut,
@@ -25,15 +31,23 @@ from baby_sleep.schemas import (
     SleepStop,
     SleepUpdate,
 )
-from baby_sleep.services import auto_stop, sleep_bulk
+from baby_sleep.services import auto_stop, export, sleep_bulk, sleep_import
 from baby_sleep.services import sleep as svc
-from baby_sleep.services.export import build_workbook
 
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
 
 
-def _conflict(e: svc.SleepError) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+class SleepConflict(HTTPException):
+    """A refused sleep change as a 409. ``main.sleep_refused`` answers it with a
+    ``SleepRefusalOut``: the English ``detail`` as before, plus the error's ``code`` (#112)."""
+
+    def __init__(self, error: svc.SleepError) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+        self.code = error.code
+
+
+def _conflict(e: svc.SleepError) -> SleepConflict:
+    return SleepConflict(e)
 
 
 def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
@@ -53,23 +67,36 @@ def _out_with_comments(db: DB, s: SleepSession) -> SleepOut:
 
 def _close_overdue_for_parent(db: DB, access: BabyAccess) -> None:
     """Stop the baby's sleep if it is open past its limit (#29), when a parent is asking.
-    A consultant never changes the log (Yotam on PR #157): for them it stays running."""
+    A consultant never changes the log (Yotam on PR #157): it stays open in the database,
+    and they are shown it stopped (``_as_shown``, #176)."""
     if access.role == Role.PARENT:
         auto_stop.close_overdue(db, access.baby)
+
+
+def _as_shown(db: DB, access: BabyAccess, rows: list[SleepSession]) -> list[SleepSession]:
+    """The sleeps as this reader is shown them. A parent's read has already closed an
+    overdue sleep (``_close_overdue_for_parent``); a consultant's never does, so they are
+    shown it as the parents will see it, ending at its automatic stop, unsaved (#176)."""
+    if access.role == Role.PARENT:
+        return rows
+    return auto_stop.shown_as_auto_stopped(db, access.baby, rows)
 
 
 @router.get("/status")
 def get_status(db: DB, access: ReadAccess) -> SleepStatus:
     """Asleep or awake right now. A sleep open past its age limit is stopped first when a
-    parent asks (#29); a consultant sees it running, with its ``auto_stop_at``."""
-    _close_overdue_for_parent(db, access)
-    current = svc.get_open_session(db, access.baby.id)
-    last = svc.get_last_finished(db, access.baby.id)
+    parent asks (#29); a consultant is shown it already stopped, though nothing is saved
+    (#176). Within its limit, the sleep comes with its ``auto_stop_at``."""
+    seen = auto_stop.open_sleep_now(db, access.baby, may_stop=access.role == Role.PARENT)
+    last_woke_at = seen.shown_stopped_at
+    if last_woke_at is None:
+        last = svc.get_last_finished(db, access.baby.id)
+        last_woke_at = last.end_at if last else None
     return SleepStatus(
-        is_sleeping=current is not None,
-        current=SleepOut.model_validate(current) if current else None,
-        last_woke_at=last.end_at if last else None,
-        auto_stop_at=auto_stop.auto_stop_at(db, access.baby, current) if current else None,
+        is_sleeping=seen.running is not None,
+        current=SleepOut.model_validate(seen.running) if seen.running else None,
+        last_woke_at=last_woke_at,
+        auto_stop_at=seen.stops_at,
     )
 
 
@@ -90,7 +117,15 @@ def start(db: DB, access: WriteAccess, body: SleepStart | None = None) -> SleepO
 def stop(db: DB, access: WriteAccess, body: SleepStop | None = None) -> SleepOut:
     body = body or SleepStop()
     try:
-        s = svc.stop_sleep(db, access.baby, access.user, at=body.at, tags=body.tag_changes())
+        s = svc.stop_sleep(
+            db,
+            access.baby,
+            access.user,
+            at=body.at,
+            tags=body.tag_changes(),
+            at_limit=body.at_limit,
+            sleep_id=body.sleep_id,
+        )
     except svc.SleepError as e:
         raise _conflict(e) from e
     return _out_with_comments(db, s)
@@ -123,9 +158,9 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
     """Add several finished sleeps at once, all or nothing (#38, the "Add several" screen).
 
     201 with what happened to each row: "added", or "duplicate" (the same start and end as a
-    sleep already in the log: skipped, so sending the same rows twice is harmless). 422 when
-    any row has a problem: nothing is saved, and ``detail`` lists every problem by row
-    (``SleepBulkProblem``). Parents only.
+    sleep already in the log, to the minute: skipped, so sending the same rows twice is
+    harmless). 422 when any row has a problem: nothing is saved, and ``detail`` lists every
+    problem by row (``SleepBulkProblem``). Parents only.
     """
     _close_overdue_for_parent(db, access)  # as for start (#29)
     try:
@@ -149,11 +184,14 @@ def list_log(
 ) -> list[SleepLogOut]:
     """The log, newest first. Each sleep says which sleep day it belongs to and whether it
     is night or a nap (#14), so the app groups by sleep day, never by calendar date. A
-    sleep open past its age limit is stopped first when a parent asks (#29)."""
+    sleep open past its age limit is stopped first when a parent asks (#29), and shown
+    stopped to a consultant (#176)."""
     _close_overdue_for_parent(db, access)
     rows = svc.list_sessions(db, access.baby.id, since=since, until=until, limit=limit)
+    rows = _as_shown(db, access, rows)
     counts = svc.comment_counts(db, [r.id for r in rows])
     labels = svc.sleep_labels(db, access.baby, rows)
+    reopenable = _reopenable(db, access, rows)
     return [
         SleepLogOut.model_validate(
             {
@@ -161,27 +199,153 @@ def list_log(
                 "comment_count": counts.get(r.id, 0),
                 "sleep_day": labels[r.id].sleep_day,
                 "night": labels[r.id].night,
+                "can_reopen": r.id == reopenable,
             }
         )
         for r in rows
     ]
 
 
-@router.get("/export.xlsx", response_class=Response)
-def export_excel(db: DB, access: ReadAccess) -> Response:
-    """The whole log as an Excel file (parents, and consultants while their access lasts)."""
-    data = build_workbook(db, access.baby)
-    safe = "".join(ch for ch in access.baby.name if ch.isalnum() or ch in " -_").strip() or "baby"
-    today = datetime.now(UTC).astimezone(ZoneInfo(access.baby.timezone)).date().isoformat()
-    filename = f"{safe.replace(' ', '-')}-sleep-log-{today}.xlsx"
+def _reopenable(db: DB, access: BabyAccess, rows: list[SleepSession]) -> uuid.UUID | None:
+    """The id of the log row "Still asleep: reopen" may be offered on, or None (#175).
+
+    Only the first row can qualify: the log is newest first, so every other row has a later
+    sleep. It is checked with ``reopen_refusal``, the reopen endpoint's own rule, so the app
+    shows the button exactly when the reopen would be accepted. Parents only, like the
+    endpoint (a consultant never writes)."""
+    if access.role != Role.PARENT or not rows:
+        return None
+    newest = rows[0]
+    return newest.id if svc.reopen_refusal(db, access.baby, newest) is None else None
+
+
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+CSV_TYPE = "text/csv; charset=utf-8"
+
+
+def _ascii_file_name(filename: str) -> str:
+    """``filename`` with only ASCII letters, digits, ``.``, ``-`` and ``_`` left: "Zoë-…" gives
+    "Zoe-…" (accents dropped), "נועה-sleep-log-….xlsx" gives "sleep-log-….xlsx" (the dashes
+    left by the removed letters are tidied up). Anything else, quotes and line breaks
+    included, is removed, so the result is always safe inside ``filename="…"``."""
+    # NFKD splits "ë" into "e" + a combining mark, which the filter below then drops.
+    plain = unicodedata.normalize("NFKD", filename)
+    plain = re.sub(r"[^A-Za-z0-9._-]", "", plain)
+    plain = re.sub(r"-{2,}", "-", plain).lstrip("-._")
+    return plain or "download"
+
+
+def content_disposition(filename: str) -> str:
+    """The ``Content-Disposition`` header that saves the file as ``filename`` (#61).
+
+    HTTP headers must be Latin-1, so a Hebrew (or Arabic, Cyrillic, emoji) name can't go in
+    ``filename="…"`` as it is: Starlette fails with a 500. RFC 6266 / RFC 5987: an ASCII
+    ``filename="…"`` for old clients, plus ``filename*=UTF-8''<percent-encoded name>``, which
+    browsers and the phone app (``downloadName()`` in app.js) prefer. ``filename*`` is only
+    added when ``_ascii_file_name`` changes the name: a non-ASCII name, and also an ASCII
+    one it tidies (a space, "--", a leading ``_``: "Mary - Ann"), which then gets both forms.
+    """
+    fallback = _ascii_file_name(filename)
+    header = f'attachment; filename="{fallback}"'
+    if fallback != filename:
+        # quote(safe="") percent-encodes everything except letters, digits and "_.-~", all
+        # allowed bare in RFC 5987, so quotes, ";" and line breaks can't break the header.
+        header += f"; filename*=UTF-8''{quote(filename, safe='')}"
+    return header
+
+
+def _download(content: bytes, media_type: str, filename: str) -> Response:
+    """A file the browser saves, never kept in a cache (it holds the family's log)."""
     return Response(
-        content=data,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        content=content,
+        media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Content-Disposition": content_disposition(filename),
             "Cache-Control": "no-store",
         },
     )
+
+
+def _export_name(baby: Baby, extension: str) -> str:
+    """ "Gili-sleep-log-2026-12-07.xlsx": the baby's name (letters, digits, - and _ only, for
+    every phone's file system) and today on the baby's clock. Letters of any script stay
+    ("נועה-sleep-log-….xlsx"); ``content_disposition`` makes the header safe for them (#61)."""
+    safe = "".join(ch for ch in baby.name if ch.isalnum() or ch in " -_").strip() or "baby"
+    today = datetime.now(UTC).astimezone(ZoneInfo(baby.timezone)).date().isoformat()
+    return f"{safe.replace(' ', '-')}-sleep-log-{today}.{extension}"
+
+
+@router.get("/export.xlsx", response_class=Response)
+def export_excel(db: DB, access: ReadAccess) -> Response:
+    """The whole log as an Excel file (parents, and consultants while their access lasts).
+    A parent's download stops an overdue sleep first, like their other reads (#29, #208);
+    a consultant's file shows it ending at its automatic stop, unsaved (#176)."""
+    _close_overdue_for_parent(db, access)
+    data = export.build_workbook(db, access.baby, auto_stop_shown=access.role != Role.PARENT)
+    return _download(data, XLSX_TYPE, _export_name(access.baby, "xlsx"))
+
+
+@router.get("/export.csv", response_class=Response)
+def export_csv(db: DB, access: ReadAccess) -> Response:
+    """The "Sleep log" sheet as a CSV file (#38): the same columns and rows as the Excel file.
+    Parents, and consultants while their access lasts; an overdue sleep as in the Excel file."""
+    _close_overdue_for_parent(db, access)
+    data = export.build_csv(db, access.baby, auto_stop_shown=access.role != Role.PARENT)
+    return _download(data, CSV_TYPE, _export_name(access.baby, "csv"))
+
+
+@router.get("/import-template.csv", response_class=Response)
+def import_template_csv(access: WriteAccess) -> Response:
+    """The empty file to fill in and upload (#38): the export's "Sleep log" columns. Parents
+    only, like the upload itself."""
+    return _download(export.build_template_csv(), CSV_TYPE, "sleep-log-template.csv")
+
+
+@router.get("/import-template.xlsx", response_class=Response)
+def import_template_xlsx(access: WriteAccess) -> Response:
+    """The empty Excel file to fill in and upload (#38), with a "How to fill in" sheet."""
+    return _download(export.build_template_xlsx(), XLSX_TYPE, "sleep-log-template.xlsx")
+
+
+@router.post(
+    "/import",
+    responses={
+        201: {"description": "Saved (without dry_run)"},
+        422: {"description": "Nothing saved; `detail` lists each problem (a line, or the file)"},
+    },
+)
+def import_file(
+    db: DB,
+    access: WriteAccess,
+    response: Response,
+    file: UploadFile = File(description="A CSV or .xlsx file with the export's columns"),
+    dry_run: bool = Query(default=False, description="Only check: return the preview"),
+) -> SleepImportOut:
+    """Upload sleeps from a CSV or Excel file (#38, slice 2). Parents only.
+
+    ``dry_run=true``: 200 with the preview, each line "new", "duplicate" or "problem" with its
+    problems; nothing is saved. Without it: the file is saved all or nothing through the same
+    checks as ``/bulk`` (201), or 422 with every problem and nothing saved. A file that can't
+    be used at all (not CSV or .xlsx, too big, no "Fell asleep" column, over 200 rows) is a
+    422 with one problem whose ``loc`` is ``["file"]``.
+    """
+    _close_overdue_for_parent(db, access)  # as for start (#29)
+    # One byte more than the limit is enough to tell the file is too big.
+    data = file.file.read(tuning.IMPORT_MAX_BYTES + 1)
+    try:
+        out = sleep_import.import_file(db, access.baby, access.user, data, save=not dry_run)
+    except sleep_import.ImportFileError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=[e.problem.model_dump()]
+        ) from e
+    except sleep_bulk.BulkRowsInvalid as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[p.model_dump() for p in e.problems],
+        ) from e
+    if out.saved:
+        response.status_code = status.HTTP_201_CREATED
+    return out
 
 
 @router.patch("/{sleep_id}")

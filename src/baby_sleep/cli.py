@@ -19,6 +19,11 @@ Demo account (#54, docs/SETUP.md "Demo account"):
     uv run baby-sleep demo-refresh                   # daily (GitHub Actions): up to last night
     uv run baby-sleep demo-refresh --from-scratch    # wipe the demo baby only, rebuild
 
+QA families for the browser tests and QA agents (#42; synthetic, never in production):
+    uv run alembic upgrade head                      # first, on a new database
+    uv run baby-sleep qa-seed                        # two families: parents, consultants, logs
+    uv run baby-sleep qa-seed --json data/qa.json    # also write their ids for a test script
+
 Free-tier usage (#43; read-only, no network):
     uv run baby-sleep usage                          # database size, LLM calls/tokens vs limits
 
@@ -26,11 +31,14 @@ A user created here has no password: they sign up in the app with the same email
 are linked to this account automatically.
 """
 
+import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Annotated
 
 import typer
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from baby_sleep.config import get_settings
@@ -58,6 +66,7 @@ from baby_sleep.services.demo import (
     DemoService,
 )
 from baby_sleep.services.family import active_members
+from baby_sleep.services.qa_seed import FULL_LOG_DAYS, PEOPLE, QASeeder, QASeedError
 from baby_sleep.services.usage import UsageService
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
@@ -180,7 +189,7 @@ def recompute_stats(
 
 @app.command()
 def usage() -> None:
-    """Free-tier usage vs limits: database size, LLM calls and tokens (read-only, #43)."""
+    """Free-tier usage vs limits: database size, LLM calls, tokens and 429s (read-only, #43)."""
     with get_sessionmaker()() as db:
         report = UsageService(db, get_settings()).report(datetime.now(UTC))
     typer.echo(report.as_table())
@@ -342,6 +351,57 @@ def demo_refresh(
             f"{r.baby_name}: +{r.added} sleeps, -{r.removed} removed; "
             f"log now covers {r.first_day} .. {r.last_day}"
         )
+
+
+@app.command()
+def qa_seed(
+    days: Annotated[int, typer.Option(min=1, help="Days of fake sleeps for Full Baby")] = (
+        FULL_LOG_DAYS
+    ),
+    json_out: Annotated[
+        Path | None, typer.Option("--json", help="Also write the ids and emails to this file")
+    ] = None,
+    allow_remote_db: Annotated[
+        bool,
+        typer.Option(
+            "--allow-remote-db",
+            help="Also write to a database that isn't SQLite or localhost Postgres "
+            "(a throwaway one; production is refused anyway)",
+        ),
+    ] = False,
+) -> None:
+    """Synthetic QA families (#42): Full Baby (two parents, an active consultant, one whose
+    access ended, a full log) and Sparse Baby (three sleeps). Run `alembic upgrade head`
+    first. Safe to run again. Refuses production, and any database not on this machine
+    unless --allow-remote-db."""
+    try:
+        settings = get_settings()
+    except ValidationError as e:
+        # Production settings that are incomplete fail validation (config.py): say plainly
+        # that nothing was written, rather than show a traceback.
+        typer.echo(
+            "Error: qa-seed refused: the settings don't load (production settings?), so "
+            f"nothing was written.\n{e.errors()[0]['msg']}",
+            err=True,
+        )
+        raise typer.Exit(1) from e
+    with get_sessionmaker()() as db:
+        try:
+            result = QASeeder(db, settings, allow_remote_db=allow_remote_db).seed(days=days)
+        except QASeedError as e:
+            db.rollback()
+            typer.echo(f"Error: {e}", err=True)
+            raise typer.Exit(1) from e
+        db.commit()
+    typer.echo(f"Full Baby  id={result.full_baby_id}")
+    typer.echo(f"Sparse Baby  id={result.sparse_baby_id}")
+    typer.echo(f"Sleeps added: {result.sleeps_added}")
+    for p in PEOPLE:
+        typer.echo(f"  {p.key:17} {p.email:34} auth_id={p.auth_id}")
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(json.dumps(result.as_json(), indent=2), encoding="utf-8")
+        typer.echo(f"Written: {json_out}")
 
 
 if __name__ == "__main__":

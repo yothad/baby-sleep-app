@@ -9,7 +9,7 @@ Rules (see docs/SIGNUP_PLAN.md):
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
@@ -151,7 +151,9 @@ def remove_member(db: Session, acting: BabyMember, target: BabyMember) -> None:
 @dataclass
 class CreatedInvite:
     invitation: Invitation
-    raw_token: str
+    # Kept out of repr(): Sentry shows local variables as their repr, and the raw token
+    # must not reach it (#178).
+    raw_token: str = field(repr=False)
 
 
 def create_invitation(
@@ -229,6 +231,7 @@ def accept_invitation(db: Session, inv: Invitation, user: User) -> BabyMember:
             db.commit()
             return member
         # A consultant whose access had ended, invited again: reactivate with the new date.
+        # Their read markers stay, so comments written while they were away show as new (#20).
         member.role, member.access_until = inv.role, inv.access_until
     else:
         # The invite reserved this seat; make sure nobody took it in the meantime.

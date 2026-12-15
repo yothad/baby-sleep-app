@@ -1,11 +1,15 @@
+import json
 import os
+import sys
 import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import time as dt_time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 # Tests sign Supabase-style tokens with a shared secret (HS256). Must be set before the
 # app reads its settings.
@@ -18,13 +22,21 @@ os.environ.update(
     # No secret key: invitations never call the real Supabase from tests (#172).
     SUPABASE_SECRET_KEY="",
     APP_BASE_URL="https://app.test",
+    # Never report to Sentry or call a real LLM from tests, even with keys in a local .env
+    # (environment variables win over .env). QA on #198 saw test events sent to Sentry.
+    SENTRY_DSN="",
+    LLM_API_KEY="",
+    LLM_FALLBACK_API_KEY="",
 )
 
 import jwt  # noqa: E402
 import pytest  # noqa: E402
+import sentry_sdk  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sentry_sdk.envelope import Envelope  # noqa: E402
+from sentry_sdk.transport import Transport  # noqa: E402
 from sqlalchemy import func, select  # noqa: E402
-from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.orm import Session, configure_mappers, sessionmaker  # noqa: E402
 from typer.testing import CliRunner, Result  # noqa: E402
 
 from baby_sleep import cli  # noqa: E402
@@ -34,7 +46,7 @@ from baby_sleep.chateval.scenarios import World as ScenarioWorld  # noqa: E402
 from baby_sleep.config import Settings, get_settings  # noqa: E402
 from baby_sleep.db import get_db, make_engine  # noqa: E402
 from baby_sleep.llm.provider import FakeProvider, LLMError, LLMResult  # noqa: E402
-from baby_sleep.main import create_app  # noqa: E402
+from baby_sleep.main import create_app, sentry_options  # noqa: E402
 from baby_sleep.models import (  # noqa: E402
     AccountType,
     Baby,
@@ -49,6 +61,35 @@ from baby_sleep.routers.chat import get_chat_deps  # noqa: E402
 from baby_sleep.sleepstats.store import recompute_all  # noqa: E402
 
 get_settings.cache_clear()
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Give each parallel test worker its own Postgres database.
+
+    CI runs the tests in parallel with pytest-xdist (``pytest -n auto``) to use less
+    GitHub Actions time. On SQLite every test already has its own file, but with
+    TEST_DATABASE_URL every test would share one Postgres database and wipe it under the
+    other worker's feet. So worker ``gw0`` gets ``<name>_gw0``, ``gw1`` gets ``<name>_gw1``,
+    and so on, created fresh here. A plain ``pytest`` (no ``-n``) is unchanged.
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    pg_url = os.environ.get("TEST_DATABASE_URL")
+    if not worker or not pg_url:
+        return
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    url = make_url(Settings(database_url=pg_url).database_url)
+    # Only ever on a local test database: this drops and creates whole databases.
+    if url.host not in ("localhost", "127.0.0.1", "::1"):
+        raise pytest.UsageError(f"TEST_DATABASE_URL must be a local database, not {url.host}")
+    name = f"{url.database}_{worker}"
+    admin = create_engine(url, isolation_level="AUTOCOMMIT")  # CREATE DATABASE needs it
+    with admin.connect() as c:
+        c.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        c.execute(text(f'CREATE DATABASE "{name}"'))
+    admin.dispose()
+    os.environ["TEST_DATABASE_URL"] = url.set(database=name).render_as_string(hide_password=False)
 
 
 def make_token(
@@ -249,6 +290,77 @@ def scenarios() -> Iterator[ScenarioWorld]:
         w.close()
 
 
+# ---------- a fixed time of day for the app's clock (#202) ----------
+
+ISRAEL = ZoneInfo("Asia/Jerusalem")
+
+
+def today_at(hh: int, mm: int = 0) -> datetime:
+    """``hh:mm`` Israel time on today's date (Israel), as UTC, to the second."""
+    local_day = datetime.now(ISRAEL).date()
+    return datetime.combine(local_day, dt_time(hh, mm), tzinfo=ISRAEL).astimezone(UTC)
+
+
+ClockAt = Callable[[datetime], None]
+
+
+class _CountsRealDatetimes(type):
+    """Metaclass of ``ShiftedDatetime``: an ordinary ``datetime`` still counts as one, so
+    the app's ``isinstance(x, datetime)`` checks (the CSV export, the upload) answer as they
+    do without ``clock_at`` (freezegun does the same)."""
+
+    def __instancecheck__(cls, obj: object) -> bool:
+        return isinstance(obj, datetime)
+
+    def __subclasscheck__(cls, sub: type) -> bool:
+        return issubclass(sub, datetime)
+
+
+class ShiftedDatetime(datetime, metaclass=_CountsRealDatetimes):
+    """``datetime`` whose ``now()`` is the real time plus ``offset`` (set by ``clock_at``)."""
+
+    offset = timedelta(0)
+
+    @classmethod
+    def now(cls, tz: tzinfo | None = None) -> datetime:  # type: ignore[override]
+        utc = datetime.now(UTC) + cls.offset
+        return utc.astimezone(tz) if tz else utc.astimezone().replace(tzinfo=None)
+
+
+@pytest.fixture
+def clock_at(monkeypatch: pytest.MonkeyPatch) -> ClockAt:
+    """Moves the app's clock to a given moment; it keeps ticking from there.
+
+    ``clock_at(today_at(14))`` makes "now" 14:00 Israel time for every ``datetime.now`` the
+    app calls (``clock.server_now``, which ``services.sleep._now``, ``routers.stats.get_now``
+    and the automatic stop read; ``models.utcnow``, the schema checks, ...), whatever the
+    real time is. Without it, a test
+    that logs a sleep "2 hours ago" is a night before 07:00, and its 09:00 clock cap stops it
+    when the suite runs around 09:00 (#202).
+
+    It uses the same tool as the other clock tests (``monkeypatch`` on the module's clock,
+    like ``chat_requests.utcnow`` in test_chat_requests.py), on every ``baby_sleep`` module
+    at once, so a new ``datetime.now`` in the app is covered too.
+
+    What stays on the real clock:
+    * the tests' own ``datetime`` (this file and the test modules);
+    * token expiry: ``time.time()`` in ``security`` and PyJWT's own clock, which is what the
+      tests sign tokens with;
+    * ``time.monotonic()`` in ``services.rate_limit``;
+    * ``date.today()`` (in ``cli.py``);
+    * a ``baby_sleep`` module first imported after ``clock_at`` is called."""
+    # Resolve every model's column types now, with the real ``datetime`` class.
+    configure_mappers()
+
+    def move_to(moment: datetime) -> None:
+        monkeypatch.setattr(ShiftedDatetime, "offset", moment - datetime.now(UTC))
+        for name, module in list(sys.modules.items()):
+            if name.startswith("baby_sleep") and getattr(module, "datetime", None) is datetime:
+                monkeypatch.setattr(module, "datetime", ShiftedDatetime)
+
+    return move_to
+
+
 # ---------- sleep_daily_stats helpers (shared by the tests that write sleeps) ----------
 
 
@@ -286,3 +398,40 @@ def assert_stats_match_recompute(factory: sessionmaker[Session], baby_id: str) -
         db.flush()
         assert stats_rows(db, baby_id) == after_change
         db.rollback()
+
+
+# ---------- Sentry, kept local ----------
+
+
+class KeepEvents(Transport):
+    """A Sentry transport that keeps every envelope instead of sending it."""
+
+    def __init__(self, options=None):
+        super().__init__(options)
+        self.envelopes: list[Envelope] = []
+
+    def capture_envelope(self, envelope: Envelope) -> None:
+        self.envelopes.append(envelope)
+
+    def text(self) -> str:
+        return "\n".join(
+            json.dumps(item.payload.json, default=str)
+            for env in self.envelopes
+            for item in env.items
+            if item.payload.json is not None
+        )
+
+
+@pytest.fixture
+def sentry() -> Iterator[KeepEvents]:
+    """Sentry started with the app's own options; events are kept locally, never sent."""
+    keep = KeepEvents()
+    options = sentry_options(get_settings().model_copy(update={"sentry_dsn": ""}))
+    options["dsn"] = "https://public@sentry.invalid/1"  # never contacted: the transport keeps all
+    sentry_sdk.init(**options, transport=keep)
+    try:
+        yield keep
+    finally:
+        sentry_sdk.flush()
+        sentry_sdk.get_client().close()
+        sentry_sdk.init()  # an inactive client again, as without SENTRY_DSN

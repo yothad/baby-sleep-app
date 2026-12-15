@@ -19,16 +19,25 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
+from baby_sleep import tuning
 from baby_sleep.models import (
     AccountType,
     EndReason,
     FellAsleepHow,
     FellAsleepWhere,
+    PromptKind,
     Role,
     SleepSource,
 )
-from baby_sleep.sleepstats.compare import WeekComparison
+from baby_sleep.services.sleep import (
+    END_IN_FUTURE,
+    WAKE_BEFORE_START,
+    AnyRefusalCode,
+    SleepRefusalCode,
+)
+from baby_sleep.sleepstats.compare import Comparison, WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
 from baby_sleep.timezones import canonical_timezone
@@ -39,20 +48,99 @@ NAIVE_TIME = "datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+
 def require_tz(dt: datetime) -> datetime:
     """Reject naive datetimes (ambiguous across phones/timezones); store as UTC.
 
-    Also used by ``services.sleep_bulk``, which reports a naive time as a problem of its row
-    instead of refusing the whole request.
+    ``services.sleep_bulk`` asks the same offset question (``_is_aware``) and reports a naive
+    time as a problem of its row instead of refusing the whole request.
     """
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError(NAIVE_TIME)
-    return dt.astimezone(UTC)
+    return _to_utc(dt)
+
+
+OUT_OF_RANGE = "datetime is out of range"
+
+
+def _to_utc(dt: datetime) -> datetime:
+    """``dt`` (with an offset) in UTC; a ``ValueError`` (422) when UTC can't hold it.
+
+    E.g. 0001-01-01T00:30:00+02:00 is before year 1 in UTC, and 9999-12-31T22:00:00-05:00 after
+    year 9999 (#156). Pydantic turns a ValueError into a 422; an OverflowError would be a 500.
+    """
+    try:
+        return dt.astimezone(UTC)
+    except OverflowError:
+        raise ValueError(OUT_OF_RANGE) from None
+
+
+def fits_utc(dt: datetime) -> datetime:
+    """``dt`` unchanged, if it has no offset or its offset converts to UTC without overflow.
+
+    For ``SleepBulkRow``, whose times may come without an offset (the service lists those as
+    a problem of their row), but must not overflow when the service converts them.
+    """
+    if dt.tzinfo is not None and dt.utcoffset() is not None:
+        _to_utc(dt)
+    return dt
 
 
 AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
 
+TOO_EARLY = f"a sleep time must be in the year {tuning.EARLIEST_SLEEP_YEAR} or later"
+
+
+def is_too_early(dt: datetime) -> bool:
+    """Whether a sleep time is before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+
+    Reads the year as sent, before any conversion to UTC, so it also works for a time without
+    an offset and never overflows near year 1. Shared by the API and the file upload.
+    """
+    return dt.year < tuning.EARLIEST_SLEEP_YEAR
+
+
+def not_too_early(dt: datetime) -> datetime:
+    """Refuse a sleep time before ``tuning.EARLIEST_SLEEP_YEAR`` with a 422 of type
+    ``too_early``: a stable code the app translates (``when.err.tooEarly``), as it does for the
+    upload's line problem of the same name."""
+    if is_too_early(dt):
+        raise PydanticCustomError("too_early", TOO_EARLY, {"year": tuning.EARLIEST_SLEEP_YEAR})
+    return dt
+
+
+# The start or end of a sleep: with an offset, stored as UTC, and not before the earliest
+# year. The year check runs first, so a year-1 time is refused before ``require_tz`` converts it.
+SleepTime = Annotated[datetime, AfterValidator(not_too_early), AfterValidator(require_tz)]
+
+HAS_NUL = "must not contain the NUL character (\\u0000)"
+NOT_UNICODE = "must be valid text (it contains a lone UTF-16 surrogate)"
+
+
+def check_text(text: str) -> str:
+    """Refuse text the database can't store, with a 422 instead of a 500.
+
+    * NUL (U+0000, #144): Postgres text columns can't store it (a 500 in production), while
+      SQLite saved it.
+    * A lone UTF-16 surrogate such as U+D800 (#145): it has no UTF-8 form, so the database
+      write failed. Pydantic refuses it in some fields but lets it through in others
+      (``str | None``), so it is checked here too.
+
+    No keyboard types either; only a hand-made request sends them.
+    """
+    if "\x00" in text:
+        raise ValueError(HAS_NUL)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(NOT_UNICODE) from None
+    return text
+
+
+# Every free-text field a client sends uses this type (or adds ``check_text``), so bad text
+# is refused in one place; tests/test_crafted_input.py checks that no request field misses it.
+Text = Annotated[str, AfterValidator(check_text)]
+
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
 # ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
-TimezoneName = Annotated[str, AfterValidator(canonical_timezone)]
+TimezoneName = Annotated[str, AfterValidator(check_text), AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -89,7 +177,7 @@ class MeOut(BaseModel):
 
 
 class MeUpdate(BaseModel):
-    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    display_name: Text | None = Field(default=None, min_length=1, max_length=100)
     account_type: AccountType | None = None
 
 
@@ -106,7 +194,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 
 
 class BabyCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: Text = Field(min_length=1, max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
@@ -194,7 +282,7 @@ class MembersOut(BaseModel):
 
 
 class CommentCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=4000)
+    body: Text = Field(min_length=1, max_length=4000)
     sleep_session_id: uuid.UUID | None = None
 
 
@@ -209,14 +297,52 @@ class CommentOut(BaseModel):
     is_mine: bool
 
 
+class CommentsSeen(BaseModel):
+    """Body of POST /comments/seen (#20): the thread just opened. No sleep = the general
+    notes. ``up_to``: the ``created_at`` of the newest comment shown, so a comment that
+    arrives between loading the thread and this call stays unread; the server never stores
+    a time later than its own now. Without it: everything up to now."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sleep_session_id: uuid.UUID | None = None
+    up_to: AwareDatetime | None = None
+
+
+class UnreadAuthor(BaseModel):
+    """Who wrote unread comments in a thread, as the comments screen names them."""
+
+    name: str
+    role: Role | None  # None: no longer a member of this baby (or the account is gone)
+
+
+class UnreadThreadOut(BaseModel):
+    """One thread with comments the member hasn't seen: a sleep's, or the general notes."""
+
+    sleep_session_id: uuid.UUID | None  # None = the general notes
+    sleep_start_at: datetime | None  # for "on the 14:05 sleep"; None for the general notes
+    count: int = Field(ge=1)
+    authors: list[UnreadAuthor]  # each author once, the one who wrote last first
+    latest_at: datetime
+
+
+class UnreadCommentsOut(BaseModel):
+    """GET /comments/unread (#20): comments by others the member hasn't seen yet, newest
+    thread first. Never the member's own comments, and never those of a consultant whose
+    access has ended."""
+
+    count: int = Field(ge=0)
+    threads: list[UnreadThreadOut]
+
+
 # ---------- sleep ----------
 
 
 class SleepStart(BaseModel):
     """Body for the big red button. ``at`` defaults to now (server time)."""
 
-    at: AwareDatetime | None = None
-    notes: str | None = Field(default=None, max_length=2000)
+    at: SleepTime | None = None
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepTags(BaseModel):
@@ -245,27 +371,52 @@ class SleepTags(BaseModel):
 
 
 class SleepStop(SleepTags):
-    at: AwareDatetime | None = None
+    """WAKE UP. ``at``: when the baby woke (now if left out). ``at_limit``: sent only by the
+    late WAKE UP popup's "At the automatic stop time" (#157, #189), which sends the sleep's
+    automatic stop time as ``at``. That end is the app's guess, so it is saved as an automatic
+    stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit.
+    ``sleep_id``: the sleep the parent saw running, sent only by a WAKE UP that waited on the
+    phone (#26); another sleep open now is refused with ``different_sleep_open``."""
+
+    at: SleepTime | None = None
+    at_limit: bool = False
+    sleep_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _limit_needs_a_time(self) -> Self:
+        if self.at_limit and self.at is None:
+            raise ValueError("at_limit needs at (the automatic stop time)")
+        return self
 
 
 class SleepManualCreate(SleepTags):
-    start_at: AwareDatetime
-    end_at: AwareDatetime
-    notes: str | None = Field(default=None, max_length=2000)
+    start_at: SleepTime
+    end_at: SleepTime
+    notes: Text | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
+        # A fixed code as the problem's ``type`` and the same words as Edit's 409 (#112), so
+        # the Add sheet shows its own translation, never "end_at ..." in English.
         if self.end_at <= self.start_at:
-            raise ValueError("end_at must be after start_at")
+            raise PydanticCustomError("end_before_start", WAKE_BEFORE_START)
         if self.end_at > datetime.now(UTC):
-            raise ValueError("end_at cannot be in the future")
+            raise PydanticCustomError("end_in_future", END_IN_FUTURE)
         return self
 
 
 class SleepUpdate(SleepTags):
-    start_at: AwareDatetime | None = None
-    end_at: AwareDatetime | None = None
-    notes: str | None = Field(default=None, max_length=2000)
+    start_at: SleepTime | None = None
+    end_at: SleepTime | None = None
+    notes: Text | None = Field(default=None, max_length=2000)
+
+
+class SleepRefusalOut(BaseModel):
+    """Body of a refused sleep change (409): the English ``detail`` as before, and the fixed
+    ``code`` the app translates (#112). A refusal with no code yet leaves ``code`` out."""
+
+    detail: str
+    code: AnyRefusalCode | None = None
 
 
 class SleepOut(ORMModel):
@@ -290,10 +441,15 @@ class SleepLogOut(SleepOut):
 
     ``sleep_day`` and ``night`` come from ``sleepstats.label_sleeps``, so the log groups
     sleeps into the same sleep days as the dashboard and the chatbot (SLEEP_METRICS §1).
+    ``can_reopen`` tells the sleep sheet whether to offer "Still asleep: reopen" (#175).
     """
 
     sleep_day: date  # local date of the sleep day; a 02:30 sleep belongs to the day before
     night: bool  # True = part of that day's night, False = a nap
+    # Whether "Still asleep: reopen" would be accepted for this sleep now (#175): the reopen
+    # endpoint's own rule (``services.sleep.reopen_refusal``), so the app never copies it.
+    # True on at most one row, the newest, and only for a parent.
+    can_reopen: bool = False
 
 
 # ---------- add several sleeps at once (#38) ----------
@@ -306,20 +462,25 @@ class SleepLogOut(SleepOut):
 BULK_MAX_ROWS = 200
 
 
-class SleepBulkRow(BaseModel):
+class SleepBulkRow(SleepTags):
     """One row of ``POST /sleep/bulk``: a finished sleep, typed in after the fact.
 
     The times are plain ``datetime`` here, not ``AwareDatetime``: a time without an offset
     is reported as a problem of its row by ``services.sleep_bulk``, next to the other rows'
     problems, instead of refusing the whole request with a bare 422 that hides them. The
     service also checks the order, the future and overlaps, for the same reason.
+
+    Where and how the baby fell asleep (#21) are optional, as everywhere: the form doesn't
+    ask, an uploaded file may say (slice 2).
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    start_at: datetime
-    end_at: datetime
-    notes: str | None = Field(default=None, max_length=2000)
+    # The year and the UTC range are still checked here (#156): a time from year 1 (or one
+    # past year 9999 in UTC) overflows when the service converts it to UTC.
+    start_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
+    end_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepBulkCreate(BaseModel):
@@ -358,15 +519,83 @@ class SleepBulkProblem(BaseModel):
 
     loc: list[str | int]
     type: Literal[
+        # The four codes Add / Edit also answer with (#112), from one list, so the two
+        # screens can't drift apart.
+        SleepRefusalCode,
         "naive_time",
-        "end_before_start",
-        "start_in_future",
-        "end_in_future",
-        "overlaps_existing",
         "overlaps_row",
+        # Only from an uploaded file (``services.sleep_import``), where ``loc`` is
+        # ``["file", "rows", <index>, <field>]``: a cell left empty, a cell that isn't a date
+        # and time, a time the clocks skipped on the baby's clock, a where/how word not on the
+        # list, a note longer than 2000 characters, "still asleep" for a sleep not running.
+        "missing_value",
+        "bad_time",
+        "clock_gap",
+        "bad_tag",
+        "note_too_long",
+        "still_asleep",
+        # A time before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+        "too_early",
     ]
     msg: str
     ctx: dict[str, int] | None = None
+
+
+# ---------- upload a file of sleeps (#38, slice 2) ----------
+
+
+class SleepImportFileProblem(BaseModel):
+    """Why a whole uploaded file can't be read (422, ``detail`` is a list of one of these).
+
+    The same shape as ``SleepBulkProblem``, with ``loc`` = ``["file"]``. ``ctx`` gives the
+    numbers for "too many rows" (sleeps in the file, duplicates included) and "too many new"
+    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``.
+    """
+
+    loc: list[str]
+    type: Literal[
+        "too_big", "unreadable", "missing_columns", "no_rows", "too_many_rows", "too_many_new"
+    ]
+    msg: str
+    ctx: dict[str, int] | None = None
+
+
+class SleepImportRow(BaseModel):
+    """One line of an uploaded file, as read and checked.
+
+    ``status``: "new" (would be added; the preview), "added" (saved), "duplicate" (the same
+    start and end, to the minute, as a sleep already in the log: skipped) or "problem" (see
+    ``problems``; nothing in the file is saved until every line is fine). ``start_text`` and
+    ``end_text`` are the cells as written, to show a time that couldn't be read. ``long``:
+    longer than ``tuning.BULK_LONG_SLEEP_MIN``, worth a second look (a warning, not a block).
+    """
+
+    line: int  # the line (spreadsheet row) in the file; the header is line 1
+    start_at: datetime | None
+    end_at: datetime | None
+    start_text: str
+    end_text: str
+    notes: str | None
+    fell_asleep_where: FellAsleepWhere | None = None
+    fell_asleep_how: FellAsleepHow | None = None
+    status: Literal["new", "added", "duplicate", "problem"]
+    problems: list[SleepBulkProblem] = Field(default_factory=list)
+    long: bool = False
+    sleep_id: uuid.UUID | None = None  # the new sleep, or the logged one a duplicate matched
+
+
+class SleepImportOut(BaseModel):
+    """Answer to an upload: the preview (``saved`` false) or what was saved (201).
+
+    ``added`` is the number of lines that would be added (preview) or were added, ``skipped``
+    the duplicates, ``problems`` the lines with a problem (always 0 once saved).
+    """
+
+    saved: bool
+    added: int
+    skipped: int
+    problems: int
+    rows: list[SleepImportRow]
 
 
 class SleepStatus(BaseModel):
@@ -379,6 +608,91 @@ class SleepStatus(BaseModel):
     # so WAKE UP after that time can ask "end it now, or at the automatic stop time?". None when
     # the baby is awake.
     auto_stop_at: datetime | None = None
+
+
+# ---------- questions about the log (#30) ----------
+
+
+class SleepPromptOut(BaseModel):
+    """One question for a parent about the log, shown when the app opens (#30).
+
+    Which fields are filled depends on ``kind``:
+
+    * ``review_auto_stop`` ("Was this right?"): ``sleep`` (the automatically stopped sleep),
+      ``night`` (night or nap, from sleepstats) and ``can_still_asleep`` (whether "Still
+      asleep" can reopen it: only the newest sleep, with nothing running), and
+      ``stopped_on`` / ``started_on``: the baby's local date of the stop / the start, given
+      only when the question should name the day (not today's date nor the current sleep
+      day, #196), so "at 13:00" beside a running sleep doesn't read as today.
+    * ``missing_night``: ``night_date``, the sleep day whose night has no sleep logged (or
+      only from 04:00 on).
+    * ``forgot_sleep``: ``awake_since`` (UTC), when the last logged sleep ended.
+
+    ``gap_key`` names the question; the answer sends it back, so an answer to a question
+    that has meanwhile been answered by the other parent (or no longer applies) is refused
+    with 409. ``suggested_start`` / ``suggested_end`` (UTC) prefill "Add it" for the two
+    questions that add a sleep.
+    """
+
+    kind: PromptKind
+    gap_key: str
+    sleep: SleepOut | None = None
+    night: bool | None = None
+    can_still_asleep: bool = False
+    stopped_on: date | None = None
+    started_on: date | None = None
+    night_date: date | None = None
+    awake_since: datetime | None = None
+    suggested_start: datetime | None = None
+    suggested_end: datetime | None = None
+
+
+class SleepPromptAnswer(BaseModel):
+    """What ``GET /sleep/prompt`` returns: the one question to ask now, or null."""
+
+    prompt: SleepPromptOut | None
+
+
+class ReviewAnswer(BaseModel):
+    """The answer to "Was this right?" after an automatic stop (#30).
+
+    * ``right``: the automatic end stays;
+    * ``woke_at``: the baby woke up at ``woke_at`` (the end is edited, as in the log);
+    * ``still_asleep``: the sleep is reopened, and stopped again later if nobody taps
+      WAKE UP (``tuning.STILL_ASLEEP_EXTRA_MIN``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sleep_id: uuid.UUID
+    answer: Literal["right", "woke_at", "still_asleep"]
+    woke_at: SleepTime | None = None
+
+    @model_validator(mode="after")
+    def _woke_at_only_with_its_answer(self) -> Self:
+        if (self.answer == "woke_at") != (self.woke_at is not None):
+            raise ValueError("woke_at is required with answer 'woke_at', and only then")
+        return self
+
+
+class GapAnswer(BaseModel):
+    """The answer to "No night sleep logged…" or "Did you forget to log a sleep?" (#30).
+
+    ``add``: log the sleep in ``sleep`` (checked like any sleep added by hand); ``no``: the
+    log is right as it is. Either way the question isn't asked again, for either parent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    gap_key: Text = Field(min_length=1, max_length=64)
+    answer: Literal["add", "no"]
+    sleep: SleepManualCreate | None = None
+
+    @model_validator(mode="after")
+    def _sleep_only_when_adding(self) -> Self:
+        if (self.answer == "add") != (self.sleep is not None):
+            raise ValueError("sleep is required with answer 'add', and only then")
+        return self
 
 
 # ---------- stats (dashboards) ----------
@@ -441,6 +755,8 @@ class StatsCentersOut(BaseModel):
     longest_stretch_min: MeanMedian[int]
     naps_count: MeanMedian[float]
     nap_min_total: MeanMedian[int]
+    # Night + naps, for the trends screen's sleep-per-day chart (#33).
+    total_sleep_min: MeanMedian[int]
 
 
 class StatsTodayOut(BaseModel):
@@ -477,6 +793,99 @@ class StatsOut(BaseModel):
     today: StatsTodayOut
 
 
+class MinMaxOut[T](BaseModel):
+    """A range from ``min`` to ``max`` (both included)."""
+
+    min: T
+    max: T
+
+
+class TypicalRangeOut(BaseModel):
+    """The typical ranges for one age band, from ``planning/data/age_bands.json`` (#33).
+
+    Guidelines and convention, never a target: ``total_sleep_evidence`` and
+    ``schedule_evidence`` say which ("guideline", "convention", ...), and
+    ``needs_review`` is the file's own flag (all bands are still true; validated in #215).
+    Bands are shown whatever it says, so the screen still labels them as guidance.
+
+    * ``min_months`` .. ``max_months``: the band's ages in completed months (``max``
+      excluded, so 6..9 is "6-8 months").
+    * ``total_sleep_min``: night + naps per day, in minutes.
+    * ``bedtime_from`` .. ``bedtime_to``: local clock times.
+    * ``naps_per_day``: naps per day.
+    """
+
+    band_id: str
+    min_months: int
+    max_months: int
+    total_sleep_min: MinMaxOut[int]
+    total_sleep_evidence: str
+    bedtime_from: time
+    bedtime_to: time
+    # Whole numbers stay whole (2, not 2.0); a band could still give 1.5.
+    naps_per_day: MinMaxOut[int | float]
+    schedule_evidence: str
+    needs_review: bool
+
+
+class StatsTypicalOut(BaseModel):
+    """GET /api/babies/{id}/stats/typical: the typical ranges for the baby's age (#33).
+
+    ``age_months``: completed months today on the baby's clock (null without a birth
+    date). ``range``: null without a birth date, when no band covers the age, or when the
+    ranges are switched off in production (``tuning.TYPICAL_RANGES_IN_PRODUCTION``; staging
+    always shows them).
+    """
+
+    age_months: int | None
+    range: TypicalRangeOut | None
+
+
+class HintLongAwake(BaseModel):
+    """A sleep day that probably has a sleep missing from the log (#36): its longest wake
+    window (``sleepstats`` ``wake_windows_min``, minutes) is longer than the baby's age
+    allows, by the same check as "Did you forget to log a sleep?" (#30).
+    ``usual_max_min`` is that age limit (minutes)."""
+
+    date: date
+    longest_awake_min: int = Field(ge=0)
+    usual_max_min: int = Field(ge=0)
+
+
+class HintAutoStopped(BaseModel):
+    """A sleep the automatic stop (#29) ended at its age limit, not yet confirmed by a
+    parent ("Was this right?", #30), so its end time is a guess (#36).
+
+    ``date`` and ``night`` come from ``sleepstats`` (the sleep day it belongs to, night or
+    nap). ``running``: the sleep is still open in the log but past its limit, shown as it
+    will be once the stop is saved; the consultant's stats card uses it to say that its
+    numbers (the saved stats) don't count that sleep yet (#199). Times are UTC, ``minutes``
+    its length as stopped."""
+
+    sleep_id: uuid.UUID
+    date: date
+    night: bool
+    start_at: AwareDatetime
+    end_at: AwareDatetime
+    minutes: int = Field(ge=0)
+    running: bool
+
+
+class StatsHintsOut(BaseModel):
+    """GET /api/babies/{id}/stats/hints: gentle data-quality hints (#36), never errors.
+
+    Covers the sleep days ``first`` to ``last``: the ``days`` of the stats window (ending
+    with the last completed night, or today when there is none) plus the days since, up to
+    today. Both lists are oldest first and empty when nothing looks off.
+    """
+
+    days: StatsDays
+    first: date
+    last: date
+    long_awake: list[HintLongAwake]
+    auto_stopped: list[HintAutoStopped]
+
+
 class StatsCompareOut(BaseModel):
     """GET /api/babies/{id}/stats/compare: this week vs the previous week and vs the last
     30 days (#34), exactly as ``sleepstats.compare.compare_week`` gives it.
@@ -489,6 +898,39 @@ class StatsCompareOut(BaseModel):
     """
 
     week: WeekComparison | None
+
+
+class WeeklyCommentOut(CommentOut):
+    """One of the week's comments on the weekly summary (#23).
+
+    ``sleep_day``: the sleep day it belongs to: its sleep's day (``label_sleeps``, the one
+    day rule) or, for a general note, the sleep day it was written on. ``night``: whether
+    its sleep is night sleep; null for a general note.
+    """
+
+    sleep_day: date
+    night: bool | None
+
+
+class WeeklySummaryOut(BaseModel):
+    """GET /api/babies/{id}/stats/weekly: the shareable weekly summary (#23).
+
+    * ``this_week``: the 7 sleep days ending with the last completed night, exactly the
+      ``summary`` of ``GET /stats?days=7``.
+    * ``previous_week``: ``summarize()`` over the 7 sleep days before it.
+    * ``changes``: ``GET /stats/compare``'s "vs last week" comparison, unchanged, for the
+      plain-words lines (#34).
+    * ``comments``: the comments of this week's sleep days, oldest first: the newest
+      ``tuning.WEEKLY_COMMENTS_MAX`` of them; ``more_comments`` counts the ones left out.
+
+    All null (and no comments) until the baby has a completed night.
+    """
+
+    this_week: StatsSummaryOut | None
+    previous_week: StatsSummaryOut | None
+    changes: Comparison | None
+    comments: list[WeeklyCommentOut]
+    more_comments: int = Field(ge=0)
 
 
 # ---------- chat ----------
@@ -521,7 +963,13 @@ class ChatAsk(BaseModel):
     # the LLM is asked (#106, #119). str.strip(), not Pydantic's strip_whitespace: they
     # disagree on some characters (e.g. "\x1f"), and the chatbot and the request-id hash use
     # str.strip().
-    message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
+    # NUL is refused last, so a question of only NUL keeps the "invisible" message (#119).
+    message: Annotated[
+        str,
+        StringConstraints(max_length=2000),
+        AfterValidator(_stripped_text),
+        AfterValidator(check_text),
+    ]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
     # (version 4) UUID; optional so older app versions keep working.

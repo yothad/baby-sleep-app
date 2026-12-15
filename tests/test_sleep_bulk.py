@@ -7,8 +7,8 @@ The rules under test:
   without a timezone offset), nothing is saved and the answer (422) lists every problem with
   its row, in the same shape as FastAPI's own validation errors.
 * **Duplicates are skipped**, not refused: a row with the same start and end as a sleep
-  already in the log is reported as ``duplicate`` and not saved again, so sending the same
-  rows twice is harmless.
+  already in the log, to the minute (a button sleep's seconds don't count), is reported as
+  ``duplicate`` and not saved again, so sending the same rows twice is harmless.
 * **Parents only** (``write_access``): a consultant gets 403; a consultant whose access ended
   and an outsider get 404, like every other baby endpoint.
 * **Stats are rebuilt once** after the save, for all the days the new sleeps touch, and
@@ -20,7 +20,7 @@ Synthetic babies only.
 """
 
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -33,11 +33,26 @@ from baby_sleep.models import BabyMember, SleepDailyStats, SleepSession
 from baby_sleep.schemas import BULK_MAX_ROWS
 from baby_sleep.services import sleep_bulk
 from baby_sleep.sleepstats import store
-from tests.conftest import World, assert_stats_match_recompute, count_stats_rows
+from tests.conftest import (
+    ClockAt,
+    World,
+    assert_stats_match_recompute,
+    count_stats_rows,
+    today_at,
+)
 
 IL = ZoneInfo("Asia/Jerusalem")
 # Whole minutes, a few days back: recent enough that a full recompute covers the same days.
-NOW = datetime.now(UTC).replace(second=0, microsecond=0)
+# 14:00 Israel time today, a fixed time of day (#202).
+NOW = today_at(14)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_time_of_day(clock_at: ClockAt) -> None:
+    """The app's clock reads ``NOW`` when each test starts (#202): with the real clock, a
+    sleep started 2 h before a ``NOW`` read when the file was loaded can begin before 07:00
+    (a night) and already be past the 09:00 night cap when the test runs."""
+    clock_at(NOW)
 
 
 def _bulk(world: World) -> str:
@@ -342,6 +357,43 @@ def test_a_duplicate_written_with_another_offset_is_still_a_duplicate(
     assert r.json()["rows"][0]["status"] == "duplicate"
 
 
+def test_duplicates_match_to_the_minute(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A sleep logged with the big button carries seconds (20:00:37) that the form and a file
+    don't show: typing it again in whole minutes is a duplicate, not an overlap (review of
+    #153, for the upload of an exported file)."""
+    start = NOW - timedelta(days=2)
+    logged = {
+        "start_at": (start + timedelta(seconds=37)).isoformat(),
+        "end_at": (start + timedelta(minutes=50, seconds=11)).isoformat(),
+    }
+    r = client.post(f"/api/babies/{world.baby_id}/sleep", json=logged, headers=world.mom)
+    assert r.status_code == 201
+    logged_id = r.json()["id"]
+    r = client.post(_bulk(world), json={"rows": [_row(start, 50)]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    assert r.json()["rows"][0] == {"index": 0, "status": "duplicate", "sleep_id": logged_id}
+    assert _count(db_session_factory, world.baby_id) == 1
+    # A minute off is a different sleep, and so an overlap.
+    r = client.post(_bulk(world), json={"rows": [_row(start, 51)]}, headers=world.mom)
+    assert _problems(r) == {0: ["overlaps_existing"]}
+
+
+def test_rows_may_say_where_and_how(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    row = {**_row(NOW - timedelta(days=1), 60), "fell_asleep_where": "car"}
+    r = client.post(_bulk(world), json={"rows": [row]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    with db_session_factory() as db:
+        s = db.scalar(select(SleepSession))
+        assert s is not None and s.fell_asleep_where is not None
+        assert s.fell_asleep_where.value == "car" and s.fell_asleep_how is None
+    bad = {**_row(NOW - timedelta(hours=5), 60), "fell_asleep_how": "patting"}
+    assert client.post(_bulk(world), json={"rows": [bad]}, headers=world.mom).status_code == 422
+
+
 # ---------- timezone ----------
 
 
@@ -450,6 +502,30 @@ def test_row_limit_and_shape(client: TestClient, world: World) -> None:
     long_note = _row(NOW - timedelta(days=1), 60, "x" * 2001)
     r = client.post(_bulk(world), json={"rows": [long_note]}, headers=world.mom)
     assert r.status_code == 422
+
+
+def test_the_form_keeps_its_row_limit_even_for_duplicates(client: TestClient, world: World) -> None:
+    """Only the upload counts new sleeps alone (#182); one save of the form stays at most
+    ``BULK_MAX_ROWS`` rows, also when every row is already in the log."""
+    start = NOW - timedelta(days=400)
+    rows = [_row(start + timedelta(hours=2 * i), 60) for i in range(BULK_MAX_ROWS)]
+    assert client.post(_bulk(world), json={"rows": rows}, headers=world.mom).status_code == 201
+    again = [*rows, rows[0]]
+    assert client.post(_bulk(world), json={"rows": again}, headers=world.mom).status_code == 422
+
+
+def test_identical_rows_get_one_overlap_each_and_a_small_answer(
+    client: TestClient, world: World
+) -> None:
+    """200 copies of one row: each row names one row it overlaps, not all 199 others (a
+    4.9 MB answer before, QA of #182)."""
+    rows = [_row(NOW - timedelta(days=1), 60)] * BULK_MAX_ROWS
+    r = client.post(_bulk(world), json={"rows": rows}, headers=world.mom)
+    assert r.status_code == 422
+    problems = r.json()["detail"]
+    assert len(problems) == BULK_MAX_ROWS
+    assert sorted(p["loc"][2] for p in problems) == list(range(BULK_MAX_ROWS))
+    assert len(r.content) < 100_000, len(r.content)
 
 
 def test_the_full_row_limit_is_accepted(

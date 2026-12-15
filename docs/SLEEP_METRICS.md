@@ -1,6 +1,6 @@
 # Sleep metrics: how the sleep log becomes numbers
 
-The chatbot, the dashboards (main-screen card, week comparison) and any analysis all read the same numbers, computed
+The chatbot, the dashboards (main-screen card, week comparison, trends, weekly summary) and any analysis all read the same numbers, computed
 by `src/baby_sleep/sleepstats/`. This page lists **every modelling decision**, why it was
 made, and the alternatives, so each one can be questioned and changed.
 
@@ -104,9 +104,9 @@ Known weak spots (worth questioning):
   handled by rule 3, but young babies' nights often don't fit 19:00–07:00 (#24).
 
 **Automatic stop (#29).** A sleep left open past its limit is ended at its automatic stop
-time the next time a parent reads the status or the log, or logs a new sleep
-(`services/auto_stop.py`, values in `tuning.py`), and from then on counts like any finished
-sleep. The automatic stop time is:
+time the next time a parent reads the status or the log, downloads the log, or logs a
+new sleep (`services/auto_stop.py`, values in `tuning.py`), and from then on counts like
+any finished sleep. The automatic stop time is:
 
 - a **nap**: start + the nap limit of the baby's age band;
 - a **night** (or a resettle judged as night): start + the night limit, or the **night clock
@@ -121,9 +121,25 @@ Nap or night comes from these same rules, judging the open sleep as if still run
 night limit (rule 9): a sleep started 07:00-17:00 is a nap (rule 5); from 17:00 it is the night
 (rule 3, it would last past 19:30), as in the window, except an early-morning nap (rule 4a).
 So a real 17:30 bedtime is never cut at a nap limit. A consultant's read never closes a sleep
-(a consultant never changes the log), and neither do `/stats`, the export or the chat context:
-they see the sleep as open, as before, until a parent's read or new sleep ends it. No
-definition here changes.
+(a consultant never changes the log), and neither do `/stats` or the chat context: they see
+the sleep as open, as before, until a parent's read or new sleep ends it. A parent's Excel or
+CSV download is a parent's read and ends it first (#208); a consultant's shows it ending at its
+automatic stop, unsaved (#176). No definition here changes.
+
+**After an automatic stop (#30).** The next time a parent opens the app it asks "Was this
+right?" (`services/prompts.py`). So does a late WAKE UP where the parent picked "At the
+automatic stop time": that end is the app's guess too, so it is saved as an automatic stop.
+The popup says so explicitly (`at_limit`, #189), and the server checks the time sent against the
+limit; any other WAKE UP, even one that lands within a second of the limit, is a button stop.
+"Still asleep" reopens the sleep; its automatic stop then
+counts from that answer: `STILL_ASLEEP_EXTRA_MIN` (2 h) after it, or the usual time if later.
+It is offered only within `STILL_ASLEEP_WINDOW_MIN` (2 h) of the stop; later, the parent sets
+the wake-up time instead. The same app-open questions also ask "No night sleep logged for last
+night" (07:00–12:00, when sleep day D has no night sleep, or its first one starts at 04:00 or
+later, rule 4a; only for a family that logged a night in the `MISSING_NIGHT_RECENT_NIGHTS_DAYS`
+sleep days before) and "Did you forget to log a sleep?" (awake longer than
+`FORGOT_SLEEP_AWAKE_LIMITS` for the age).
+They use the definitions here and change none.
 
 ## 3. Night metrics (per sleep day)
 
@@ -160,8 +176,10 @@ known) and this day's night exist. **Window averages use complete days only**, a
 prompt says how many (e.g. `7d: 6/7 complete days`).
 
 * Why: a day with no logged night would show "0 h night sleep" and pull averages down.
-* Not detected: a day where the parents simply forgot to log a nap. Possible later
-  heuristic: flag days whose total awake time is implausible for the age band.
+* Not detected here: a day where the parents simply forgot to log a nap. The dashboard's
+  data-quality hints (#36) point at such days without changing any number: a day's longest
+  `wake_windows_min` against `prompts.awake_too_long`, by the baby's age on that day
+  (`services/data_quality.py`).
 
 ## 6. When a night is "over"
 
@@ -204,6 +222,18 @@ over the same complete days as above (the values the summary already has are the
   midnight, `MORNING_CUT`), so 23:50 and 00:10 average to 00:00, not 12:00. Whole minutes.
 * night sleep, longest stretch and nap total: mean and **median** in whole minutes.
 * wakings and naps per day: mean and **median** with one decimal.
+* total sleep (night + naps, complete days): mean and **median** in whole minutes, for the
+  trends screen's sleep-per-day chart (#33); the mean is the summary's
+  `total_sleep_mean_min`.
+
+**Trends screen (#33).** Charts of the 7/14/30-day windows above: the daily rows as bars
+and dots, and the mean or the median from `centers()` as a dashed line (no line with fewer
+than 3 complete days). Clock times are placed on the same circles as their averages
+(bedtimes from noon, wake times from midnight). The shaded "typical range for the age"
+comes from the chatbot track's `planning/data/age_bands.json` (total sleep, bedtime), for
+the baby's age in completed months; it is guidance, not one of these metrics. It is shown
+on staging and in production (off switch: `tuning.TYPICAL_RANGES_IN_PRODUCTION`), with the
+file's values as they are; the values are validated in #215.
 
 Alternatives: mean vs median for durations (median is more robust to one bad night, mean
 is what "average sleep" usually means to parents); weighting recent days more.
