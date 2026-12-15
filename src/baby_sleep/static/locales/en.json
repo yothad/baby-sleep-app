@@ -348,6 +348,7 @@
   "when.wokeAt": "Woke up at",
   "when.endUpdated": "Wake-up time updated",
   "when.err.future": "That time is in the future.",
+  "when.err.tooEarly": "A sleep time must be in the year 2000 or later.",
   "when.err.beforeStart": "The wake-up must be after the sleep started ({time}).",
   "when.err.beforeStartOnDay": "The wake-up must be after the sleep started ({day}, {time}).",
   "when.err.beforeLastWake": "That's before the last wake-up ({time}). Pick {time} or later.",

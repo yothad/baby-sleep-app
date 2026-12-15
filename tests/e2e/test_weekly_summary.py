@@ -7,29 +7,15 @@ current members only), a sparse baby (no averages), Hebrew, print media (only th
 is printed), and that a consultant whose access ended can't read it.
 """
 
-import json
-import re
 from datetime import timedelta
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, days_ago_at, en
+from tests.e2e.harness import App, days_ago_at, en, he, isolated
 
 CONSULTANT = "qa.consultant@example.com"
-_HE = json.loads(
-    (Path(__file__).resolve().parents[2] / "src/baby_sleep/static/locales/he.json").read_text(
-        "utf-8"
-    )
-)
-
-
-def he(key: str, **values: object) -> str:
-    """The Hebrew UI string ``key`` with its ``{placeholders}`` filled."""
-    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), _HE[key])
-
 
 ENDED = "qa.consultant.ended@example.com"
 
@@ -166,6 +152,40 @@ def test_summary_in_hebrew_on_a_phone(app: App, qa_seed: dict[str, Any]) -> None
     assert he("week.vs.previous_week") in body
     assert he("weekly.comments") in body
     assert he("weekly.shortened") not in body
+    assert not app.page_errors, app.page_errors
+
+
+def test_typed_text_keeps_its_direction_in_hebrew(app: App, qa_seed: dict[str, Any]) -> None:
+    """The right-to-left rule of #254 on this page: the baby's and the author's names inside
+    a Hebrew sentence go through isolate() (FSI/PDI), and a comment, a block of typed text,
+    has dir="auto", so an English comment reads left to right."""
+    baby = qa_seed["babies"]["full"]
+    parent = app.auth.people[qa_seed["people"]["parent1"]["email"]]
+    week = app.api(parent).get(f"/api/babies/{baby}/stats/weekly")["this_week"]
+    in_week = next(
+        x
+        for x in app.api(parent).sleeps(baby)
+        if week["start"] <= x["sleep_day"] <= week["end"] and x["end_at"] is not None
+    )
+    text = "Try the white noise again tonight."
+    app.api(parent).post(
+        f"/api/babies/{baby}/comments", json={"body": text, "sleep_session_id": in_week["id"]}
+    )
+    author = next(
+        c["author_name"]
+        for c in app.api(parent).get(f"/api/babies/{baby}/stats/weekly")["comments"]
+        if c["body"] == text
+    )
+
+    page = _open_weekly_as_consultant(app, baby, lang="he", phone=True)
+    expect(page.locator("#weekly-heading")).to_have_text(
+        he("weekly.heading", baby=isolated("Full Baby"))
+    )
+    item = page.locator("#weekly-comments li").filter(has_text=text)
+    expect(item.locator(".weekly-comment-meta")).to_contain_text(isolated(author))
+    body = item.locator(".weekly-comment-body")
+    expect(body).to_have_attribute("dir", "auto")
+    assert body.evaluate("el => getComputedStyle(el).direction") == "ltr"
     assert not app.page_errors, app.page_errors
 
 

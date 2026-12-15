@@ -19,7 +19,9 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
+from baby_sleep import tuning
 from baby_sleep.models import (
     AccountType,
     EndReason,
@@ -29,6 +31,7 @@ from baby_sleep.models import (
     Role,
     SleepSource,
 )
+from baby_sleep.services.sleep import END_IN_FUTURE, WAKE_BEFORE_START, SleepRefusalCode
 from baby_sleep.sleepstats.compare import Comparison, WeekComparison
 from baby_sleep.sleepstats.daily import DailyStats
 from baby_sleep.sleepstats.windows import WindowSummary
@@ -40,20 +43,99 @@ NAIVE_TIME = "datetime must include a timezone offset, e.g. 2026-11-02T21:30:00+
 def require_tz(dt: datetime) -> datetime:
     """Reject naive datetimes (ambiguous across phones/timezones); store as UTC.
 
-    Also used by ``services.sleep_bulk``, which reports a naive time as a problem of its row
-    instead of refusing the whole request.
+    ``services.sleep_bulk`` asks the same offset question (``_is_aware``) and reports a naive
+    time as a problem of its row instead of refusing the whole request.
     """
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueError(NAIVE_TIME)
-    return dt.astimezone(UTC)
+    return _to_utc(dt)
+
+
+OUT_OF_RANGE = "datetime is out of range"
+
+
+def _to_utc(dt: datetime) -> datetime:
+    """``dt`` (with an offset) in UTC; a ``ValueError`` (422) when UTC can't hold it.
+
+    E.g. 0001-01-01T00:30:00+02:00 is before year 1 in UTC, and 9999-12-31T22:00:00-05:00 after
+    year 9999 (#156). Pydantic turns a ValueError into a 422; an OverflowError would be a 500.
+    """
+    try:
+        return dt.astimezone(UTC)
+    except OverflowError:
+        raise ValueError(OUT_OF_RANGE) from None
+
+
+def fits_utc(dt: datetime) -> datetime:
+    """``dt`` unchanged, if it has no offset or its offset converts to UTC without overflow.
+
+    For ``SleepBulkRow``, whose times may come without an offset (the service lists those as
+    a problem of their row), but must not overflow when the service converts them.
+    """
+    if dt.tzinfo is not None and dt.utcoffset() is not None:
+        _to_utc(dt)
+    return dt
 
 
 AwareDatetime = Annotated[datetime, AfterValidator(require_tz)]
 
+TOO_EARLY = f"a sleep time must be in the year {tuning.EARLIEST_SLEEP_YEAR} or later"
+
+
+def is_too_early(dt: datetime) -> bool:
+    """Whether a sleep time is before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+
+    Reads the year as sent, before any conversion to UTC, so it also works for a time without
+    an offset and never overflows near year 1. Shared by the API and the file upload.
+    """
+    return dt.year < tuning.EARLIEST_SLEEP_YEAR
+
+
+def not_too_early(dt: datetime) -> datetime:
+    """Refuse a sleep time before ``tuning.EARLIEST_SLEEP_YEAR`` with a 422 of type
+    ``too_early``: a stable code the app translates (``when.err.tooEarly``), as it does for the
+    upload's line problem of the same name."""
+    if is_too_early(dt):
+        raise PydanticCustomError("too_early", TOO_EARLY, {"year": tuning.EARLIEST_SLEEP_YEAR})
+    return dt
+
+
+# The start or end of a sleep: with an offset, stored as UTC, and not before the earliest
+# year. The year check runs first, so a year-1 time is refused before ``require_tz`` converts it.
+SleepTime = Annotated[datetime, AfterValidator(not_too_early), AfterValidator(require_tz)]
+
+HAS_NUL = "must not contain the NUL character (\\u0000)"
+NOT_UNICODE = "must be valid text (it contains a lone UTF-16 surrogate)"
+
+
+def check_text(text: str) -> str:
+    """Refuse text the database can't store, with a 422 instead of a 500.
+
+    * NUL (U+0000, #144): Postgres text columns can't store it (a 500 in production), while
+      SQLite saved it.
+    * A lone UTF-16 surrogate such as U+D800 (#145): it has no UTF-8 form, so the database
+      write failed. Pydantic refuses it in some fields but lets it through in others
+      (``str | None``), so it is checked here too.
+
+    No keyboard types either; only a hand-made request sends them.
+    """
+    if "\x00" in text:
+        raise ValueError(HAS_NUL)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(NOT_UNICODE) from None
+    return text
+
+
+# Every free-text field a client sends uses this type (or adds ``check_text``), so bad text
+# is refused in one place; tests/test_crafted_input.py checks that no request field misses it.
+Text = Annotated[str, AfterValidator(check_text)]
+
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
 # ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
-TimezoneName = Annotated[str, AfterValidator(canonical_timezone)]
+TimezoneName = Annotated[str, AfterValidator(check_text), AfterValidator(canonical_timezone)]
 
 
 class ORMModel(BaseModel):
@@ -90,7 +172,7 @@ class MeOut(BaseModel):
 
 
 class MeUpdate(BaseModel):
-    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    display_name: Text | None = Field(default=None, min_length=1, max_length=100)
     account_type: AccountType | None = None
 
 
@@ -107,7 +189,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 
 
 class BabyCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
+    name: Text = Field(min_length=1, max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
@@ -195,7 +277,7 @@ class MembersOut(BaseModel):
 
 
 class CommentCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=4000)
+    body: Text = Field(min_length=1, max_length=4000)
     sleep_session_id: uuid.UUID | None = None
 
 
@@ -216,8 +298,8 @@ class CommentOut(BaseModel):
 class SleepStart(BaseModel):
     """Body for the big red button. ``at`` defaults to now (server time)."""
 
-    at: AwareDatetime | None = None
-    notes: str | None = Field(default=None, max_length=2000)
+    at: SleepTime | None = None
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepTags(BaseModel):
@@ -251,7 +333,7 @@ class SleepStop(SleepTags):
     automatic stop time as ``at``. That end is the app's guess, so it is saved as an automatic
     stop and gets "Was this right?" (#30); the server still checks ``at`` against the limit."""
 
-    at: AwareDatetime | None = None
+    at: SleepTime | None = None
     at_limit: bool = False
 
     @model_validator(mode="after")
@@ -262,23 +344,33 @@ class SleepStop(SleepTags):
 
 
 class SleepManualCreate(SleepTags):
-    start_at: AwareDatetime
-    end_at: AwareDatetime
-    notes: str | None = Field(default=None, max_length=2000)
+    start_at: SleepTime
+    end_at: SleepTime
+    notes: Text | None = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
+        # A fixed code as the problem's ``type`` and the same words as Edit's 409 (#112), so
+        # the Add sheet shows its own translation, never "end_at ..." in English.
         if self.end_at <= self.start_at:
-            raise ValueError("end_at must be after start_at")
+            raise PydanticCustomError("end_before_start", WAKE_BEFORE_START)
         if self.end_at > datetime.now(UTC):
-            raise ValueError("end_at cannot be in the future")
+            raise PydanticCustomError("end_in_future", END_IN_FUTURE)
         return self
 
 
 class SleepUpdate(SleepTags):
-    start_at: AwareDatetime | None = None
-    end_at: AwareDatetime | None = None
-    notes: str | None = Field(default=None, max_length=2000)
+    start_at: SleepTime | None = None
+    end_at: SleepTime | None = None
+    notes: Text | None = Field(default=None, max_length=2000)
+
+
+class SleepRefusalOut(BaseModel):
+    """Body of a refused sleep change (409): the English ``detail`` as before, and the fixed
+    ``code`` the app translates (#112). A refusal with no code yet leaves ``code`` out."""
+
+    detail: str
+    code: SleepRefusalCode | None = None
 
 
 class SleepOut(ORMModel):
@@ -338,9 +430,11 @@ class SleepBulkRow(SleepTags):
 
     model_config = ConfigDict(extra="forbid")
 
-    start_at: datetime
-    end_at: datetime
-    notes: str | None = Field(default=None, max_length=2000)
+    # The year and the UTC range are still checked here (#156): a time from year 1 (or one
+    # past year 9999 in UTC) overflows when the service converts it to UTC.
+    start_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
+    end_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
+    notes: Text | None = Field(default=None, max_length=2000)
 
 
 class SleepBulkCreate(BaseModel):
@@ -379,11 +473,10 @@ class SleepBulkProblem(BaseModel):
 
     loc: list[str | int]
     type: Literal[
+        # The four codes Add / Edit also answer with (#112), from one list, so the two
+        # screens can't drift apart.
+        SleepRefusalCode,
         "naive_time",
-        "end_before_start",
-        "start_in_future",
-        "end_in_future",
-        "overlaps_existing",
         "overlaps_row",
         # Only from an uploaded file (``services.sleep_import``), where ``loc`` is
         # ``["file", "rows", <index>, <field>]``: a cell left empty, a cell that isn't a date
@@ -395,6 +488,8 @@ class SleepBulkProblem(BaseModel):
         "bad_tag",
         "note_too_long",
         "still_asleep",
+        # A time before ``tuning.EARLIEST_SLEEP_YEAR`` (#156).
+        "too_early",
     ]
     msg: str
     ctx: dict[str, int] | None = None
@@ -525,7 +620,7 @@ class ReviewAnswer(BaseModel):
 
     sleep_id: uuid.UUID
     answer: Literal["right", "woke_at", "still_asleep"]
-    woke_at: AwareDatetime | None = None
+    woke_at: SleepTime | None = None
 
     @model_validator(mode="after")
     def _woke_at_only_with_its_answer(self) -> Self:
@@ -543,7 +638,7 @@ class GapAnswer(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    gap_key: str = Field(min_length=1, max_length=64)
+    gap_key: Text = Field(min_length=1, max_length=64)
     answer: Literal["add", "no"]
     sleep: SleepManualCreate | None = None
 
@@ -822,7 +917,13 @@ class ChatAsk(BaseModel):
     # the LLM is asked (#106, #119). str.strip(), not Pydantic's strip_whitespace: they
     # disagree on some characters (e.g. "\x1f"), and the chatbot and the request-id hash use
     # str.strip().
-    message: Annotated[str, StringConstraints(max_length=2000), AfterValidator(_stripped_text)]
+    # NUL is refused last, so a question of only NUL keeps the "invisible" message (#119).
+    message: Annotated[
+        str,
+        StringConstraints(max_length=2000),
+        AfterValidator(_stripped_text),
+        AfterValidator(check_text),
+    ]
     # Made on the phone with crypto.randomUUID() for each question, and sent again with
     # every retry of it, so the question is answered once (#71). Must be a random
     # (version 4) UUID; optional so older app versions keep working.

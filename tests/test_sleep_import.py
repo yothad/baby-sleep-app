@@ -1139,3 +1139,94 @@ def test_semicolons_with_old_mac_line_endings(client: TestClient, world: World) 
     r = _upload(client, world, data, dry_run=True)
     assert r.status_code == 200, r.text
     assert r.json()["rows"][0]["notes"] == "a, b"
+
+
+# ---------- times before the earliest sleep year (#156) ----------
+
+# Each bad line as a CSV and an .xlsx cell: 1999 (an Excel date cell in the .xlsx), year 1
+# (text: Excel dates can't go that far back), and year 1 with an offset, which is before year
+# 1 in UTC. Year 1 overflowed (500) before the year check; 1999 was a 500 once the API's
+# check reached the service's own SleepBulkRow (review on #233).
+EARLY_LINES = {
+    "1999": (
+        ["1999-12-31 21:00", "1999-12-31 22:00"],
+        [datetime(1999, 12, 31, 21), datetime(1999, 12, 31, 22)],
+    ),
+    "year-1": (
+        ["0001-01-01 03:30", "0001-01-01 04:30"],
+        ["0001-01-01 03:30", "0001-01-01 04:30"],
+    ),
+    "year-1-offset": (
+        ["0001-01-01T00:30:00+02:00", "0001-01-01T01:30:00+02:00"],
+        ["0001-01-01T00:30:00+02:00", "0001-01-01T01:30:00+02:00"],
+    ),
+}
+
+
+def _early_file(kind: str, which: str) -> tuple[bytes, str]:
+    """A file with a good line, then the early line ``which``."""
+    csv_cells, xlsx_cells = EARLY_LINES[which]
+    if kind == "csv":
+        return _csv([[_at(9), _at(10), ""], [*csv_cells, ""]]), "sleeps.csv"
+    good = [DAY.replace(tzinfo=None) + timedelta(hours=h) for h in (9, 10)]
+    return _xlsx([[*good, ""], [*xlsx_cells, ""]]), "sleeps.xlsx"
+
+
+@pytest.mark.parametrize("which", list(EARLY_LINES))
+@pytest.mark.parametrize("kind", ["csv", "xlsx"])
+def test_a_time_before_2000_is_a_problem_of_its_line(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    kind: str,
+    which: str,
+) -> None:
+    data, name = _early_file(kind, which)
+    preview = _upload(client, world, data, dry_run=True, name=name)
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["rows"]
+    assert rows[0]["status"] == "new" and rows[1]["status"] == "problem"
+    assert _types(rows[1]) == ["too_early", "too_early"]
+    assert [p["loc"][3] for p in rows[1]["problems"]] == ["start_at", "end_at"]
+    assert "year 2000 or later" in rows[1]["problems"][0]["msg"]
+
+    saved = _upload(client, world, data, name=name)
+    assert saved.status_code == 422, saved.text
+    detail = saved.json()["detail"]
+    assert [(p["loc"], p["type"]) for p in detail] == [
+        (["file", "rows", 1, "start_at"], "too_early"),
+        (["file", "rows", 1, "end_at"], "too_early"),
+    ]
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_a_sleep_in_2000_uploads(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    r = _upload(client, world, _csv([["2000-01-01 21:00", "2000-01-01 22:00", ""]]))
+    assert r.status_code == 201, r.text
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
+@pytest.mark.parametrize(
+    "cells",
+    [
+        ["9999-12-31T22:00:00-05:00", "9999-12-31T23:00:00-05:00"],  # its own offset
+        ["9999-12-31 23:00", "9999-12-31 23:30"],  # on a baby clock behind UTC
+    ],
+)
+def test_a_time_past_year_9999_in_utc_is_a_bad_time(
+    client: TestClient, world: World, signup: Any, cells: list[str]
+) -> None:
+    """Past the last moment UTC can hold, the time can't be read: a line problem, not a 500."""
+    h = signup("ny@x.com")
+    baby = client.post(
+        "/api/babies", headers=h, json={"name": "NY", "timezone": "America/New_York"}
+    )
+    assert baby.status_code == 201, baby.text
+    data = _csv([[*cells, ""]])
+    preview = _upload(client, world, data, dry_run=True, headers=h, baby_id=baby.json()["id"])
+    assert preview.status_code == 200, preview.text
+    assert _types(preview.json()["rows"][0]) == ["bad_time", "bad_time"]
+    saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
+    assert saved.status_code == 422, saved.text

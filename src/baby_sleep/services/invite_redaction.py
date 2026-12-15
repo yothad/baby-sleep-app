@@ -15,6 +15,9 @@ the browser decodes them, so the link still works, and the mask must cover them 
 ``mask_invite_tokens`` replaces the token in any text with ``***``; ``holds_invite_token``
 tells whether a text carries one; ``scrub_invite_tokens`` masks a whole Sentry event. The
 token itself stays in the URL: moving it would break the invite links already sent.
+
+Known limit (review of #193): a stray escaped ``%`` right after the ``=``
+(``invite=%25<token>``) isn't masked. No link we or Supabase build has that shape.
 """
 
 import logging

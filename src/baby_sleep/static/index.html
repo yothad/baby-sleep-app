@@ -74,7 +74,7 @@
           <label><input type="radio" name="account_type" value="parent" checked><span data-i18n="role.parent">Parent</span></label>
           <label><input type="radio" name="account_type" value="consultant"><span data-i18n="role.consultant">Sleep consultant</span></label>
         </fieldset>
-        <label><span data-i18n="field.yourName">Your name</span><input name="display_name" required maxlength="100" autocomplete="name"></label>
+        <label><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.email">Email</span><input name="email" type="email" required autocomplete="username"></label>
         <label><span data-i18n="field.password">Password</span><input name="password" type="password" required minlength="8" autocomplete="new-password">
           <span class="hint" data-i18n="auth.passwordHint">At least 8 characters</span></label>
@@ -108,7 +108,7 @@
     <div class="card-narrow">
       <h2 id="reset-title" data-i18n="reset.title">Set a new password</h2>
       <form id="reset-form" class="stack">
-        <label id="reset-name" hidden><span data-i18n="field.yourName">Your name</span><input name="display_name" maxlength="100" autocomplete="name"></label>
+        <label id="reset-name" hidden><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.newPassword">New password</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
         <label><span data-i18n="field.repeatPassword">Repeat new password</span><input name="password2" type="password" required minlength="8" autocomplete="new-password"></label>
         <button type="submit" class="btn-primary" data-i18n="reset.save">Save password</button>
@@ -141,7 +141,7 @@
       <h2 data-i18n="addBaby.title">Add your baby</h2>
       <p class="muted" data-i18n="addBaby.intro">You can invite your partner and sleep consultant next.</p>
       <form id="add-baby-form" class="stack">
-        <label><span data-i18n="field.babyName">Baby's name</span><input name="name" required maxlength="100"></label>
+        <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
         <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date"></label>
         <button type="submit" class="btn-primary" data-i18n="addBaby.start">Start logging</button>
         <p class="error" id="add-baby-error" role="alert"></p>
@@ -171,7 +171,7 @@
       <span class="topbar-spacer"></span>
     </header>
     <form id="add-family-form" class="stack card-narrow">
-      <label><span data-i18n="field.babyName">Baby's name</span><input name="name" required maxlength="100"></label>
+      <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
       <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date"></label>
       <label><span data-i18n="field.yourAccessUntil">Your access until</span><input name="access_until" type="date" required>
         <span class="hint" data-i18n="addFamily.accessHint">After this date you won't see this family's log. Parents can extend it.</span></label>
@@ -252,7 +252,7 @@
     <div class="chat-footer">
       <p class="error" id="chat-error" role="alert"></p>
       <form id="chat-form" class="comment-form chat-form">
-        <textarea name="message" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
+        <textarea name="message" dir="auto" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
     </div>
@@ -404,7 +404,7 @@
       <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
       <label><span data-i18n="field.fellAsleep">Fell asleep</span><input type="datetime-local" name="start_at" required></label>
       <label><span data-i18n="field.wokeUp">Woke up</span><input type="datetime-local" name="end_at" required></label>
-      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
+      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" dir="auto" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <!-- Where / How the baby fell asleep, optional (#21). Filled by fillTagChips(). -->
       <div id="manual-tags" class="manual-tags"></div>
       <p class="error" id="manual-error" role="alert"></p>
@@ -498,7 +498,7 @@
       </div>
       <div id="sleep-comments" class="thread"></div>
       <form id="sleep-comment-form" class="comment-form">
-        <textarea name="body" rows="1" maxlength="4000" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
+        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
       <p class="error" id="sleep-error" role="alert"></p>
@@ -513,7 +513,7 @@
       <p class="muted small" data-i18n="notes.intro">General notes between the parents and the consultant.</p>
       <div id="notes-thread" class="thread"></div>
       <form id="notes-form" class="comment-form">
-        <textarea name="body" rows="1" maxlength="4000" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
+        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
         <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
       </form>
       <p class="error" id="notes-error" role="alert"></p>
@@ -574,7 +574,7 @@
         </select>
       </label>
       <form id="name-form" class="inline-form">
-        <label class="grow"><span data-i18n="field.yourName">Your name</span><input name="display_name" required maxlength="100"></label>
+        <label class="grow"><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100"></label>
         <button type="submit" class="btn-ghost" data-i18n="common.save">Save</button>
       </form>
       <form id="password-form" class="stack">

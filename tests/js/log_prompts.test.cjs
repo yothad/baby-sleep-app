@@ -86,6 +86,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   const calls = [];
   const toasts = [];
   const ctx = {
+    isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k), toast: (m) => toasts.push(m),
     locale: () => "en-GB",
     state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null, addingFor: null },

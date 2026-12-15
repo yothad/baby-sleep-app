@@ -448,3 +448,8 @@ def test_content_disposition_helper():
     evil = content_disposition('a"\r\nb; c=d.xlsx')
     assert "\r" not in evil and "\n" not in evil and evil.count('"') == 2
     assert content_disposition("ä.csv").startswith('attachment; filename="a.csv"')
+    # "/" is percent-encoded too (quote's safe="" rather than its default "/", review of
+    # #223): a bare "/" in filename* could be read as a folder.
+    assert content_disposition("a/b.csv") == (
+        "attachment; filename=\"ab.csv\"; filename*=UTF-8''a%2Fb.csv"
+    )

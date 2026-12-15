@@ -195,9 +195,12 @@ def test_staging_shows_the_typical_range_as_not_a_target(
         baby = api.post(
             "/api/babies", json={"name": "Staging Baby", "timezone": str(TZ), "birth_date": birth}
         )
-        # Nights 4-6 days ago: older than the main screen's "No night sleep logged" question
-        # looks back (3 nights, services/prompts.py), so no question covers the Log button.
-        for d in (6, 5, 4):
+        # Nights 5-7 days ago, so the main screen asks no question that would cover the Log
+        # button. "No night sleep logged" (07:00-12:00, services/prompts.py) asks about last
+        # night (sleep day D-1) only if a night is logged in the 3 sleep days before it
+        # (D-4 to D-2). A night 4 days ago counts, so between 07:00 and 12:00 on the baby's
+        # clock the question opened and the test failed.
+        for d in (7, 6, 5):
             bed = days_ago_at(d, 19, 30)
             api.add_sleep(baby["id"], bed, bed + timedelta(hours=11))
         assert api.get(f"/api/babies/{baby['id']}/stats/typical")["range"] is not None

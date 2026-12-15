@@ -34,7 +34,7 @@ You are the reviewer. You did not write this code. Read `CLAUDE.md`, `docs/DEVEL
    - Classes used the Python way: models, schemas, services; route handlers and small helpers stay functions.
    - Simplest design that works? Docs updated?
 
-Run `uv run baby-sleep recompute-stats` on your working database, then run the checks yourself (`ruff`, `mypy`, `pytest`) rather than trusting the PR text.
+Run `uv run baby-sleep recompute-stats` on your working database, then run the checks yourself rather than trusting the PR text: `ruff`, `mypy`, and the PR's new and changed test files plus the existing tests of the code it touches. Not the whole suite: the orchestrator runs it once, on local Postgres, before the PR is marked ready (DEVELOPMENT.md §4, "When the tests run").
 
 ## Verdict
 Comment on the PR with:
