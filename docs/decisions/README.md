@@ -23,3 +23,6 @@ One file per decision that should still be understood six months from now: a pro
 | [0009](0009-typical-ranges-in-production.md) | 2026-12-10 | app | Show the typical ranges for age in production, as they are |
 | [0010](0010-invitations-through-supabase.md) | 2026-12-08 | app | Invitation emails go through Supabase only |
 | [0011](0011-backups-by-hand.md) | 2026-12-14 | process | No automatic backups; back up by hand before each release |
+| [0012](0012-consultants-invite-first-parent-only.md) | 2026-12-15 | app | A consultant may invite a parent only while the family has no parent |
+| [0013](0013-own-domain.md) | 2026-12-15 | app | The app gets its own domain before Google Play, paid by Yotam |
+| [0014](0014-parent-end-access-is-final.md) | 2026-12-15 | app | When a parent ends a consultant's access, only a parent can give it back |
