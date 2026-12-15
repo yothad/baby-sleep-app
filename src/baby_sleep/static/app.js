@@ -306,7 +306,8 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   // user ("Internal Server Error", "Bad Gateway"): say so kindly instead (issue #48).
   if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
-    const d = (await res.json().catch(() => ({}))).detail;
+    const answer = await res.json().catch(() => ({}));
+    const d = answer.detail;
     // Each problem as text: the app's own translation for a code it knows (a time before 2000,
     // #156), else the server's English text. Each text once: a start and an end refused for
     // the same reason say it once.
@@ -314,6 +315,10 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
     const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
+    // A refused sleep change's fixed code (a 409's `code`), for a screen with its own words for
+    // it (the Add / Edit sheet, sleepRefusalText, #112). The message stays the server's text:
+    // the big button still tells its refusals apart by it (#16, #163).
+    if (typeof answer.code === "string") e.code = answer.code;
     throw e;
   }
   return res;
@@ -1427,7 +1432,7 @@ function onWhenSubmit(ev) {
 /** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
  *  that sleep has ended since (#159): an automatic stop or the other parent's WAKE UP. The
  *  server says so when it happened during the edit itself; when this phone was simply out of
- *  date, it gives the usual 409 ("end_at must be after start_at", an overlap), so the status
+ *  date, it gives the usual 409 (WAKE_BEFORE_START, an overlap), so the status
  *  is read to tell. False when that read fails: the server's message then shows, as before. */
 async function endedMeanwhile(sleep, e) {
   if (!(e instanceof ApiError && e.status === 409)) return false;
@@ -2558,13 +2563,15 @@ async function onSaveManual(ev) {
   err.textContent = "";
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
-  // tooltips. The server keeps its own future check (by its clock) and shows its message.
+  // tooltips. The server keeps its own checks (the future by its clock, overlaps); their
+  // refusals come with a code, shown in the app's words too (sleepRefusalText, #112).
   // The fields are on the baby's clock (#12): turn them into real instants before comparing.
   const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
-  if (endMs > Date.now()) { err.textContent = t("when.err.future"); return; }
+  // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
+  if (endMs > Date.now()) { err.textContent = t("bulk.err.endFuture"); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
@@ -2576,6 +2583,9 @@ async function onSaveManual(ev) {
     // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
     ...tagsBody(readTagChips($("manual-tags"))),
   };
+  // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
+  // than a minute whose fields both show the same minute can still be edited (#112).
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(BULK_PROBLEM_KEYS.end_before_start); return; }
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
@@ -2583,7 +2593,7 @@ async function onSaveManual(ev) {
   } catch (e) {
     // The other parent answered first: nothing was added (the server checked), just close.
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
-    err.textContent = e.message; return;
+    err.textContent = sleepRefusalText(e); return;
   }
   // "Same as last time" follows the newest finished sleep (the log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
@@ -2614,7 +2624,8 @@ const BULK_LONG_MIN = 16 * 60;
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
-// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row.
+// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row. The
+// Add / Edit sheet uses the same words for the same codes (sleepRefusalText, #112).
 const BULK_PROBLEM_KEYS = {
   naive_time: "bulk.err.naive",
   end_before_start: "bulk.err.endBeforeStart",
@@ -2632,6 +2643,16 @@ const BULK_PROBLEM_KEYS = {
   // From the API too (manual add, edit, "Add several"): a time before 2000 (#156).
   too_early: "when.err.tooEarly",
 };
+/** What the Add / Edit sheet says when the server refused the sleep (#112): the app's own
+ *  translated words for a refusal code it knows (a 409's `code`, or the type of each problem
+ *  of a 422), else the error's message as before (no connection, another refusal). So a parent
+ *  never sees the server's English ("end_at cannot be in the future"), whatever the language. */
+function sleepRefusalText(e) {
+  const codes = e.code ? [e.code] : (e.detail || []).map((p) => p.type);
+  const keys = codes.map((c) => BULK_PROBLEM_KEYS[c]);
+  if (!keys.length || !keys.every(Boolean)) return e.message;
+  return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
+}
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
 // A row's `problems` are { text } (shown as is) or, for an overlap with another row,

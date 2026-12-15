@@ -174,7 +174,7 @@ tzTest("the Save-time future check (#109) compares real instants, not wall clock
 
   s.manual.end_at.value = "2026-12-03T14:05"; // 12:05 UTC: really in the future
   await s.saveManual();
-  assert.equal(s.$("manual-error").textContent, "when.err.future");
+  assert.equal(s.$("manual-error").textContent, "bulk.err.endFuture");
   assert.equal(s.calls.length, 1);
 
   const ny = sandbox(NYC, now);
@@ -182,7 +182,7 @@ tzTest("the Save-time future check (#109) compares real instants, not wall clock
   ny.manual.start_at.value = "2026-12-03T06:00";
   ny.manual.end_at.value = "2026-12-03T07:05"; // 12:05 UTC: future, though the London clock is past it
   await ny.saveManual();
-  assert.equal(ny.$("manual-error").textContent, "when.err.future");
+  assert.equal(ny.$("manual-error").textContent, "bulk.err.endFuture");
   assert.equal(ny.calls.length, 0);
   ny.manual.end_at.value = "2026-12-03T07:00"; // the current minute is fine
   await ny.saveManual();

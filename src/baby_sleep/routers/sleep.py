@@ -37,8 +37,17 @@ from baby_sleep.services import sleep as svc
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
 
 
-def _conflict(e: svc.SleepError) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+class SleepConflict(HTTPException):
+    """A refused sleep change as a 409. ``main.sleep_refused`` answers it with a
+    ``SleepRefusalOut``: the English ``detail`` as before, plus the error's ``code`` (#112)."""
+
+    def __init__(self, error: svc.SleepError) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=str(error))
+        self.code = error.code
+
+
+def _conflict(e: svc.SleepError) -> SleepConflict:
+    return SleepConflict(e)
 
 
 def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:

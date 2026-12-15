@@ -41,7 +41,7 @@ from baby_sleep.schemas import GapAnswer
 from baby_sleep.services import auto_stop
 from baby_sleep.services.auto_stop import auto_stop_at, close_overdue
 from baby_sleep.services.prompts import PromptService, forgot_sleep_limit
-from baby_sleep.services.sleep import SleepError
+from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, WAKE_BEFORE_START, SleepError
 from baby_sleep.tuning import (
     FORGOT_SLEEP_AWAKE_LIMITS,
     FORGOT_SLEEP_NO_AGE,
@@ -612,16 +612,21 @@ def test_woke_at_with_the_usual_checks(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session], stopped_nap: str
 ) -> None:
     """A wake-up before the start, or in the future, is refused and nothing is saved, not
-    even the answer."""
+    even the answer. The refusal carries its code, like the sleep endpoints' (#112)."""
     _review(client, world, world.mom)
     row = _row(db_session_factory, stopped_nap)
-    for woke in (row.start_at - M, datetime.now(UTC) + H):
+    refusals = (
+        (row.start_at - M, {"detail": WAKE_BEFORE_START, "code": "end_before_start"}),
+        (datetime.now(UTC) + H, {"detail": END_IN_FUTURE, "code": "end_in_future"}),
+    )
+    for woke, body in refusals:
         r = client.post(
             f"{_base(world)}/prompt/review",
             json={"sleep_id": stopped_nap, "answer": "woke_at", "woke_at": woke.isoformat()},
             headers=world.mom,
         )
         assert r.status_code == 409, r.text
+        assert r.json() == body
     after = _row(db_session_factory, stopped_nap)
     assert (after.end_at, after.reviewed_at) == (row.end_at, None)
 
@@ -950,6 +955,8 @@ def test_an_add_it_refused_for_an_overlap_keeps_the_question(
         headers=world.mom,
     )
     assert r.status_code == 409, r.text
+    # With its code, so the Add sheet shows it in the app's words (#112).
+    assert r.json() == {"detail": OVERLAPS, "code": "overlaps_existing"}
     assert client.get(_base(world), headers=world.mom).json() == before
     with db_session_factory() as db:
         assert db.scalars(select(PromptDismissal)).all() == []
