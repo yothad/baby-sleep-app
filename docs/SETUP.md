@@ -224,7 +224,7 @@ You don't need to create any tables. The app does that on its first deploy.
 
 ## 4. Backups (by hand, before every release)
 
-There is no automatic backup (Yotam, 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so a backup must never run in GitHub Actions here. Supabase's free plan keeps no backups of its own either. Instead, **back up production on your PC before you merge every release PR**. The release PR and the release report remind you.
+There is no automatic backup (Yotam, 14 Dec 2026). This repo is public, and anyone can download a public repo's Actions artifacts, so a backup must never run in GitHub Actions here. Supabase's free plan keeps no backups of its own either. Instead, **back up production on your PC before you merge every release PR, starting with the first release in January 2027** (Yotam, 15 Dec). The release PR and the release report remind you from then on.
 
 With Docker Desktop running, in Git Bash, in a folder outside this repo (for example `~/baby-sleep-backups`):
 ```bash
