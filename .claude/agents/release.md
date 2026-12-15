@@ -42,7 +42,7 @@ Only when the Phase 1 PRs are merged (or parked for Yotam) and CI is green on th
    - **Not applied:** review suggestions you decided against, and chatbot dead code for Yotam to look at;
    - **After merging:** steps for Yotam (e.g. `recompute-stats` on production, a new setting on Render), or "nothing";
    - **Try on the live app:** the 2–3 most important things to check;
-   - **From January 2027: Before merging: back up production on your PC** (Yotam, 14–15 Dec 2026: there are no automatic backups; leave this line out of release PRs before 1 Jan 2027). Copy the two command blocks from `docs/SETUP.md` §4 into the PR as they are (they add the date to the file name, encrypt the dump and keep the newest 5);
+   - **From January 2027: Before merging: back up production on your PC** ([decision 0011](../../docs/decisions/0011-backups-by-hand.md); leave this line out of release PRs before 1 Jan 2027). Copy the two command blocks from `docs/SETUP.md` §4 into the PR as they are (they add the date to the file name, encrypt the dump and keep the newest 5);
    - a reminder: **merge with "Create a merge commit", not squash.**
 4. **Tag:** after Yotam merges it (this run if he already did, otherwise the next run's Phase 0), create the tag on the merge commit: `gh api repos/yothad/baby-sleep-app/git/refs -f ref=refs/tags/vX.Y.Z -f sha=<merge commit>`.
 
