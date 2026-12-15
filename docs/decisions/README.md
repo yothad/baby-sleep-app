@@ -15,7 +15,7 @@ One file per decision that should still be understood six months from now: a pro
 | [0001](0001-keep-baby-logs-for-research.md) | 2026-12-15 | app | Keep a leaving family's baby log for research, with consent and without identifying details |
 | [0002](0002-agents-plan-and-build.md) | 2026-12-05 | process | Agents plan and build; questions go under "Needs your OK" |
 | [0003](0003-agents-merge-into-dev.md) | 2026-12-05 | process | Agents merge their own PRs into `dev` when nothing needs Yotam |
-| [0004](0004-alternate-bug-and-feature.md) | 2026-12-05 | process | The loop alternates a bug and a feature |
+| [0004](0004-alternate-bug-and-feature.md) (superseded by 0017) | 2026-12-05 | process | The loop alternates a bug and a feature |
 | [0005](0005-agents-run-in-the-cloud.md) | 2026-12-03 | process | Agents run in the cloud, nightly and on demand |
 | [0006](0006-weekly-release.md) | 2026-12-06 | process | A weekly release agent; Yotam merges the release with a merge commit |
 | [0007](0007-ci-minutes.md) | 2026-12-15 | process | Keep the rules that save GitHub Actions minutes |
@@ -28,3 +28,4 @@ One file per decision that should still be understood six months from now: a pro
 | [0014](0014-parent-end-access-is-final.md) | 2026-12-15 | app | When a parent ends a consultant's access, only a parent can give it back |
 | [0015](0015-one-milestone-at-a-time.md) | 2026-12-15 | process | One milestone at a time, in order |
 | [0016](0016-baby-name-in-examples.md) | 2026-12-15 | app | The name "Gili" stays in existing examples and tests for now; nothing new adds real details |
+| [0017](0017-bug-feature-chore-in-turn.md) | 2026-12-15 | process | Bug, feature and chore in turn, inside the highest priority |
