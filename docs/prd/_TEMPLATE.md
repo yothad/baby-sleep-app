@@ -1,6 +1,6 @@
 # NNNN: <feature name>
 
-- **Issue:** #<n> · **Milestone:** <M1 …> ([ROADMAP](../product/ROADMAP.md))
+- **Issue:** #<n> · **Milestone:** <Milestone N: name> ([ROADMAP](../product/ROADMAP.md))
 - **Status:** draft / approved (<date>, Yotam) / built / dropped
 - **Flagged areas** (DEVELOPMENT.md §2): <none / database, access, …>
 

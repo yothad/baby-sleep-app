@@ -1,6 +1,6 @@
 # Roadmap
 
-**Set by Yotam, 15 Dec 2026.** Early development: the milestones are a direction and are expected to change. Only *Now* has exit criteria in detail.
+**Set by Yotam, 15 Dec 2026.** Early development: the milestones are a direction and are expected to change. Only *Now* has exit criteria in detail. Milestones are written out as "Milestone N", so they aren't mixed up with the learning plan's modules (M1–M14).
 
 ## How this file works
 
@@ -13,7 +13,7 @@
 
 ## Who it's for
 
-Parents who want to log their baby's sleep and ask questions about it. Later (M2), the sleep consultant a family works with, who follows the baby's sleep through the app.
+Parents who want to log their baby's sleep and ask questions about it. Later (Milestone 3), the sleep consultant a family works with, who follows the baby's sleep through the app.
 
 ## Not doing (for now)
 
@@ -27,10 +27,10 @@ Parents who want to log their baby's sleep and ask questions about it. Later (M2
 
 ## Milestones
 
-### Done: M0, the app works on staging (v0.1.0 – v0.3.0, Dec 2026)
+### Done: Milestone 0, the app works on staging (v0.1.0 – v0.3.0, Dec 2026)
 Logging, family and consultant access, exports, dashboards and trends, weekly summary, offline taps, Hebrew, chatbot v1, the agent loop and weekly releases.
 
-### Now: M1, our family and a few friends use it
+### Now: Milestone 1, our family and a few friends use it
 **Goal:** Yotam's family and a couple of friends' families log their babies' sleep on the live app every day and ask it questions, and their data is safe.
 **Exit criteria:**
 - [ ] Yotam's family and at least one friend's family log daily on the live app
@@ -39,20 +39,22 @@ Logging, family and consultant access, exports, dashboards and trends, weekly su
 - [ ] Secrets pasted in chat on 3 Dec replaced (BACKLOG S0.16)
 - [ ] Privacy policy shown at sign-up (#40)
 - [ ] A family can delete its account and data (#39)
-- [ ] Consultant access rules hold (#8, #15, #22)
 - [ ] `recompute-stats` run on production (BACKLOG S0.6)
 - [ ] The first families are still logging after 2 weeks
 
-### Next: M2, a sleep consultant follows their clients
-**Goal:** a sleep consultant uses the app to follow their client families' babies' sleep.
-**Exit criteria:** to be written when M1 is close (candidates: consultant overview of all families #35, automatic weekly email #27, a real consultant working with at least one family).
+### Next: Milestone 2, the chatbot answers well
+**Goal:** the chatbot answers parents' questions properly, from their baby's own data and from trusted sources (RAG), safely, in English and Hebrew. This is Track B: Yotam builds it with Claude, following [LLM_LEARNING_PLAN.md](../LLM_LEARNING_PLAN.md); agents only fix the chat screen.
+**Exit criteria (draft, from the learning plan's "done when" lines):**
+- [ ] Phase 1 done (modules 1–5): LLM client with redaction and a call log, the evaluation harness, embeddings, the corpus loaded with retrieval hit rate at 5 of at least 80%
+- [ ] Phase 2 done (modules 6–8): the safety set passes, data questions answered without an LLM, RAG answers pass the groundedness check
+- [ ] Hebrew questions answered (module 10)
+- [ ] The evaluation run is no worse than the v1 baseline in `evaluation/chat_runs/`
 
 ### Later (in this order, for now)
-- **M3, sleep plans:** the consultant creates a plan for a baby and follows up on it (learning plan Phase 3).
-- **M4, charging money:** pricing, a financial plan and the policies that come with payment (learning plan M13–M14).
-- **M5, Google Play:** the app is installable from Google Play (custom domain #41, store listing and packaging).
-
-The chatbot keeps its own plan ([LLM_LEARNING_PLAN.md](../LLM_LEARNING_PLAN.md)); this file only says which of its phases a milestone needs.
+- **Milestone 3, a sleep consultant follows their clients:** a consultant uses the app to follow their client families' babies' sleep. Includes the consultant access issues (#8, #15, #22), the consultant overview of all families (#35) and the automatic weekly email (#27). Exit criteria written when Milestone 2 is close.
+- **Milestone 4, sleep plans:** the consultant creates a plan for a baby and follows up on it (learning plan Phase 3).
+- **Milestone 5, charging money:** pricing, a financial plan and the policies that come with payment (learning plan modules 13–14).
+- **Milestone 6, Google Play:** the app is installable from Google Play (custom domain #41, store listing and packaging).
 
 ## Change log
-- 15 Dec 2026: first version (Yotam): M1 own family and friends, M2 consultant, then plans, charging money, Google Play.
+- 15 Dec 2026: first version (Yotam): 1 own family and friends, 2 chatbot with context and RAG, 3 consultant, 4 sleep plans, 5 charging money, 6 Google Play.
