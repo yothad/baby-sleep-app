@@ -63,6 +63,35 @@ from baby_sleep.sleepstats.store import recompute_all  # noqa: E402
 get_settings.cache_clear()
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Give each parallel test worker its own Postgres database.
+
+    CI runs the tests in parallel with pytest-xdist (``pytest -n auto``) to use less
+    GitHub Actions time. On SQLite every test already has its own file, but with
+    TEST_DATABASE_URL every test would share one Postgres database and wipe it under the
+    other worker's feet. So worker ``gw0`` gets ``<name>_gw0``, ``gw1`` gets ``<name>_gw1``,
+    and so on, created fresh here. A plain ``pytest`` (no ``-n``) is unchanged.
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    pg_url = os.environ.get("TEST_DATABASE_URL")
+    if not worker or not pg_url:
+        return
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    url = make_url(Settings(database_url=pg_url).database_url)
+    # Only ever on a local test database: this drops and creates whole databases.
+    if url.host not in ("localhost", "127.0.0.1", "::1"):
+        raise pytest.UsageError(f"TEST_DATABASE_URL must be a local database, not {url.host}")
+    name = f"{url.database}_{worker}"
+    admin = create_engine(url, isolation_level="AUTOCOMMIT")  # CREATE DATABASE needs it
+    with admin.connect() as c:
+        c.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        c.execute(text(f'CREATE DATABASE "{name}"'))
+    admin.dispose()
+    os.environ["TEST_DATABASE_URL"] = url.set(database=name).render_as_string(hide_password=False)
+
+
 def make_token(
     auth_id: uuid.UUID | str,
     email: str,
@@ -303,8 +332,9 @@ def clock_at(monkeypatch: pytest.MonkeyPatch) -> ClockAt:
     """Moves the app's clock to a given moment; it keeps ticking from there.
 
     ``clock_at(today_at(14))`` makes "now" 14:00 Israel time for every ``datetime.now`` the
-    app calls (``services.sleep._now``, ``models.utcnow``, ``routers.stats.get_now``, the
-    automatic stop, the schema checks, ...), whatever the real time is. Without it, a test
+    app calls (``clock.server_now``, which ``services.sleep._now``, ``routers.stats.get_now``
+    and the automatic stop read; ``models.utcnow``, the schema checks, ...), whatever the
+    real time is. Without it, a test
     that logs a sleep "2 hours ago" is a night before 07:00, and its 09:00 clock cap stops it
     when the suite runs around 09:00 (#202).
 

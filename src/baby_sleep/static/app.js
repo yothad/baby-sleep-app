@@ -2,7 +2,7 @@
 // Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
-import { t, tn, lang, locale, applyStatic, setLang } from "/i18n.js";
+import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -306,10 +306,19 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   // user ("Internal Server Error", "Bad Gateway"): say so kindly instead (issue #48).
   if (res.status >= 500) throw new ApiError(t("common.err.server"), res.status);
   if (!res.ok) {
-    const d = (await res.json().catch(() => ({}))).detail;
-    const e = new ApiError(Array.isArray(d) ? d.map((x) => x.msg.replace(/^Value error, /, "")).join("; ") : d || res.statusText, res.status);
+    const answer = await res.json().catch(() => ({}));
+    const d = answer.detail;
+    // Each problem as text: the app's own translation for a code it knows (a time before 2000,
+    // #156), else the server's English text. Each text once: a start and an end refused for
+    // the same reason say it once.
+    const text = (x) => (x.type === "too_early" ? t("when.err.tooEarly") : String(x.msg || "").replace(/^Value error, /, ""));
+    const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
+    // A refused sleep change's fixed code (a 409's `code`), for a screen with its own words for
+    // it (the Add / Edit sheet, sleepRefusalText, #112). The message stays the server's text:
+    // the big button still tells its refusals apart by it (#16, #163).
+    if (typeof answer.code === "string") e.code = answer.code;
     throw e;
   }
   return res;
@@ -589,11 +598,25 @@ function selectBaby(id) {
   // The last-night card and the "Woke up / Fell asleep earlier…" link are the previous
   // baby's too: hide them until this baby's own answers arrive, so a slow or failed
   // request never leaves one baby's numbers under another baby's name (#95).
-  const card = $("dash-main");
-  card.hidden = true;
-  card.innerHTML = "";
+  holdCardSpace($("dash-main"));
   hideEarlierLink();
   hideUnread(); // the previous baby's "n new comments" (#20)
+}
+/** Empty the last-night card until the selected baby's numbers arrive (#95), but keep its
+ *  height (CSS: `.dash.pending` is invisible), so the centred big button doesn't drop while
+ *  they load and then come back up: it moves at most once, when the new card is drawn
+ *  (#108). A card that was already hidden (no numbers) holds no space. fillDashboard, or a
+ *  failed load, ends the hold (releaseCardSpace). */
+function holdCardSpace(card) {
+  // Measured before emptying it; box-sizing is border-box, so this is the whole box.
+  if (!card.hidden) card.style.minHeight = `${card.offsetHeight}px`;
+  card.classList.add("pending");
+  card.innerHTML = "";
+}
+/** End holdCardSpace: the card takes its own content's height again (or is hidden). */
+function releaseCardSpace(card) {
+  card.classList.remove("pending");
+  card.style.minHeight = "";
 }
 
 // ---------------- auth screens ----------------
@@ -606,7 +629,7 @@ async function showAuth(notice = "") {
   const banner = $("invite-banner");
   if (inv && inv.status === "pending") {
     banner.hidden = false;
-    banner.innerHTML = t("auth.inviteBanner", { who: escapeHtml(inv.invited_by || t("common.someone")), baby: escapeHtml(inv.baby_name), role: roleWords(inv.role) });
+    banner.innerHTML = t("auth.inviteBanner", { who: isolate(escapeHtml(inv.invited_by || t("common.someone"))), baby: isolate(escapeHtml(inv.baby_name)), role: roleWords(inv.role) });
     $("signup-form").email.value = inv.email;
     $("login-form").email.value = inv.email;
     $("signup-form").querySelector(`input[value="${inv.role === "consultant" ? "consultant" : "parent"}"]`).checked = true;
@@ -668,9 +691,11 @@ async function onSignup(ev) {
   // Supabase returns a user with no identities when the email is already registered.
   const existing = data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0;
   $("check-email-title").textContent = t(existing ? "email.existingTitle" : "email.checkTitle");
+  // isolate(): an address that starts with digits ("0501234567@…") flipped around its "@" in Hebrew (#44).
+  const shown = isolate(escapeHtml(email));
   $("check-email-text").innerHTML = existing
-    ? t("email.existingText", { email: escapeHtml(email) })
-    : t("email.confirmText", { email: escapeHtml(email) });
+    ? t("email.existingText", { email: shown })
+    : t("email.confirmText", { email: shown });
   show("check-email");
 }
 
@@ -682,7 +707,7 @@ async function onForgot(ev) {
   busy(btn, false);
   if (error) { $("forgot-error").textContent = authErrorText(error); return; }
   $("check-email-title").textContent = t("email.checkTitle");
-  $("check-email-text").innerHTML = t("email.resetText", { email: escapeHtml(f.email.value.trim()) });
+  $("check-email-text").innerHTML = t("email.resetText", { email: isolate(escapeHtml(f.email.value.trim())) });
   show("check-email");
 }
 
@@ -719,11 +744,11 @@ function showInvite(inv) {
   }
   $("invite-accept").hidden = false;
   $("invite-decline").textContent = t("invite.notNow");
-  $("invite-title").textContent = t("invite.joinTitle", { baby: inv.baby_name });
-  let text = t("invite.invitedAs", { who: inv.invited_by || t("common.someone"), role: roleWords(inv.role) });
+  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
+  let text = t("invite.invitedAs", { who: isolate(inv.invited_by || t("common.someone")), role: roleWords(inv.role) });
   if (inv.role === "consultant" && inv.access_until) text += t("invite.accessUntil", { date: fmtDate(inv.access_until) });
   if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
-    text += t("invite.otherEmail", { to: inv.email, me: state.me.email });
+    text += t("invite.otherEmail", { to: isolate(inv.email), me: isolate(state.me.email) });
   }
   $("invite-text").textContent = text;
 }
@@ -734,7 +759,7 @@ async function onAcceptInvite() {
     const baby = await api(`/api/invitations/${encodeURIComponent(inviteToken)}/accept`, { method: "POST" });
     store.del("pendingInvite");
     store.set("babyId", baby.id);
-    toast(t("invite.joined", { baby: baby.name }));
+    toast(t("invite.joined", { baby: isolate(baby.name) }));
     await route();
   } catch (e) { $("invite-error").textContent = e.message; }
   finally { busy($("invite-accept"), false); }
@@ -774,7 +799,9 @@ function openClients() {
     if (b.role === "parent") sub = t("clients.yourBaby");
     else if (!b.has_access) sub = `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
     else sub = b.access_until ? t("clients.accessUntil", { date: fmtDate(b.access_until) }) : t("clients.noEndDate");
-    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${escapeHtml(b.name)}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
+    // isolate(), not dir="auto": the name keeps its own order but stays on the list's side,
+    // in line with the "access until" line under it (dir="auto" moved English names left in Hebrew, #44).
+    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${isolate(escapeHtml(b.name))}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
   }).join("");
   list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
     const b = state.me.babies.find((x) => x.id === el.dataset.id);
@@ -1320,7 +1347,7 @@ async function openWhen(sleepToEdit = null) {
     when.strict = false;
   }
 
-  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: state.baby.name });
+  $("when-title").textContent = t(when.mode === "stop" ? "when.stopTitle" : "when.startTitle", { baby: isolate(state.baby.name) });
   $("when-close").hidden = true;
   $("when-pick-label").textContent = t("when.pickTime");
   $("when-cancel").textContent = t("common.cancel");
@@ -1353,7 +1380,7 @@ async function openWhen(sleepToEdit = null) {
 function fixAutoStop(sleep, pressedAt) {
   when.mode = "fixEnd"; when.sleep = sleep; when.busy = false; when.pressedAt = pressedAt;
   when.earliest = Date.parse(sleep.start_at); when.strict = true;
-  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: state.baby.name });
+  $("when-title").textContent = t("when.autoStoppedTitle", { time: fmtTime(sleep.end_at), baby: isolate(state.baby.name) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("common.cancel");
   $("when-error").textContent = "";
@@ -1425,7 +1452,7 @@ function onWhenSubmit(ev) {
 /** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
  *  that sleep has ended since (#159): an automatic stop or the other parent's WAKE UP. The
  *  server says so when it happened during the edit itself; when this phone was simply out of
- *  date, it gives the usual 409 ("end_at must be after start_at", an overlap), so the status
+ *  date, it gives the usual 409 (WAKE_BEFORE_START, an overlap), so the status
  *  is read to tell. False when that read fails: the server's message then shows, as before. */
 async function endedMeanwhile(sleep, e) {
   if (!(e instanceof ApiError && e.status === 409)) return false;
@@ -1516,7 +1543,7 @@ function openReview(p) {
   // reads as today. The server decides when (stopped_on, by the sleep-day rules).
   const key = `prompt.review.${p.night ? "night" : "nap"}${p.stopped_on ? "OnDay" : ""}`;
   const day = p.stopped_on ? { day: fmtSleepDay(p.stopped_on) } : {};
-  $("when-title").textContent = t(key, { baby: state.baby.name, ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
+  $("when-title").textContent = t(key, { baby: isolate(state.baby.name), ...day, time: fmtTime(sleep.end_at), dur: fmtDur(sleep.duration_minutes) });
   $("when-pick-label").textContent = t("when.wokeAt");
   $("when-cancel").textContent = t("prompt.notNow");
   $("when-close").hidden = true;
@@ -1551,10 +1578,10 @@ async function answerReview(answer, wokeAt = null) {
 function openGapPrompt(p) {
   const night = p.kind === "missing_night";
   $("prompt-question").textContent = night
-    ? t("prompt.night.question", { baby: state.baby.name, day: fmtSleepDay(p.night_date) })
-    : t("prompt.forgot.question", { baby: state.baby.name, dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
+    ? t("prompt.night.question", { baby: isolate(state.baby.name), day: fmtSleepDay(p.night_date) })
+    : t("prompt.forgot.question", { baby: isolate(state.baby.name), dur: fmtDur((Date.now() - Date.parse(p.awake_since)) / 6e4) });
   $("prompt-add").textContent = t("prompt.add");
-  $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: state.baby.name });
+  $("prompt-no").textContent = t(night ? "prompt.night.no" : "prompt.forgot.no", { baby: isolate(state.baby.name) });
   $("prompt-error").textContent = "";
   $("prompt-dialog").showModal();
 }
@@ -1578,9 +1605,14 @@ function onPromptAdd() {
 
 async function refreshInviteCard() {
   const card = $("invite-card");
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) { card.hidden = true; return; }
+  // While this baby's members load, a card on screen stays invisible but keeps its space
+  // (CSS: `.nudge.pending`): hiding it for that moment moved the big button down and back
+  // up on a baby switch (#108). It can't be tapped while invisible.
+  card.classList.add("pending");
+  try { state.members = await api(babyPath("/members")); } catch { card.hidden = true; return; }
+  finally { card.classList.remove("pending"); }
   card.hidden = true;
-  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) return;
-  try { state.members = await api(babyPath("/members")); } catch { return; }
   const m = state.members;
   const parents = m.members.filter((x) => x.role === "parent").length;
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
@@ -1624,7 +1656,9 @@ async function renderDashboard(el) {
       api(babyPath(`/stats/hints?days=${DASH_DAYS}`)).catch(() => null),
     ]);
   } catch {
-    if (!stale()) el.hidden = true; // the card is extra: never block the screen on it
+    if (stale()) return;
+    releaseCardSpace(el);
+    el.hidden = true; // the card is extra: never block the screen on it
     return;
   }
   if (stale()) return;
@@ -1635,7 +1669,8 @@ function fillDashboard(el, data, week, hints) {
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
   const unsaved = unsavedStop(hints, { parent: isParent() });
-  const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: state.baby?.name ?? "" });
+  const html = dashboardHtml(data, unsaved) + (week ? weekHtml(week, cardCount) : "") + hintsHtml(hints, { canEdit: isParent(), baby: isolate(state.baby?.name) });
+  releaseCardSpace(el);
   el.hidden = !html;
   el.innerHTML = html;
   // Mean / median: remembered on this phone; re-renders without fetching again.
@@ -1926,9 +1961,13 @@ function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
 }
 
 // ---------------- chat (sleep assistant) ----------------
+/** One chat message as HTML. The bubble follows the page (its side of the screen and its
+ *  rounded corner); the text inside has dir="auto", so an English question or answer reads
+ *  left to right with "?" at its end also in Hebrew, and a Hebrew one right to left (#44).
+ *  A "not sent" line added later (markChatFailed) sits outside the text, in the app's language. */
 function chatBubble(m) {
   const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
-  return `<div class="chat-msg ${cls}">${escapeHtml(m.content)}</div>`;
+  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(m.content)}</div></div>`;
 }
 /** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
  * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
@@ -2312,7 +2351,7 @@ function entryHtml(r, now) {
     ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
   // Ended by the app at the age limit (#29), not by WAKE UP: the time is a guess.
   const auto = r.end_reason === "auto_limit" ? `<span class="auto-stopped">${t("log.autoStopped")}</span>` : null;
-  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? escapeHtml(r.notes) : null].filter(Boolean).join(" · ");
+  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? isolate(escapeHtml(r.notes)) : null].filter(Boolean).join(" · ");
   const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
@@ -2403,7 +2442,7 @@ function offerSleepTags(sleep) {
   // keeps. ``saved``: the tags the server has; ``pending``: taps per row not answered yet.
   state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve(),
     saved: sleepTags(sleep), pending: { where: 0, how: 0 } };
-  $("tags-title").textContent = t("tags.title", { baby: state.baby.name });
+  $("tags-title").textContent = t("tags.title", { baby: isolate(state.baby.name) });
   drawOfferedChips(sleepTags(sleep));
   const last = lastSleepTags(sleep.baby_id);
   const same = $("tags-same");
@@ -2460,7 +2499,7 @@ async function openSleep(entry) {
   const ongoing = !entry.end_at;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
   $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes),
-    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), entry.notes].filter(Boolean).join(" · ");
+    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), isolate(entry.notes)].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
@@ -2488,8 +2527,8 @@ async function loadThread(el, params) {
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
   el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
-    <div class="who"><span>${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
-    <p>${escapeHtml(c.body)}</p></div>`).join("");
+    <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
+    <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
   markThreadSeen(params, rows[rows.length - 1].created_at); // on screen now: read (#20)
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
@@ -2524,7 +2563,8 @@ const UNREAD_BADGES = ["unread-main", "unread-log"];
 function unreadHtml(data) {
   if (!data?.count) return "";
   const items = data.threads.slice(0, UNREAD_SHOWN).map((th) => {
-    const who = th.authors.map((a) => escapeHtml(a.name) + (a.role === "consultant" ? ` (${t("role.badge.consultant")})` : "")).join(", ");
+    // isolate(): a typed name keeps its own direction inside the translated line (#44).
+    const who = th.authors.map((a) => isolate(escapeHtml(a.name)) + (a.role === "consultant" ? ` (${t("role.badge.consultant")})` : "")).join(", ");
     const where = th.sleep_session_id
       ? t("unread.onSleep", { time: fmtTime(th.sleep_start_at), day: fmtDay(th.sleep_start_at) })
       : t("unread.inNotes");
@@ -2645,13 +2685,15 @@ async function onSaveManual(ev) {
   err.textContent = "";
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
-  // tooltips. The server keeps its own future check (by its clock) and shows its message.
+  // tooltips. The server keeps its own checks (the future by its clock, overlaps); their
+  // refusals come with a code, shown in the app's words too (sleepRefusalText, #112).
   // The fields are on the baby's clock (#12): turn them into real instants before comparing.
   const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
-  if (endMs > Date.now()) { err.textContent = t("when.err.future"); return; }
+  // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
+  if (endMs > Date.now()) { err.textContent = t("bulk.err.endFuture"); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
@@ -2663,6 +2705,9 @@ async function onSaveManual(ev) {
     // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
     ...tagsBody(readTagChips($("manual-tags"))),
   };
+  // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
+  // than a minute whose fields both show the same minute can still be edited (#112).
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(BULK_PROBLEM_KEYS.end_before_start); return; }
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
@@ -2670,7 +2715,7 @@ async function onSaveManual(ev) {
   } catch (e) {
     // The other parent answered first: nothing was added (the server checked), just close.
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
-    err.textContent = e.message; return;
+    err.textContent = sleepRefusalText(e); return;
   }
   // "Same as last time" follows the newest finished sleep (the log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
@@ -2701,7 +2746,8 @@ const BULK_LONG_MIN = 16 * 60;
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
-// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row.
+// Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row. The
+// Add / Edit sheet uses the same words for the same codes (sleepRefusalText, #112).
 const BULK_PROBLEM_KEYS = {
   naive_time: "bulk.err.naive",
   end_before_start: "bulk.err.endBeforeStart",
@@ -2716,7 +2762,19 @@ const BULK_PROBLEM_KEYS = {
   bad_tag: "import.err.badTag",
   note_too_long: "import.err.noteTooLong",
   still_asleep: "import.err.stillAsleep",
+  // From the API too (manual add, edit, "Add several"): a time before 2000 (#156).
+  too_early: "when.err.tooEarly",
 };
+/** What the Add / Edit sheet says when the server refused the sleep (#112): the app's own
+ *  translated words for a refusal code it knows (a 409's `code`, or the type of each problem
+ *  of a 422), else the error's message as before (no connection, another refusal). So a parent
+ *  never sees the server's English ("end_at cannot be in the future"), whatever the language. */
+function sleepRefusalText(e) {
+  const codes = e.code ? [e.code] : (e.detail || []).map((p) => p.type);
+  const keys = codes.map((c) => BULK_PROBLEM_KEYS[c]);
+  if (!keys.length || !keys.every(Boolean)) return e.message;
+  return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
+}
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
 // A row's `problems` are { text } (shown as is) or, for an overlap with another row,
@@ -2769,11 +2827,12 @@ function bulkProblemText(problem, sent, rows) {
 /** The texts shown under a row. An overlap names the other row by its number now; one whose
  *  other row was removed is dropped (there is nothing left on the screen to overlap). */
 function bulkProblemLines(row) {
-  return row.problems.flatMap((p) => {
+  const lines = row.problems.flatMap((p) => {
     if (!p.other) return [p.text];
     const n = bulk.rows.indexOf(p.other);
     return n < 0 ? [] : [t(p.key, { n: n + 1 })];
   });
+  return [...new Set(lines)]; // each text once: a start and an end before 2000 say it once (#156)
 }
 /** What a row's times are, to tell whether the parent changed them after a warning. */
 function bulkTimesKey(row) {
@@ -2804,7 +2863,7 @@ function openBulk() {
     bulk = { babyId: state.baby.id, rows: [bulkEmptyRow(toBabyInput(Date.now()).slice(0, 10))], result: null };
   }
   show("bulk");
-  $("bulk-hint").textContent = t("bulk.hint", { baby: state.baby.name });
+  $("bulk-hint").textContent = t("bulk.hint", { baby: isolate(state.baby.name) });
   $("bulk-error").textContent = "";
   renderBulk();
 }
@@ -2826,7 +2885,7 @@ function renderBulk() {
         <label><span>${escapeHtml(t("field.fellAsleep"))}</span>${field(i, "start", "time", r.start)}</label>
         <label><span>${escapeHtml(t("field.wokeUp"))}</span>${field(i, "end", "time", r.end)}</label>
       </div>
-      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
+      <label><span>${escapeHtml(t("field.notes"))}</span>${field(i, "notes", "text", r.notes, `maxlength="2000" dir="auto" placeholder="${escapeHtml(t("common.optionalPlaceholder"))}"`)}</label>
       ${lines.map((p) => `<p class="error bulk-problem">${escapeHtml(p)}</p>`).join("")}
       ${r.warning && !lines.length ? `<p class="bulk-warning">${escapeHtml(r.warning)}</p>` : ""}
     </fieldset>`; }).join("");
@@ -2942,7 +3001,7 @@ async function previewUpload(file) {
   const mine = { babyId: state.baby.id, file, answer: null, saved: false };
   upload = mine;
   show("import");
-  $("import-hint").textContent = t("import.hint", { file: file.name, baby: state.baby.name });
+  $("import-hint").textContent = t("import.hint", { file: isolate(file.name), baby: isolate(state.baby.name) });
   $("import-rows").innerHTML = "";
   $("import-error").textContent = "";
   $("import-summary").textContent = t("import.reading");
@@ -2988,7 +3047,7 @@ function uploadRowHtml(r, rows) {
   const when = minutes !== null
     ? `${fmtDay(r.start_at)} · ${fmtTime(r.start_at)} – ${fmtTime(r.end_at)} · ${fmtDur(minutes)}`
     : `${r.start_text || "—"} – ${r.end_text || "—"}`; // "–", not an arrow: right in Hebrew too
-  const extra = [r.notes, sleepTagsText(r)].filter(Boolean).join(" · ");
+  const extra = [isolate(r.notes), sleepTagsText(r)].filter(Boolean).join(" · ");
   const problems = r.problems.map((p) => uploadProblemText(p, rows));
   const cls = problems.length ? " has-problem" : r.long ? " has-warning" : "";
   return `<div class="bulk-row import-row${cls}">
@@ -3101,7 +3160,7 @@ function closeDeleteConfirm() { deleting = null; $("delete-dialog").close(); }
 
 // ---------------- family sheet ----------------
 async function openFamily(preselectRole) {
-  $("family-title").textContent = t("family.titleOf", { baby: state.baby.name });
+  $("family-title").textContent = t("family.titleOf", { baby: isolate(state.baby.name) });
   $("family-error").textContent = "";
   $("invite-result").hidden = true;
   if (!$("family-dialog").open) $("family-dialog").showModal();
@@ -3131,11 +3190,11 @@ async function renderFamily(preselectRole) {
     if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${t(x.has_access ? "family.changeDate" : "family.extend")}</button>`);
     if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">${t("family.remove")}</button>`);
     if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">${t("family.leave")}</button>`);
-    return `<li><span class="who"><span>${escapeHtml(x.display_name)}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
+    return `<li><span class="who"><span>${isolate(escapeHtml(x.display_name))}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
   }).join("");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: escapeHtml(i.invited_by) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: isolate(escapeHtml(i.invited_by)) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
 
   const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
   const f = $("invite-form");
@@ -3180,7 +3239,7 @@ async function onInvite(ev) {
  * what really happened (#172): when the email didn't go, for any reason, the inviter is asked
  * to send the link themselves. `i`: the invitation's place in the list wireCopyButtons gets. */
 function inviteResultHtml(inv, i) {
-  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: escapeHtml(inv.email) })}`
+  return `<div class="invite-line">${t(inv.email_sent ? "family.sentTo" : "family.emailNotSent", { email: isolate(escapeHtml(inv.email)) })}`
     + `<div class="copy"><button class="act" type="button" data-copy="${i}">${t("family.copyLink")}</button></div></div>`;
 }
 /** Makes each copy button from inviteResultHtml copy its invitation's link. */
@@ -3204,7 +3263,7 @@ async function onMemberAction(act, id, me) {
     await api(babyPath(`/members/${id}`), { method: "DELETE" });
     if (act === "leave") {
       $("family-dialog").close();
-      toast(t("family.left", { baby: state.baby.name }));
+      toast(t("family.left", { baby: isolate(state.baby.name) }));
       store.del("babyId");
       return route();
     }
@@ -3222,7 +3281,7 @@ function openUntil(member) {
   const self = member.self || member.is_me;
   $("until-text").textContent = self
     ? t("until.selfText")
-    : t("until.otherText", { name: member.display_name, baby: state.baby.name });
+    : t("until.otherText", { name: isolate(member.display_name), baby: isolate(state.baby.name) });
   f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
   const current = member.access_until && new Date(member.access_until) > new Date() ? new Date(member.access_until) : new Date(Date.now() + 28 * 864e5);
   f.access_until.value = toDateInput(current);
@@ -3259,7 +3318,7 @@ async function onEndNow() {
 // ---------------- account ----------------
 function openAccount() {
   $("password-form").reset(); $("account-error").textContent = "";
-  $("account-email").textContent = state.me ? `${state.me.email} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
+  $("account-email").textContent = state.me ? `${isolate(state.me.email)} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
   $("name-form").display_name.value = state.me?.display_name || "";
   $("lang-select").value = lang();
   $("account-dialog").showModal();

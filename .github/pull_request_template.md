@@ -8,7 +8,7 @@ Closes #<issue>
 
 ## How it was tested
 - [ ] failing test added first: `<test name>`
-- [ ] ruff · mypy · pytest (SQLite) · pytest (Postgres) · alembic check
+- [ ] ruff · mypy · tests of the change · alembic check (the full suite on local Postgres runs once before ready)
 - [ ] chatbot check (if shared files changed): tests · `chat_eval --fake` · notes
 - [ ] UI checked: 360 px · English · empty/sparse states (screenshots shown in the cycle report)
 

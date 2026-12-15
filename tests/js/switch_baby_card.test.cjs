@@ -5,7 +5,9 @@
 // server holds every request until the test answers it, so a test can make the new baby's
 // status slow or failing and answer the previous baby's requests late. It checks:
 //   - right after a switch, the last-night card and the "…earlier" link are hidden and empty:
-//     the previous baby's numbers are never shown under the new baby's name (#95);
+//     the previous baby's numbers are never shown under the new baby's name (#95); the card
+//     keeps its height until the new baby's card is drawn, so the big button doesn't jump
+//     twice (#108);
 //   - a late answer for the previous baby never puts its card back;
 //   - if the new baby's status fails, the card is drawn for the new baby anyway, the big
 //     button offers "Try again" (not disabled on "Loading…"), a tap only reloads the status
@@ -49,7 +51,7 @@ const CODE = [
   constLine("DASH_DAYS"),
   constLine("LOG_PAGE_DAYS"),
   constLine("daysBefore"),
-  ...["startRequest", "selectBaby", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+  ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
     "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "loadOlder",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop"].map(topLevel), // cancelTap also closes the #29 questions
@@ -64,7 +66,8 @@ const CODE = [
 function element(id) {
   const classes = new Set();
   return {
-    id, hidden: false, disabled: false, textContent: "", innerHTML: "", attrs: {},
+    id, hidden: false, disabled: false, textContent: "", innerHTML: "", attrs: {}, style: {},
+    offsetHeight: 288, // the drawn card's height on a 360 px phone, in px (#108)
     classList: {
       add: (c) => classes.add(c), remove: (c) => classes.delete(c),
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c),
@@ -92,8 +95,9 @@ function sandbox() {
     fillBabySelects() {},
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
-    // The card's content is not under test here: it says whose numbers it holds.
-    fillDashboard: (el, data) => { el.hidden = false; el.innerHTML = `card of ${data.baby}`; },
+    // The card's content is not under test here: it says whose numbers it holds. Like the
+    // real one, it ends the hold on the card's space first (#108; pinned in the .py test).
+    fillDashboard: (el, data) => { ctx.releaseCardSpace(el); el.hidden = false; el.innerHTML = `card of ${data.baby}`; },
     fmtTime: (iso) => iso, fmtClock: () => "0:00",
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
@@ -148,7 +152,10 @@ function switchToB(s) {
   return s.app.refreshStatus();
 }
 
-const cardShown = (s) => (s.$("dash-main").hidden ? null : s.$("dash-main").innerHTML);
+const cardShown = (s) => {
+  const card = s.$("dash-main");
+  return card.hidden || card.classList.contains("pending") ? null : card.innerHTML;
+};
 const linkShown = (s) => (s.$("earlier-btn").classList.contains("pending") ? null : s.$("earlier-btn").textContent);
 
 test("right after a switch, the previous baby's card and link are gone (#95)", async () => {
@@ -160,6 +167,44 @@ test("right after a switch, the previous baby's card and link are gone (#95)", a
   assert.equal(s.$("earlier-btn").textContent, "");
   assert.equal(s.$("big-btn").disabled, true);
   assert.equal(s.$("big-text").textContent, "common.loading");
+});
+
+test("the card keeps its height while baby B's loads, then takes its own (#108)", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  const card = s.$("dash-main");
+  // Invisible and empty, but as tall as baby A's card was: the big button stays put.
+  assert.equal(card.hidden, false);
+  assert.ok(card.classList.contains("pending"));
+  assert.equal(card.style.minHeight, "288px");
+  assert.equal(card.innerHTML, "");
+  s.take("baby-b/sleep/status").resolve(awake);
+  await done; await s.tick();
+  assert.equal(card.style.minHeight, "288px", "still held until baby B's card arrives");
+  await s.answerStats();
+  assert.equal(cardShown(s), "card of baby-b");
+  assert.equal(card.style.minHeight, "");
+});
+
+test("a failed card load ends the hold: the card is hidden, not an empty gap (#108)", async () => {
+  const s = await onBabyA();
+  const done = switchToB(s);
+  s.take("baby-b/sleep/status").resolve(awake);
+  await done; await s.tick();
+  for (const c of s.calls.splice(0)) c.reject(new Error("Server error"));
+  await s.tick(); await s.tick();
+  const card = s.$("dash-main");
+  assert.equal(card.hidden, true);
+  assert.equal(card.classList.contains("pending"), false);
+  assert.equal(card.style.minHeight, "");
+});
+
+test("a card that was already hidden holds no space on a switch (#108)", async () => {
+  const s = await onBabyA();
+  s.$("dash-main").hidden = true; // baby A had no numbers
+  switchToB(s);
+  assert.equal(s.$("dash-main").hidden, true);
+  assert.ok(!s.$("dash-main").style.minHeight, "no height held");
 });
 
 test("slow status: nothing of baby A while waiting, then baby B's own card and link", async () => {

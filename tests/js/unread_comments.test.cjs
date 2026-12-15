@@ -3,7 +3,8 @@
 //   - unreadHtml(): nothing when nothing is new; "1 new comment" / "3 new comments" (tn);
 //     each thread with its authors (the consultant marked as such), "on the sleep at …" or
 //     "in Notes", the thread's count when more than one; names are escaped; at most
-//     UNREAD_SHOWN threads, the rest counted in "and n more";
+//     UNREAD_SHOWN threads, the rest counted in "and n more"; each typed name is wrapped by
+//     isolate() (#44, #254), so a Latin name keeps its order inside the Hebrew line;
 //   - refreshUnread(): fills both badges (main screen and log header) and shows them, hides
 //     them when nothing is new, keeps them as they were when the request fails, and drops a
 //     late answer for the baby shown before a switch;
@@ -56,6 +57,11 @@ function t(key, vars = {}) {
 }
 function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
 
+/** i18n.js isolate(): FSI ... PDI around typed text (#44). */
+const FSI = "\u2068";
+const PDI = "\u2069";
+function isolate(text) { return text == null || text === "" ? "" : `${FSI}${text}${PDI}`; }
+
 const plain = (x) => JSON.parse(JSON.stringify(x));
 
 /** A small fake page: elements by id with innerHTML / hidden, and a fake server. */
@@ -70,6 +76,7 @@ function sandbox({ unread = { count: 0, threads: [] }, thread = [], logRows = nu
     $: el,
     t,
     tn,
+    isolate, // the real marks, as in i18n.js, so the test sees where they go
     fmtTime: (iso) => `T(${iso.slice(11, 16)})`,
     fmtDay: (iso) => `D(${iso.slice(0, 10)})`,
     fmtStamp: (iso) => iso,
@@ -118,7 +125,7 @@ test("one comment: singular, the author marked as the consultant, on which sleep
   const { app } = sandbox();
   const html = app.unreadHtml({ count: 1, threads: [consultantThread] });
   assert.match(html, /1 new comment</);
-  assert.match(html, /Dana \(consultant\)/);
+  assert.ok(html.includes(`${FSI}Dana${PDI} (consultant)`), html);
   assert.ok(html.includes(t("unread.onSleep", { time: "T(14:05)", day: "D(2026-12-04)" })), html);
   assert.match(html, new RegExp(`data-sleep="${SLEEP}"`));
   assert.ok(html.includes(t("unread.markAll")));
@@ -129,10 +136,17 @@ test("several threads: plural, the notes thread with its count, names escaped", 
   const html = app.unreadHtml({ count: 3, threads: [notesThread, consultantThread] });
   assert.match(html, /3 new comments/);
   assert.ok(html.includes(t("unread.inNotes")));
-  assert.ok(html.includes("Avi, &lt;b&gt;Former&lt;/b&gt;"), html);
+  assert.ok(html.includes(`${FSI}Avi${PDI}, ${FSI}&lt;b&gt;Former&lt;/b&gt;${PDI}`), html);
   assert.ok(!html.includes("<b>Former"), "a name is text, never HTML");
   assert.match(html, /class="unread-n">2</);
   assert.match(html, /data-sleep=""/); // the notes thread
+});
+
+test("each author's name keeps its own direction inside the line (isolate, #44)", () => {
+  const { app } = sandbox();
+  const thread = { ...consultantThread, authors: [{ name: "Noa (2nd)", role: "parent" }, { name: "דנה", role: "consultant" }] };
+  const html = app.unreadHtml({ count: 1, threads: [thread] });
+  assert.ok(html.includes(`${FSI}Noa (2nd)${PDI}, ${FSI}דנה${PDI} (consultant)`), html);
 });
 
 test("more threads than shown: the rest counted", () => {

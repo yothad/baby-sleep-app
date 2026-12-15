@@ -11,6 +11,8 @@ from typing import Any
 
 import sentry_sdk
 from fastapi import FastAPI, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
@@ -30,6 +32,8 @@ from baby_sleep.routers import (
     stats,
     unread_comments,
 )
+from baby_sleep.routers.sleep import SleepConflict
+from baby_sleep.schemas import SleepRefusalOut
 from baby_sleep.services.invite_redaction import (
     TOKEN_VARIABLE_NAMES,
     holds_invite_token,
@@ -43,6 +47,19 @@ STATIC_DIR = Path(__file__).parent / "static"
 ICON_FILES = ("icon-192.png", "icon-512.png", "icon-maskable-512.png")
 STAGING_SUFFIX = " (staging)"
 log = logging.getLogger("baby_sleep")
+
+# Every API router, in the order they are added (tests read this list too).
+API_ROUTERS = (
+    me.router,
+    babies.router,
+    invitations.router,
+    prompts.router,  # /sleep/prompt..., before /sleep/{sleep_id} so it is never read as an id
+    sleep.router,
+    stats.router,
+    comments.router,
+    unread_comments.router,  # /comments/unread, /comments/seen (#20)
+    chat.router,
+)
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -106,6 +123,46 @@ def _init_sentry(settings: Settings) -> None:
     log.info("Sentry error reporting enabled")
 
 
+class AsciiJSONResponse(JSONResponse):
+    """JSON with every non-ASCII character written as a ``\\uXXXX`` escape.
+
+    Still the same JSON for the client (``res.json()`` reads it back unchanged), but encoding
+    can't fail: a lone surrogate such as ``\\ud800`` has no UTF-8 form, so the normal
+    ``JSONResponse`` raised a ``UnicodeEncodeError`` (a 500) when one reached a message (#145).
+    """
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+
+
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 for a request that fails validation: FastAPI's usual ``{"detail": [...]}`` without
+    each error's ``input`` (#145).
+
+    FastAPI's own handler copies back what the client sent as ``input``. Nobody reads it (the
+    app uses ``loc``, ``msg`` and ``ctx``), it can be a whole request body, and a lone surrogate
+    in it made the response impossible to encode, turning the 422 into a 500.
+    """
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+    return AsciiJSONResponse(
+        {"detail": jsonable_encoder(errors)},
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+    )
+
+
+async def sleep_refused(request: Request, exc: SleepConflict) -> JSONResponse:
+    """409 for a refused sleep change: ``{"detail": <English text>, "code": <code>}``.
+
+    FastAPI's own handler would send only ``detail``. The ``code`` lets the app show its own
+    translated words (the Add / Edit sheet, #112) instead of the English text. A refusal with
+    no code yet answers exactly as before, ``{"detail": ...}`` only.
+    """
+    body = SleepRefusalOut(detail=str(exc.detail), code=exc.code)
+    return JSONResponse(
+        body.model_dump(exclude_none=True), status_code=exc.status_code, headers=exc.headers
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     _init_sentry(settings)
@@ -120,6 +177,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url=None if settings.is_prod else "/openapi.json",
     )
 
+    app.exception_handler(RequestValidationError)(validation_error)
+    app.exception_handler(SleepConflict)(sleep_refused)
+
     @app.middleware("http")
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -130,17 +190,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
 
-    for r in (
-        me.router,
-        babies.router,
-        invitations.router,
-        prompts.router,  # /sleep/prompt..., before /sleep/{sleep_id} so it is never read as an id
-        sleep.router,
-        stats.router,
-        comments.router,
-        unread_comments.router,  # /comments/unread, /comments/seen (#20)
-        chat.router,
-    ):
+    for r in API_ROUTERS:
         app.include_router(r)
 
     @app.get("/api/health", tags=["meta"], response_model=None)

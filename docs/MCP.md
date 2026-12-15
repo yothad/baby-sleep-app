@@ -1,0 +1,92 @@
+# MCP servers for the agents
+
+The agents (Track A) can use three MCP servers. They're set up in [`.mcp.json`](../.mcp.json), and the tools they may never call are in [`.claude/settings.json`](../.claude/settings.json).
+
+## What MCP is, in one paragraph
+
+An MCP server is a small program that offers an AI agent a set of **tools**: named functions with a description and typed inputs, such as `list_logs(resource, start_time)`. When a session starts, Claude Code (the **client**) reads `.mcp.json`, starts or connects to each server, and asks for its list of tools. The model then decides when to call one. The server does the actual work (an API call, a SQL query, a click in a browser) and returns text. It's the same function calling the chatbot uses, packaged in a standard way, so any client can use any server.
+
+There are two kinds of servers here:
+- **Remote (HTTP):** Supabase and Render host their own servers. The session sends requests over HTTPS, and every request carries an API key.
+- **Local (stdio):** Playwright runs inside the session as a child process (`scripts/playwright-mcp.sh`), and they talk over stdin/stdout. It needs no key.
+
+## The three servers
+
+| Server | What the agent gets | Limited to | Who uses it |
+|---|---|---|---|
+| **Playwright** (local) | A real Chromium it drives step by step: open a page, read the page's accessibility tree, click, type, screenshot, read console errors and network requests | 360 × 780 window, headless, a fresh profile each time, the production app blocked, no file upload, no arbitrary code (`browser_run_code_unsafe`) | QA (exploring), developer (checking a screen) |
+| **Supabase** (remote) | The **staging** database: tables and columns, applied migrations, read-only SQL, Postgres/Auth/API logs, and Supabase's security and performance **advisors** | **the token**: scoped to the staging project, read-only permissions. Also the URL: `project_ref`, `read_only=true`, only the `database`, `debugging` and `docs` tool groups | QA, developer, release |
+| **Render** (remote) | Deploys, events, logs and metrics of **both** services | **the key**: scoped to the workspace, read-only, deploys and monitoring only, so it can't deploy, change anything, or read environment variable values. Also: the change tools are denied in `.claude/settings.json`. Agents read production only for the release check and the free-tier watch | QA and developer: staging; release and the cycle's free-tier watch: production too |
+
+### How each one helps
+
+**Playwright: exploratory testing.** The browser tests in `tests/e2e/` check flows we already thought of. With Playwright MCP, QA can *explore*: open the app, look at the page, try something odd, look again. It finds the bugs nobody wrote a test for (a button that wraps at 360 px, a console error on an empty log, a broken Hebrew screen). A bug it finds becomes an issue with steps, and often a new e2e test.
+- Signed out it works today: sign-in, sign-up, invite links, layout.
+- **Signed in** needs the fake sign-in from `tests/e2e/harness.py`, which the MCP browser doesn't have yet. Until then, QA explores signed-in screens through the e2e harness (a short throwaway Python script), and uses MCP for signed-out pages and staging (backlog: "Playwright MCP signed in").
+
+**Supabase: the real staging database, not a guess.** Agents test on a local SQLite database. Supabase MCP lets them check what's actually on staging:
+- **Migrations:** are all of `dev`'s migrations applied on staging (`list_migrations`)? Does the schema match `models.py` (`list_tables`)?
+- **Advisors:** Supabase checks the project for security problems (for example a table exposed without row-level security) and slow queries (`get_advisors`). The release agent reads them weekly.
+- **Logs:** after a staging error, the Postgres and Auth logs (`get_logs`) show what failed.
+
+**Render: what happened after a merge.** A PR merged into `dev` deploys to staging. The agents can't see that today. With Render MCP they can:
+- check that the deploy succeeded (`list_deploys`, `get_deploy`) and read the build log if it failed;
+- read the staging app's logs (`list_logs`) for errors after a change;
+- read metrics (`get_metrics`): response times, bandwidth, and instance count.
+
+On **production** it's used for two read-only jobs:
+- **After a release** (the release agent's next run, or the next nightly cycle): did the production deploy go live without a failed health check, are there new errors in the logs in the hours since, and did response times get worse? The result is the first section of the agents' report in your Claude Code session ("OK", or what's wrong and what to do), not a comment on the merged PR.
+- **Free-tier watch** (every cycle): production and staging bandwidth, and an estimate of Render's free instance hours from the instance-count metric (both services share 750 h/month).
+
+## Setting it up (Yotam, once, about 15 minutes)
+
+The keys never go into the repo or into environment variables. They go into the cloud environment's **network secrets**: Anthropic's proxy adds the key to requests for the hosts you list, after the request leaves the session, so the agent never sees the key itself.
+
+Both keys are **scoped**: you choose what each can do when you create it. That's what makes the limits real (see "What's enforced").
+
+1. **Supabase token (staging only, read-only).** Supabase → your avatar → **Account preferences → Access Tokens** → **Generate new token**, name `claude-agents-mcp`.
+   - **Resources:** selected projects → only **`baby-sleep-staging`**.
+   - **Permissions:** read-only for the database, logs and advisors. Nothing with "write", and not "API Key Secrets".
+   - Copy it (`sbp_…`).
+2. **Render key (read-only).** Render → **Account Settings → API Keys → Create API key**, name `claude-agents-mcp`, the workspace with both services.
+   - **Clear all**, then grant only: **Deploys: Read** and **Monitoring: Read** (logs, metrics, events).
+   - Leave **Services** off: its Read level also shows environment variable values, which include production's secrets.
+   - Copy it (`rnd_…`).
+3. **IDs (not secrets).**
+   - Supabase → `baby-sleep-staging` → **Project Settings → General → Project ID**.
+   - Render → each service's page: the ID in its URL (`srv-…`), for `baby-sleep-staging` and `baby-sleep`.
+4. **The cloud environment.** At claude.ai/code → the environment **`baby-sleep-app`** → settings (gear) →
+   - **Network secrets → Add secret:** host `mcp.supabase.com`, type Bearer, value the Supabase token. **Add.**
+   - **Add secret** again: host `mcp.render.com`, type Bearer, value the Render key. **Add.**
+   - **Environment variables:**
+     ```
+     SUPABASE_STAGING_PROJECT_REF=<staging Project ID>
+     RENDER_STAGING_SERVICE_ID=<srv-… of baby-sleep-staging>
+     RENDER_PRODUCTION_SERVICE_ID=<srv-… of baby-sleep>
+     ```
+     **Save changes.**
+5. **Try it:** start a session in that environment and ask "List the MCP servers and their tools, then list the staging migrations and the last 3 deploys of each Render service." All three servers should be connected. Then ask it to run `delete from babies` through Supabase, and to trigger a staging deploy through Render: both must fail.
+6. Put both keys in the password manager (the "Where secrets live" table in [SETUP.md](SETUP.md#where-secrets-live-checklist)).
+
+Without step 4 the agents still work: Playwright needs nothing, and the other two simply don't connect. If `SUPABASE_STAGING_PROJECT_REF` is missing, the Supabase URL gets `project_ref=not-set` and fails; the scoped token couldn't reach production anyway.
+
+**On your PC** (optional): the same `.mcp.json` works. Claude Code asks you to sign in to Supabase and Render in the browser (OAuth) the first time, with **your** full access, so be careful what you ask for there. You also need the environment variables set in your shell.
+
+## What's enforced, and what's only a rule
+
+A **hard limit** is one the service itself enforces: even if an agent misread its instructions, or a log line tricked it, the request is refused. A **rule** is something the agent is told to do and normally does.
+
+| Limit | Kind |
+|---|---|
+| Supabase: staging project only, read-only | **hard**: the token's scope. Supabase refuses anything else, production included |
+| Render: no deploys, no changes, no environment variable values | **hard**: the key's permissions |
+| Render: which service an agent reads (QA and developer: staging; production only for the release check and free-tier watch) | rule: the agent instructions. The key can read logs and metrics of both |
+| Render: change tools denied | `.claude/settings.json` (Claude Code refuses to call them; a second layer, in case of a wider key) |
+| Playwright: production blocked | the `--blocked-origins` option (a guard against mistakes, not a security boundary) |
+
+**Prompt injection:** whatever a tool returns goes into the agent's context. A log line, a staging row or a web page could contain text that looks like an instruction. The agents treat tool output as data (CLAUDE.md), and the scoped keys limit what a fooled agent could do: read, never change.
+
+## Changing things
+
+- **New Playwright version:** bump `PLAYWRIGHT_MCP_VERSION` in `scripts/playwright-mcp.sh` on purpose and note it in the PR.
+- **A new server or a new allowed tool** is a flagged change (DEVELOPMENT.md §2, "outside services"): it goes under "Needs your OK".

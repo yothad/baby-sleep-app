@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from baby_sleep.deps import DB, ReadAccess, WriteAccess
 from baby_sleep.models import PromptKind, Role
+from baby_sleep.routers.sleep import SleepConflict
 from baby_sleep.routers.stats import Now
 from baby_sleep.schemas import GapAnswer, ReviewAnswer, SleepPromptAnswer
 from baby_sleep.services import auto_stop
@@ -24,8 +25,10 @@ from baby_sleep.services.sleep import SleepError
 router = APIRouter(prefix="/api/babies/{baby_id}/sleep/prompt", tags=["sleep"])
 
 
-def _conflict(e: SleepError) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+def _conflict(e: SleepError) -> SleepConflict:
+    """The same 409 as the sleep endpoints, with the refusal's code (#112): "Add it" saves
+    through the Add sheet."""
+    return SleepConflict(e)
 
 
 @router.get("")

@@ -44,12 +44,30 @@ PASSWORD = "e2e-Password-1"
 # a slow CI machine; a passing test never waits this long.
 WAIT_MS = 10_000
 _EN: dict[str, str] = json.loads((STATIC / "locales" / "en.json").read_text(encoding="utf-8"))
+_HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 _counter = itertools.count(1)
+
+
+def _fill(text: str, values: dict[str, object]) -> str:
+    """``text`` with its ``{placeholders}`` filled from ``values`` (like t() in i18n.js)."""
+    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), text)
 
 
 def en(key: str, **values: object) -> str:
     """The English UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
-    return re.sub(r"\{(\w+)\}", lambda m: str(values[m.group(1)]), _EN[key])
+    return _fill(_EN[key], values)
+
+
+def he(key: str, **values: object) -> str:
+    """The Hebrew UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
+    return _fill(_HE[key], values)
+
+
+def isolated(text: str) -> str:
+    """``text`` as app.js puts a typed name or note into a sentence: between the Unicode
+    marks FSI and PDI (isolate() in i18n.js, #44), so its direction can't mix with the
+    sentence's. Use it for the ``baby=`` / ``name=`` values of ``en()`` and ``he()``."""
+    return f"\u2068{text}\u2069"
 
 
 def local_input(dt: datetime) -> str:
@@ -228,19 +246,28 @@ class App:
         baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
         return Family(parent, baby["id"], baby_name, api)
 
+    def join(self, family: Family, person: Person, role: str, until: str | None = None) -> Api:
+        """Invite ``person`` to the family's baby as ``role`` (a consultant until ``until``,
+        an ISO time) and accept it through the API; returns their ``Api``. A second parent is
+        a new account invited by the first, as in the app (``new_family()`` would make a
+        family of their own)."""
+        body: dict[str, Any] = {"email": person.email, "role": role}
+        if until is not None:
+            body["access_until"] = until
+        invite = family.api.post(f"/api/babies/{family.baby_id}/invitations", json=body)
+        [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+        api = self.api(person)
+        api.get("/api/me")  # the first call creates the account
+        api.post(f"/api/invitations/{token}/accept")
+        return api
+
     def add_consultant(self, family: Family, days: int = 30) -> Person:
         """A consultant invited by the family's parent and joined, with access for the next
         ``days`` days (through the API, like ``new_family``)."""
         consultant = self.auth.add(new_person("consultant", "consultant"))
-        until = (datetime.now(UTC) + timedelta(days=days)).isoformat()
-        invite = family.api.post(
-            f"/api/babies/{family.baby_id}/invitations",
-            json={"email": consultant.email, "role": "consultant", "access_until": until},
+        self.join(
+            family, consultant, "consultant", (datetime.now(UTC) + timedelta(days=days)).isoformat()
         )
-        [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
-        api = self.api(consultant)
-        api.get("/api/me")
-        api.post(f"/api/invitations/{token}/accept")
         return consultant
 
     def open(
