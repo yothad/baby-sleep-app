@@ -2,11 +2,11 @@
 
 - **Date:** 2026-12-16 · **Decided by:** Yotam
 - **Track:** process
-- **Status:** accepted, except two points proposed in PR #287 and pending Yotam's OK (marked *pending* below)
-- **Came from:** the agent rules review, #284 / PR #287 ("Needs your OK" items 1, 4, 6, 7, 9, 12, 13)
+- **Status:** accepted (the last points, PR #287 "Needs your OK" a, b, c and item 10, answered by Yotam on 16 Dec)
+- **Came from:** the agent rules review, #284 / PR #287 ("Needs your OK" items 1, 4, 6, 7, 9, 10, 12, 13, and a, b, c)
 
 ## Context
-The review of the agent rules as merged in #268 and #278 found gaps the loop would hit in its first cycles: a rules PR could be merged by the loop once its questions were answered; nothing said whether it counted toward the 2-PR limit; the bug → feature → chore turn had no starting point; analysis chores (#190) and issues that already look done (#155) had no route; agents named in the rules were sometimes missing from a cloud session; and a PR waiting for Yotam got the branch update and the full test suite twice.
+The review of the agent rules as merged in #268 and #278 found gaps the loop would hit in its first cycles: a rules PR could be merged by the loop once its questions were answered; nothing said whether it counted toward the 2-PR limit; the bug → feature → chore turn had no starting point; Yotam's own setup issue (#270) looked like a chore; analysis chores (#190) and issues that already look done (#155) had no route; agents named in the rules were sometimes missing from a cloud session; and a PR waiting for Yotam got the branch update and the full test suite twice.
 
 ## Options
 1. **Rules PRs** (item 1): count toward the 2-PR limit (one simple lookup; they can pile up otherwise) / **don't count** (they're rare and only need reading and a merge).
@@ -19,10 +19,12 @@ The review of the agent rules as merged in #268 and #278 found gaps the loop wou
 - **Rules PRs** (`CLAUDE.md`, `docs/DEVELOPMENT.md`, `.claude/`) are never merged by the loop and **don't count** toward the 2-PR limit; a rules change can be started while 2 PRs wait.
 - **Each cycle starts with a bug**; when a priority runs out, the turn carries on in the next one.
 - **Spec's four outcomes:** ready, parked, **close?** (evidence posted, `needs-decision`) and **analysis**.
-- **Analysis chores go to a new `analyst` agent** (`.claude/agents/analyst.md`): synthetic or local data only, never production, no paid calls, writes only in `docs/analysis/`. It writes the **full analysis** (question, data, method, tables and figures, results, limits, how to rerun it), not only a summary, and opens a draft PR that waits for Yotam to read and merge. The loop never merges it. *Pending (PR #287 "Needs your OK" a):* it doesn't count toward the 2-PR limit, and since it skips QA and the reviewer, Yotam is the only reviewer of the analyst's script. Yotam: "in analysis I want to see the actual analysis and not only summary."
+- **Analysis chores go to a new `analyst` agent** (`.claude/agents/analyst.md`): synthetic or local data only, never production, no paid calls, writes only in `docs/analysis/`. It writes the **full analysis** (question, data, method, tables and figures, results, limits, how to rerun it), not only a summary, and opens a draft PR that waits for Yotam to read and merge. The loop never merges it. It doesn't count toward the 2-PR limit, and it skips QA and the reviewer: Yotam reviews it, including the analyst's script (decided, PR #287 a). Yotam: "in analysis I want to see the actual analysis and not only summary."
 - **No separate chore agent:** chores that change code or docs stay with the developer, because they need the same tests, checks and review as any PR, and one more agent would repeat the developer's file.
-- **When possible, ask before building** (*pending, PR #287 "Needs your OK" b:* how "when possible" is read): questions about *what* to build are asked at the spec check, before the developer starts. While 2 PRs wait, spec and QA still prepare the tasks that need Yotam's OK and list their questions in the report, but the developer doesn't start them.
+- **When possible, ask before building** (how "when possible" is read, decided, PR #287 b): questions about *what* to build are asked at the spec check, before the developer starts; questions about *how* to build a flagged area still go under "Needs your OK" with the plan built. While 2 PRs wait, spec and QA still prepare the tasks that need Yotam's OK and list their questions in the report, but the developer doesn't start them.
 - **A PR that will wait for Yotam's answers** skips the branch update and the full check; they run once, after he answers.
+- **Yotam's setup steps and exit checks** (now #270) are picked like any chore of their priority (item 10: "then pick it up"). The developer does what an agent can, and lists the steps only Yotam can do (production settings, dashboards, tags, anything that needs his accounts) in the PR and in the cycle report.
+- **#190** (the first token analysis) stays open, linked to #291 (P1), which rebuilds the full token-usage report; the cycle doesn't ask "close?" on it (decided, PR #287 c).
 - **The release agent's tidy-up issues** (#129, #130, #152) may also be built by the loop's chore turn.
 - **A named agent missing from a session** is run as a general-purpose agent told to follow its file; the cycle report says so, and suggests a new agent for any job a general-purpose agent did that no named agent covers.
 

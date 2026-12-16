@@ -10,9 +10,9 @@ The agents work on **one milestone at a time** ([decision 0015](decisions/0015-o
 Nothing.
 
 ### Current: Milestone 1, our family and a few friends
-Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's own steps: #270 (an issue for Yotam, never picked by the agents).
+Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
 
-- **P1:** #284 review the agent rules as merged in #268 and #278 · #190 analysis: Claude Code token usage of the agent cycles
+- **P1:** #284 review the agent rules as merged in #268 and #278 · #270 Yotam's setup steps and exit checks · #291 analysis: rebuild the full token-usage report and commit it (#190, the first token analysis, stays open, linked to #291 and done through it)
 - **P2, bugs:** #13 three inputs crash the server (item 3 left: an email-change clash at sign-in) · #155 two saves of the same sleep at the same moment *(the old list said done in #179; check and close)* · #118 flaky chat test around 04:08
 - **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at`
 - **P2, docs and settings** (one PR): #131 · #138

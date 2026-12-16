@@ -45,6 +45,7 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
      - what to try on staging (from the PR's "How to try it").
    - **PRs waiting for you:** link, one line, the "Needs your OK" items; mark `review-unresolved` ones and rules PRs, and how many count toward the 2-PR limit.
    - **Analyses for you to read:** for each analysis PR (step 5.2), a link to the PR and the main result in one line; Yotam reads it and merges it.
+   - **Steps for you:** steps only you can do (production settings, dashboards, tags, anything that needs your accounts), from PRs like your setup-steps issue (now #270, DEVELOPMENT.md §4 "Chores that aren't code"), one line each with the PR link. "None" if so.
    - **Agents:** any named agent that wasn't in the session's list and was run as a general-purpose agent, and any job a general-purpose agent did that no named agent covers, each with a suggestion: the agent to add (name, job, tools). "All named agents were available" if so.
    - **Screenshots:** for every PR in the report that changes the screen (merged or waiting), show its 360 px screenshots right in the report with the session's file-sharing tool (English; Hebrew too if the layout changed), each set with a one-line caption. Use the latest version of the PR. They come from the developer's and QA's reports (agents can't attach images to a PR on GitHub).
    - **New issues to triage:** one line each, with severity. If there are any: "Say *priorities* to go through them."
