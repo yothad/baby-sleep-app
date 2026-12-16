@@ -174,6 +174,9 @@ You don't need to create any tables. The app does that on its first deploy.
 3. Fill in the variables it asks for:
    - `DATABASE_URL`: paste the value from step 2.
    - `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `APP_BASE_URL`: see [Supabase Auth settings](#supabase-auth-settings).
+   - `SUPABASE_SECRET_KEY`: for invitation emails, see [Invitation emails through Supabase](#invitation-emails-through-supabase-172).
+   - `LLM_API_KEY`: your Groq key (`gsk_…` from console.groq.com/keys). Without it the chatbot can't answer (it says the assistant is unavailable).
+   - `LLM_FALLBACK_BASE_URL`, `LLM_FALLBACK_API_KEY`, `LLM_FALLBACK_MODEL`: optional; leave **empty**.
    - `SENTRY_DSN`: leave **empty** for now (step 7).
    - `ENVIRONMENT=prod` is preset (so are `SMTP_HOST` and `SMTP_PORT`, which the app no longer reads; leave `SMTP_USERNAME` and `SMTP_PASSWORD` empty).
 4. Click **Apply**. The first deploy takes about 3–5 minutes. In the logs you should see:
