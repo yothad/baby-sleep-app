@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, Path, status
+from fastapi import Depends, HTTPException, Path, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -137,7 +137,9 @@ def _find_or_create_user(db: Session, c: AuthClaims) -> User:
 
 
 def get_current_user(
-    db: DB, creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+    request: Request,
+    db: DB,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
     if creds is None or creds.scheme.lower() != "bearer":
         raise _unauthorized()
@@ -152,10 +154,24 @@ def get_current_user(
     user = _find_or_create_user(db, claims)
     if not user.is_active:
         raise _unauthorized()
+    # After _find_or_create_user our email equals the token's (up to letter case) unless
+    # the change clashed and the old one was kept: remembered for this request only, so
+    # /api/me can tell the person (#289) without looking the clash up a second time.
+    request.state.email_not_updated = claims.email if user.email.lower() != claims.email else None
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def email_not_updated(request: Request, user: CurrentUser) -> str | None:
+    """The caller's new Supabase email when it clashed with another user's (#13, #289), so
+    our row still has the old one; else None. Depends on ``CurrentUser`` so that it runs
+    after the check in ``get_current_user`` (FastAPI runs that once per request)."""
+    return getattr(request.state, "email_not_updated", None)
+
+
+EmailNotUpdated = Annotated[str | None, Depends(email_not_updated)]
 
 
 @dataclass(frozen=True)

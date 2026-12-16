@@ -174,6 +174,10 @@ class MeOut(BaseModel):
     display_name: str
     account_type: AccountType
     babies: list[BabyOut]
+    # Set when the person changed their email in Supabase to one another user here already
+    # has: they sign in with this new email, but ``email`` (used for invitations and the
+    # weekly summary) stays the old one. The app tells them (#13, #289).
+    email_not_updated: EmailStr | None = None
 
 
 class MeUpdate(BaseModel):

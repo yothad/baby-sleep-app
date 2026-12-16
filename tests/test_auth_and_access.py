@@ -380,6 +380,45 @@ def test_old_email_left_by_a_clash_cannot_take_over_the_account(client, db_sessi
         assert db.query(User).count() == 2  # no row for the stranger
 
 
+def test_me_tells_the_person_when_their_new_email_clashed(client, db_session_factory):
+    """Yotam on #289: the person whose email change clashed is told in the app. /api/me
+    carries ``email_not_updated`` = the new (Supabase) email; ``email`` stays the old one."""
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    changed = auth_headers(auth_id, "dad@x.com")
+    for _ in range(2):  # on every request while the clash lasts, not just the first
+        me = client.get("/api/me", headers=changed).json()
+        assert (me["email"], me["email_not_updated"]) == ("new@x.com", "dad@x.com")
+    # The PATCH answer is the same profile, so it says it too.
+    r = client.patch("/api/me", json={"display_name": "A"}, headers=changed)
+    assert r.json()["email_not_updated"] == "dad@x.com"
+
+
+def test_me_has_no_email_notice_after_a_normal_change_or_none(client):
+    """No clash, no notice: a plain email change is copied over, and an unchanged email
+    (also when our row has it in another letter case) is just the email."""
+    auth_id = uuid.uuid4()
+    me = client.get("/api/me", headers=auth_headers(auth_id, "before@x.com")).json()
+    assert me["email_not_updated"] is None  # no change
+    me = client.get("/api/me", headers=auth_headers(auth_id, "after@x.com")).json()
+    assert (me["email"], me["email_not_updated"]) == ("after@x.com", None)  # a normal change
+
+
+def test_me_has_no_email_notice_for_a_letter_case_difference(client, db_session_factory):
+    """Our row has ``Mom@X.com`` (made by the CLI), the token ``mom@x.com``: the same
+    address, so no notice."""
+    auth_id = uuid.uuid4()
+    with db_session_factory() as db:
+        db.add(User(email="Mom@X.com", display_name="Mom", auth_id=auth_id))
+        db.commit()
+    me = client.get("/api/me", headers=auth_headers(auth_id, "mom@x.com")).json()
+    assert me["email_not_updated"] is None
+
+
 def test_update_me(client, signup):
     h = signup("p@x.com")
     r = client.patch(

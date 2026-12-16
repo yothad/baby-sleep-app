@@ -559,6 +559,7 @@ async function route() {
     if (isTemporary(e)) return showOffline(route);
     toast(e.message); return showAuth();
   }
+  noticeEmailClash();
 
   let inv;
   try { inv = await pendingInviteInfo(); } catch { return showOffline(route); }
@@ -622,6 +623,20 @@ function holdCardSpace(card) {
 function releaseCardSpace(card) {
   card.classList.remove("pending");
   card.style.minHeight = "";
+}
+
+/** "Email not updated" (#13, #289): the person changed their email in Supabase to one another
+ *  account here already has, so they sign in with the new email but this app keeps the old
+ *  one (for invitations and the weekly summary). Told once per session (sessionStorage: a
+ *  reload doesn't repeat it, reopening the app does), as long as the server says so. */
+function noticeEmailClash() {
+  const clash = state.me.email_not_updated;
+  if (!clash || $("email-clash-dialog").open) return;
+  const seenKey = "emailClashSeen";
+  try { if (sessionStorage.getItem(seenKey) === clash) return; sessionStorage.setItem(seenKey, clash); }
+  catch { /* private mode: shown on every open instead */ }
+  $("email-clash-text").innerHTML = t("account.emailNotUpdated", { new: emailHtml(clash), old: emailHtml(state.me.email) });
+  $("email-clash-dialog").showModal();
 }
 
 // ---------------- auth screens ----------------
@@ -3808,6 +3823,7 @@ $("overdue-dialog").addEventListener("close", () => answerOverdue(null));
 $("prompt-add").addEventListener("click", onPromptAdd);
 $("prompt-no").addEventListener("click", onPromptNo);
 $("prompt-later").addEventListener("click", () => $("prompt-dialog").close());
+$("email-clash-ok").addEventListener("click", () => $("email-clash-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);
