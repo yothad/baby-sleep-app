@@ -29,3 +29,4 @@ One file per decision that should still be understood six months from now: a pro
 | [0015](0015-one-milestone-at-a-time.md) | 2026-12-15 | process | One milestone at a time, in order |
 | [0016](0016-baby-name-in-examples.md) | 2026-12-15 | app | The name "Gili" stays in existing examples and tests for now; nothing new adds real details |
 | [0017](0017-bug-feature-chore-in-turn.md) | 2026-12-15 | process | Bug, feature and chore in turn, inside the highest priority |
+| [0018](0018-agent-rules-review-answers.md) | 2026-12-16 | process | Rules and analysis PRs wait for Yotam outside the 2-PR limit; an analyst agent, no chore agent; ask before building when possible |

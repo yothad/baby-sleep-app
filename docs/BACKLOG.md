@@ -2,7 +2,7 @@
 
 **The backlog lives in GitHub Issues** (labels: [DEVELOPMENT.md §1, Labels](DEVELOPMENT.md#labels)). This file keeps only the **order of open work** that Yotam set in priorities sessions, and the one-time setup tasks still open. Where the app is going, and which milestone each priority serves: [product/ROADMAP.md](product/ROADMAP.md). What's already built: [APP_LOGIC.md](APP_LOGIC.md); what was released when: [../CHANGELOG.md](../CHANGELOG.md).
 
-The agents work on **one milestone at a time** ([decision 0015](decisions/0015-one-milestone-at-a-time.md)): only issues in the current [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), the open one with the lowest number. Inside it they follow the queue below: P1 before P2 before P3; within a priority, top to bottom, a bug, a feature and a chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)). Finished items are removed (GitHub keeps the history). Last priorities session: **10 Dec 2026**; milestones attached 15 Dec 2026. Issues still `needs-triage` have a milestone but no priority yet: the next priorities session gives them one.
+The agents work on **one milestone at a time** ([decision 0015](decisions/0015-one-milestone-at-a-time.md)): only issues in the current [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), the open one with the lowest number. Inside it they follow the queue below: P1 before P2 before P3; within a priority, top to bottom, a bug, a feature and a chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)). Finished items are removed (GitHub keeps the history). Last priorities session: **10 Dec 2026**; milestones attached 15 Dec 2026. Issues still `needs-triage` have no priority yet (the ones filed before 15 Dec already have a milestone): the next priorities session gives them both.
 
 ## Work queue
 
@@ -10,16 +10,16 @@ The agents work on **one milestone at a time** ([decision 0015](decisions/0015-o
 Nothing.
 
 ### Current: Milestone 1, our family and a few friends
-Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's own steps: #270.
+Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
 
-- **P1:** #284 review the agent rules as merged in #268 and #278 · #190 analysis: Claude Code token usage of the agent cycles
+- **P1:** #284 review the agent rules as merged in #268 and #278 · #270 Yotam's setup steps and exit checks · #291 analysis: rebuild the full token-usage report and commit it (#190, the first token analysis, stays open, linked to #291 and done through it)
 - **P2, bugs:** #13 three inputs crash the server (items 1–2 fixed in #115; item 3, the email-change clash at sign-in, in PR #289) · #155 two saves of the same sleep at the same moment *(the old list said done in #179; check and close)* · #118 flaky chat test around 04:08
 - **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at`
 - **P2, docs and settings** (one PR): #131 · #138
 - **P2, features:** #19 change a baby's timezone · #259 free-tier watch with real Supabase numbers
 - **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #261 Log out with taps waiting · #164 Send button and Add several warning · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 · #92
-- **P3, tidy-up (the release agent):** #129 · #130 · #152
-- **To triage:** #269 privacy research · #271 note can't be cleared · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #194 · #220 · #222 · #232 · #234 · #236 · #237 · #244 · #245 · #246 · #247 · #253 · #257 · #263 · #242 · #243 · #248 · #249 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md))
+- **P3, tidy-up (the release agent, or the loop's chore turn, whichever gets there first):** #129 · #130 · #152
+- **To triage:** #269 privacy research · #271 note can't be cleared · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #194 · #220 · #222 · #232 · #234 · #236 · #237 · #244 · #245 · #246 · #247 · #253 · #257 · #263 · #242 · #243 · #248 · #249 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md)) · #286 tap targets under 44 px (no milestone yet)
 
 ### Later milestones (not worked on until the one before is closed)
 - **Milestone 2, chatbot (Track B, Yotam):** #276 emergency reply for harmless questions (S2, to triage) · #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
