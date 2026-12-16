@@ -14,6 +14,8 @@ Takes about 45 minutes, once. You'll end up with:
 Keep a password manager open. You'll create several secrets along the way, and **the backup passphrase can't be recovered if you lose it**.
 
 > Invitation emails not arriving from Render? Do **[Invitation emails through Supabase](#invitation-emails-through-supabase-172)** (15 min, both projects).
+>
+> Secrets pasted in a chat on 3 Dec? Do **[Replace the secrets pasted on 3 Dec](#replace-the-secrets-pasted-on-3-dec-s016)** (30 min).
 
 ---
 
@@ -124,6 +126,45 @@ Render → `baby-sleep` → **Environment** → **Add environment variable** for
 | `SUPABASE_JWT_SECRET` | *only* if step 1 said Legacy HS256 and you didn't migrate |
 
 You can delete the old `JWT_SECRET` variable; it's no longer used. Click **Save changes**.
+
+---
+
+## Replace the secrets pasted on 3 Dec (S0.16)
+
+Four secrets were pasted into a chat on 3 Dec, so treat them as known to others: the **Gmail password**, the **Gmail app password**, the **Groq key** and the **production database password**. Replace each one, put the new one everywhere it's used, then make sure the old one no longer works. About 30 minutes. The other secrets in [Where secrets live](#where-secrets-live-checklist) weren't pasted: nothing to do for them.
+
+Do them in this order: the Groq key first (no downtime at all), then the two Gmail ones back to back, then the database password at a quiet time. Never paste a new value into a chat, an issue, a PR or a screenshot; only into the places listed here.
+
+### 1. Groq key (5 min, no downtime)
+1. https://console.groq.com/keys → **Create API Key**, a new name (e.g. `baby-sleep-2026-12`) → copy it (`gsk_…`) into the password manager.
+2. Render → `baby-sleep` → **Environment** → `LLM_API_KEY` → paste the new key → **Save, rebuild and deploy**. Then the same on `baby-sleep-staging` (if staging has a second key of its own, that one wasn't pasted: you may leave it).
+3. If your PC's `.env` has `LLM_API_KEY` (for the chatbot work), put the new key there too.
+4. **Check:** when both deploys are live, ask the chatbot a question on staging, then on the live app. An answer comes back, not "the assistant is unavailable".
+5. Only then: Groq console → the **old** key → **Delete**. Both keys work until this step, so nothing stops in between.
+
+### 2. Gmail password and app password (10 min, back to back)
+Google **cancels every app password when the account password changes**. Supabase sends all the app's emails (sign-up, password reset, invitations) through the Gmail app password, so from step 1 until step 3 no email goes out. Do the steps one after another.
+1. **Gmail password.** Sign in to the app's Gmail → https://myaccount.google.com/security → **Password** → a new one, saved in the password manager. It goes nowhere else. On the same page:
+   - **Your devices** → sign out every device you don't recognise;
+   - check that **2-Step Verification** is still on, and the recovery email and phone are yours;
+   - **Recent security activity**: anything you don't recognise? Then also look at Gmail's **Settings → Forwarding** and **Filters**.
+2. **New app password.** https://myaccount.google.com/apppasswords → name it (e.g. `supabase-smtp-2026-12`) → **Create** → copy the 16 letters into the password manager (replacing the old one).
+3. **Paste it into Supabase, both projects.** Supabase → `baby-sleep` → **Authentication → Emails → SMTP Settings** → **Password** → the new app password → **Save**. Then the same in `baby-sleep-staging`.
+4. **Render:** don't paste it there. The app doesn't read `SMTP_PASSWORD` any more; if `SMTP_USERNAME` or `SMTP_PASSWORD` still has a value on either service, empty both ([Invitation emails, step 5](#5-after-the-release-to-production)).
+5. **Check:** on the staging app's login screen, **Forgot password?** with an address of yours: the reset email arrives (check spam). Then the same on the live app.
+6. **The old app password:** https://myaccount.google.com/apppasswords should list only the new one (the password change in step 1 removed the old). If the old one is still there, delete it.
+
+### 3. Production database password (10 min, a few minutes of errors)
+Changing it breaks the live app's database connection until Render has the new one, so pick a quiet time (not bedtime or the night) and have both dashboards open before you start.
+1. Supabase → `baby-sleep` (production) → **Project Settings → Database** → **Reset database password** → **Generate a password**. Copy it into the password manager **before** confirming. If it has any of `@ # / ?`, generate again: they break the URL.
+2. Build the new `DATABASE_URL` in the password manager: the same Session pooler URI as before (**Connect → Session pooler**), with the new password in it and `?sslmode=require` at the end ([§2](#2-supabase-database) step 3).
+3. Confirm the reset in Supabase. From now on the live app can't open new database connections.
+4. Right away: Render → `baby-sleep` → **Environment** → `DATABASE_URL` → paste the new URL → **Save, rebuild and deploy** (3–5 minutes).
+5. **Check:** when the deploy is live, open `https://baby-sleep-slmp.onrender.com/api/health`: `"database":"ok"`. (If it says error, wait 2 minutes and reload: Supabase's pooler can take a moment to pick up the new password.) Open the live app and see your log. Render → `baby-sleep` → **Logs**: no new `password authentication failed`.
+
+Nothing else holds this password: staging has its own database, the GitHub secrets are staging's only, and the backup (§4) asks for `DATABASE_URL` each time, so the next backup simply uses the new one. The old password stops working at step 3.
+
+When all three are done, tick **S0.16** in issue #270.
 
 ---
 
@@ -383,6 +424,26 @@ if op.get_bind().dialect.name == "postgresql":
 ```
 Supabase's dashboard shows a warning for any table that doesn't have it.
 
+### Recomputing the sleep stats on production (S0.6)
+The dashboards read their numbers from the `sleep_daily_stats` table, which the app fills in as sleeps are logged. `recompute-stats` rebuilds that table from the sleep log, for every baby. Run it:
+- **once when the first real families start** (S0.6), so every baby's numbers come from today's rules;
+- **after a release that says so**: a PR that changes the sleep rules (`sleepstats/`) says "`recompute-stats` is needed after merging"; the release PR lists them. Run it once the release is live on production.
+
+With the repo on your PC, in **Git Bash** (2 minutes):
+```bash
+cd /c/repos/baby-sleep-app
+git switch main && git pull     # production's code, so production's rules
+uv sync
+read -rsp "Production DATABASE_URL (hidden): " DATABASE_URL; echo; export DATABASE_URL
+uv run baby-sleep recompute-stats
+unset DATABASE_URL
+```
+- `DATABASE_URL`: the one on Render's `baby-sleep` service (the Session pooler string), as for the backup (§4). `read -rs` keeps it off the screen and out of `~/.bash_history`; `unset` forgets it afterwards. While it's set it takes the place of any `DATABASE_URL` in your `.env`.
+- **Why `main`:** the rules come from the code you run. `dev` may hold rule changes that aren't released yet; running it would give the dashboards numbers the live app doesn't compute. Afterwards, `git switch dev` to go back.
+- **What it prints:** one line per baby, its name and the number of days rebuilt (`<name>: 23 days`). Those are family names: they stay in your terminal; don't paste them into a chat, an issue or a screenshot.
+- **Safe to run again:** it only rebuilds `sleep_daily_stats`; it never changes the sleep log. Running it twice gives the same numbers (tested on a local Postgres); only each row's computed time changes. It saves everything at the end, so if it stops halfway (a dropped connection), nothing changed: run it again.
+- `--baby-id <id>` rebuilds one baby only (ids from `uv run baby-sleep list`).
+
 ### People
 Most of this happens in the app. **View log → 👪 Family** is where parents:
 - invite a partner or consultant;
@@ -440,5 +501,7 @@ The backup includes the migration version, so the next deploy carries on from th
 | `SENTRY_DSN` | optional | ✅ | – | – |
 | Supabase access token for the agents' MCP (`claude-agents-mcp`, [MCP.md](MCP.md)) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
+
+A secret that leaked (pasted in a chat, an issue or a screenshot)? Replace it the way [Replace the secrets pasted on 3 Dec](#replace-the-secrets-pasted-on-3-dec-s016) does: a new one, everywhere in its row above, a check, then revoke the old one.
 
 Never commit `.env`. It's in `.gitignore`.
