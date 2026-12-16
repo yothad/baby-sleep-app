@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.3.0** (15 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 0 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 1 PR |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **🟡 dev only (#PR)**, with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Right now `dev` and production are the same: nothing is marked.
+- `dev` is ahead of production: the rules marked **🟡 dev only** below are on staging only.
 
 ## Contents
 
@@ -23,7 +23,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 ## 1. Accounts and sign-in
 
 - **Sign-in is Supabase Auth** (email and password). The server checks the Supabase token on every API call: signature (public keys, cached 1 h), audience, issuer, expiry, an email and a user id. A token up to **30 s** ahead of the server clock is accepted (`tuning.TOKEN_CLOCK_LEEWAY_SECONDS`); expiry has no leeway. Bad token → **401**; Supabase's keys unreachable → **503** "Auth temporarily down".
-- **The app's user row** is found on the first API call: by Supabase id; else by email (any letter case), which is how accounts made by the CLI or before Supabase are claimed; else created. The name is the one typed at sign-up, else the part of the email before "@". Two first calls at once make one row.
+- **The app's user row** is found on the first API call: by Supabase id; else by email (any letter case), which is how accounts made by the CLI or before Supabase are claimed; else created. The name is the one typed at sign-up, else the part of the email before "@". Two first calls at once make one row. A row already linked to a Supabase id is never linked to a different one: a new Supabase account with that row's email gets **409** "This email belongs to another account here" (with the fixed code `email_linked_elsewhere`; the app shows these words in the chosen language under the log-in form, or under the sign-up form when an invite link opened the app) and a warning with the user id is logged (🟡 dev only (#289); on production until the next release: the row is moved to the new Supabase account, with its babies). Someone whose Supabase login was deleted gets their row back only after a person clears its `auth_id`. An email changed in Supabase is copied to the row on the next call; if another row already has that email (any letter case), the old email is kept and a warning with the two user ids is logged on every call until a person resolves it, so the person still signs in (with the new email); `/api/me` then has `email_not_updated` (the new email), and the app shows the person an "Email not updated" sheet once per session: their email couldn't be changed to the new one here because another account already uses it; they sign in with the new email, but their family and consultant still see the old one (in the family list; the "already a member" check of an invitation also compares the old one); contact us to fix it (the app has no contact address yet) (🟡 dev only (#289); on production until the next release: the same letter case fails with a 500 on every call, a different letter case is saved).
 - **Account type** (`parent` / `consultant`) is chosen at sign-up and decides only the home screen and the role a new baby's creator gets. Permissions come from each baby's membership (§2). Accepting a consultant invitation turns a parent account into a consultant account.
 - **Home screen:** a waiting invitation first; a consultant → "My families"; a parent with no baby → "Add your baby"; otherwise the last-used baby.
 - **Sign-up:** Supabase's email confirmation is on. An email that's already registered shows "already registered". "Forgot password?" uses Supabase's reset email.

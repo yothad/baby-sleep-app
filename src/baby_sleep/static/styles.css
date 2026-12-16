@@ -389,6 +389,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .delete-warning { color: #ffcf8b; margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .sheet-actions button { white-space: nowrap; }
+/* A finger-sized tap target: the padding alone gives 43 px with some fonts (CI). */
+#email-clash-ok { min-height: 44px; }
 
 /* Language switch on the sign-in card (top corner, follows the reading direction). */
 .card-narrow { position: relative; }

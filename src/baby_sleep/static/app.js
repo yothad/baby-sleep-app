@@ -557,8 +557,12 @@ async function route() {
   try { state.me = await api("/api/me"); } catch (e) {
     // Only a real "not signed in" answer leads to the log-in screen (apiFetch signs out on 401).
     if (isTemporary(e)) return showOffline(route);
+    // A new Supabase login whose email is on an account linked to another one (409, #289):
+    // our own words, kept under the log-in form, since a toast is gone before it's read.
+    if (e.code === "email_linked_elsewhere") return showAuth(t("auth.err.emailLinkedElsewhere"));
     toast(e.message); return showAuth();
   }
+  noticeEmailClash();
 
   let inv;
   try { inv = await pendingInviteInfo(); } catch { return showOffline(route); }
@@ -624,12 +628,26 @@ function releaseCardSpace(card) {
   card.style.minHeight = "";
 }
 
+/** "Email not updated" (#13, #289): the person changed their email in Supabase to one another
+ *  account here already has, so they sign in with the new email but this app keeps the old
+ *  one (what their family and consultant see in the family list). Told once per session
+ *  (sessionStorage: a reload doesn't repeat it, reopening the app does), as long as the
+ *  server says so. */
+function noticeEmailClash() {
+  const clash = state.me.email_not_updated;
+  if (!clash || $("email-clash-dialog").open) return;
+  const seenKey = "emailClashSeen";
+  try { if (sessionStorage.getItem(seenKey) === clash) return; sessionStorage.setItem(seenKey, clash); }
+  catch { /* private mode: shown on every open instead */ }
+  $("email-clash-text").innerHTML = t("account.emailNotUpdated", { new: emailHtml(clash), old: emailHtml(state.me.email) });
+  $("email-clash-dialog").showModal();
+}
+
 // ---------------- auth screens ----------------
-/** The log-in / sign-up screen. `notice` (e.g. "Please log in again") is shown under the log-in
- * form. */
+/** The log-in / sign-up screen. `notice` (e.g. "Please log in again") is shown under the form
+ * on screen: the log-in form, or the sign-up form when an invite link opened the app. */
 async function showAuth(notice = "") {
   show("auth");
-  if (notice) $("login-error").textContent = notice;
   const inv = await pendingInviteInfo().catch(() => null);
   const banner = $("invite-banner");
   if (inv && inv.status === "pending") {
@@ -642,6 +660,8 @@ async function showAuth(notice = "") {
   } else {
     banner.hidden = true;
   }
+  // Only now: setAuthTab empties the error slots, so a notice set before it was lost (QA on #289).
+  if (notice) $($("signup-form").hidden ? "login-error" : "signup-error").textContent = notice;
 }
 function setAuthTab(which) {
   $("tab-login").classList.toggle("active", which === "login");
@@ -3808,6 +3828,7 @@ $("overdue-dialog").addEventListener("close", () => answerOverdue(null));
 $("prompt-add").addEventListener("click", onPromptAdd);
 $("prompt-no").addEventListener("click", onPromptNo);
 $("prompt-later").addEventListener("click", () => $("prompt-dialog").close());
+$("email-clash-ok").addEventListener("click", () => $("email-clash-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);

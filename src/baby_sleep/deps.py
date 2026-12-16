@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException, Path, status
+from fastapi import Depends, HTTPException, Path, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.db import get_db
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
+from baby_sleep.schemas import AccountRefusalCode
 from baby_sleep.security import AuthClaims, verify_access_token
 
 log = logging.getLogger("baby_sleep.auth")
@@ -35,27 +36,91 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def _email_used_by_another_user(db: Session, user: User, email: str) -> uuid.UUID | None:
+    """The id of a different ``users`` row with this email (any letter case), else None."""
+    return db.scalar(
+        select(User.id).where(func.lower(User.email) == email, User.id != user.id).limit(1)
+    )
+
+
+def _follow_email_change(db: Session, user: User, new_email: str) -> None:
+    """Copy an email changed in Supabase to our row, unless another row already has it.
+
+    The clash (#13): another ``users`` row (pre-created by the CLI, or a former account)
+    already has the new address. Our email column is unique, so saving it would fail on
+    every request and lock the person out. Instead the old email is kept and a warning is
+    logged; the person signs in as before (they are matched by Supabase id, not email),
+    and the other row is left as it is. Merging the two rows is a decision for a person.
+    The kept old email can't hand the row to a new Supabase account for that inbox: step 2
+    of ``_find_or_create_user`` never re-links a row that already has a Supabase id.
+    """
+    other_id = _email_used_by_another_user(db, user, new_email)
+    if other_id is None:
+        user.email = new_email
+        try:
+            db.commit()
+            return
+        except IntegrityError:  # the other row was saved between the check and now
+            db.rollback()  # also reloads ``user`` with its old email
+            other_id = _email_used_by_another_user(db, user, new_email)
+            if other_id is None:  # not a clash after all: don't hide the real error
+                raise
+    # Our user ids only: logs never carry an email or other personal data (#133).
+    log.warning(
+        "User %s changed their email in Supabase to one user %s already has; kept the old email",
+        user.id,
+        other_id,
+    )
+
+
+class AccountConflict(HTTPException):
+    """A refused sign-in as a 409 with a fixed ``code``. ``main.refused_with_code`` answers it
+    with a ``RefusalOut``, so the app shows its own translated words, not the English text."""
+
+    def __init__(self, detail: str, code: AccountRefusalCode) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
+        self.code = code
+
+
+def _refuse_relink(user: User) -> AccountConflict:
+    """409 for a new Supabase account whose email is on a user linked to another one.
+
+    Why not re-link (as before #289): the email on our row may no longer be that person's.
+    They may have changed it in Supabase, and our row still has the old one (a clash, see
+    ``_follow_email_change``, or simply no request since the change). Whoever then signs
+    up with the old inbox would get the person's babies. The cost: someone whose Supabase
+    login was deleted can't get their account back by signing up again; a person has to
+    clear ``users.auth_id`` first (then step 2 links the row as for a pre-made one).
+    """
+    # Our user id only: logs never carry an email or other personal data (#133).
+    log.warning("Refused to link user %s to a new Supabase account; it has one", user.id)
+    return AccountConflict(
+        "This email belongs to another account here. Please contact us to sort it out.",
+        code="email_linked_elsewhere",
+    )
+
+
 def _find_or_create_user(db: Session, c: AuthClaims) -> User:
     """Map a Supabase Auth identity to our ``users`` row.
 
-    1. Known Supabase id → that user.
-    2. Same email as an existing user → link it (this is how accounts created before
-       Supabase Auth, or pre-provisioned via the CLI, get claimed). Supabase only issues
-       tokens for confirmed emails, so the email is proven.
+    1. Known Supabase id → that user. A changed email is copied over, unless another
+       user already has it (then the old email is kept, see ``_follow_email_change``).
+    2. Same email as a user with no Supabase id yet → link it (this is how accounts
+       created before Supabase Auth, or pre-provisioned via the CLI, get claimed).
+       Supabase only issues tokens for confirmed emails, so the email is proven. A user
+       already linked to another Supabase id is refused with 409, see ``_refuse_relink``.
     3. Otherwise → new user, with the name/type chosen at sign-up.
     """
     user = db.scalar(select(User).where(User.auth_id == c.auth_id))
     if user is not None:
         if user.email != c.email:  # changed their email in Supabase
-            user.email = c.email
-            db.commit()
+            _follow_email_change(db, user, c.email)
         return user
 
     user = db.scalar(select(User).where(func.lower(User.email) == c.email))
     if user is not None:
-        if user.auth_id is not None and user.auth_id != c.auth_id:
-            # Our user id only: logs never carry an email or other personal data (#133).
-            log.warning("Re-linking user %s to a new Supabase account", user.id)
+        if user.auth_id is not None:  # step 1 missed, so it's another Supabase account
+            raise _refuse_relink(user)
         user.auth_id = c.auth_id
         db.commit()
         return user
@@ -82,7 +147,9 @@ def _find_or_create_user(db: Session, c: AuthClaims) -> User:
 
 
 def get_current_user(
-    db: DB, creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]
+    request: Request,
+    db: DB,
+    creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> User:
     if creds is None or creds.scheme.lower() != "bearer":
         raise _unauthorized()
@@ -97,10 +164,24 @@ def get_current_user(
     user = _find_or_create_user(db, claims)
     if not user.is_active:
         raise _unauthorized()
+    # After _find_or_create_user our email equals the token's (up to letter case) unless
+    # the change clashed and the old one was kept: remembered for this request only, so
+    # /api/me can tell the person (#289) without looking the clash up a second time.
+    request.state.email_not_updated = claims.email if user.email.lower() != claims.email else None
     return user
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def email_not_updated(request: Request, user: CurrentUser) -> str | None:
+    """The caller's new Supabase email when it clashed with another user's (#13, #289), so
+    our row still has the old one; else None. Depends on ``CurrentUser`` so that it runs
+    after the check in ``get_current_user`` (FastAPI runs that once per request)."""
+    return getattr(request.state, "email_not_updated", None)
+
+
+EmailNotUpdated = Annotated[str | None, Depends(email_not_updated)]
 
 
 @dataclass(frozen=True)

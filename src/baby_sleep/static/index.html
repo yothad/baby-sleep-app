@@ -608,6 +608,20 @@
     </div>
   </dialog>
 
+  <!-- ===== An email change that clashed with another account (#13, #289) ===== -->
+  <!-- Filled by noticeEmailClash(): the person signs in with the new email, but this app
+       still has the old one. Shown once per session. -->
+  <dialog id="email-clash-dialog" class="sheet" aria-labelledby="email-clash-title">
+    <div class="sheet-body">
+      <h3 id="email-clash-title" data-i18n="account.emailNotUpdated.title">Email not updated</h3>
+      <p id="email-clash-text"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button type="button" class="btn-primary" id="email-clash-ok" data-i18n="account.emailNotUpdated.ok">OK</button>
+      </div>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script src="/vendor/supabase-2.117.3.js"></script>

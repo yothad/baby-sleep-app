@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 
 from baby_sleep.config import get_settings
-from baby_sleep.deps import DB, CurrentUser
+from baby_sleep.deps import DB, CurrentUser, EmailNotUpdated
 from baby_sleep.models import Baby, BabyMember, User
 from baby_sleep.schemas import BabyOut, MeOut, MeUpdate, PublicConfig
 
@@ -24,7 +24,7 @@ def baby_out(baby: Baby, member: BabyMember) -> BabyOut:
     )
 
 
-def me_out(db: DB, user: User) -> MeOut:
+def me_out(db: DB, user: User, email_not_updated: str | None = None) -> MeOut:
     rows = db.execute(
         select(BabyMember, Baby)
         .join(Baby, Baby.id == BabyMember.baby_id)
@@ -37,6 +37,7 @@ def me_out(db: DB, user: User) -> MeOut:
         display_name=user.display_name,
         account_type=user.account_type,
         babies=[baby_out(b, m) for m, b in rows],
+        email_not_updated=email_not_updated,
     )
 
 
@@ -52,16 +53,16 @@ def public_config() -> PublicConfig:
 
 
 @router.get("/me")
-def me(db: DB, user: CurrentUser) -> MeOut:
+def me(db: DB, user: CurrentUser, clash: EmailNotUpdated) -> MeOut:
     """Who I am, and every baby I'm linked to (with my role and access end date)."""
-    return me_out(db, user)
+    return me_out(db, user, clash)
 
 
 @router.patch("/me")
-def update_me(db: DB, user: CurrentUser, body: MeUpdate) -> MeOut:
+def update_me(db: DB, user: CurrentUser, clash: EmailNotUpdated, body: MeUpdate) -> MeOut:
     if body.display_name is not None:
         user.display_name = body.display_name.strip()
     if body.account_type is not None:
         user.account_type = body.account_type
     db.commit()
-    return me_out(db, user)
+    return me_out(db, user, clash)

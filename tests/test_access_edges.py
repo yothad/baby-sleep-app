@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -120,30 +121,47 @@ def test_email_changed_in_supabase_is_copied_to_the_account(
         assert db.scalars(select(User.email)).all() == ["new@x.com"]
 
 
-def test_same_email_from_a_new_supabase_account_is_relinked(
+def test_same_email_from_a_new_supabase_account_is_refused(
     client: TestClient, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """Someone deleted their Supabase login and signed up again with the same email: they
-    get their old account (and babies) back, not a second, empty one."""
+    """A row already linked to one Supabase account is never moved to another one (#289
+    review): the email may now belong to someone else (an inbox given up after an email
+    change). The new account gets a 409 and no row; the first login keeps its account.
+    Until #289 this re-linked the row, so that someone whose Supabase login was deleted
+    got their account back by signing up again; that now needs a person to unlink it."""
     first, second = uuid.uuid4(), uuid.uuid4()
     assert client.get("/api/me", headers=auth_headers(first, "p@x.com")).status_code == 200
-    assert client.get("/api/me", headers=auth_headers(second, "p@x.com")).status_code == 200
+    assert client.get("/api/me", headers=auth_headers(second, "P@x.com")).status_code == 409
     with db_session_factory() as db:
         [user] = db.scalars(select(User)).all()
-        assert user.auth_id == second
-    # The old login no longer matches anything by id; it's linked again by email.
+        assert user.auth_id == first
     assert client.get("/api/me", headers=auth_headers(first, "p@x.com")).status_code == 200
 
 
-def test_relink_warning_names_the_user_id_not_the_email(
+def test_unlinked_row_is_still_claimed_by_email(
+    client: TestClient, db_session_factory: sessionmaker[Session]
+) -> None:
+    """A row with no Supabase id yet (made by the CLI, or unlinked by a person) is still
+    claimed by the first account that signs in with its email."""
+    with db_session_factory() as db:
+        db.add(User(email="pre.made@x.com", display_name="Pre-made"))
+        db.commit()
+    auth_id = uuid.uuid4()
+    assert client.get("/api/me", headers=auth_headers(auth_id, "pre.made@x.com")).status_code == 200
+    with db_session_factory() as db:
+        [user] = db.scalars(select(User)).all()
+        assert user.auth_id == auth_id
+
+
+def test_refused_link_warning_names_the_user_id_not_the_email(
     db_session_factory: sessionmaker[Session], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Re-linking still leaves a warning, but logs carry no personal data (#133): the
-    warning names our user id, never the email address."""
+    """The refusal leaves a warning, but logs carry no personal data (#133): the warning
+    names our user id, never the email address."""
     first, second = uuid.uuid4(), uuid.uuid4()
     with db_session_factory() as db:
         user = deps._find_or_create_user(db, _claims(first, "relink.parent@x.com"))
-        with caplog.at_level("WARNING", logger="baby_sleep.auth"):
+        with caplog.at_level("WARNING", logger="baby_sleep.auth"), pytest.raises(HTTPException):
             deps._find_or_create_user(db, _claims(second, "relink.parent@x.com"))
         [record] = [r for r in caplog.records if r.name == "baby_sleep.auth"]
         message = record.getMessage()
