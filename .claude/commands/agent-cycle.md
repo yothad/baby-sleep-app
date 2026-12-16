@@ -6,6 +6,8 @@ Run the development loop for the Baby Sleep Log app, following `docs/DEVELOPMENT
 
 **Current milestone** (DEVELOPMENT.md §4 "What gets worked on, in order"): `gh api repos/yothad/baby-sleep-app/milestones -q 'sort_by(.number)[0] | "\(.title): \(.open_issues) open"'`. Build only its issues; say its name and how many of its issues are open at the top of the report.
 
+**Launch agents by type, with a short brief** (saves tokens, #190): start each step's agent with the Agent tool's `subagent_type` set to its name (`qa`, `spec`, `developer`, `security-privacy`, `reviewer`, `release`), never `general-purpose` or a fork. Why: every call an agent makes re-reads its whole context (97% of the cycles' tokens were these re-reads). A general-purpose agent's context holds every tool the session has, including connector tools it never uses, plus whatever rules are pasted into its request; a repo agent holds only its own tools and its own file. The brief is short: the issue or PR number, the branch, what to do now, and in a later round only the open review points. Don't paste rules that the agent's own file already has.
+
 0. **Fresh stats** (DEVELOPMENT.md §4 "Every agent run starts with fresh stats"): set up the working database (migrations, synthetic data) and run `uv run baby-sleep recompute-stats`.
 1. **Status check:**
    - Open PRs labelled `agent`: how many wait for Yotam ("Needs your OK" / `review-unresolved`), and any comments from him to act on.
