@@ -84,7 +84,7 @@ A **hard limit** is one the service itself enforces: even if an agent misread it
 | Render: change tools denied | `.claude/settings.json` (Claude Code refuses to call them; a second layer, in case of a wider key) |
 | Playwright: production blocked | the `--blocked-origins` option (a guard against mistakes, not a security boundary) |
 
-**Prompt injection:** whatever a tool returns goes into the agent's context. A log line, a staging row or a web page could contain text that looks like an instruction. The agents treat tool output as data (CLAUDE.md), and the scoped keys limit what a fooled agent could do: read, never change.
+**Prompt injection:** whatever a tool returns goes into the agent's context. A log line, a staging row or a web page could contain text that looks like an instruction. The agents treat tool output as data ([CLAUDE.md](../CLAUDE.md) rule 12), and the scoped keys limit what a fooled agent could do: read, never change.
 
 ## Changing things
 
