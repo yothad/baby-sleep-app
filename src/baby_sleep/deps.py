@@ -35,10 +35,44 @@ def _unauthorized() -> HTTPException:
     )
 
 
+def _email_used_by_another_user(db: Session, user: User, email: str) -> uuid.UUID | None:
+    """The id of a different ``users`` row with this email (any letter case), else None."""
+    return db.scalar(
+        select(User.id).where(func.lower(User.email) == email, User.id != user.id).limit(1)
+    )
+
+
+def _follow_email_change(db: Session, user: User, new_email: str) -> None:
+    """Copy an email changed in Supabase to our row, unless another row already has it.
+
+    The clash (#13): another ``users`` row (pre-created by the CLI, or a former account)
+    already has the new address. Our email column is unique, so saving it would fail on
+    every request and lock the person out. Instead the old email is kept and a warning is
+    logged; the person signs in as before (they are matched by Supabase id, not email),
+    and the other row is left as it is. Merging the two rows is a decision for a person.
+    """
+    other_id = _email_used_by_another_user(db, user, new_email)
+    if other_id is None:
+        user.email = new_email
+        try:
+            db.commit()
+            return
+        except IntegrityError:  # the other row was saved between the check and now
+            db.rollback()  # also reloads ``user`` with its old email
+            other_id = _email_used_by_another_user(db, user, new_email)
+    # Our user ids only: logs never carry an email or other personal data (#133).
+    log.warning(
+        "User %s changed their email in Supabase to one user %s already has; kept the old email",
+        user.id,
+        other_id,
+    )
+
+
 def _find_or_create_user(db: Session, c: AuthClaims) -> User:
     """Map a Supabase Auth identity to our ``users`` row.
 
-    1. Known Supabase id → that user.
+    1. Known Supabase id → that user. A changed email is copied over, unless another
+       user already has it (then the old email is kept, see ``_follow_email_change``).
     2. Same email as an existing user → link it (this is how accounts created before
        Supabase Auth, or pre-provisioned via the CLI, get claimed). Supabase only issues
        tokens for confirmed emails, so the email is proven.
@@ -47,8 +81,7 @@ def _find_or_create_user(db: Session, c: AuthClaims) -> User:
     user = db.scalar(select(User).where(User.auth_id == c.auth_id))
     if user is not None:
         if user.email != c.email:  # changed their email in Supabase
-            user.email = c.email
-            db.commit()
+            _follow_email_change(db, user, c.email)
         return user
 
     user = db.scalar(select(User).where(func.lower(User.email) == c.email))

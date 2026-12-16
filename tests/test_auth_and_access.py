@@ -245,6 +245,70 @@ def test_existing_account_is_linked_by_email(client, db_session_factory):
         assert db.query(User).count() == 1
 
 
+def test_email_change_in_supabase_updates_our_row(client, db_session_factory):
+    """A user who changes their email in Supabase gets the new email here too."""
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "before@x.com"))
+    me = client.get("/api/me", headers=auth_headers(auth_id, "after@x.com")).json()
+    assert me["email"] == "after@x.com"
+    with db_session_factory() as db:
+        assert db.query(User).count() == 1
+
+
+@pytest.mark.parametrize("taken_as", ["dad@x.com", "Dad@X.com"])
+def test_email_change_to_an_address_another_user_has_keeps_the_old_email(
+    client, db_session_factory, caplog, taken_as
+):
+    """#13 item 3: user A changes their Supabase email to an address another ``users`` row
+    already has (pre-created by the CLI, or a former account). A keeps signing in with
+    the old email in our row, instead of a 500 on every request; the other row is
+    untouched."""
+    with db_session_factory() as db:
+        other = User(email=taken_as, display_name="Pre-made")
+        db.add(other)
+        db.commit()
+        other_id = other.id
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    changed = auth_headers(auth_id, "dad@x.com")
+    with caplog.at_level("WARNING", logger="baby_sleep.auth"):
+        r = client.get("/api/me", headers=changed)
+    assert r.status_code == 200
+    assert r.json()["email"] == "new@x.com"
+    [record] = [r for r in caplog.records if r.name == "baby_sleep.auth"]
+    assert client.get("/api/me", headers=changed).status_code == 200  # not just once
+
+    with db_session_factory() as db:
+        mine = db.query(User).filter_by(auth_id=auth_id).one()
+        assert mine.email == "new@x.com"
+        theirs = db.get(User, other_id)
+        assert theirs is not None
+        assert (theirs.email, theirs.auth_id) == (taken_as, None)
+        assert db.query(User).count() == 2
+
+    message = record.getMessage()
+    assert str(mine.id) in message and str(other_id) in message
+    assert "@" not in message  # user ids only, never an email (#133)
+
+
+def test_email_clash_found_only_at_commit_is_handled(client, db_session_factory, monkeypatch):
+    """The other row can appear between the check and the save (two requests at once).
+    The database's unique email then refuses the save; that is handled the same way."""
+    from baby_sleep import deps
+
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    monkeypatch.setattr(deps, "_email_used_by_another_user", lambda db, user, email: None)
+    r = client.get("/api/me", headers=auth_headers(auth_id, "dad@x.com"))
+    assert r.status_code == 200
+    assert r.json()["email"] == "new@x.com"
+
+
 def test_update_me(client, signup):
     h = signup("p@x.com")
     r = client.patch(
