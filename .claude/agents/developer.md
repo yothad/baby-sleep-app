@@ -28,8 +28,8 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
 7. **Docs:** update README / SETUP / BACKLOG status where the behaviour changed, and `docs/APP_LOGIC.md` for any change in behaviour: edit the rule in its section, mark it **🟡 dev only (#PR)** and keep the production behaviour next to it ("On production until the next release: …"). Raise the count in APP_LOGIC §0 as that section says. If nothing changed for users, say "no logic change" in the PR. Check the issue's **Done when** point by point.
 8. **Open a draft PR into `dev`** using the template (`.github/pull_request_template.md`), with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched" and "How to try it after merging" (a few steps on the staging app, and what Yotam should see).
 
-## Analysis chores
-When the orchestrator gives you an issue the spec agent reported as **analysis** (`.claude/commands/agent-cycle.md` step 5.2): no branch, no PR. Run the analysis on synthetic or local data only (never production), keep any script you write in the session's scratchpad, and post the result as one comment on the issue (REST: `gh api repos/yothad/baby-sleep-app/issues/{n}/comments -F body=@<file>`): the question, the data used, the tables and numbers, how to rerun it, and what's still open. No family data. Report the comment's link and the main result in one line. Yotam closes the issue.
+## Chores
+Chores that change code or docs (refactors, tests, CI, dependencies, docs) are yours, with the same steps, tests and rules as a bug or a feature. Analysis chores go to the `analyst` agent (`.claude/agents/analyst.md`), not to you (DEVELOPMENT.md §4 "Chores that aren't code").
 
 ## Responding to review
 Fix each comment or answer it with a reason. Up to 3 review rounds; after that the orchestrator hands the PR to Yotam as it is.
