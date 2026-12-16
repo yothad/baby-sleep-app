@@ -292,21 +292,92 @@ def test_email_change_to_an_address_another_user_has_keeps_the_old_email(
     assert "@" not in message  # user ids only, never an email (#133)
 
 
-def test_email_clash_found_only_at_commit_is_handled(client, db_session_factory, monkeypatch):
+def test_email_clash_found_only_at_commit_is_handled(
+    client, db_session_factory, monkeypatch, caplog
+):
     """The other row can appear between the check and the save (two requests at once).
-    The database's unique email then refuses the save; that is handled the same way."""
+    The database's unique email then refuses the save; after the rollback the check runs
+    again, finds the other row, and the clash is handled the same way."""
     from baby_sleep import deps
+
+    with db_session_factory() as db:
+        other = User(email="dad@x.com", display_name="Pre-made")
+        db.add(other)
+        db.commit()
+        other_id = other.id
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    # The first check misses the other row (as if it were saved a moment later); the
+    # re-check after the rollback is the real one.
+    real_check = deps._email_used_by_another_user
+    calls = []
+
+    def misses_once(db, user, email):
+        calls.append(email)
+        return None if len(calls) == 1 else real_check(db, user, email)
+
+    monkeypatch.setattr(deps, "_email_used_by_another_user", misses_once)
+    with caplog.at_level("WARNING", logger="baby_sleep.auth"):
+        r = client.get("/api/me", headers=auth_headers(auth_id, "dad@x.com"))
+    assert r.status_code == 200
+    assert r.json()["email"] == "new@x.com"
+    assert len(calls) == 2  # the re-check after the rollback ran
+
+    [record] = [r for r in caplog.records if r.name == "baby_sleep.auth"]
+    with db_session_factory() as db:
+        mine = db.query(User).filter_by(auth_id=auth_id).one()
+        assert mine.email == "new@x.com"
+    assert str(mine.id) in record.getMessage() and str(other_id) in record.getMessage()
+
+
+def test_unexplained_refusal_of_an_email_change_is_not_hidden(db_session_factory, monkeypatch):
+    """If the database refuses the new email but no other row has it, the refusal has
+    another cause: it is raised (a 500), not logged as a clash with "user None"."""
+    from sqlalchemy.exc import IntegrityError
+
+    from baby_sleep import deps
+    from baby_sleep.security import AuthClaims
 
     with db_session_factory() as db:
         db.add(User(email="dad@x.com", display_name="Pre-made"))
         db.commit()
-    auth_id = uuid.uuid4()
-    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+        claims = AuthClaims(
+            auth_id=uuid.uuid4(), email="new@x.com", display_name=None, account_type=None
+        )
+        user = deps._find_or_create_user(db, claims)
+        # Both checks miss, so nothing explains the refusal.
+        monkeypatch.setattr(deps, "_email_used_by_another_user", lambda db, user, email: None)
+        with pytest.raises(IntegrityError):
+            deps._follow_email_change(db, user, "dad@x.com")
 
-    monkeypatch.setattr(deps, "_email_used_by_another_user", lambda db, user, email: None)
-    r = client.get("/api/me", headers=auth_headers(auth_id, "dad@x.com"))
-    assert r.status_code == 200
-    assert r.json()["email"] == "new@x.com"
+
+def test_old_email_left_by_a_clash_cannot_take_over_the_account(client, db_session_factory):
+    """Must-fix from the #289 review. After a clash, A's row keeps the old email
+    (``new@x.com``), which A's Supabase account no longer has. Whoever signs up in
+    Supabase with that address next (a new Supabase id) must not get A's row and babies:
+    a row already linked to one Supabase account is never moved to another one."""
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    a_id = uuid.uuid4()
+    a_old = auth_headers(a_id, "new@x.com")
+    assert client.get("/api/me", headers=a_old).status_code == 200
+    r = client.post("/api/babies", json={"name": "Zed", "birth_date": "2026-02-18"}, headers=a_old)
+    assert r.status_code == 201, r.text
+    a_now = auth_headers(a_id, "dad@x.com")  # A changes their email: a clash
+    assert client.get("/api/me", headers=a_now).status_code == 200
+
+    stranger = auth_headers(uuid.uuid4(), "new@x.com")  # a new account for the old inbox
+    r = client.get("/api/me", headers=stranger)
+    assert r.status_code == 409
+    assert "Zed" not in r.text
+
+    me = client.get("/api/me", headers=a_now).json()  # A still has their baby
+    assert [b["name"] for b in me["babies"]] == ["Zed"]
+    with db_session_factory() as db:
+        assert db.query(User).filter_by(auth_id=a_id).one().email == "new@x.com"
+        assert db.query(User).count() == 2  # no row for the stranger
 
 
 def test_update_me(client, signup):
