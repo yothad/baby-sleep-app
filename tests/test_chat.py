@@ -263,8 +263,14 @@ def test_strong_emergency_skips_the_llm(client, world, chat) -> None:  # type: i
     assert fake.calls == []
 
 
+# The current time is part of the prompt (the "now" slot), so a fake answer's "4:12" counts
+# as a real number when the tests run at about 04:10 Israel time (#118). The tests that need
+# "4:12" to be made up fix the chatbot's clock at midday instead.
+MIDDAY = datetime(2026, 12, 16, 10, tzinfo=UTC)  # 12:00 in Israel
+
+
 def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:  # type: ignore[no-untyped-def]
-    fake = chat("She wakes at 4:12.\n<summary>Wakes 4:12.</summary>")
+    fake = chat("She wakes at 4:12.\n<summary>Wakes 4:12.</summary>", now=MIDDAY)
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
         headers=world.mom,
@@ -279,6 +285,7 @@ def test_retry_can_fix_the_answer(client, world, chat) -> None:  # type: ignore[
     chat(
         "She wakes at 4:12.\n<summary>x</summary>",
         "I don't have her wake time yet.\n<summary>No wake data.</summary>",
+        now=MIDDAY,
     )
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
