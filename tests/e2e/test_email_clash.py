@@ -6,11 +6,13 @@ so in /api/me (``email_not_updated``); the app tells the parent once per session
 with both addresses.
 
 Also the 409 for a new Supabase account whose email is on a row linked to another one: the
-app shows its own words for the 409's ``code`` under the log-in form (QA on #289).
+app shows its own words for the 409's ``code`` under the log-in form, or under the
+sign-up form when an invite link opened the app (QA on #289).
 """
 
 import uuid
 from dataclasses import replace
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect
 
@@ -78,10 +80,27 @@ def _new_login_for_a_linked_email(app: App) -> Person:
     return app.auth.add(replace(family.parent, auth_id=uuid.uuid4()))
 
 
-def _check_refused_login(app: App, lang: str, words: str) -> None:
-    page = app.open(_new_login_for_a_linked_email(app), lang=lang)
+def _invite_link_path(app: App) -> str:
+    """The path of a pending invitation link (from another family, to a new email)."""
+    inviter = app.new_family("Noa")
+    body = {"email": new_person("invited").email, "role": "parent"}
+    invite = inviter.api.post(f"/api/babies/{inviter.baby_id}/invitations", json=body)
+    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+    return f"/?invite={token}"
+
+
+def _check_refused_login(app: App, lang: str, words: str, *, invite: bool = False) -> None:
+    """The refused login's words stay on the screen. With a pending invite link the sign-up
+    tab is shown (QA S3 on #289), so the words go under that form instead."""
+    person = _new_login_for_a_linked_email(app)
+    path = _invite_link_path(app) if invite else "/"
+    page = app.open(person, lang=lang, path=path)
     expect(page.locator("#view-auth")).to_be_visible()
-    notice = page.locator("#login-error")
+    if invite:
+        expect(page.locator("#invite-banner")).to_be_visible()
+        expect(page.locator("#signup-form")).to_be_visible()
+    notice = page.locator("#signup-error" if invite else "#login-error")
+    expect(notice).to_be_visible()
     expect(notice).to_have_text(words)
     page.wait_for_timeout(4000)  # longer than a toast lasts: the words stay
     expect(notice).to_have_text(words)
@@ -94,3 +113,11 @@ def test_new_login_for_a_linked_email_is_told_why(app: App) -> None:
 
 def test_new_login_for_a_linked_email_is_told_why_in_hebrew(app: App) -> None:
     _check_refused_login(app, "he", he("auth.err.emailLinkedElsewhere"))
+
+
+def test_new_login_for_a_linked_email_with_an_invite_link(app: App) -> None:
+    _check_refused_login(app, "en", en("auth.err.emailLinkedElsewhere"), invite=True)
+
+
+def test_new_login_for_a_linked_email_with_an_invite_link_in_hebrew(app: App) -> None:
+    _check_refused_login(app, "he", he("auth.err.emailLinkedElsewhere"), invite=True)

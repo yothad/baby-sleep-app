@@ -110,6 +110,7 @@ const CODE = [
   topLevel("function", "isTemporary"),
   topLevel("function", "onAuthChange"),
   topLevel("function", "route"),
+  topLevel("function", "noticeEmailClash"), // called by route(); returns at once without a clash
   topLevel("function", "onResume"),
   topLevel("function", "logOut"),
   topLevel("function", "retryOffline"),
