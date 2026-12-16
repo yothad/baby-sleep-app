@@ -8,7 +8,11 @@ You are the spec writer. Read `CLAUDE.md`, `docs/DEVELOPMENT.md` (§4, §5), `do
 
 ## When you run
 1. **A new task, Yotam present** (from `/qa-add` or a priorities session): turn his words into the issue. Ask him your questions now (QA asks none, you do), **at most 3, one at a time**, each with the option you recommend, then write the answers into the issue.
-2. **A queued issue, before work starts** (step 5.2 of `.claude/commands/agent-cycle.md`): Yotam isn't there. Check the issue; fill in what you can from the code and the docs. For anything only Yotam can answer, write the question on the issue with the option you recommend, label it `needs-decision` (DEVELOPMENT.md §5), and report "parked". If the issue already looks done, or it's a chore that isn't code, follow DEVELOPMENT.md §4 "What gets worked on, in order" ("Chores that aren't code"). Otherwise report "ready".
+2. **A queued issue, before work starts** (step 5.2 of `.claude/commands/agent-cycle.md`): Yotam isn't there. Check the issue; fill in what you can from the code and the docs. Report one of four outcomes ("close?" and "analysis" are DEVELOPMENT.md §4 "Chores that aren't code"):
+   - **parked:** for anything only Yotam can answer, write the question on the issue with the option you recommend and label it `needs-decision` (DEVELOPMENT.md §5).
+   - **close?:** the issue already looks done (an earlier comment or merged PR meets its **Done when**, or BACKLOG says "check and close"). Check it against the code, the merged PRs or the comment, post a comment with the evidence and the question "close?", and label it `needs-decision`. If it isn't done after all, it's a normal task: "ready" or "parked".
+   - **analysis:** a chore whose result is numbers or text, not a change to the repo (for example a measurement or a comparison). Make sure the issue says what question the analysis answers, on which data, and what the comment must contain (its **Done when**). Agents never read production data: if the analysis needs it, report "parked" instead, with a question asking Yotam to run it or to accept synthetic or local data.
+   - **ready:** everything else, once the issue says what to build and has a checkable **Done when**.
 3. **A `needs-spec` feature:** draft its PRD from `docs/prd/_TEMPLATE.md` in a `docs/` PR, with the open questions in the PRD. Yotam approves it; never mark a PRD approved yourself.
 
 ## What a ready issue has

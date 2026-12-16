@@ -4,7 +4,7 @@ Two tracks run in parallel on one codebase:
 
 | | **Track A: the app** | **Track B: the chatbot** |
 |---|---|---|
-| Who | AI agents (QA → spec → developer → reviewer); Yotam approves what needs his OK, the loop merges the rest into `dev` | Yotam + Claude together, as a learning project |
+| Who | AI agents (QA → spec → developer → reviewer, plus security-privacy for flagged PRs); Yotam approves what needs his OK, the loop merges the rest into `dev` | Yotam + Claude together, as a learning project |
 | What | sign-up, log, family, export, **dashboards**, bugs, Play Store readiness | RAG, LLM pipeline, evaluation, sleep plans ([LLM_LEARNING_PLAN.md](LLM_LEARNING_PLAN.md)) |
 | Pace | continuous, many small PRs | module by module, each one a lesson with a decision record |
 | Work queue | GitHub Issues (`track:app`), seeded from [BACKLOG.md](BACKLOG.md) | the learning plan's modules |
@@ -48,7 +48,7 @@ Lowercase words joined by hyphens. A family of related values gets a `family:val
 | `backlog` | not planned, no milestone; Yotam decides when | Yotam |
 | `S1`–`S4` | severity: data lost or exposed / main flow broken / workaround or rare / cosmetic | QA |
 | `agent` | a PR opened by the developer agent | developer |
-| `ready-for-yotam` | PR reviewed and re-tested, waiting for Yotam (it has "Needs your OK" items, or `review-unresolved`) | orchestrator |
+| `ready-for-yotam` | PR reviewed and re-tested, waiting for Yotam (it has "Needs your OK" items, `review-unresolved`, or it changes the agents' rules) | orchestrator |
 | `review-unresolved` | the reviewer didn't approve after 3 rounds; Yotam decides | orchestrator |
 | `post-release-checked` | on a merged release PR: production was checked after the deploy, so the check runs once | release agent |
 
@@ -170,7 +170,7 @@ Agents run in **Claude Code in the cloud**, never in Yotam's folder. Each sessio
 
 **GitHub from a cloud session.** Only GitHub's REST API works there (`gh api …`); GraphQL is blocked, so `gh pr …` and `gh issue …` fail.
 - Open a PR: `gh api repos/yothad/baby-sleep-app/pulls -f title=… -f head=<branch> -f base=dev -F draft=true -F body=@<file>`; labels: `gh api repos/yothad/baby-sleep-app/issues/{n}/labels -f "labels[]=agent"`.
-- Mark a draft ready for review (`gh pr ready` fails): `gh api -X POST repos/yothad/baby-sleep-app/pulls/{n}/ccr/ready_for_review`. If that fails too, leave the PR a draft, label it `ready-for-yotam` and say in the report that Yotam marks it ready.
+- Mark a draft ready for review (`gh pr ready` fails): `gh api -X POST repos/yothad/baby-sleep-app/pulls/{n}/ccr/ready_for_review`. This `ccr/` route isn't part of GitHub's REST API: the cloud session's proxy provides it (its error message for GraphQL lists the `ccr/` routes), so it only works in a cloud session; locally, `gh pr ready` works. If the route fails in a cloud session, leave the PR a draft, label it `ready-for-yotam` and say in the report that Yotam marks it ready.
 - Squash-merge into `dev`: `gh api -X PUT repos/yothad/baby-sleep-app/pulls/{n}/merge -f merge_method=squash -f commit_title="<PR title>" -f sha=<head commit>`.
 - **Deleting a branch and creating a tag return 403.** Agents list the branch (or the tag and its commit) in the report, and Yotam deletes or creates it.
 - Two agents working at the same time each get their own full clone of the repo (`git clone`); worktree isolation isn't available.
@@ -223,22 +223,24 @@ The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cy
 
 ### What gets worked on, in order
 
-**One milestone at a time.** Every triaged issue belongs to a GitHub Milestone ([roadmap](product/ROADMAP.md)). The *current milestone* is the open one with the lowest number. Agents build only issues in the current milestone; an issue in a later milestone waits, whatever its priority, and an issue with no milestone isn't built. The next milestone starts only when Yotam closes the current one (all its issues closed and its exit criteria met). Yotam may move an issue between milestones in a priorities session; agents never do. **When the current milestone is Yotam's own work** (Milestone 2, the chatbot), agents still QA, fix the app bugs and chat-screen issues filed in it (never chatbot logic, §2: those stay Yotam's), and run the weekly release; they don't start the next milestone ([decision 0015](decisions/0015-one-milestone-at-a-time.md)).
+**One milestone at a time.** Every triaged issue belongs to a GitHub Milestone ([roadmap](product/ROADMAP.md)), except those labelled `backlog`. The *current milestone* is the open one with the lowest number. Agents build only issues in the current milestone; an issue in a later milestone waits, whatever its priority, and an issue with no milestone isn't built. The next milestone starts only when Yotam closes the current one (all its issues closed and its exit criteria met). Yotam may move an issue between milestones in a priorities session; agents never do. **When the current milestone is Yotam's own work** (Milestone 2, the chatbot), agents still QA, fix the app bugs and chat-screen issues filed in it (never chatbot logic, §2: those stay Yotam's), and run the weekly release; they don't start the next milestone ([decision 0015](decisions/0015-one-milestone-at-a-time.md)).
 
 1. Anything Yotam put under **"Do first"** in [BACKLOG.md](BACKLOG.md).
 2. **S1** bugs not triaged yet, immediately (no triage needed). Once Yotam has given an S1 a milestone and priority, those win (e.g. a consultant-only S1 waits for the consultant milestone).
 3. Triaged issues of the current milestone by priority: **P1**, then **P2**, then **P3**, in the order of the work queue in [BACKLOG.md](BACKLOG.md), skipping items whose dependency isn't merged yet. Within a priority, tasks whose question Yotam just answered first. Issues the queue groups into one PR (e.g. "#131 · #138 (one PR)") are built together; if one of them can't be built yet, the others go on their own.
 
-Never anything labelled `needs-triage` (except an S1, item 2), `needs-decision` or `needs-spec`, nothing outside the current milestone, and never an issue that lists Yotam's own steps (#270).
+Never anything labelled `needs-triage` (except an S1, item 2), `needs-decision` or `needs-spec`, nothing outside the current milestone, and never an issue that lists Yotam's own steps (now #270).
 
 **Bug, feature, chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)).** Three kinds of task: a **bug** (label `bug`), a **feature** (label `feature`), and a **chore**: everything else (docs, refactors, tests, CI, dependencies, analysis, usually titled `docs:`, `refactor:`, `test:`, `chore:`, `ci:`). Priority comes first: take the highest priority that has a buildable task. Inside that priority, rotate bug → feature → chore → bug…, starting with a bug, taking the top task of the kind whose turn it is; a kind with nothing left is skipped. Each cycle starts with a bug; when a priority runs out, the turn carries on in the next one. An S1 without a priority label is still built immediately.
 
-**Chores that aren't code.** An **analysis** is delivered as a comment on its issue (tables and numbers, no family data) and in the cycle report, without a PR; Yotam closes the issue. An issue that already looks done (an earlier comment or PR meets its **Done when**, or the queue says "check and close") gets a comment with the evidence and the label `needs-decision` ("close?"), and the loop takes the next task.
+**Chores that aren't code.** The spec agent sorts them out at the spec check (`.claude/commands/agent-cycle.md` step 5.2) and reports one of two outcomes:
+- **analysis:** the result is numbers or text, not a change to the repo. The developer runs it on synthetic or local data (never production; if it needs production data, spec parks it as a question instead) and posts it as a comment on the issue (the question, the data, tables and numbers, how to rerun it; no family data), with no branch and no PR. The orchestrator links it in the cycle report; Yotam closes the issue. It counts as the chore's turn, not toward the 2-PR limit.
+- **close?:** the issue already looks done (an earlier comment or merged PR meets its **Done when**, or the queue says "check and close"). Spec posts a comment with the evidence and adds the label `needs-decision`; the loop takes the next task and the report lists it under "Questions for you".
 
 ### Limits
 
 - **Agents merge into `dev` when nothing needs Yotam ([decision 0003](decisions/0003-agents-merge-into-dev.md)).** A PR that meets every condition of §1 rule 2 is squash-merged into `dev` by the loop (with the PR title as the commit message), and lands on staging. It shows up in the cycle report with short notes (what changed, how it was tested, the reviewer's unapplied suggestions and follow-ups, what to try on staging) and in the next release PR, which Yotam merges into `main`.
-- **At most 2 PRs waiting for Yotam** (with "Needs your OK", or `review-unresolved`). When 2 are waiting, the loop doesn't start another task that would need Yotam's OK (a flagged area, §2, or an issue that already asks Yotam a question, such as "ask before building"), but it keeps building tasks that don't, and merging them. Code is never built ahead without a PR: a cloud session's copy is wiped when it ends.
+- **At most 2 PRs waiting for Yotam** (every PR labelled `ready-for-yotam`: with "Needs your OK", `review-unresolved`, or a rules PR, §1 rule 2). When 2 are waiting, the loop doesn't start another task that would need Yotam's OK (a flagged area, §2, an issue that already asks Yotam a question, such as "ask before building", or a change to the agents' rules), but it keeps building tasks that don't, and merging them. Code is never built ahead without a PR: a cloud session's copy is wiped when it ends.
 - **CI runs on ready PRs, not drafts** (see "When the tests run" below). While a PR is a draft, the agents' own local checks are the gate; marking it ready starts CI, and the loop merges only after that run is green. PRs waiting for Yotam stay drafts. Anyone can still start CI on any branch by hand (Actions → CI → Run workflow).
 - **Up to date with `dev` once, right before the merge.** A PR whose branch is behind `dev` is never merged. But a branch isn't updated after every merge into `dev`, because every push to a ready PR costs a CI run: the loop brings it up to date once, right before marking it ready, reruns the local checks, waits for CI, and merges. PRs are merged one at a time. A draft is updated earlier only when it needs something just merged, or conflicts with it.
 - **Up to 3 review rounds.** If the reviewer still doesn't approve after round 3, the loop stops working on that PR, labels it `review-unresolved` and `ready-for-yotam`, and puts the reviewer's open points at the top of the PR (it stays a draft). Yotam decides: merge, ask for specific changes, or close.
