@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
+from sqlalchemy import select
 
 from baby_sleep import security
 from baby_sleep.config import Settings
@@ -396,6 +397,50 @@ def test_me_tells_the_person_when_their_new_email_clashed(client, db_session_fac
     # The PATCH answer is the same profile, so it says it too.
     r = client.patch("/api/me", json={"display_name": "A"}, headers=changed)
     assert r.json()["email_not_updated"] == "dad@x.com"
+
+
+def test_family_member_of_a_clashing_user_gets_no_email_notice(client, db_session_factory):
+    """Security review on #289: the notice is only ever about the caller. B shares a baby
+    with A while A's email change clashes; B's /api/me has ``email_not_updated`` null."""
+    from baby_sleep.models import BabyMember, Role
+
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    a_id = uuid.uuid4()
+    a_old = auth_headers(a_id, "new@x.com")
+    r = client.post("/api/babies", json={"name": "Zed", "birth_date": "2026-02-18"}, headers=a_old)
+    assert r.status_code == 201, r.text
+    baby_id = uuid.UUID(r.json()["id"])
+    b = auth_headers(uuid.uuid4(), "mom@x.com")
+    b_me = client.get("/api/me", headers=b).json()
+    with db_session_factory() as db:
+        db.add(BabyMember(baby_id=baby_id, user_id=uuid.UUID(b_me["id"]), role=Role.PARENT))
+        db.commit()
+
+    a_now = auth_headers(a_id, "dad@x.com")  # A changes their email: a clash
+    assert client.get("/api/me", headers=a_now).json()["email_not_updated"] == "dad@x.com"
+    b_me = client.get("/api/me", headers=b).json()
+    assert [x["name"] for x in b_me["babies"]] == ["Zed"]
+    assert b_me["email_not_updated"] is None
+    assert "dad@x.com" not in str(b_me)
+
+
+def test_refused_relink_has_a_code_and_leaves_the_row_as_it_was(client, db_session_factory):
+    """The 409 for a new Supabase account with a linked row's email carries the fixed
+    ``code`` the app translates (QA on #289), and changes nothing on the existing row:
+    not its Supabase id, email or name (security review on #289)."""
+    first = uuid.uuid4()
+    h = auth_headers(first, "p@x.com", name="Parent")
+    assert client.get("/api/me", headers=h).status_code == 200
+
+    r = client.get("/api/me", headers=auth_headers(uuid.uuid4(), "P@x.com", name="Someone"))
+    assert r.status_code == 409
+    assert r.json()["code"] == "email_linked_elsewhere"
+    assert "another account" in r.json()["detail"]
+    with db_session_factory() as db:
+        [user] = db.scalars(select(User)).all()
+        assert (user.auth_id, user.email, user.display_name) == (first, "p@x.com", "Parent")
 
 
 def test_me_has_no_email_notice_after_a_normal_change_or_none(client):

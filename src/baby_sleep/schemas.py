@@ -175,8 +175,9 @@ class MeOut(BaseModel):
     account_type: AccountType
     babies: list[BabyOut]
     # Set when the person changed their email in Supabase to one another user here already
-    # has: they sign in with this new email, but ``email`` (used for invitations and the
-    # weekly summary) stays the old one. The app tells them (#13, #289).
+    # has: they sign in with this new email, but ``email`` stays the old one. The old one is
+    # what their family and consultant see in the family list, and what the "already a
+    # member" check of an invitation compares. The app tells them (#13, #289).
     email_not_updated: EmailStr | None = None
 
 
@@ -415,12 +416,17 @@ class SleepUpdate(SleepTags):
     notes: Text | None = Field(default=None, max_length=2000)
 
 
-class SleepRefusalOut(BaseModel):
-    """Body of a refused sleep change (409): the English ``detail`` as before, and the fixed
-    ``code`` the app translates (#112). A refusal with no code yet leaves ``code`` out."""
+# The 409 for a new Supabase account whose email is on a row linked to another one (#289).
+AccountRefusalCode = Literal["email_linked_elsewhere"]
+
+
+class RefusalOut(BaseModel):
+    """Body of a refused request (409): the English ``detail`` as before, and the fixed
+    ``code`` the app translates: a sleep change (#112) or a sign-in (#289). A refusal with
+    no code yet leaves ``code`` out."""
 
     detail: str
-    code: AnyRefusalCode | None = None
+    code: AnyRefusalCode | AccountRefusalCode | None = None
 
 
 class SleepOut(ORMModel):

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.db import get_db
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
+from baby_sleep.schemas import AccountRefusalCode
 from baby_sleep.security import AuthClaims, verify_access_token
 
 log = logging.getLogger("baby_sleep.auth")
@@ -72,7 +73,16 @@ def _follow_email_change(db: Session, user: User, new_email: str) -> None:
     )
 
 
-def _refuse_relink(user: User) -> HTTPException:
+class AccountConflict(HTTPException):
+    """A refused sign-in as a 409 with a fixed ``code``. ``main.refused_with_code`` answers it
+    with a ``RefusalOut``, so the app shows its own translated words, not the English text."""
+
+    def __init__(self, detail: str, code: AccountRefusalCode) -> None:
+        super().__init__(status_code=status.HTTP_409_CONFLICT, detail=detail)
+        self.code = code
+
+
+def _refuse_relink(user: User) -> AccountConflict:
     """409 for a new Supabase account whose email is on a user linked to another one.
 
     Why not re-link (as before #289): the email on our row may no longer be that person's.
@@ -84,9 +94,9 @@ def _refuse_relink(user: User) -> HTTPException:
     """
     # Our user id only: logs never carry an email or other personal data (#133).
     log.warning("Refused to link user %s to a new Supabase account; it has one", user.id)
-    return HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail="This email belongs to another account here. Please contact us to sort it out.",
+    return AccountConflict(
+        "This email belongs to another account here. Please contact us to sort it out.",
+        code="email_linked_elsewhere",
     )
 
 

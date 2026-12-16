@@ -557,6 +557,9 @@ async function route() {
   try { state.me = await api("/api/me"); } catch (e) {
     // Only a real "not signed in" answer leads to the log-in screen (apiFetch signs out on 401).
     if (isTemporary(e)) return showOffline(route);
+    // A new Supabase login whose email is on an account linked to another one (409, #289):
+    // our own words, kept under the log-in form, since a toast is gone before it's read.
+    if (e.code === "email_linked_elsewhere") return showAuth(t("auth.err.emailLinkedElsewhere"));
     toast(e.message); return showAuth();
   }
   noticeEmailClash();
@@ -627,7 +630,7 @@ function releaseCardSpace(card) {
 
 /** "Email not updated" (#13, #289): the person changed their email in Supabase to one another
  *  account here already has, so they sign in with the new email but this app keeps the old
- *  one (for invitations and the weekly summary). Told once per session (sessionStorage: a
+ *  one (what their family and consultant see in the family list). Told once per session (sessionStorage: a
  *  reload doesn't repeat it, reopening the app does), as long as the server says so. */
 function noticeEmailClash() {
   const clash = state.me.email_not_updated;

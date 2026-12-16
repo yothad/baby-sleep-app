@@ -1,11 +1,15 @@
 """The "Email not updated" notice (#13, #289), with the fake sign-in.
 
 A parent changes their email in Supabase to one another account here already has. The
-server keeps the old email on our row (for invitations and the weekly summary) and says so
-in /api/me (``email_not_updated``); the app tells the parent once per session, in a sheet
+server keeps the old email on our row (the one their family and consultant see) and says
+so in /api/me (``email_not_updated``); the app tells the parent once per session, in a sheet
 with both addresses.
+
+Also the 409 for a new Supabase account whose email is on a row linked to another one: the
+app shows its own words for the 409's ``code`` under the log-in form (QA on #289).
 """
 
+import uuid
 from dataclasses import replace
 
 from playwright.sync_api import expect
@@ -33,7 +37,8 @@ def test_parent_is_told_once_when_their_new_email_clashed(app: App) -> None:
     text = en("account.emailNotUpdated", new=changed.email, old=family.parent.email)
     expect(page.locator("#email-clash-text")).to_have_text(text)
     # The addresses keep their left-to-right order, also inside Hebrew (checked below).
-    expect(page.locator("#email-clash-text bdi")).to_have_count(2)
+    # (The new one twice: "couldn't be changed to {new}" and "you sign in with {new}".)
+    expect(page.locator("#email-clash-text bdi")).to_have_count(3)
     ok = page.locator("#email-clash-ok")
     box = ok.bounding_box()
     assert box is not None and box["height"] >= 44  # a finger-sized tap target
@@ -64,3 +69,28 @@ def test_no_notice_without_a_clash(app: App) -> None:
     page = app.open(family.parent)
     expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#email-clash-dialog")).to_be_hidden()
+
+
+def _new_login_for_a_linked_email(app: App) -> Person:
+    """A new Supabase account (a new id) with the email of a parent already linked here,
+    for example a sign-up after that parent's Supabase login was deleted."""
+    family = app.new_family("Maya")
+    return app.auth.add(replace(family.parent, auth_id=uuid.uuid4()))
+
+
+def _check_refused_login(app: App, lang: str, words: str) -> None:
+    page = app.open(_new_login_for_a_linked_email(app), lang=lang)
+    expect(page.locator("#view-auth")).to_be_visible()
+    notice = page.locator("#login-error")
+    expect(notice).to_have_text(words)
+    page.wait_for_timeout(4000)  # longer than a toast lasts: the words stay
+    expect(notice).to_have_text(words)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+
+
+def test_new_login_for_a_linked_email_is_told_why(app: App) -> None:
+    _check_refused_login(app, "en", en("auth.err.emailLinkedElsewhere"))
+
+
+def test_new_login_for_a_linked_email_is_told_why_in_hebrew(app: App) -> None:
+    _check_refused_login(app, "he", he("auth.err.emailLinkedElsewhere"))
