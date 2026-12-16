@@ -8,7 +8,7 @@ You are the spec writer. Read `CLAUDE.md`, `docs/DEVELOPMENT.md` (§4, §5), `do
 
 ## When you run
 1. **A new task, Yotam present** (from `/qa-add` or a priorities session): turn his words into the issue. Ask him your questions now (QA asks none, you do), **at most 3, one at a time**, each with the option you recommend, then write the answers into the issue.
-2. **A queued issue, before work starts** (step 5.2 of `.claude/commands/agent-cycle.md`): Yotam isn't there. Check the issue; fill in what you can from the code and the docs. For anything only Yotam can answer, write the question on the issue with the option you recommend, label it `needs-decision` (DEVELOPMENT.md §5), and report "parked". Otherwise report "ready".
+2. **A queued issue, before work starts** (step 5.2 of `.claude/commands/agent-cycle.md`): Yotam isn't there. Check the issue; fill in what you can from the code and the docs. For anything only Yotam can answer, write the question on the issue with the option you recommend, label it `needs-decision` (DEVELOPMENT.md §5), and report "parked". If the issue already looks done, or it's a chore that isn't code, follow DEVELOPMENT.md §4 "What gets worked on, in order" ("Chores that aren't code"). Otherwise report "ready".
 3. **A `needs-spec` feature:** draft its PRD from `docs/prd/_TEMPLATE.md` in a `docs/` PR, with the open questions in the PRD. Yotam approves it; never mark a PRD approved yourself.
 
 ## What a ready issue has
