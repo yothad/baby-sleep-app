@@ -12,7 +12,7 @@ the PRD. Synthetic family only.
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, days_ago_at, show_log_day
+from tests.e2e.harness import App, days_ago_at, new_person, show_log_day
 
 DAY_BG = "rgb(11, 10, 15)"  # --bg by day: #0b0a0f
 VIOLET = "rgb(169, 153, 238)"  # --accent by day: #a999ee
@@ -57,7 +57,8 @@ def test_the_day_look_is_black_and_violet(app: App) -> None:
 @pytest.mark.parametrize("width", [320, 360])
 def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     """The main screen, its sheets, the log, one sleep with a comment, the delete question,
-    Notes, family, trends, the weekly summary, add several, the chat, Account and "Fix start
+    Notes, family (with a pending invitation, #318), Change date, the invite sheet for a
+    consultant, trends, the weekly summary, add several, the chat, Account and "Fix start
     time" of a running sleep (#314)."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
@@ -117,10 +118,29 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     _check(page, "notes")
     page.click("#notes-close")
 
+    # The people sheets (#318): the invite sheet for a consultant, then (with a consultant
+    # and a pending invitation, which take the last seats) the rows and Change date.
     page.click("#tab-more")
     page.click("#family-btn")
-    expect(page.locator("#invite-form")).to_be_visible()
-    _check(page, "family")
+    page.click("#invite-open")
+    expect(page.locator("#invite-dialog")).to_be_visible()
+    page.locator("#invite-role label:has(input[value=consultant])").click()
+    expect(page.locator("#invite-until-label")).to_be_visible()
+    _check(page, "invite a consultant")
+    page.click("#invite-cancel")
+    page.click("#family-close")
+    app.add_consultant(family)
+    family.api.post(
+        f"/api/babies/{family.baby_id}/invitations",
+        json={"email": new_person("partner").email, "role": "parent"},
+    )
+    page.click("#family-btn")
+    expect(page.locator("#pending-list [data-act=revoke]")).to_be_visible()
+    _check(page, "family, with a pending invitation")
+    page.click("#member-list [data-act=until]")
+    expect(page.locator("#until-dialog")).to_be_visible()
+    _check(page, "change date")
+    page.click("#until-cancel")
     page.click("#family-close")
 
     page.click("#trends-btn")

@@ -3892,55 +3892,118 @@ async function onConfirmDelete() {
 function closeDeleteConfirm() { deleting = null; $("delete-dialog").close(); }
 
 // ---------------- family sheet ----------------
-async function openFamily(preselectRole) {
+// "Quiet night" (#318, drawing Family): the people as hairline rows in two groups, Parents
+// and Consultant, then the pending invitations, and Invite someone (opens the invite sheet).
+// Who sees which button is as before; only the layout changed.
+async function openFamily() {
   $("family-title").textContent = t("family.titleOf", { baby: isolate(state.baby.name) });
+  $("family-intro").textContent = t("family.intro", { baby: isolate(state.baby.name) });
   $("family-error").textContent = "";
-  $("invite-result").hidden = true;
   if (!$("family-dialog").open) $("family-dialog").showModal();
-  await renderFamily(preselectRole);
+  await renderFamily();
 }
-async function renderFamily(preselectRole) {
+/** Whole days from today to the end date `iso`, on the phone's calendar: the end date's day
+ *  minus today's (an end at 23:59 tomorrow is 1, today is 0). Display only: whether access
+ *  has ended is the server's has_access, never this. `now` is for tests. Used by the family
+ *  rows, and meant for the consultant home (#319). */
+function daysLeft(iso, now = new Date()) {
+  const end = new Date(iso);
+  const day = (d) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  return Math.round((day(end) - day(now)) / 864e5);
+}
+/** "30 days left", "1 day left", or "last day today" (0 or less), in the app's language. */
+function daysLeftText(iso, now = new Date()) {
+  const n = daysLeft(iso, now);
+  return n <= 0 ? t("family.lastDay") : tn("family.daysLeft", n, { n });
+}
+/** One person's row: name, "(you)", email, and for a consultant "until {date} · {n} days
+ *  left", or "access ended" (from the server's has_access) in the warning colour. */
+function personRow(x, buttons) {
+  let sub = `<span class="sub">${emailHtml(x.email)}</span>`;
+  if (x.role === "consultant") {
+    sub += !x.has_access
+      ? `<span class="sub ended">${t("family.accessEnded")}</span>`
+      : `<span class="sub">${x.access_until ? `${t("family.until", { date: fmtDate(x.access_until) })} · ${daysLeftText(x.access_until)}` : t("family.noEndDate")}</span>`;
+  }
+  return `<li class="person"><span class="who"><span class="name">${isolate(escapeHtml(x.display_name))}${x.is_me ? t("family.youSuffix") : ""}</span>${sub}</span>`
+    + (buttons.length ? `<span class="acts">${buttons.join("")}</span>` : "") + "</li>";
+}
+/** A group's heading: "PARENTS · can log and edit". */
+function peopleLabel(group, can) {
+  return `<h4 class="people-label"><span class="people-group">${t(group)}</span> · ${t(can)}</h4>`;
+}
+async function renderFamily() {
   const myMembership = state.me.babies.find((b) => b.id === state.baby.id);
   // A consultant whose access ended can only see/extend their own access.
   if (myMembership && !myMembership.has_access) {
-    $("member-list").innerHTML = `<li><span class="who"><span>${t("family.yourAccessEnded", { date: myMembership.access_until ? fmtDate(myMembership.access_until) : "" })}</span><span class="sub">${t("family.extendHint")}</span></span><button class="act" data-act="extend-self">${t("family.extend")}</button></li>`;
-    $("pending-wrap").hidden = true; $("invite-form").hidden = true;
+    $("member-list").innerHTML = `<ul class="member-list"><li class="person"><span class="who"><span class="name">${t("family.yourAccessEnded", { date: myMembership.access_until ? fmtDate(myMembership.access_until) : "" })}</span><span class="sub">${t("family.extendHint")}</span></span><span class="acts"><button class="act" data-act="extend-self">${t("family.extend")}</button></span></li></ul>`;
+    $("pending-wrap").hidden = true; $("invite-open").hidden = true; $("family-intro").hidden = true;
     $("member-list").querySelector("[data-act=extend-self]").addEventListener("click", () => openUntil({ id: null, self: true, access_until: myMembership.access_until }));
     return;
   }
+  $("family-intro").hidden = false;
   let m;
   try { m = state.members = await api(babyPath("/members")); }
   catch (e) { $("family-error").textContent = e.message; return; }
   const me = m.members.find((x) => x.is_me);
-  $("member-list").innerHTML = m.members.map((x) => {
-    let sub = emailHtml(x.email);
-    if (x.role === "consultant") {
-      sub += x.has_access
-        ? ` · ${x.access_until ? t("family.until", { date: fmtDate(x.access_until) }) : t("family.noEndDate")}`
-        : ` · <span class="ended">${t("family.accessEnded")}</span>`;
-    }
+  const parents = m.members.filter((x) => x.role === "parent");
+  const consultants = m.members.filter((x) => x.role === "consultant");
+  const row = (x) => {
     const acts = [];
     if (x.role === "consultant" && (isParent() || x.is_me)) acts.push(`<button class="act" data-act="until" data-id="${x.id}">${t(x.has_access ? "family.changeDate" : "family.extend")}</button>`);
     if (x.role === "consultant" && isParent() && !x.is_me) acts.push(`<button class="act danger" data-act="remove" data-id="${x.id}">${t("family.remove")}</button>`);
-    if (x.is_me && (x.role === "consultant" || m.members.filter((y) => y.role === "parent").length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">${t("family.leave")}</button>`);
-    return `<li><span class="who"><span>${isolate(escapeHtml(x.display_name))}${x.is_me ? t("family.youSuffix") : ""} <span class="badge ${x.role}">${t(`role.badge.${x.role}`)}</span></span><span class="sub ${x.role === "consultant" && !x.has_access ? "ended" : ""}">${sub}</span></span>${acts.join("")}</li>`;
-  }).join("");
+    if (x.is_me && (x.role === "consultant" || parents.length > 1)) acts.push(`<button class="act danger" data-act="leave" data-id="${x.id}">${t("family.leave")}</button>`);
+    return personRow(x, acts);
+  };
+  $("member-list").innerHTML = peopleLabel("family.parents", "family.parentsCan")
+    + `<ul class="member-list">${parents.map(row).join("")}</ul>`
+    + (consultants.length ? peopleLabel("family.consultants", "family.consultantsCan") + `<ul class="member-list">${consultants.map(row).join("")}</ul>` : "");
 
   $("pending-wrap").hidden = !m.invitations.length;
-  $("pending-list").innerHTML = m.invitations.map((i) => `<li><span class="who"><span>${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: isolate(escapeHtml(i.invited_by)) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button>` : ""}</li>`).join("");
+  $("pending-list").innerHTML = m.invitations.map((i) => `<li class="person"><span class="who"><span class="name">${emailHtml(i.email)} <span class="badge ${i.role}">${t(`role.badge.${i.role}`)}</span></span><span class="sub">${i.invited_by ? t("family.invitedBy", { who: isolate(escapeHtml(i.invited_by)) }) : t("family.invited")} · ${t("family.expires", { date: fmtDate(i.expires_at) })}</span></span>${isParent() ? `<span class="acts"><button class="act danger" data-act="revoke" data-id="${i.id}">${t("common.cancel")}</button></span>` : ""}</li>`).join("");
 
-  const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
-  const f = $("invite-form");
-  f.hidden = !(canParent || canCons);
-  f.querySelector('input[value="parent"]').parentElement.hidden = !canParent;
-  f.querySelector('input[value="consultant"]').parentElement.hidden = !canCons;
-  const role = preselectRole && (preselectRole === "parent" ? canParent : canCons) ? preselectRole : (canParent ? "parent" : "consultant");
-  f.querySelector(`input[value="${role}"]`).checked = true;
-  f.querySelector('input[value="parent"]').nextElementSibling.textContent = t(isParent() ? "role.partner" : "role.parent");
-  syncInviteRole();
+  $("invite-open").hidden = !(m.can_invite_parent || m.can_invite_consultant);
+  if ($("invite-dialog").open) applyInviteRoles(m); // after a send: the seats left now
 
   $("member-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onMemberAction(b.dataset.act, b.dataset.id, me)));
   $("pending-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onRevoke(b.dataset.id)));
+}
+
+// ---------------- invite sheet ----------------
+/** Opens "Invite someone" (#318) over the Family sheet, or alone from the invite card, with
+ *  `preselectRole` chosen when this person may invite it. `m`: the family's GET …/members
+ *  (who may be invited); renderFamily keeps the latest in state.members. */
+function openInvite(preselectRole, m = state.members) {
+  $("invite-form").reset();
+  $("invite-result").hidden = true; $("invite-send-error").textContent = "";
+  $("invite-cancel").textContent = t("common.cancel");
+  // A consultant invites parents only: "Parent", not "Partner".
+  $("invite-form").querySelector('input[value="parent"]').nextElementSibling.querySelector("strong").textContent = t(isParent() ? "role.partner" : "role.parent");
+  applyInviteRoles(m, preselectRole);
+  $("invite-dialog").showModal();
+}
+/** Shows the role cards this person may invite now (`m`: GET …/members), choosing
+ *  `preselectRole`, else the one already chosen, else the first allowed. With no seat left
+ *  (after a send took the last one) only the result and Close stay, as the old Family sheet
+ *  hid its form. */
+function applyInviteRoles(m, preselectRole) {
+  const canParent = m.can_invite_parent, canCons = m.can_invite_consultant;
+  const f = $("invite-form");
+  f.querySelector('input[value="parent"]').closest("label").hidden = !canParent;
+  f.querySelector('input[value="consultant"]').closest("label").hidden = !canCons;
+  const any = canParent || canCons;
+  for (const el of [$("invite-role"), f.email.closest("label"), f.querySelector("button[type=submit]")]) el.hidden = !any;
+  if (!any) { $("invite-until-label").hidden = true; return; }
+  const allowed = (r) => (r === "parent" ? canParent : canCons);
+  const role = [preselectRole, f.role.value].find((r) => r && allowed(r)) || (canParent ? "parent" : "consultant");
+  f.querySelector(`input[value="${role}"]`).checked = true;
+  syncInviteRole();
+}
+/** The invite card's Invite on Today: the invite sheet alone, its role chosen. */
+async function openInviteFromCard() {
+  try { state.members = await api(babyPath("/members")); }
+  catch (e) { toast(e.message); return; }
+  openInvite($("invite-card").dataset.role);
 }
 function syncInviteRole() {
   const f = $("invite-form");
@@ -3955,7 +4018,7 @@ async function onInvite(ev) {
   const f = ev.target, btn = f.querySelector("button[type=submit]");
   const body = { email: f.email.value.trim(), role: f.role.value };
   if (body.role === "consultant") body.access_until = endOfDayIso(f.access_until.value);
-  busy(btn, true); $("family-error").textContent = "";
+  busy(btn, true); $("invite-send-error").textContent = "";
   try {
     const inv = await api(babyPath("/invitations"), { method: "POST", body });
     f.email.value = "";
@@ -3963,9 +4026,10 @@ async function onInvite(ev) {
     res.hidden = false;
     res.innerHTML = inviteResultHtml(inv, 0);
     wireCopyButtons(res, [inv]);
+    $("invite-cancel").textContent = t("common.close"); // it was sent: nothing to cancel
     store.set(`inviteCardDismissed:${state.baby.id}`, "1");
-    await renderFamily();
-  } catch (e) { $("family-error").textContent = e.message; }
+    await renderFamily(); // the Family sheet (behind, or for later) and the seats left
+  } catch (e) { $("invite-send-error").textContent = e.message; }
   finally { busy(btn, false); }
 }
 /** What happened to one invitation's email, with a button that copies its link. email_sent is
@@ -4269,7 +4333,7 @@ $("more-families").addEventListener("click", route);
 $("more-notes").addEventListener("click", openNotes);
 $("today-notes").addEventListener("click", openNotes);
 document.querySelectorAll(".families-open").forEach((b) => b.addEventListener("click", route));
-$("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
+$("invite-card-btn").addEventListener("click", openInviteFromCard);
 $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });
 $("manual-form").addEventListener("submit", onSaveManual);
 $("tags-same").addEventListener("click", onSameTags);
@@ -4344,6 +4408,11 @@ document.addEventListener("keydown", onLogMenuOutside);
 $("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });
 $("invite-form").addEventListener("submit", onInvite);
 $("invite-role").addEventListener("change", syncInviteRole);
+$("invite-open").addEventListener("click", () => openInvite());
+$("invite-close").addEventListener("click", () => $("invite-dialog").close());
+$("invite-cancel").addEventListener("click", () => $("invite-dialog").close());
+// Opened from the invite card, a sent invitation dismissed it (onInvite): update Today.
+$("invite-dialog").addEventListener("close", () => { if (!$("view-main").hidden && !$("family-dialog").open) refreshInviteCard(); });
 $("until-form").addEventListener("submit", onSaveUntil);
 $("until-cancel").addEventListener("click", () => $("until-dialog").close());
 $("until-end-now").addEventListener("click", onEndNow);

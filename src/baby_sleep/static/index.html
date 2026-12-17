@@ -677,79 +677,113 @@
   </dialog>
 
   <!-- ===== Family: members, end dates, invitations ===== -->
+  <!-- "Quiet night" (#318, drawing Family): ✕ and the title, "Who can see {baby}'s log.", then
+       the people as hairline rows in groups (Parents, Consultant: drawn by renderFamily into
+       #member-list), the pending invitations, and Invite someone, which opens the invite
+       sheet. Remove and Leave stay visible buttons (no ⋮ menu). -->
   <dialog id="family-dialog" class="sheet">
     <div class="sheet-body">
-      <h3 id="family-title" data-i18n="family.title">Family</h3>
-      <ul id="member-list" class="member-list"></ul>
-      <div id="pending-wrap" hidden>
-        <h4 class="section-label" data-i18n="family.pending">Pending invitations</h4>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="family-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 id="family-title" data-i18n="family.title">Family</h3>
+      </div>
+      <p class="muted" id="family-intro"></p>
+      <div id="member-list" class="people"></div>
+      <div id="pending-wrap" class="people" hidden>
+        <h4 class="people-label" data-i18n="family.pending">Pending invitations</h4>
         <ul id="pending-list" class="member-list"></ul>
       </div>
-      <form id="invite-form" class="stack invite-form" hidden>
-        <h4 class="section-label" data-i18n="family.invite">Invite</h4>
-        <fieldset class="segmented" id="invite-role">
-          <label><input type="radio" name="role" value="parent" checked><span data-i18n="role.partner">Partner</span></label>
-          <label><input type="radio" name="role" value="consultant"><span data-i18n="role.consultant">Sleep consultant</span></label>
-        </fieldset>
-        <label><span data-i18n="field.email">Email</span><input name="email" type="email" required></label>
-        <label id="invite-until-label" hidden><span data-i18n="field.consultantUntil">Consultant's access until</span><input name="access_until" type="date"></label>
-        <button type="submit" class="btn-primary" data-i18n="family.sendInvitation">Send invitation</button>
-      </form>
-      <div id="invite-result" class="banner" hidden></div>
       <p class="error" id="family-error" role="alert"></p>
-      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="family-close" data-i18n="common.close">Close</button></div>
+      <button type="button" class="btn-primary people-cta" id="invite-open" hidden><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="family.inviteSomeone">Invite someone</span></button>
+    </div>
+  </dialog>
+
+  <!-- ===== Invite someone ===== -->
+  <!-- "Quiet night" (#318, drawing Invite): its own sheet over Family (or opened by the invite
+       card on Today). The role as two cards (the start screens' .role-cards, #346), their
+       email, the consultant's end date (a date field, 8 weeks ahead by default: the drawing's
+       chips aren't built), the result with Copy invite link, and Cancel next to Send. -->
+  <dialog id="invite-dialog" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="invite-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 data-i18n="family.inviteSomeone">Invite someone</h3>
+      </div>
+      <form id="invite-form" class="invite-form">
+        <fieldset class="segmented role-cards" id="invite-role">
+          <label><input type="radio" name="role" value="parent" checked><span><strong data-i18n="role.partner">Partner</strong><small data-i18n="role.partnerHint">logs and edits sleeps</small></span></label>
+          <label><input type="radio" name="role" value="consultant"><span><strong data-i18n="role.consultant">Sleep consultant</strong><small data-i18n="role.consultantInviteHint">reads and comments</small></span></label>
+        </fieldset>
+        <label><span data-i18n="field.theirEmail">Their email</span><input name="email" type="email" required autocomplete="off" placeholder="name@example.com"></label>
+        <label id="invite-until-label" hidden><span data-i18n="field.consultantUntil">Consultant's access until</span><input name="access_until" type="date"></label>
+        <div id="invite-result" class="banner" hidden></div>
+        <p class="error" id="invite-send-error" role="alert"></p>
+        <div class="sheet-actions">
+          <button type="button" class="btn-ghost" id="invite-cancel" data-i18n="common.cancel">Cancel</button>
+          <button type="submit" class="btn-primary grow" data-i18n="family.sendInvitation">Send invitation</button>
+        </div>
+      </form>
     </div>
   </dialog>
 
   <!-- ===== Change a consultant's end date ===== -->
+  <!-- "Quiet night" (#318): the sheets' shapes; End now, Cancel and Save in one row, each
+       allowed to shrink and wrap its label ("Tap to confirm") at 320 px. -->
   <dialog id="until-dialog" class="sheet">
     <form id="until-form" class="stack" method="dialog">
       <h3 data-i18n="until.title">Consultant access</h3>
-      <p class="muted small" id="until-text"></p>
+      <p class="muted" id="until-text"></p>
       <label><span data-i18n="field.accessUntil">Access until</span><input type="date" name="access_until" required></label>
       <p class="error" id="until-error" role="alert"></p>
-      <div class="sheet-actions">
+      <div class="sheet-actions until-actions">
         <button type="button" class="btn-ghost danger" id="until-end-now" data-i18n="until.endNow" hidden>End now</button>
-        <span class="spacer"></span>
         <button type="button" class="btn-ghost" id="until-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
       </div>
     </form>
   </dialog>
 
   <!-- ===== Account sheet ===== -->
+  <!-- "Quiet night" (#318, drawing Account): ✕ and the title, then rows divided by hairlines:
+       the name (with Save), the email (read only), the language, night mode, the password
+       (two fields and Change password), and Log out at the bottom. Rows that open their own
+       screens, Install, Download everything and Delete my account aren't built. -->
   <dialog id="account-dialog" class="sheet">
     <div class="sheet-body">
-      <h3 data-i18n="account.title">Account</h3>
-      <p class="muted" id="account-email"></p>
-      <label><span data-i18n="field.language">Language</span>
-        <select id="lang-select">
-          <option value="he">עברית</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-      <label><span data-i18n="field.nightMode">Night mode (dim red colours)</span>
-        <select id="night-mode-select">
-          <option value="auto"></option>
-          <option value="on" data-i18n="nightMode.on">Always on</option>
-          <option value="off" data-i18n="nightMode.off">Off</option>
-        </select>
-      </label>
-      <form id="name-form" class="inline-form">
-        <label class="grow"><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100"></label>
-        <button type="submit" class="btn-ghost" data-i18n="common.save">Save</button>
-      </form>
-      <form id="password-form" class="stack">
-        <label><span data-i18n="field.newPassword">New password</span><input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
-        <label><span data-i18n="field.repeatPassword">Repeat new password</span><input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
-        <button type="submit" class="btn-ghost" data-i18n="account.changePassword">Change password</button>
-      </form>
-      <p class="error" id="account-error" role="alert"></p>
-      <div class="sheet-actions">
-        <button type="button" class="btn-ghost danger" id="logout-btn" data-i18n="account.logout">Log out</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn-ghost" id="account-close" data-i18n="common.close">Close</button>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="account-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 data-i18n="account.title">Account</h3>
       </div>
+      <div class="account-rows">
+        <form id="name-form" class="inline-form account-row">
+          <label class="grow"><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100"></label>
+          <button type="submit" class="btn-ghost" data-i18n="common.save">Save</button>
+        </form>
+        <div class="account-row">
+          <span class="account-key" data-i18n="field.email">Email</span>
+          <span class="account-value" id="account-email"></span>
+        </div>
+        <label class="account-row"><span data-i18n="field.language">Language</span>
+          <select id="lang-select">
+            <option value="he">עברית</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label class="account-row"><span data-i18n="field.nightMode">Night mode (dim red colours)</span>
+          <select id="night-mode-select">
+            <option value="auto"></option>
+            <option value="on" data-i18n="nightMode.on">Always on</option>
+            <option value="off" data-i18n="nightMode.off">Off</option>
+          </select>
+        </label>
+        <form id="password-form" class="account-row">
+          <label><span data-i18n="field.newPassword">New password</span><input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+          <label><span data-i18n="field.repeatPassword">Repeat new password</span><input type="password" name="password2" required minlength="8" autocomplete="new-password"></label>
+          <button type="submit" class="btn-ghost" data-i18n="account.changePassword">Change password</button>
+        </form>
+      </div>
+      <p class="error" id="account-error" role="alert"></p>
+      <button type="button" class="btn-ghost account-logout" id="logout-btn" data-i18n="account.logout">Log out</button>
     </div>
   </dialog>
 

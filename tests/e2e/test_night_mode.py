@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, App, days_ago_at, en, he, show_log_day
+from tests.e2e.harness import TZ, App, days_ago_at, en, he, new_person, show_log_day
 
 NIGHT_BG = "rgb(12, 10, 9)"  # --bg at night
 DAY_BG = "rgb(11, 10, 15)"  # --bg by day
@@ -291,3 +291,39 @@ def test_weekly_summary_and_ask_are_red_and_amber_at_night(app: App) -> None:
     assert emergency.evaluate("el => getComputedStyle(el).backgroundColor") != plain.evaluate(
         "el => getComputedStyle(el).backgroundColor"
     )
+
+
+def test_the_people_sheets_are_red_and_amber_at_night(app: App) -> None:
+    """The invite sheet with the consultant's card chosen, Family (a consultant with days left,
+    a pending invitation) and Account (#318): red and amber only."""
+    family = app.new_family()
+    page = app.open(family.parent, clock=True)
+    _at(page, 22)
+    _is_night(page)
+
+    def check(where: str) -> None:
+        rows = page.evaluate(COLOURS_JS)
+        assert len(rows) > 20, where
+        bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+        assert bad == [], f"{where}: not red or amber: {bad[:5]}"
+
+    page.click("#tab-more")
+    page.click("#family-btn")
+    page.click("#invite-open")
+    page.locator("#invite-role label:has(input[value=consultant])").click()
+    expect(page.locator("#invite-until-label")).to_be_visible()
+    check("invite")
+    page.click("#invite-close")
+    page.click("#family-close")
+    app.add_consultant(family)
+    family.api.post(
+        f"/api/babies/{family.baby_id}/invitations",
+        json={"email": new_person("partner").email, "role": "parent"},
+    )
+    page.click("#family-btn")
+    expect(page.locator("#pending-list [data-act=revoke]")).to_be_visible()
+    check("family")
+    page.click("#family-close")
+    page.click("#more-account")
+    expect(page.locator("#account-dialog")).to_be_visible()
+    check("account")
