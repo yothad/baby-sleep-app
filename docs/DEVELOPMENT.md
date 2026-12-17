@@ -222,6 +222,25 @@ Whenever the report shows new `needs-triage` issues or open `needs-decision` que
 
 The **orchestrator** is the main Claude Code session. `.claude/commands/agent-cycle.md` defines one cycle: pick the work, run the agents in order, and end with a short report.
 
+### Model and effort per agent
+
+Each agent file sets its model (and, where it helps, its reasoning effort) in its frontmatter (`model:`, `effort:`), so an agent no longer follows the model of the session that starts it. Yotam's decisions on #190, from the analysis in [docs/analysis/2026-12-17-agent-models.md](analysis/2026-12-17-agent-models.md):
+
+| Agent | `model:` | `effort:` |
+|---|---|---|
+| developer | `opus` | not set (the session's level) |
+| reviewer | `opus` | `high` (on trial, see below) |
+| security-privacy | `opus` | `high` (on trial, see below) |
+| spec | `claude-fable-5-2` | not set (the session's level) |
+| analyst | `claude-fable-5-2` | not set (the session's level) |
+| QA | `sonnet` | `medium` |
+| release | `opus` | not set (the session's level) |
+| orchestrator | not set: the session's model, unchanged until the test in §9 of the analysis | n/a |
+
+Accepted values are in Claude Code's [subagent documentation](https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields). The aliases (`opus`, `sonnet`) move to a new version when one comes out; spec and analyst use the full ID `claude-fable-5-2` so they stay on Fable 5.2 (the `fable` alias gives Fable 5 in some sessions). `.claude/commands/agent-cycle.md` must not pass a `model` when it starts an agent: that would override the frontmatter. Changing these lines changes the agents' rules, so Yotam merges it.
+
+**Check after about three nights (set 17 Dec 2026):** compare the reviewer's and security-privacy's tokens and list cost per night, and what they found (must-fix points, review rounds, bugs caught), on the nights with `effort: high` against the nights before (the totals #303 records). Then keep `high` or remove the line.
+
 ### What gets worked on, in order
 
 **One milestone at a time.** Every triaged issue belongs to a GitHub Milestone ([roadmap](product/ROADMAP.md)), except those labelled `backlog`. The *current milestone* is the open one with the lowest number. Agents build only issues in the current milestone; an issue in a later milestone waits, whatever its priority, and an issue with no milestone isn't built. The next milestone starts only when Yotam closes the current one (all its issues closed and its exit criteria met). Yotam may move an issue between milestones in a priorities session; agents never do. **When the current milestone is Yotam's own work** (Milestone 2, the chatbot), agents still QA, fix the app bugs and chat-screen issues filed in it (never chatbot logic, §2: those stay Yotam's), and run the weekly release; they don't start the next milestone ([decision 0015](decisions/0015-one-milestone-at-a-time.md)).
