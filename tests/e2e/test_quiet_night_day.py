@@ -56,8 +56,9 @@ def test_the_day_look_is_black_and_violet(app: App) -> None:
 @pytest.mark.parametrize("lang", ["en", "he"])
 @pytest.mark.parametrize("width", [320, 360])
 def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
-    """The main screen, its sheets, the log, one sleep with a comment, family, trends, the
-    weekly summary, add several, the chat and Account."""
+    """The main screen, its sheets, the log, one sleep with a comment, the delete question,
+    Notes, family, trends, the weekly summary, add several, the chat, Account and "Fix start
+    time" of a running sleep (#314)."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
     family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
@@ -103,7 +104,18 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     page.click("#sleep-comment-form button[type=submit]")
     expect(page.locator("#sleep-comments .bubble .del")).to_be_visible()
     _check(page, "one sleep, with my comment")
-    page.click("#sleep-close")
+    page.click("#sleep-edit")  # Edit, then Delete: the delete question (#314)
+    page.click("#manual-delete")
+    expect(page.locator("#delete-confirm")).to_be_enabled()
+    _check(page, "delete a sleep")
+    page.click("#delete-cancel")
+    page.click("#manual-cancel")
+
+    page.click("#tab-more")
+    page.click("#more-notes")
+    expect(page.locator("#notes-dialog")).to_be_visible()
+    _check(page, "notes")
+    page.click("#notes-close")
 
     page.click("#tab-more")
     page.click("#family-btn")
@@ -120,6 +132,13 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     expect(page.locator("#view-summary")).to_be_visible()
     expect(page.locator("#weekly-email")).to_be_visible()
     _check(page, "weekly summary")
+
+    family.api.post(f"/api/babies/{family.baby_id}/sleep/start")
+    page.click("#weekly-back")
+    page.click("#tab-today")
+    page.click("#fix-start-btn")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    _check(page, "fix start time")
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])

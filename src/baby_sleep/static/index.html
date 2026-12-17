@@ -414,33 +414,37 @@
     </div>
   </section>
 
-  <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->
+  <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() =====
+       "Quiet night" (#314, drawing Bulk): ✕ and the title at the top, the rows divided by
+       hairlines, "Add row" and the upload link under them, Cancel and Save all at the bottom
+       (sticky, so they stay on screen with the keyboard open). ✕ and Cancel go back to the
+       screen that opened it (closeBulk). -->
   <section id="view-bulk" class="view" hidden>
-    <header class="topbar">
-      <button class="link" id="bulk-back" data-i18n="nav.back">‹ Back</button>
+    <header class="topbar sheet-top">
+      <button type="button" class="icon-btn" id="bulk-back" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <span class="topbar-title" data-i18n="bulk.title">Add several sleeps</span>
       <span class="topbar-spacer"></span>
     </header>
     <p class="hint" id="bulk-hint"></p>
+    <div id="bulk-rows" class="bulk-rows"></div>
+    <button type="button" class="link text-link" id="bulk-add"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="bulk.addRow">Add row</span></button>
     <!-- Upload a file of sleeps instead (#38, slice 2): the template, or an exported file. -->
     <div class="bulk-file">
-      <button type="button" class="btn-ghost" id="import-pick" data-i18n="import.pick">⬆ Upload a file (CSV or Excel)</button>
+      <button type="button" class="link text-link" id="import-pick"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg><span data-i18n="import.pick">Upload a file (CSV or Excel)</span></button>
       <input type="file" id="import-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <p class="hint bulk-template"><span data-i18n="import.template">Empty file to fill in:</span>
         <button type="button" class="link" id="template-csv" data-i18n="import.templateCsv">CSV</button>
         <span aria-hidden="true">·</span>
         <button type="button" class="link" id="template-xlsx" data-i18n="import.templateXlsx">Excel</button></p>
     </div>
-    <div id="bulk-rows" class="bulk-rows"></div>
     <div class="bulk-footer">
       <p class="error" id="bulk-error" role="alert"></p>
       <p class="bulk-summary" id="bulk-summary" role="status" hidden></p>
       <div class="sheet-actions">
-        <button type="button" class="btn-ghost" id="bulk-add" data-i18n="bulk.addRow">＋ Add row</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn-primary" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
+        <button type="button" class="btn-ghost" id="bulk-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn-primary grow" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
         <button type="button" class="btn-ghost" id="bulk-more" data-i18n="bulk.addMore" hidden>Add more</button>
-        <button type="button" class="btn-primary" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
+        <button type="button" class="btn-primary grow" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
       </div>
     </div>
   </section>
@@ -502,22 +506,25 @@
   </nav>
 
   <!-- ===== Manual entry / edit sheet ===== -->
+  <!-- "Quiet night" (#314, drawing Add): ✕ (Cancel) and the title at the top, the two times,
+       where / how, the note; Delete (editing) and Save at the bottom, sticky. -->
   <dialog id="manual-dialog" class="sheet">
     <form id="manual-form" method="dialog" novalidate>
-      <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="manual-cancel" data-i18n-aria="common.cancel" aria-label="Cancel"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
+      </div>
       <label><span data-i18n="field.fellAsleep">Fell asleep</span><input type="datetime-local" name="start_at" required></label>
       <label><span data-i18n="field.wokeUp">Woke up</span><input type="datetime-local" name="end_at" required></label>
-      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" dir="auto" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <!-- Where / How the baby fell asleep, optional (#21). Filled by fillTagChips(). -->
       <div id="manual-tags" class="manual-tags"></div>
+      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" dir="auto" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <p class="error" id="manual-error" role="alert"></p>
       <!-- Only when adding: several sleeps at once, e.g. a weekend away (#38). -->
       <button type="button" class="link small manual-several" id="manual-several" data-i18n="bulk.open">Add several sleeps at once…</button>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost danger" id="manual-delete" data-i18n="common.delete" hidden>Delete</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn-ghost" id="manual-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
       </div>
     </form>
   </dialog>
@@ -529,9 +536,8 @@
       <p class="delete-warning" id="delete-warning" hidden></p>
       <p class="error" id="delete-error" role="alert"></p>
       <div class="sheet-actions">
-        <span class="spacer"></span>
         <button type="button" class="btn-ghost" id="delete-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="button" class="btn-ghost danger" id="delete-confirm" data-i18n="common.delete">Delete</button>
+        <button type="button" class="btn-ghost danger grow" id="delete-confirm" data-i18n="common.delete">Delete</button>
       </div>
     </div>
   </dialog>
@@ -542,15 +548,14 @@
       <!-- The ✕ is only on the "stopped automatically" question (#159); Cancel and Back close it too. -->
       <div class="sheet-head">
         <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
-        <button type="button" class="nudge-close" id="when-close" data-i18n-aria="common.close" aria-label="Close" hidden>✕</button>
+        <button type="button" class="icon-btn" id="when-close" data-i18n-aria="common.close" aria-label="Close" hidden><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
       <label><span id="when-pick-label" data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
       <p class="error" id="when-error" role="alert"></p>
       <div class="sheet-actions">
-        <span class="spacer"></span>
         <button type="button" class="btn-ghost" id="when-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
       </div>
     </form>
   </dialog>
@@ -589,38 +594,53 @@
   </dialog>
 
   <!-- ===== One sleep: details + comments ===== -->
+  <!-- "Quiet night" (#314, drawing Sleep): ✕ (Close) at the top with Edit / Fix start time
+       (parents), "Night" or "Nap", the time range large, the details line (#sleep-sub), then
+       the comments as hairline rows and the comment box pinned at the bottom (sticky). -->
   <dialog id="sleep-dialog" class="sheet">
     <div class="sheet-body">
-      <div class="sheet-head">
-        <div>
-          <h3 id="sleep-title"></h3>
-          <p class="muted small" id="sleep-sub"></p>
-        </div>
-        <button class="btn-ghost" id="sleep-edit" data-i18n="common.edit" hidden>Edit</button>
-        <button class="btn-ghost" id="sleep-edit-start" data-i18n="when.editStart" hidden>Edit start time</button>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="sleep-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <span class="spacer"></span>
+        <button type="button" class="link top-link" id="sleep-edit" data-i18n="common.edit" hidden>Edit</button>
+        <button type="button" class="link top-link" id="sleep-edit-start" data-i18n="main.fixStart" hidden>Fix start time</button>
       </div>
+      <div class="sleep-head">
+        <p class="sleep-kind" id="sleep-kind" hidden></p>
+        <h3 class="sleep-range" id="sleep-title"></h3>
+        <p class="muted" id="sleep-sub"></p>
+      </div>
+      <div class="sleep-reopen-row"><button type="button" class="btn-ghost" id="sleep-reopen" data-i18n="sleep.reopen" hidden>Still asleep: reopen</button></div>
+      <h4 class="thread-title" data-i18n="comments.title">Comments</h4>
       <div id="sleep-comments" class="thread"></div>
-      <form id="sleep-comment-form" class="comment-form">
-        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
-        <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
-      </form>
-      <p class="error" id="sleep-error" role="alert"></p>
-      <div class="sheet-actions"><button class="btn-ghost" id="sleep-reopen" data-i18n="sleep.reopen" hidden>Still asleep: reopen</button><span class="spacer"></span><button class="btn-ghost" id="sleep-close" data-i18n="common.close">Close</button></div>
+      <div class="sheet-foot">
+        <p class="error" id="sleep-error" role="alert"></p>
+        <form id="sleep-comment-form" class="comment-form">
+          <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-aria="comments.placeholder" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
+          <button type="submit" class="btn-primary btn-send" data-i18n-aria="common.send" aria-label="Send"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </form>
+      </div>
     </div>
   </dialog>
 
   <!-- ===== General notes thread ===== -->
+  <!-- "Quiet night" (#314, drawing Notes): ✕ (Close) and the title, the intro, the notes as
+       hairline rows, the box pinned at the bottom. General notes only. -->
   <dialog id="notes-dialog" class="sheet">
     <div class="sheet-body">
-      <h3 data-i18n="notes.title">Notes</h3>
-      <p class="muted small" data-i18n="notes.intro">General notes between the parents and the consultant.</p>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="notes-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 data-i18n="notes.title">Notes</h3>
+      </div>
+      <p class="muted" data-i18n="notes.intro">General notes between the parents and the consultant.</p>
       <div id="notes-thread" class="thread"></div>
-      <form id="notes-form" class="comment-form">
-        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
-        <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
-      </form>
-      <p class="error" id="notes-error" role="alert"></p>
-      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="notes-close" data-i18n="common.close">Close</button></div>
+      <div class="sheet-foot">
+        <p class="error" id="notes-error" role="alert"></p>
+        <form id="notes-form" class="comment-form">
+          <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-aria="notes.placeholder" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
+          <button type="submit" class="btn-primary btn-send" data-i18n-aria="common.send" aria-label="Send"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </form>
+      </div>
     </div>
   </dialog>
 

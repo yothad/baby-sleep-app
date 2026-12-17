@@ -51,13 +51,15 @@ const CODE = [
   helpers(),
   "toast = () => {};",
   "let bulk = null;",
+  'let bulkFrom = "main";',
   constDecl("BULK_MAX_ROWS"),
   constDecl("BULK_PROBLEM_KEYS"),
+  constDecl("CLOSE_ICON"),
   ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkPayload", "bulkProblemText",
     "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
-    "openBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
+    "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
   constDecl("BULK_LONG_MIN"),
-  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, openBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
+  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, noteBulkFrom, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
 ].join("\n");
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0); // a fixed, synthetic moment
@@ -80,6 +82,7 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
     TABS: {}, document: { body: { classList: { toggle() {} } } }, // no tab bar on these screens (#309)
     stopOfflineRetry() {}, stopLoadingNotice() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
     babyPath: (p) => `/api/babies/baby-a${p}`,
+    openMain: () => calls.push({ opened: "main" }), openLog: (o) => calls.push({ opened: "log", keepRange: o?.keepRange }),
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(opts.body); },
     Date: FakeDate, Math, Number, Promise, Intl, Map, String, JSON, Array, Object,
   };
@@ -389,4 +392,48 @@ test("apiFetch: an error with a text detail has no e.detail", async () => {
   assert.equal(e.status, 403);
   assert.equal(e.message, "Only parents can do this");
   assert.equal(e.detail, undefined);
+});
+
+test("Back and Cancel go to the screen that opened Add several (#314)", () => {
+  // From Today (the add sheet's "Add several…"): back to Today.
+  const s = sandbox();
+  s.$("view-main").hidden = false; s.$("view-log").hidden = true;
+  s.app.openBulk();
+  s.app.closeBulk();
+  assert.deepEqual(plain(s.calls.filter((c) => c.opened)), [{ opened: "main" }]);
+  // From the log (#313's "more" menu): back to the log, on the week it showed.
+  const l = sandbox();
+  l.$("view-main").hidden = true; l.$("view-log").hidden = false;
+  l.app.openBulk();
+  // "Add more" after a save opens the screen again from itself: still back to the log.
+  l.$("view-log").hidden = true; l.$("view-bulk").hidden = false;
+  l.app.openBulk();
+  l.app.closeBulk();
+  assert.deepEqual(plain(l.calls.filter((c) => c.opened)), [{ opened: "log", keepRange: true }]);
+});
+
+test("the log's Upload, then Back from the preview: ✕ still goes to the log (#314 review)", () => {
+  const s = sandbox();
+  // Add several was last opened from Today...
+  s.$("view-main").hidden = false; s.$("view-log").hidden = true;
+  s.app.openBulk();
+  // ...then the log's menu "Upload a file" picks a file while the log shows (onImportFile).
+  s.$("view-bulk").hidden = true; s.$("view-log").hidden = false;
+  s.app.noteBulkFrom();
+  // The preview's Back opens Add several from the import screen.
+  s.$("view-log").hidden = true; s.$("view-import").hidden = false;
+  s.app.openBulk();
+  s.app.closeBulk();
+  assert.deepEqual(plain(s.calls.filter((c) => c.opened)).at(-1), { opened: "log", keepRange: true });
+});
+
+test("after a save, Cancel goes: only Add more and View log stay (#314 review)", async () => {
+  const s = sandbox({ answer: () => ({ added: 1, skipped: 0, rows: [{ index: 0, status: "added" }] }) });
+  fill(s, [["2026-12-01", "13:00", "14:00"]]);
+  s.app.renderBulk();
+  assert.equal(s.$("bulk-cancel").hidden, false);
+  await s.app.onSaveBulk();
+  assert.equal(s.$("bulk-cancel").hidden, true);
+  assert.equal(s.$("bulk-more").hidden, false);
+  assert.equal(s.$("bulk-done").hidden, false);
 });
