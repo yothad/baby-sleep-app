@@ -30,7 +30,7 @@ Yotam asked: **how many tokens did this night use compared with nights under the
 - Old night: the messages account for 98.1% of cache reads and 99.97% of cache writes. That leaves 382,501 cache-read tokens and 3,590 input tokens that no message carries, probably small background calls. They are in the night total but in no role or PR.
 
 **Not covered.**
-- The other old-rules nights are not in this report. 11 to 15 Dec are in the same nightly session, and 5 to 10 Dec are in the earlier "Agent cycle" session. They can be read the same way, but the log can only be paged 100 events at a time from the newest end (roughly 4 minutes of a busy cycle per page), so collecting them all is a separate, longer job for #291.
+- The other old-rules nights could not be read one by one; section 5 explains why and gives an upper bound from the sessions' running totals instead.
 - The 5–8 Dec numbers quoted from #190 come from that issue's summary comment. They were not recomputed here.
 
 ## Method
@@ -118,9 +118,24 @@ What this shows:
 - **The self-check did not remove round 2.** Both new PRs still needed one. Round 1 of the review itself cost slightly more (about 1.0 M per PR, against 0.28–0.95 M).
 - **The new fixed steps cost about 2.0 M a night.** That is the spec check (1.58 M) plus the security review (0.44 M), 9% of the night. This is about what the round-2 saving brought back, which is why the night total hardly moved.
 
+### 5. A longer old-rules baseline: what can and can't be read
+
+Yotam asked (17 Dec) to read the other old-rules nights the same way. **That isn't feasible with the session tools.** The event log can only be read 100 raw events at a time, backward from the newest, with no way to jump to a date. Most raw events are stream and progress records, so one page covers 2 to 10 minutes of a busy cycle. An attempt on 17 Dec covered 1.5 hours of 15 Dec in 8 pages. Reaching 10 Dec would take several hundred more calls for the nightly session, and over a thousand for the earlier session.
+
+What can be read cheaply is each session's running total up to a point. That gives an upper bound:
+
+| Period | What ran | All tokens | Per nightly cycle |
+|---|---|---:|---:|
+| Nightly session, 10 Dec 21:23 → 15 Dec 18:58 UTC | 5 nightly cycles (11–15 Dec; 12 and 13 Dec held back for Actions minutes), plus daytime work in the same session such as the v0.3.0 release on 15 Dec | 118.1 M (cache read 112.5 M, cache write 4.7 M, output 0.89 M) | **at most 23.6 M** (daytime work included) |
+| Earlier "Agent cycle" session, 5 → 15 Dec | about 5 nightly cycles plus most daytime work with Yotam | 2,480 M (cache read 2,401 M, cache write 67.7 M, output 11.3 M) | can't be separated |
+| 15 → 16 Dec night (section 1) | old rules | 21.3 M | 21.3 M |
+| 16 → 17 Dec night (section 1) | new rules | 21.9 M | 21.9 M |
+
+So the old-rules nights in the nightly session averaged at most 23.6 M tokens, and probably less, since that figure includes daytime work. Both nights measured here fall in the same range. Nothing suggests that 15–16 Dec was an unusually cheap night that hides a saving. Nightly costs only start to become comparable once each cycle records its own totals (#303).
+
 ## What it doesn't show
 
-- **One night on each side.** The PRs differ in size and kind: #300 is a database-locking change with Postgres race tests, while #288 is a one-line test fix. Night-to-night variation is likely larger than the effect being measured. None of the percentages above is a measured saving with an error bar.
+- **One night on each side** for the detailed comparison; the other old-rules nights only give an upper bound (section 5). The PRs differ in size and kind: #300 is a database-locking change with Postgres race tests, while #288 is a one-line test fix. Night-to-night variation is likely larger than the effect being measured. None of the percentages above is a measured saving with an error bar.
 - **The agent-type rule isn't tested here**, because the old night already followed it (section 3).
 - **Output and thinking per role and per PR are unknown.** Only the night totals have them. They are about 1% of tokens but a much larger share of list price.
 - **Old night: 1.9% of cache reads can't be placed** in a role or PR (Data, "Check").
@@ -134,9 +149,8 @@ What this shows:
 - **The large saving from agent types happened before 15 Dec.** It is visible only against #190's 5–8 Dec numbers: about 34 M per PR then, against 5–11 M now, a rough comparison.
 
 **Still open:**
-- (a) A fairer baseline: read the other old-rules nights (11–15 Dec, and 5–10 Dec) the same way. That is the main #291 rebuild.
-- (b) Repeat this comparison after a few more new-rules nights.
-- (c) Whether each cycle should log its own night totals at the end of the report, so this needs no paging. That is option B in the cycle's question on #291, and it would be cheap.
+- (a) A per-night baseline for 5–15 Dec can't be read from the session log at a reasonable cost (section 5). Only the upper bound is available.
+- (b) #303 has each cycle record its own night totals (Yotam's decision, 17 Dec). Once a week or two of nights are logged, repeat this comparison on several nights per side instead of one.
 
 ## How to rerun it
 
