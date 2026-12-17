@@ -18,14 +18,14 @@ export const MORNING_CUT_H = 0;
 // for colour-blind separation and contrast; night is the app's --sleep blue. These are the
 // day values; the trends screen passes the page's current ones (styles.css) as opts.colors.
 export const COLORS = {
-  night: "#5b6cff",
-  naps: "#c9923f",
-  center: "#ece9f5", // --text: the mean / median line
-  band: "rgba(154, 148, 179, 0.18)", // --muted, faint: the typical range
-  grid: "#34304a", // --line
-  axis: "#9a94b3", // --muted
-  surface: "#1f1c2e", // --surface: the ring around a dot
-  surface2: "#2a2640", // --surface-2: the box of a touched value
+  night: "#878491",
+  naps: "#a999ee",
+  center: "#e9e6ee", // --text: the mean / median line
+  band: "rgba(157, 153, 168, 0.18)", // --muted, faint: the typical range
+  grid: "#26242e", // --line
+  axis: "#9d99a8", // --muted
+  surface: "#14131a", // --surface: the ring around a dot
+  surface2: "#1d1b25", // --surface-2: the box of a touched value
 };
 
 /** Every sleep day from `start` to `end` ("YYYY-MM-DD", both included), oldest first. */

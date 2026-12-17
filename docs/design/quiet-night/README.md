@@ -18,12 +18,14 @@ No real family data.
 |---|---|---|
 | Page background | `#0b0a0f` (while asleep: `#07060a`) | `--bg` |
 | Raised surface (sheets, fields) | `#14131a` | `--surface` |
+| Second raised surface (a sheet over the page, the chosen side of a switch); not in the drawings, added in #308 | `#1d1b25` | `--surface-2` |
 | Text | `#e9e6ee` | `--text` |
 | Secondary text | `#9d99a8` | `--muted` |
 | Hairlines, empty bar track | `#26242e` | `--line` |
 | Action: the big button, selected chips, the active tab, the "Awake" label, **nap bars** | `#a999ee` (violet) | `--accent` |
 | Text on a violet button | `#140d30` | `--on-accent` |
 | **Night bars** in the log and charts | `#878491` (grey) | `--chart-night` |
+| **Nap bars** in the log and charts (the action violet) | `#a999ee` | `--chart-naps` |
 | The "Asleep" label | `#bcb8c8` | new |
 | Warnings and destructive actions ("access ended", Delete) | `#e58f7d` | `--danger` |
 
