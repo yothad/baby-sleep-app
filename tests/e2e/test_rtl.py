@@ -179,7 +179,7 @@ def test_a_babys_name_in_a_hebrew_sentence_stays_whole(app: App) -> None:
     name = "Noa ❤"
     family = app.new_family(name)
     page = app.open(family.parent, lang="he")
-    page.click("#log-btn")
+    page.click("#tab-more")
     page.click("#family-btn")
     title = page.locator("#family-title")
     expect(title).to_have_text(he("family.titleOf", baby=isolated(name)))

@@ -11,6 +11,9 @@
 //   - loadThread(): opening a thread with comments marks it read (POST /comments/seen, {} for
 //     the general notes) and then refreshes the badges; an empty thread or a failed load
 //     marks nothing;
+//   - the Notes number (#310) on Today's top line and on More: the general notes' unread
+//     comments only (generalUnread), hidden at 0, cleared by a baby switch (hideUnread), with
+//     the number in words in the button's label;
 //   - the badge's links: a sleep opens over the log (found in the loaded log, or asked for by
 //     its start time), the general notes open the Notes sheet, "Mark all as read" posts
 //     /comments/seen-all.
@@ -45,9 +48,10 @@ function constLine(name) {
 const CODE = [
   constLine("UNREAD_SHOWN"),
   constLine("UNREAD_BADGES"),
-  ...["escapeHtml", "unreadHtml", "refreshUnread", "hideUnread", "markThreadSeen", "loadThread",
+  constLine("NOTES_COUNTS"),
+  ...["escapeHtml", "unreadHtml", "refreshUnread", "hideUnread", "generalUnread", "drawNotesCount", "markThreadSeen", "loadThread",
     "onUnreadClick", "openUnreadThread", "findSleep"].map(topLevel),
-  "globalThis.app = { unreadHtml, refreshUnread, hideUnread, loadThread, onUnreadClick, openUnreadThread };",
+  "globalThis.app = { unreadHtml, refreshUnread, hideUnread, generalUnread, loadThread, onUnreadClick, openUnreadThread };",
 ].join("\n");
 
 /** English strings with {placeholders}, and tn() picking "<key>.one" for 1, as i18n.js does. */
@@ -67,7 +71,12 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 /** A small fake page: elements by id with innerHTML / hidden, and a fake server. */
 function sandbox({ unread = { count: 0, threads: [] }, thread = [], logRows = null, found = [] } = {}) {
   const els = {};
-  const el = (id) => (els[id] ||= { id, innerHTML: "", hidden: true, scrollTop: 0, scrollHeight: 0, querySelectorAll: () => [] });
+  // The Notes buttons (#310) hold their number in a .notes-count child, and take an aria-label.
+  const el = (id) => (els[id] ||= {
+    id, innerHTML: "", hidden: true, scrollTop: 0, scrollHeight: 0, attrs: {}, querySelectorAll: () => [],
+    querySelector(sel) { return sel === ".notes-count" ? (this.count ||= { textContent: "", hidden: true }) : null; },
+    setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; },
+  });
   const calls = [];
   const state = { baby: { id: "baby-1" }, log: logRows ? { rows: logRows } : null, unread: null };
   let requestSeq = 0;
@@ -187,6 +196,32 @@ test("a failed refresh keeps the badge; a late answer for another baby is droppe
   assert.equal(el("unread-log").hidden, true);
 });
 
+test("the Notes number counts the general notes only, hidden at 0 and on a baby switch (#310)", async () => {
+  const { app, el } = sandbox({ unread: { count: 3, threads: [notesThread, consultantThread] } });
+  assert.equal(app.generalUnread(null), 0);
+  assert.equal(app.generalUnread({ count: 1, threads: [consultantThread] }), 0, "a sleep's comment isn't a note");
+  assert.equal(app.generalUnread({ count: 3, threads: [notesThread, consultantThread] }), 2);
+  await app.refreshUnread();
+  for (const id of ["today-notes", "more-notes"]) {
+    assert.equal(el(id).count.hidden, false, id);
+    assert.equal(el(id).count.textContent, "2", id);
+    assert.equal(el(id).attrs["aria-label"], t("more.notesNew", { n: 2 }), id);
+  }
+  app.hideUnread(); // another baby was chosen
+  for (const id of ["today-notes", "more-notes"]) {
+    assert.equal(el(id).count.hidden, true, id);
+    assert.equal(el(id).count.textContent, "", id);
+    assert.equal(el(id).attrs["aria-label"], undefined, id);
+  }
+});
+
+test("only comments on sleeps: the box shows them, the Notes number stays hidden (#310)", async () => {
+  const { app, el } = sandbox({ unread: { count: 1, threads: [consultantThread] } });
+  await app.refreshUnread();
+  assert.equal(el("unread-main").hidden, false);
+  assert.equal(el("today-notes").count.hidden, true);
+});
+
 test("opening a thread with comments marks it read, then refreshes the badges", async () => {
   const { app, el, calls } = sandbox({ thread: [
     { id: "c0", is_mine: true, author_name: "Avi", author_role: "parent", created_at: "2026-12-04T17:00:00.123456Z", body: "Nap at 13:00" },
@@ -261,4 +296,15 @@ test("every unread string is in English and Hebrew", () => {
   const keys = Object.keys(EN).filter((k) => k.startsWith("unread."));
   assert.ok(keys.length >= 6, keys.join());
   for (const k of keys) assert.ok(HE[k], `he.json is missing ${k}`);
+});
+
+test("one new note is read out in the singular (review on #331)", async () => {
+  // Hebrew "1 חדשות" is wrong: one new note needs its own string, as every counted sentence has.
+  const one = { ...notesThread, count: 1 };
+  const { app, el } = sandbox({ unread: { count: 1, threads: [one] } });
+  await app.refreshUnread();
+  assert.ok("more.notesNew.one" in EN, "en.json has the singular");
+  for (const id of ["today-notes", "more-notes"]) {
+    assert.equal(el(id).attrs["aria-label"], t("more.notesNew.one", { n: 1 }), id);
+  }
 });

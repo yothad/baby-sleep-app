@@ -100,12 +100,13 @@ def test_buttons_are_on_their_screens() -> None:
     for el in ('id="import-pick"', 'id="import-file"', 'id="template-csv"', 'id="template-xlsx"'):
         assert el in bulk, el
     assert 'accept=".csv,.xlsx' in bulk
-    log = HTML[
-        HTML.index('<section id="view-log"') : HTML.index(
-            "</section>", HTML.index('<section id="view-log"')
+    # The downloads moved from the log to More (#310).
+    more = HTML[
+        HTML.index('<section id="view-more"') : HTML.index(
+            "</section>", HTML.index('<section id="view-more"')
         )
     ]
-    assert 'id="export-btn"' in log and 'id="export-csv-btn"' in log
+    assert 'id="export-btn"' in more and 'id="export-csv-btn"' in more
     assert '<section id="view-import"' in HTML
     views = re.search(r"^const VIEWS = \[[^\]]*\];", APP_JS, re.M | re.S)
     assert views and '"import"' in views.group(0)

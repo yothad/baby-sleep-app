@@ -18,7 +18,7 @@ def test_log_in_wrong_then_right_password(app: App) -> None:
     page.fill("#login-form input[name=password]", PASSWORD)
     page.click("#login-form button[type=submit]")
     expect(page.locator("#view-main")).to_be_visible()
-    expect(page.locator("#baby-select option:checked")).to_have_text("Maya")
+    expect(page.locator("#today-baby")).to_have_text("Maya")
 
 
 def test_sign_up_add_baby_then_log_out(app: App) -> None:
@@ -34,7 +34,7 @@ def test_sign_up_add_baby_then_log_out(app: App) -> None:
     page.fill("#add-baby-form input[name=name]", "Noa")
     page.click("#add-baby-form button[type=submit]")
     expect(page.locator("#view-main")).to_be_visible()
-    expect(page.locator("#baby-select option:checked")).to_have_text("Noa")
+    expect(page.locator("#today-baby")).to_have_text("Noa")
 
     # The account and the baby really are on the server, under the name typed at sign-up.
     signed_up = app.auth.people[person.email]
@@ -42,8 +42,9 @@ def test_sign_up_add_baby_then_log_out(app: App) -> None:
     assert me["display_name"] == person.name
     assert [(b["name"], b["role"]) for b in me["babies"]] == [("Noa", "parent")]
 
-    # Log out (Account sheet): back to the log-in screen, and a reload stays signed out.
-    page.locator("#view-main .account-open").click()
+    # Log out (Account sheet, from More): back to the log-in screen, and a reload stays signed out.
+    page.click("#tab-more")
+    page.click("#more-account")
     page.click("#logout-btn")
     expect(page.locator("#view-auth")).to_be_visible()
     page.reload()

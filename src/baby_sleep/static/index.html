@@ -134,6 +134,8 @@
   <!-- ===== Parent onboarding: add your baby ===== -->
   <section id="view-add-baby" class="view" hidden>
     <header class="topbar">
+      <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->
+      <button class="link" id="add-baby-back" data-i18n="nav.back" hidden>‹ Back</button>
       <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
@@ -184,11 +186,13 @@
 
   <!-- ===== Main (parents) ===== -->
   <section id="view-main" class="view" hidden>
-    <!-- "‹ Families": a consultant's way back to "My families" (#309); shown by show(). -->
+    <!-- The top line (#310): "‹ Families" (a consultant's way back to "My families", #309;
+         shown by show()), the baby's name (filled by fillBabyList; babies are switched on More)
+         and "Notes" with the general notes' unread count (drawNotesCount). -->
     <header class="topbar">
       <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
-      <select id="baby-select" data-i18n-aria="field.baby" aria-label="Baby"></select>
-      <button class="link account-open" data-i18n="nav.account">Account</button>
+      <span class="topbar-baby" id="today-baby" dir="auto"></span>
+      <button type="button" class="link notes-link" id="today-notes"><span data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span></button>
     </header>
 
     <div class="status">
@@ -275,17 +279,14 @@
   <section id="view-log" class="view" hidden>
     <header class="topbar">
       <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
-      <select id="baby-select-log" data-i18n-aria="field.baby" aria-label="Baby"></select>
-      <button class="link account-open" data-i18n="nav.account">Account</button>
+      <span class="topbar-baby" id="log-baby" dir="auto"></span>
     </header>
+    <!-- Weekly summary, Family and the downloads moved to More (#310); the header is redone
+         in slice 6. -->
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
       <div class="log-actions">
-        <button class="chip" id="weekly-btn" data-i18n="weekly.open">🗓 Weekly summary</button>
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
-        <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
-        <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
-        <button class="chip" id="export-csv-btn" data-i18n="log.csv" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file">⬇ CSV</button>
       </div>
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
@@ -412,10 +413,33 @@
     </div>
   </section>
 
-  <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends and Ask.
-       Fixed at the bottom, shown by show() on those four screens only. The current tab gets
+  <!-- ===== More (#310, "Quiet night" slice 3): what was scattered, listed by name. Opened by
+       the More tab (openMore). A parent sees the babies (to switch) and Add a baby; a consultant
+       sees "My families" in their place. Rows keep the ids the log's chips had. ===== -->
+  <section id="view-more" class="view" hidden>
+    <h1 class="more-title" data-i18n="tabs.more">More</h1>
+    <h2 class="more-label" id="more-baby-name" dir="auto"></h2>
+    <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="export-csv-btn" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file"><span class="more-text" data-i18n="more.csv">Download as CSV</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <div id="more-babies">
+      <h2 class="more-label" data-i18n="more.switchBaby">Switch baby</h2>
+      <!-- One button per baby with access, filled by fillBabyList(); the current one has
+           aria-current="true" and a tick. -->
+      <div id="baby-list" class="baby-list"></div>
+      <button type="button" class="more-row" id="more-add-baby"><span class="more-text" data-i18n="more.addBaby">Add a baby</span><span class="more-chev" aria-hidden="true">›</span></button>
+    </div>
+    <button type="button" class="more-row more-gap" id="more-families" hidden><span class="more-text" data-i18n="clients.title">My families</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <h2 class="more-label" data-i18n="more.you">You</h2>
+    <button type="button" class="more-row" id="more-account"><span class="more-text" data-i18n="account.title">Account</span><span class="more-chev" aria-hidden="true">›</span></button>
+  </section>
+
+  <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends, Ask and More.
+       Fixed at the bottom, shown by show() on those five screens only. The current tab gets
        aria-current="page". Ask is for parents only (chat needs write access); More opens
-       Account until the More screen comes (slice 3). Log, Trends and Ask keep their old ids. ===== -->
+       the More screen (#310). Log, Trends and Ask keep their old ids. ===== -->
   <nav id="tabbar" class="tabbar" data-i18n-aria="tabs.aria" aria-label="Main screens" hidden>
     <button type="button" id="tab-today" data-i18n="tabs.today">Today</button>
     <button type="button" id="log-btn" data-i18n="tabs.log">Log</button>

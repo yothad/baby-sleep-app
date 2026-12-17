@@ -161,13 +161,23 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .error { color: var(--danger); min-height: 1.2em; margin: 0; font-size: .9rem; }
 
 /* ---------- top bar ---------- */
-/* At 320 px the log's bar ("‹ Families", baby, "Account") is tight (#73). The links keep their
-   width and stay on one line; only the middle item (baby select or title) shrinks, with "…". */
+/* At 320 px a consultant's bar ("‹ Families", baby, "Notes 2") is tight (#73). The links keep
+   their width and stay on one line; only the baby's name or the title shrinks, with "…". */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .topbar .link { flex: none; white-space: nowrap; }
-.topbar select {
-  background: transparent; border: 0; font-size: 1.15rem; font-weight: 600; padding: 6px 0; max-width: 60%;
-  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+/* The top line (#310): the baby's name takes the room that is left (babies are switched on More). */
+.topbar-baby {
+  color: var(--muted); font-size: 1rem; padding: 8px 0;
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+/* dir="auto" aligns a Latin name to the left even in Hebrew: keep it on the page's side. */
+html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
+.topbar .notes-link { color: var(--text); display: inline-flex; align-items: center; gap: 8px; }
+/* The general notes' unread number (#310), on the top line and on More's Notes row. */
+.notes-count {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+  background: var(--accent); color: var(--on-accent); font-size: .75rem; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center;
 }
 .topbar-title {
   font-size: 1.15rem; font-weight: 600;
@@ -303,7 +313,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .bottom-actions .btn-small { min-width: 0; padding-inline: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- tabs (#309) ---------- */
-/* One bar for Today, Log, Trends and Ask, fixed at the bottom and above the phone's home bar
+/* One bar for Today, Log, Trends, Ask and More, fixed at the bottom and above the phone's home bar
    (the safe area under it). Shown only on those screens (show() in app.js adds body.has-tabs),
    which then leave room for it, so their last line never hides under it. A sheet (top layer)
    and the keyboard cover it; the toast is at the top, above it. Five equal tabs at 320 px are
@@ -324,6 +334,30 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 body.has-tabs .view { padding-bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); }
 /* The chat's send box stays on top of the bar, not behind it. */
 body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: 8px; }
+
+/* ---------- More (#310) ---------- */
+/* Rows divided by hairlines, not cards (docs/design/quiet-night): 56 px tall, the label taking
+   the width (a long name wraps rather than widening the screen), a "›" at the end (mirrored in
+   Hebrew by the browser). Section labels are small, muted capitals. */
+.more-title { margin: 6px 0 0; font-size: 2.1rem; font-weight: 300; }
+.more-label {
+  margin: 22px 0 8px; font-size: .875rem; font-weight: 400; color: var(--muted); letter-spacing: .04em;
+  text-transform: uppercase; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.more-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 0;
+  background: none; border: 0; border-top: 1px solid var(--line);
+  color: var(--text); font-size: 1.05rem; text-align: start;
+}
+.more-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.more-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.more-chev { flex: none; color: var(--muted); font-size: 1.3rem; }
+.more-gap { margin-top: 22px; }
+.baby-age { color: var(--muted); font-size: .875rem; }
+.baby-tick {
+  flex: none; width: 20px; height: 20px;
+  fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
 
 /* ---------- log ---------- */
 .log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }

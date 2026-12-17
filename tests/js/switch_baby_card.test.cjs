@@ -94,7 +94,7 @@ function sandbox() {
     store: { set() {} },
     // The offline queue (#26) has its own tests (tap_queue / tap_time_retry): nothing waits here.
     withQueued: (s) => s, renderSyncStatus() {}, queuedTaps: () => [], keepTap: () => false,
-    fillBabySelects() {},
+    fillBabyList() {},
     isParent: () => true, // a parent's Today (#309)
     applyTheme() {}, // night mode: not part of these tests
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)

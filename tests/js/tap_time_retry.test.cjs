@@ -230,7 +230,7 @@ function sandbox({ store = null, userId = null } = {}) {
     state: { me: { id: userId, babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null },
     // `store`: localStorage for the offline queue (#26). The default keeps nothing, like a
     // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
-    store: store ?? { get: () => null, set() {}, del() {} }, fillBabySelects() {}, applyTheme() {},
+    store: store ?? { get: () => null, set() {}, del() {} }, fillBabyList() {}, applyTheme() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {}, isParent: () => true,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)

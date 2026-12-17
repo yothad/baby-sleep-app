@@ -58,7 +58,8 @@ def _is_day(page: Page) -> None:
 
 
 def _open_account(page: Page) -> None:
-    page.locator("#view-main .account-open").click()
+    page.click("#tab-more")  # Account is on More (#310)
+    page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
 
 
@@ -121,7 +122,7 @@ def test_the_choice_in_account(app: App) -> None:
 
 
 def test_no_blue_green_or_white_at_night(app: App) -> None:
-    """On the main screen, the log (with a night and a nap) and the Account sheet, every
+    """On the main screen, the log (with a night and a nap), More and the Account sheet, every
     colour drawn at night has red >= green >= blue."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
@@ -141,7 +142,10 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
     expect(page.locator("#view-log")).to_be_visible()
     expect(page.locator("#view-log .entry").first).to_be_visible()
     check("log")
-    page.locator("#view-log .account-open").click()
+    page.click("#tab-more")
+    expect(page.locator("#view-more")).to_be_visible()
+    check("more")
+    page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
     check("account")
 
