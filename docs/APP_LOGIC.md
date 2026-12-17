@@ -9,7 +9,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.3.0** (15 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 6 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 7 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **🟡 dev only (#PR)**, with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
@@ -86,9 +86,9 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **Where and how the baby fell asleep** (#21): where = crib / contact / stroller / car / other; how = on their own / breast / bottle / rocked / other. Optional on any sleep; they change no numbers. After a WAKE UP a card offers the chips (each tap saves); "Same as last time" repeats this phone's last choice for the baby.
 - **Notes:** up to 2,000 characters.
 - **Timezones:** each baby has one (default `Asia/Jerusalem`, set when the baby is added; no screen changes it later). Every picker, the log and the messages use the baby's clock (#12). A time that happens twice on a DST night means the first; a time that doesn't exist moves forward.
-- **The log screen** (`GET …/sleep`, newest first): 30 days at a time (`LOG_PAGE_DAYS`); "Show older" adds the 30 days before the next older sleep; a sleep day is never shown half-loaded. Grouped by **sleep day** (§7), with nap and night totals per day; labels such as "part of {day}'s night", "stopped automatically", "added manually".
+- **The log screen** (`GET …/sleep`, newest first): 30 days at a time (`LOG_PAGE_DAYS`); "Show older" adds the 30 days before the next older sleep; a sleep day is never shown half-loaded. Grouped by **sleep day** (§7), with nap and night totals per day; labels such as "part of {day}'s night", "stopped automatically", "added manually". Each row has `whole_minutes`: the sleep rounded to whole minutes by the sleepstats rule (per sleep, half to even, like the dashboard and the Excel "Daily totals"), null while the sleep is open; a consultant shown an automatic stop gets the minutes up to that stop. Adding a sleep day's rows gives exactly its `/stats` `daily` nap and night totals (🟡 dev only (#333), API only: the log's day header still adds the exact minutes and rounds once, so it can be 1–2 min off until #313 switches it to this field; on production until the next release: the rows have no `whole_minutes`).
 
-**Code:** `routers/sleep.py`, `services/sleep.py`, `schemas.py`, `clock.py`, `timezones.py`, `static/app.js`, `static/tapqueue.js` · **Tests:** `test_sleep.py`, `test_sleep_races.py`, `test_sleep_concurrent_saves.py`, `test_sleep_refusal_codes.py`, `test_tap_time_retry.py`, `test_server_clock.py`, `test_undo_reopen.py`, `test_log_can_reopen.py`, `test_log_show_older.py`, `test_manual_sheet.py`, `test_sleep_tags.py`, `test_baby_timezone_inputs.py`, `e2e/test_sleep_log.py`, `e2e/test_earlier_sheet.py` · **More:** [SLEEP_METRICS.md](SLEEP_METRICS.md) §1–2
+**Code:** `routers/sleep.py`, `services/sleep.py`, `schemas.py`, `clock.py`, `timezones.py`, `static/app.js`, `static/tapqueue.js` · **Tests:** `test_sleep.py`, `test_sleep_races.py`, `test_sleep_concurrent_saves.py`, `test_sleep_refusal_codes.py`, `test_tap_time_retry.py`, `test_server_clock.py`, `test_undo_reopen.py`, `test_log_can_reopen.py`, `test_log_show_older.py`, `test_log_whole_minutes.py`, `test_manual_sheet.py`, `test_sleep_tags.py`, `test_baby_timezone_inputs.py`, `e2e/test_sleep_log.py`, `e2e/test_earlier_sheet.py` · **More:** [SLEEP_METRICS.md](SLEEP_METRICS.md) §1–2
 
 ## 5. Automatic stop and the questions the app asks
 

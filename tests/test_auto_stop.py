@@ -518,6 +518,7 @@ def test_a_consultant_sees_an_overdue_sleep_as_the_parents_will(
     assert seen[0]["id"] == overdue_nap and seen[0]["end_reason"] == "auto_limit"
     assert datetime.fromisoformat(seen[0]["end_at"]) == at(DAY, 13)
     assert seen[0]["duration_minutes"] == 180 and seen[0]["night"] is False
+    assert seen[0]["whole_minutes"] == 180  # #92: up to the shown stop, not to now
     assert seen[0]["sleep_day"] == DAY.isoformat()
     assert _row(db_session_factory, overdue_nap).end_at is None  # shown, not saved
 
