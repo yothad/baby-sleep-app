@@ -138,6 +138,11 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
 
     # A parent opens the app: the stop is saved first, so their card never has the note.
     parent = app.open(family.parent)
+    # The parent lands on Today, which asks "Was this right?" about the stopped nap (#30):
+    # answer "Not now" first, or the sheet covers the Trends tab before the click.
+    expect(parent.locator("#when-dialog")).to_be_visible()
+    parent.click("#when-cancel")
+    expect(parent.locator("#when-dialog")).to_be_hidden()
     _open_trends(parent)
     expect(parent.locator("#dash-main .dash-stat").first).to_be_visible()
     expect(parent.locator("#dash-main .dash-hints")).to_be_visible()

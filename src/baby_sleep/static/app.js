@@ -1144,7 +1144,7 @@ function renderStatus() {
 async function loadTodayBars() {
   const stale = startRequest("todayBars");
   const babyId = state.baby?.id;
-  const { since } = todayBars([], Date.now(), tz());
+  const { since, today } = todayBars([], Date.now(), tz());
   let rows, stats;
   try {
     [rows, stats] = await Promise.all([
@@ -1158,16 +1158,21 @@ async function loadTodayBars() {
     return;
   }
   if (stale()) return;
-  state.todayBars = { babyId, rows, daily: stats.daily };
+  state.todayBars = { babyId, rows, daily: stats.daily, day: today.date };
   drawTodayBars();
 }
 /** Draw the bars from the last load at the time now (the running sleep grows to now), or hide
- *  them when there is nothing loaded for the baby on screen. */
+ *  them when there is nothing loaded for the baby on screen. When the sleep day has turned
+ *  (07:00 on the baby's clock) since that load, load again: the new yesterday's numbers come
+ *  from a fresh GET /stats (review on #335). Until it answers, the old load is drawn. */
 function drawTodayBars() {
   const box = $("today-bars"), data = state.todayBars;
   if (!data || data.babyId !== state.baby?.id) { box.hidden = true; return; }
   const bars = todayBars(data.rows, Date.now(), tz());
-  $("bar-ticks").innerHTML = bars.ticks.map((x) => `<span style="left:${x.at}%">${x.label}</span>`).join("");
+  if (bars.today.date !== data.day) { data.day = bars.today.date; loadTodayBars(); }
+  // Rewritten only when the hours change (on a day of a clock change), not every minute.
+  const ticks = bars.ticks.map((x) => `<span style="left:${x.at}%">${x.label}</span>`).join("");
+  if ($("bar-ticks").innerHTML !== ticks) $("bar-ticks").innerHTML = ticks;
   drawBarTrack($("bar-today"), bars.today.segments, bars.today.marker);
   drawBarTrack($("bar-yesterday"), bars.yesterday.segments, null);
   // An empty Today says so at its end; an empty Yesterday says so in the line under it.

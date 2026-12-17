@@ -26,6 +26,19 @@ VIOLET = "rgb(169, 153, 238)"  # --accent by day: #a999ee
 QA_PARENT = "qa.parent1@example.com"
 QA_CONSULTANT = "qa.consultant@example.com"
 
+# The x of each hour mark above the bars, read in one go.
+TICKS_JS = """() => [...document.querySelectorAll("#bar-ticks span")].map(
+  (s) => s.getBoundingClientRect().x)"""
+
+# The timer's box: how many lines it takes (its height over its line height), whether its
+# text fits its width, and its left and right edges.
+TIMER_JS = """() => {
+  const el = document.getElementById("status-timer"), r = el.getBoundingClientRect();
+  const lh = parseFloat(getComputedStyle(el).lineHeight);
+  return { lines: Math.round(r.height / lh), fits: el.scrollWidth <= el.clientWidth + 0.5,
+           left: r.left, right: r.right };
+}"""
+
 # The bars' segments as drawn: [track, kind ("nap" / "night"), left %], in page order.
 SEGMENTS_JS = """() => ["bar-today", "bar-yesterday"].flatMap((id) =>
   [...document.querySelectorAll(`#${id} .bar-seg`)].map((s) => [
@@ -289,11 +302,64 @@ def test_today_is_finger_sized_and_fits_small_phones(app: App, lang: str, width:
         for link in page.locator(".big-links button:visible").all():
             box = link.bounding_box()
             assert box and box["height"] < 50, (state, box)
-        # Time runs left to right on the bars in Hebrew too, as on the Trends charts.
-        marks = page.locator("#bar-ticks span").all()
-        ticks = [b["x"] for b in (m.bounding_box() for m in marks) if b]
+        # Time runs left to right on the bars in Hebrew too, as on the Trends charts. Read in
+        # one go: the bars redraw after a tap, and a mark read mid-redraw would be missing.
+        ticks = page.evaluate(TICKS_JS)
         assert ticks == sorted(ticks) and len(ticks) == 5, ticks
         if state == "awake":
             page.click("#big-btn")
             expect(page.locator("#big-btn")).to_have_class(re.compile("sleeping"))
             expect(page.locator("#fix-start-btn")).to_be_visible()
+            # The bars reload after the tap: wait until they show the new running sleep.
+            expect(page.locator("#bar-today .bar-seg.running")).to_have_count(1)
+
+
+@pytest.mark.parametrize("hours", [12, 120])
+@pytest.mark.parametrize(("width", "height"), [(320, 780), (360, 568), (390, 844)])
+def test_a_long_hebrew_timer_stays_on_one_line(app: App, width: int, height: int, hours: int) -> None:
+    """QA on #335: from 10 h, "12 ש׳ 46 ד׳" wrapped ("ד׳" alone on a second line) at 320 to
+    390 px, and at 360x568 that pushed the links under the button below the tab bar. The
+    timer is one line, inside the screen, with the button and both links above the tab bar."""
+    family = app.new_family("Long Baby")
+    woke = datetime.now(TZ) - timedelta(hours=hours, minutes=5)
+    family.api.add_sleep(family.baby_id, woke - timedelta(hours=1), woke)
+    page = app.open(family.parent, width=width, height=height, lang="he")
+    expect(page.locator("#status-label")).to_have_text(he("main.awake"))
+    expect(page.locator("#status-timer")).to_contain_text(str(hours))
+    _not_now(page)
+    _close_cards(page)
+    timer = page.evaluate(TIMER_JS)
+    assert timer["lines"] == 1 and timer["fits"], timer
+    assert timer["left"] >= -0.5 and timer["right"] <= width + 0.5, timer
+    bar_top = page.locator("#tabbar").bounding_box()
+    for el in ("#big-btn", "#earlier-btn", "#manual-btn"):
+        box = page.locator(el).bounding_box()
+        assert bar_top and box and box["y"] + box["height"] <= bar_top["y"] + 0.5, (el, box)
+
+
+def test_the_bars_reload_when_the_sleep_day_turns_at_seven(app: App) -> None:
+    """Review on #335: at 07:00 on the baby's clock the bars move on a day, and the new
+    yesterday's numbers come from a fresh GET /stats. Here yesterday's night is logged while
+    the screen is open at 06:59, so only a reload at 07:00 can show it and its line."""
+    family = app.new_family("Turn Baby")
+    today, yesterday = _sleep_days(datetime.now(TZ))
+    nap = _seven(yesterday) + timedelta(hours=3)  # 10:00 on yesterday's sleep day
+    family.api.add_sleep(family.baby_id, nap, nap + timedelta(hours=1, minutes=10))
+    page = app.open(family.parent, clock=True)
+    # Back to 06:59 at the start of today's sleep day, and the app loads from there.
+    page.clock.set_system_time(_seven(today) - timedelta(minutes=1))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    _not_now(page)
+    expect(page.locator("#bar-today .bar-seg.nap")).to_have_count(1)  # yesterday's nap is "today"
+    # Yesterday's night, 19:30 to 06:00, is logged (on another phone) while this one is open.
+    night_start = _seven(yesterday) + timedelta(hours=12, minutes=30)
+    family.api.add_sleep(family.baby_id, night_start, _seven(today) - timedelta(hours=1))
+    page.wait_for_load_state("networkidle")
+    expect(page.locator("#bar-yesterday .bar-seg.night")).to_have_count(0)
+    # 07:00: the screen reloads, and yesterday's bar and line have the night.
+    page.clock.set_system_time(_seven(today) + timedelta(seconds=30))
+    expect(page.locator("#bar-yesterday .bar-seg.night")).to_have_count(1)
+    expect(page.locator("#bar-today .bar-seg")).to_have_count(0)
+    line = _expected_line(family.api, family.baby_id, yesterday, track_empty=False)
+    assert line and en("today.night", dur="10h 30m") in line, line
+    expect(page.locator("#yesterday-line")).to_have_text(line)

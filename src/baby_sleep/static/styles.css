@@ -191,15 +191,20 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 #view-main.asleep { background: color-mix(in srgb, var(--bg) 60%, rgb(0, 0, 0)); }
 /* The state fills the free space above the bars and the button, which stay at the bottom, in
    the thumb's reach. Aligned to the start of the line (the right in Hebrew). */
-.status { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 8px 12px; }
+/* A size container, so the timer can size itself to the width it really has (cqi). */
+.status { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 8px 12px; container-type: inline-size; }
 .status-label { color: var(--accent); margin: 0; font-size: 1rem; letter-spacing: .04em; }
 /* "Asleep": between the text and the secondary grey (the reference's #bcb8c8). */
 .asleep .status-label { color: color-mix(in srgb, var(--text), var(--muted)); }
-/* Light, large numbers (84 px on a 390 px phone), smaller on narrow phones so "12 ש׳ 46 ד׳" fits. */
+/* Light, large numbers (84 px on a wide phone), smaller on narrow phones. Always one line: a
+   wrapped "ד׳" alone on a second line pushed the links under the tab bar (QA on #335). */
 .status-timer {
   font-size: clamp(2.6rem, 17vw, 84px); font-weight: 300; line-height: 1.05; letter-spacing: -.02em;
-  font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums; margin: 0; white-space: nowrap;
 }
+/* Hebrew's units are longer ("120 ש׳ 05 ד׳" is about 5.9 times the font size, "120h 05m" 4.8),
+   so its size follows the width it has: 16% of it leaves room for any number of hours. */
+html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .status-since { margin: 2px 0 0; color: var(--muted); font-size: 1rem; }
 /* "1 change waiting to sync" (#26): taps kept on the phone until the server answers. */
 .sync-status { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); }
