@@ -37,7 +37,7 @@ For the whole feature; each slice's issue lists its own.
 - Setting the night-mode hours; a light theme; the Rubik font (the system font stays: nothing to download, works offline).
 - The chatbot's answers (Track B). Only the Ask screen's look changes.
 - The printed weekly summary (black on white) and the emails.
-- Anything in the drawings the app can't do today: "Delete my account" (PRD 0001), "Download everything" and "Install on this phone" in Account, "Copy link" on an invitation that was sent, swiping between weeks, the live state and numbers per family on the consultant home, the headline sentence in Trends, "Add a nap I forgot" ("Add a past sleep" does it).
+- Anything in the drawings the app can't do today: "Delete my account" (PRD 0001), "Download everything" and "Install on this phone" in Account, "Copy link" on an invitation that was sent, swiping between weeks, the live state, the numbers and the pending invitations per family on the consultant home, "Add a nap I forgot" ("Add a past sleep" does it), the Undo line after every wake-up (Undo stays for sleeps under a minute), a night drawn as one log row (a row stays one sleep), the wakings / longest-stretch tiles and "more than usual" in a sleep's sheet, "3 people" and the week's dates on More, a single chart in Trends (all four stay).
 
 ## Screens and wording
 The drawings in [docs/design/quiet-night/](../design/quiet-night/README.md), one PNG and one HTML per screen, with the colours, sizes and shapes in its README. New strings go into `en.json` and `he.json` together. Main new strings (English): tabs "Today", "Log", "Trends", "Ask", "More"; states "Awake", "Asleep"; "since {time}"; "Start sleep", "Wake up"; "Fell asleep earlier", "Woke up earlier", "Add a past sleep", "Fix start time"; "Today", "Yesterday", "no naps"; "{n} naps {dur} · night {dur} · {n} wakings"; More: "Family and consultant", "Notes", "Weekly summary", "Download the log", "Switch baby", "Add a baby", "Account".
@@ -47,15 +47,19 @@ Nothing new is stored or sent. Every screen shows what its role may already see.
 
 ## Slices
 One PR each; after each one the app works and looks consistent enough to release. Slice 1 starts after night mode (PR #305) is merged: it changes the same CSS variables. Every slice keeps the night-mode tests passing for the screens it changes, bumps the service worker's cache (`sw.js`), adds its strings to both locale files (a shared file: the chatbot check runs), and shows 360 px screenshots in English and Hebrew.
-1. **Day colours and shapes:** the day values of the CSS variables (black, violet, grey night bars), corner sizes, hairline lists, 44 px minimum buttons; the trends charts' day colours. No layout change.
-2. **Today:** state word, hours-and-minutes duration, "since", the wide button (filled / outlined), the two text links under it, the Today / Yesterday bars with yesterday's line. The seconds timer (`fmtClock`) is replaced by hours and minutes; `#big-btn` and `#big-text` stay. The "Last night" numbers card moves to the top of Trends for parents and consultants, keeping the id `dash-main`; `#dash-log` (the consultant's copy on the log) is removed; APP_LOGIC §8 and the tests that open the card are updated in the same PR.
-3. **Tabs and More:** the five tabs, the More screen, the top line (baby name, Notes with count); the old rows of small buttons and the Back links on tab screens go. The tab bar is one element shared by all tab screens. The Log, Trends and Ask tabs keep the ids `log-btn`, `trends-btn`, `chat-btn`; "Add a past sleep" keeps `manual-btn`; the More rows keep `weekly-btn`, `family-btn`, `export-btn`, `export-csv-btn`. Consultants: as in the acceptance criteria.
-4. **Log:** week bars with previous / next week, the chosen day's sleeps as rows (time, "nap" / "night", duration, comment count), Weekly summary and Notes at the top, "+" and a "more" menu (add several, import, download). A week is a run of 7 sleep days ending today; "previous week" loads older pages with the existing paging (APP_LOGIC §4 "Show older").
-5. **Sheets:** fell asleep / woke up earlier, add or edit a sleep, one sleep with comments, notes, add several.
-6. **Insights:** Trends, the weekly summary, Ask.
-7. **Start screens:** sign in, sign up, invited, add a baby, first day, offline.
-8. **People screens:** family, invite, account, consultant home, add a family.
-9. **Icons:** every emoji replaced by a line icon.
+1. **Day colours and shapes:** the day values of the CSS variables (black, violet, grey night bars), 44 px minimum buttons; the trends charts' day colours. No layout or id change.
+2. **Tabs:** one tab bar shared by Today, Log, Trends and Ask (and More, slice 3); the old rows of small buttons and the Back links on tab screens go. The Log, Trends and Ask tabs keep the ids `log-btn`, `trends-btn`, `chat-btn`. Consultants: as in the acceptance criteria, with a way back to "My families".
+3. **More:** the More screen and the top line (baby name, Notes with the unread count). Its rows keep `weekly-btn`, `family-btn`, `export-btn`, `export-csv-btn`; the baby list replaces the two baby pickers.
+4. **Today:** state word, hours-and-minutes duration (the seconds timer, `fmtClock`, goes), "since", the wide button (filled / outlined; `#big-btn` and `#big-text` stay), the two text links under it ("Add a past sleep" keeps `manual-btn`), the Today / Yesterday bars with yesterday's line. The "Last night" numbers card moves to the top of Trends for parents and consultants, keeping the id `dash-main`; `#dash-log` (the consultant's copy on the log) is removed; APP_LOGIC §8 and the tests that open the card are updated in the same PR.
+5. **Log, the week:** seven sleep days ending today as bars, with previous / next week (in place of "Show older", using the existing `since` / `until` of `GET …/sleep`); a tap on a day shows its sleeps.
+6. **Log, rows and header:** one row per sleep, as today (time, "nap" / "night", duration, comment count; a night's wakings on the day's header); Weekly summary and Notes at the top, "+" and a "more" menu (add several, import, download).
+7. **Sheets:** fell asleep / woke up earlier, add or edit a sleep, one sleep with comments, notes, add several, delete. Ids, error texts and refusals unchanged.
+8. **Trends:** restyled; the four charts, the 7 / 14 / 30 days and mean / median switches stay; a headline sentence from the existing `GET …/stats/compare`, hidden when there isn't enough to compare.
+9. **Weekly summary and Ask:** restyled; the printed summary, email and share unchanged; the chat's behaviour unchanged.
+10. **Start screens:** sign in, sign up, invited, add a baby, first day, offline.
+11. **People:** family, invite, account.
+12. **Consultant:** the consultant home ("My families": name, access until, days left) and add a family.
+13. **Icons:** every emoji left in the screens and the locale files replaced by a line icon, checked by a test. (Each earlier slice already uses line icons for what it adds.)
 
 ## Open questions
 Decided by the option recommended here unless Yotam says otherwise.
@@ -68,5 +72,5 @@ Decided by the option recommended here unless Yotam says otherwise.
 Yotam's family logs for a week on staging and then on the live app without asking "where is…"; no new S1/S2 bug from QA on the changed screens; the first screen is readable in a dark room (night mode on) without waking anyone.
 
 ## Change log
-- 17 Dec 2026: review round 1 applied (night mode first, consultants without Ask, the bars' criterion, what the drawings show but the app can't do, the card's move, the ids that stay, weeks and paging, nine slices).
+- 17 Dec 2026: review round 1 applied (night mode first, consultants without Ask, the bars' criterion, what the drawings show but the app can't do, the card's move, the ids that stay, weeks and paging) and the spec check (tabs before Today, thirteen slices, one log row per sleep, four trend charts, where each number comes from).
 - 17 Dec 2026: draft, from the design session with Yotam (review of all screens, three directions, direction B chosen, violet with grey night bars, Today / Yesterday bars, More tab).
