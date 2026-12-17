@@ -12,7 +12,7 @@ the page the same event. Synthetic family only.
 
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -327,3 +327,35 @@ def test_the_people_sheets_are_red_and_amber_at_night(app: App) -> None:
     page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
     check("account")
+
+
+def test_the_consultant_screens_are_red_and_amber_at_night(app: App) -> None:
+    """My families (an active family with days left and an ended one, "access ended" in the
+    warning colour) and Add a family (#319), at 22:00 on the phone's clock: no baby is chosen
+    there, so the phone's clock decides (§13). Red and amber only."""
+    consultant = app.auth.add(new_person("consultant", "consultant"))
+    for name in ("Night Baby", "Ended Baby"):
+        family = app.new_family(name)
+        until = (datetime.now(TZ) + timedelta(days=30)).isoformat()
+        app.join(family, consultant, "consultant", until)
+        if name == "Ended Baby":
+            members = family.api.get(f"/api/babies/{family.baby_id}/members")["members"]
+            [me] = [m for m in members if m["email"] == consultant.email]
+            family.api.client.patch(
+                f"/api/babies/{family.baby_id}/members/{me['id']}", json={"end_now": True}
+            ).raise_for_status()
+    page = app.open(consultant, clock=True)
+    _at(page, 22)
+    _is_night(page)
+
+    def check(where: str) -> None:
+        rows = page.evaluate(COLOURS_JS)
+        assert len(rows) > 10, where
+        bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+        assert bad == [], f"{where}: not red or amber: {bad[:5]}"
+
+    expect(page.locator("#client-list .sub.ended")).to_be_visible()
+    check("my families")
+    page.click("#add-family-btn")
+    expect(page.locator("#view-add-family")).to_be_visible()
+    check("add a family")

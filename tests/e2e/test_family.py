@@ -12,8 +12,9 @@ date, a pending invitation cancelled, and a partner who already has an account a
 import re
 from datetime import date, timedelta
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Response, expect
 
 from tests.e2e.harness import PASSWORD, App, Family, en, isolated, new_person
 
@@ -235,3 +236,52 @@ def test_consultant_whose_access_ended_sees_no_log(app: App, qa_seed: dict[str, 
     expect(page.locator("#family-dialog")).to_be_visible()
     expect(page.locator("#member-list [data-act=extend-self]")).to_be_visible()
     expect(page.locator("#view-log")).to_be_hidden()
+
+
+def test_a_consultant_adds_a_family_with_two_parents(app: App) -> None:
+    """Add a family end to end (#319): the consultant lands on My families with the new row,
+    "Access until {date} · 56 days left" (8 weeks ahead by default), and the baby has two
+    pending parent invitations. A parent who joins can log; the consultant still can't (403):
+    the restyle left write access alone."""
+    consultant = app.auth.add(new_person("consultant", "consultant"))
+    parent = app.auth.add(new_person("parent"))
+    partner = new_person("partner")
+    page = app.open(consultant)
+    expect(page.locator("#view-clients")).to_be_visible()
+    links: dict[str, str] = {}  # each invitation's link, by email (the POST's answer)
+
+    def keep_link(r: Response) -> None:
+        if r.request.method == "POST" and r.url.endswith("/invitations") and r.ok:
+            body = r.json()
+            links[body["email"]] = body["link"]
+
+    page.on("response", keep_link)
+    page.click("#add-family-btn")
+    expect(page.locator("#view-add-family")).to_be_visible()
+    page.fill("#add-family-form [name=name]", "Added Baby")
+    page.fill("#add-family-form [name=parent1]", parent.email)
+    page.fill("#add-family-form [name=parent2]", partner.email)
+    page.click("#add-family-form button[type=submit]")
+
+    expect(page.locator("#view-clients")).to_be_visible()
+    row = page.locator("#client-list .client", has_text="Added Baby")
+    expect(row).to_have_count(1)
+    expect(row.locator(".sub")).to_contain_text(en("family.daysLeft", n=56))
+    expect(row.locator(".sub")).to_contain_text(en("clients.accessUntil", date="").strip())
+    baby_id = row.get_attribute("data-id")
+    assert baby_id
+
+    consultant_api = app.api(consultant)
+    members = consultant_api.get(f"/api/babies/{baby_id}/members")
+    pending = sorted((i["email"], i["role"]) for i in members["invitations"])
+    assert pending == sorted([(parent.email, "parent"), (partner.email, "parent")]), pending
+
+    # The parent joins through their link and logs; the consultant still may not write.
+    assert sorted(links) == sorted([parent.email, partner.email]), links
+    [token] = parse_qs(urlparse(links[parent.email]).query)["invite"]
+    parent_api = app.api(parent)
+    parent_api.get("/api/me")  # the first call creates the account
+    parent_api.post(f"/api/invitations/{token}/accept")
+    parent_api.post(f"/api/babies/{baby_id}/sleep/start")
+    r = consultant_api.client.post(f"/api/babies/{baby_id}/sleep/start")
+    assert r.status_code == 403, r.text
