@@ -122,6 +122,7 @@ def test_a_comment_two_weeks_back_opens_the_log_at_that_week(app: App) -> None:
     family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
     old = family.api.add_sleep(family.baby_id, days_ago_at(16, 13), days_ago_at(16, 14))
     _comment(app, consultant, family, "How was this nap?", str(old["id"]))
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
     page = app.open(family.parent)
     page.locator(f'#unread-main .unread-item[data-sleep="{old["id"]}"]').click()
     expect(page.locator("#sleep-dialog")).to_be_visible()

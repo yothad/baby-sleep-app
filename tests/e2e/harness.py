@@ -76,9 +76,10 @@ def local_input(dt: datetime) -> str:
 
 
 def days_ago_at(days: int, hh: int, mm: int = 0) -> datetime:
-    """A time ``days`` days ago at hh:mm on the baby's clock. A sleep more than a day ago
-    keeps the main screen's "Did you forget to log a sleep?" question away (it only asks
-    about the last 24 hours, services/prompts.py)."""
+    """A time ``days`` days ago at hh:mm on the baby's clock. Note: a sleep ``days=1`` ago can
+    be less than 24 hours old (from midnight on), and the server, by the real clock, may then
+    ask "Did you forget to log a sleep?" (services/prompts.py). Tests whose subject isn't that
+    question call ``Family.skip_log_questions()`` after logging their sleeps."""
     day = datetime.now(TZ).date() - timedelta(days=days)
     return datetime(day.year, day.month, day.day, hh, mm, tzinfo=TZ)
 
@@ -291,6 +292,32 @@ class Family:
     baby_id: str
     baby_name: str
     api: Api
+
+    def skip_log_questions(self) -> None:
+        """Answer "No" now, through the API, to the main screen's two questions about gaps in
+        the log (#30), so neither opens over the page later in the test. Call it after logging
+        the test's sleeps and before opening the app, in a test whose subject isn't them.
+
+        Why: the server asks them by its own clock, the real time, whatever the browser's
+        clock is pinned to. A sleep logged yesterday (``days_ago_at(1, …)``) is less than 24
+        hours old from midnight on, so "Did you forget to log a sleep?" opens; and from 07:00
+        to 12:00 "No night sleep logged for last night" opens when nights were logged the days
+        before. Both are answered here whatever the time is (their answers don't check the
+        clock), so the test runs the same at any hour. The answers are kept on the server:
+        "No" about the time awake since the newest sleep, and about last night's sleep day.
+        409 means that question doesn't apply to this log (or is answered): nothing to skip.
+        """
+        base = f"/api/babies/{self.baby_id}/sleep/prompt"
+        yesterday = (datetime.now(TZ).date() - timedelta(days=1)).isoformat()
+        ended = [s for s in self.api.sleeps(self.baby_id) if s["end_at"]]
+        newest = (
+            max(ended, key=lambda s: datetime.fromisoformat(s["end_at"]))["id"] if ended else None
+        )
+        for path, gap_key in (("missing-night", yesterday), ("forgot-sleep", newest)):
+            if gap_key is None:
+                continue
+            r = self.api.client.post(f"{base}/{path}", json={"gap_key": gap_key, "answer": "no"})
+            assert r.status_code in (204, 409), (path, r.status_code, r.text)
 
 
 class App:
