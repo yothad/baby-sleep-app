@@ -76,7 +76,8 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     state: { baby: { id: "baby-a", name: "Mia", timezone } },
-    VIEWS: ["main", "bulk"], window: { scrollTo() {} }, document: {},
+    VIEWS: ["main", "bulk"], window: { scrollTo() {} },
+    TABS: {}, document: { body: { classList: { toggle() {} } } }, // no tab bar on these screens (#309)
     stopOfflineRetry() {}, stopLoadingNotice() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
     babyPath: (p) => `/api/babies/baby-a${p}`,
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(opts.body); },

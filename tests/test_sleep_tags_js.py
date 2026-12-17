@@ -61,11 +61,11 @@ def test_page_has_the_card_and_the_sheet_chips() -> None:
     html = (STATIC / "index.html").read_text("utf-8")
     for el in ("tags-card", "tags-title", "tags-same", "tags-chips", "tags-close", "manual-tags"):
         assert f'id="{el}"' in html, el
-    # The card sits under the bottom buttons (not in a modal, not above them): on a short phone
-    # the big button and the three buttons must stay on screen without scrolling (#17, QA on
-    # PR #154). It comes before the "last night" card.
+    # The card sits under the big button and Add (not in a modal, not above them): on a short
+    # phone they must stay on screen without scrolling (#17, QA on PR #154; Log and Ask are
+    # tabs since #309). It comes before the "last night" card.
     main = html.split('id="view-main"')[1].split('id="view-chat"')[0]
-    assert main.index('id="big-btn"') < main.index("bottom-actions") < main.index('id="tags-card"')
+    assert main.index('id="big-btn"') < main.index('id="manual-btn"') < main.index('id="tags-card"')
     assert main.index('id="tags-card"') < main.index('id="dash-main"')
 
 

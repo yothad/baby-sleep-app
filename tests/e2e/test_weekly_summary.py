@@ -54,6 +54,7 @@ def _open_weekly_as_consultant(
 ) -> Page:
     page = app.open(app.auth.people[CONSULTANT], lang=lang, phone=phone)
     page.locator(f'.client[data-id="{baby_id}"]').click()
+    page.click("#log-btn")  # a consultant lands on Today (#309)
     expect(page.locator("#view-log")).to_be_visible()
     page.click("#weekly-btn")
     expect(page.locator("#view-summary")).to_be_visible()
@@ -214,6 +215,7 @@ def test_page_still_draws_when_the_email_link_fails(app: App, qa_seed: dict[str,
     page.reload()
     page.wait_for_selector("#view-loading", state="hidden")
     page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    page.click("#log-btn")
     page.click("#weekly-btn")
     expect(page.locator("#weekly")).to_be_visible()
     expect(page.locator("#weekly-rows tr")).to_have_count(7)

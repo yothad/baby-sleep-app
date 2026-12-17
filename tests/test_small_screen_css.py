@@ -5,11 +5,8 @@ measures the boxes (see the PR). These tests pin the CSS rules and the label len
 fix relies on, so a later edit that drops one of them fails here first.
 """
 
-import json
 import re
 from pathlib import Path
-
-import pytest
 
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 
@@ -31,21 +28,14 @@ def _declarations(selector: str) -> dict[str, str]:
     return found
 
 
-def test_bottom_buttons_never_wrap() -> None:
-    """Main-screen buttons stay one line (cut with "…" if a label is ever too long)."""
+def test_add_family_button_never_wraps() -> None:
+    """The consultant's "+ Add family" stays one line (cut with "…" if a label is ever too long).
+    The parents' row of three buttons became the tab bar (#309): tests/test_tab_bar.py."""
     rules = _declarations(".bottom-actions .btn-small")
     assert rules.get("white-space") == "nowrap"
     assert rules.get("text-overflow") == "ellipsis"
     assert rules.get("overflow") == "hidden"
     assert rules.get("min-width") == "0"
-
-
-@pytest.mark.parametrize("lang", ["en", "he"])
-def test_bottom_button_labels_are_short(lang: str) -> None:
-    """At 320 px each of the three buttons has room for about 8 characters of text."""
-    strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
-    for key in ("main.addManually", "main.viewLog", "main.ask"):
-        assert len(strings[key]) <= 8, f"{lang} {key}={strings[key]!r} is too long for 320 px"
 
 
 def test_family_row_buttons_wrap_below_the_name() -> None:

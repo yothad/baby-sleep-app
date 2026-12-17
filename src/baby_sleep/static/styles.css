@@ -32,6 +32,7 @@
   --chart-night: #878491; /* the trends charts: the same day values as COLORS in trends.js */
   --chart-naps: #a999ee;
   --radius: 18px;
+  --tabbar-h: 53px; /* the tab bar's height above the phone's home bar: 52 px tabs + 1 px line */
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
 }
@@ -185,6 +186,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
 .earlier-link { text-decoration: underline; font-size: .95rem; }
+/* "Fell asleep earlier…" and "＋ Add" side by side under the big button (#309). */
+.big-links { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 20px; }
 /* While the selected baby's answers load after a switch: invisible (can't be focused or
    tapped, screen readers skip it) but keeping its space, so the big button and what's below
    don't jump. The "Earlier…" link waits for the status (#95); the last-night card (empty,
@@ -295,10 +298,32 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);
 }
-/* Three equal pill buttons at 320-360 px leave ~70-100 px of text each, so the labels are short
-   ("＋ Add", "☰ Log") and never wrap: a longer translation is cut with "…" rather than making one
-   button taller than the others (#49). min-width: 0 lets flex shrink them below the text width. */
+/* The consultant's "＋ Add family" (the parents' row of buttons became the tab bar, #309): one
+   line, cut with "…" rather than wrapping (#49). min-width: 0 lets flex shrink it. */
 .bottom-actions .btn-small { min-width: 0; padding-inline: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- tabs (#309) ---------- */
+/* One bar for Today, Log, Trends and Ask, fixed at the bottom and above the phone's home bar
+   (the safe area under it). Shown only on those screens (show() in app.js adds body.has-tabs),
+   which then leave room for it, so their last line never hides under it. A sheet (top layer)
+   and the keyboard cover it; the toast is at the top, above it. Five equal tabs at 320 px are
+   about 60 px each: labels stay one line, cut with "…" if a translation is ever too long. */
+.tabbar {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
+  display: flex; padding: 0 8px; padding-bottom: env(safe-area-inset-bottom);
+  background: var(--bg); border-top: 1px solid var(--line);
+}
+.tabbar button {
+  flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 2px;
+  background: none; border: 0; border-top: 2px solid transparent;
+  color: var(--muted); font-size: .95rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tabbar button[aria-current="page"] { border-top-color: var(--accent); color: var(--text); font-weight: 600; }
+.tabbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+body.has-tabs .view { padding-bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); }
+/* The chat's send box stays on top of the bar, not behind it. */
+body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: 8px; }
 
 /* ---------- log ---------- */
 .log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
@@ -426,6 +451,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   position: fixed; left: 50%; top: calc(max(16px, env(safe-area-inset-top)) + 44px); transform: translateX(-50%);
   background: var(--surface-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px;
   max-width: calc(100% - 32px); font-size: .9rem; pointer-events: none;
+  z-index: 20; /* above the tab bar (#309) */
   /* Stands out from the timer digits it covers for a few seconds. */
   box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
   /* As wide as its text (up to max-width): centred with left: 50%, it would otherwise wrap at

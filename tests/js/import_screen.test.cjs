@@ -73,7 +73,8 @@ function sandbox({ answer } = {}) {
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
     fmtNum: (x) => x.toLocaleString("en-GB", { maximumFractionDigits: 1 }),
     state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem" } },
-    VIEWS: ["bulk", "import"], window: { scrollTo() {} }, document: {},
+    VIEWS: ["bulk", "import"], window: { scrollTo() {} },
+    TABS: {}, document: { body: { classList: { toggle() {} } } }, // no tab bar on these screens (#309)
     stopOfflineRetry() {}, stopLoadingNotice() {}, stopTimer() {}, stopStatusRetry() {}, cancelTap() {}, clearInterval() {},
     babyPath: (p) => `/api/babies/baby-a${p}`,
     api: async (url, opts = {}) => { calls.push({ url, method: opts.method, body: opts.body }); return answer(url, opts.body); },

@@ -53,7 +53,7 @@ const CODE = [
   constLine("daysBefore"),
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
-    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "loadOlder",
+    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawMainCard", "loadOlder",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
@@ -95,6 +95,7 @@ function sandbox() {
     // The offline queue (#26) has its own tests (tap_queue / tap_time_retry): nothing waits here.
     withQueued: (s) => s, renderSyncStatus() {}, queuedTaps: () => [], keepTap: () => false,
     fillBabySelects() {},
+    isParent: () => true, // a parent's Today (#309)
     applyTheme() {}, // night mode: not part of these tests
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
