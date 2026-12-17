@@ -4,6 +4,7 @@
 
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
+import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -12,6 +13,48 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 
+// ---------------- night mode ----------------
+// At night the whole app turns dim red and amber (styles.css, :root[data-theme="night"]):
+// during the baby's night on the baby's clock (no baby chosen yet, e.g. the sign-in screen:
+// the phone's clock), or always / never by the choice in Account, kept on this phone.
+
+/** Set the page's look for the time now and the saved choice. Cheap, so it runs at start,
+ *  once a minute, when the app comes back to the front and when a baby is chosen; it changes
+ *  the page only when the look really changes (at 19:00, at 07:00, or after a new choice). */
+function applyTheme() {
+  const theme = themeFor(store.get("nightMode"), hourIn(new Date(), babyTimezone()));
+  const html = document.documentElement;
+  if ((html.dataset.theme || "day") === theme) return;
+  if (theme === "night") html.dataset.theme = "night"; else delete html.dataset.theme;
+  // The phone's own bar above the page takes the page's background colour.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", cssColor("--bg"));
+  themeChanged?.();
+}
+/** Set by the trends screen (further down): what to draw again when the look changes. */
+let themeChanged = null;
+/** The chosen baby's timezone, or undefined. Set once `state` exists (further down): the
+ *  first look is set before it, when no baby is known yet. */
+let babyTimezone = () => undefined;
+
+/** A colour variable of the page as it is now (day or night), e.g. cssColor("--bg"). */
+function cssColor(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** The trends charts' colours, from the page: buildTrends' opts.colors. */
+function chartColors() {
+  const muted = cssColor("--muted-rgb");
+  return {
+    night: cssColor("--chart-night"), naps: cssColor("--chart-naps"), center: cssColor("--text"),
+    band: `rgba(${muted.split(" ").join(", ")}, 0.18)`, grid: cssColor("--line"), axis: cssColor("--muted"),
+    surface: cssColor("--surface"), surface2: cssColor("--surface-2"),
+  };
+}
+
+applyTheme();
+setInterval(applyTheme, 60_000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") applyTheme(); });
+
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary"];
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
@@ -19,6 +62,7 @@ const state = { sb: null, me: null, baby: null, status: null, timer: null, recov
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
   prompt: null, promptsShown: new Set(), addingFor: null };
+babyTimezone = () => state.baby?.timezone; // night mode: the baby's night (nightmode.js)
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -532,7 +576,7 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -574,6 +618,7 @@ async function route() {
   const saved = store.get("babyId");
   state.baby = usable.find((b) => b.id === saved) || usable[0];
   fillBabySelects();
+  applyTheme(); // the baby's night, now that the baby is known
   isParent() ? openMain() : openLog();
 }
 
@@ -590,6 +635,7 @@ function fillBabySelects() {
 function selectBaby(id) {
   state.baby = state.me.babies.find((b) => b.id === id);
   store.set("babyId", id);
+  applyTheme(); // another baby may be in another timezone
   fillBabySelects();
   // Forget the previous baby's status, so its button never shows (or acts) for this baby
   // while this baby's status loads, or if loading it fails (#89).
@@ -1999,6 +2045,9 @@ const TRENDS_PERIODS = [7, 14, 30];
 // every number is also written above its chart, so nothing is only in the tap-up box.
 const PLOTLY_CONFIG = { displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false };
 const trends = { days: 7, data: null, typical: null, plotly: null, figures: null };
+// Charts are drawn with fixed colours, so when the look changes (night mode) an open trends
+// screen is drawn again with the page's new ones.
+themeChanged = () => { if (trends.data && trends.plotly && !$("view-trends").hidden) drawTrends(); };
 let plotlyLoading = null;
 
 /** The chart library, loaded once with a <script> tag (it sets window.Plotly). A failed
@@ -2080,7 +2129,7 @@ function drawTrends() {
   const { data, typical, plotly, figures } = trends;
   const center = dashCenter(); // the same choice as the main-screen card, remembered on this phone
   const built = figures.buildTrends(data, typical, {
-    center, minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtDur, fmtHm, fmtNum, fmtTick: trendsTick,
+    center, colors: chartColors(), minComplete: DASH_MIN_COMPLETE, translate: (key, vars) => t(key, vars), fmtDur, fmtHm, fmtNum, fmtTick: trendsTick,
   });
   const box = $("trends-charts");
   box.innerHTML = "";
@@ -3657,6 +3706,10 @@ function openAccount() {
   $("account-email").textContent = state.me ? `${isolate(state.me.email)} · ${t(state.me.account_type === "consultant" ? "role.consultant" : "role.parent")}` : "";
   $("name-form").display_name.value = state.me?.display_name || "";
   $("lang-select").value = lang();
+  const hour = (h) => `${String(h).padStart(2, "0")}:00`;
+  const night = $("night-mode-select");
+  night.options[0].textContent = t("nightMode.auto", { start: hour(NIGHT_START_H), end: hour(NIGHT_END_H) });
+  night.value = normalMode(store.get("nightMode"));
   $("account-dialog").showModal();
 }
 async function onSaveName(ev) {
@@ -3717,6 +3770,7 @@ function onTemplate(ext) {
 applyStatic();
 $("lang-toggle").addEventListener("click", () => setLang(lang() === "he" ? "en" : "he"));
 $("lang-select").addEventListener("change", (ev) => setLang(ev.target.value));
+$("night-mode-select").addEventListener("change", (ev) => { store.set("nightMode", normalMode(ev.target.value)); applyTheme(); });
 
 // ---------------- "install the app" hint ----------------
 let installPrompt = null;
