@@ -387,12 +387,24 @@ body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-
 }
 
 /* ---------- log ---------- */
-.log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.log-title { margin: 16px 0 8px; font-weight: 600; }
-.log-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-/* With ⬇ CSV the chips wrap onto a second line at 360 px: keep a gap above the first day. */
-.log-head { margin-bottom: 12px; }
-.chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
+/* The header (#313): the title, "+" and the "more" menu (44 px icon buttons); under it Weekly
+   summary and Notes, two 48 px buttons side by side (Log.png). */
+.log-head { display: flex; align-items: center; gap: 4px; margin: 8px 0 8px; }
+.log-title { flex: 1; min-width: 0; margin: 0; font-size: 2rem; font-weight: 300; }
+.icon-btn { flex: none; width: 44px; height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-radius: 12px; color: var(--text); }
+.log-menu-wrap { position: relative; }
+/* The menu opens under its button, on the end side (left in Hebrew). */
+.log-menu { position: absolute; inset-inline-end: 0; top: 48px; z-index: 5; min-width: 220px; max-width: calc(100vw - 32px);
+  display: flex; flex-direction: column; padding: 4px 0;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / .5); }
+.log-menu-item { min-height: 48px; padding: 0 16px; background: none; border: 0; border-radius: 0; color: var(--text); text-align: start; font: inherit; }
+.log-links { display: flex; gap: 10px; padding-bottom: 14px; }
+/* One line on a 360 px phone; at 320 px a long label may wrap, centred. */
+.log-link { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: none; border: 1px solid var(--line); border-radius: 14px; color: var(--text); font: inherit; font-size: .9375rem; text-align: center; }
+.log-link svg { flex: none; color: var(--muted); }
+html[dir="rtl"] .log-link svg { transform: scaleX(-1); } /* the chevron points to the end side */
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
 /* The week (#312): previous / next (44 px squares), the week's dates, and one bar per sleep day.
    Each day is a 44 px button: its name, its 07:00-07:00 track (.bar-track, .bar-seg: the same
@@ -426,15 +438,21 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
 .log-legend-hint { margin-inline-start: auto; }
 .log-list .empty { margin-top: 12px; }
 .log-retry { display: block; margin: 12px auto 0; color: var(--text); }
-.day h4 { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
-.day ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); overflow: hidden; }
-.entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-top: 1px solid var(--line); }
-.entry:first-child { border-top: 0; }
-.entry { cursor: pointer; }
-.entry .comments { color: var(--muted); font-size: .8rem; margin-inline-start: 8px; }
-.entry .range { font-variant-numeric: tabular-nums; }
-.entry .dur { color: var(--accent); font-variant-numeric: tabular-nums; }
-.entry .meta { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
+/* A day (#313): its name, then its total and its night's wakings; rows divided by hairlines,
+   not cards, each at least 52 px tall (Log.png). Colours are the theme's variables only, so
+   night mode turns them red and amber. */
+.day h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-weight: 400; }
+.day-name { font-size: 1.25rem; color: var(--text); }
+.day-sub { font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.day ul { list-style: none; margin: 0; padding: 0; }
+.entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 52px; box-sizing: border-box;
+  padding: 12px 2px; border-top: 1px solid var(--line); cursor: pointer; }
+.entry .range { flex: 1 1 auto; font-size: 1.125rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.entry .kind { color: var(--muted); font-size: .875rem; }
+.entry .comments { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: .8rem; }
+.entry .comments svg { flex: none; }
+.entry .dur { min-width: 4.4em; text-align: end; white-space: nowrap; color: var(--accent); font-variant-numeric: tabular-nums; }
+.entry .meta { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
 .entry .meta .auto-stopped { color: var(--warn-deep); } /* stopped by the app at the limit (#29) */
 .entry.ongoing .dur { color: var(--sleep-hi); }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }

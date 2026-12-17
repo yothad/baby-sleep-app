@@ -182,3 +182,13 @@ export function yesterdayLine(daily, date, trackEmpty) {
   return { naps_count: r.naps_count ?? 0, nap_min_total: r.nap_min_total ?? 0,
     night_sleep_min: r.night_sleep_min ?? null, night_wakings: r.night_sleep_min == null ? null : (r.night_wakings ?? null) };
 }
+
+/** The wakings to show on the log's header of sleep day ``date`` (#313), from GET /stats
+ *  ``daily`` rows as they are: that day's ``night_wakings`` once its night is over
+ *  (``night_sleep_min`` set) and only when above 0. null (left out) otherwise: no wakings, the
+ *  night still running, no stats, or a day older than the rows (PRD 0002: a number is shown
+ *  only where the app has it). */
+export function nightWakings(daily, date) {
+  const r = Array.isArray(daily) ? daily.find((d) => d.date === date) : null;
+  return r && r.night_sleep_min != null && r.night_wakings > 0 ? r.night_wakings : null;
+}

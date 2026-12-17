@@ -310,3 +310,23 @@ test("the bars of a 23-hour and a 25-hour day are as long as they are", async ()
   assert.deepEqual(segs(long), [{ left: 48, width: 48, night: true, running: false }]); // 12/25, 12/25
   assert.equal(long.total, 720);
 });
+
+// The log's day header (#313): a night's wakings come from that day's GET /stats row as they
+// are, only once the night is over and when there was at least one; otherwise nothing.
+test("a day's wakings on the log: from its /stats row, left out when not known", async () => {
+  const { nightWakings } = await load();
+  const daily = [
+    { date: "2026-12-16", night_sleep_min: 650, night_wakings: 2 },
+    { date: "2026-12-15", night_sleep_min: 640, night_wakings: 0 },
+    { date: "2026-12-14", night_sleep_min: null, night_wakings: null }, // night still running
+    { date: "2026-12-13", night_sleep_min: 600, night_wakings: 1 },
+    { date: "2026-12-12", night_sleep_min: null, night_wakings: 3 }, // no night: never shown
+  ];
+  assert.equal(nightWakings(daily, "2026-12-16"), 2);
+  assert.equal(nightWakings(daily, "2026-12-13"), 1);
+  assert.equal(nightWakings(daily, "2026-12-15"), null, "no wakings: left out");
+  assert.equal(nightWakings(daily, "2026-12-14"), null);
+  assert.equal(nightWakings(daily, "2026-12-12"), null);
+  assert.equal(nightWakings(daily, "2026-11-01"), null, "older than the stats: left out");
+  assert.equal(nightWakings(null, "2026-12-16"), null, "stats failed: left out");
+});

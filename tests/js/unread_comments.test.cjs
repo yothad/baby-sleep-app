@@ -212,13 +212,13 @@ test("the Notes number counts the general notes only, hidden at 0 and on a baby 
   assert.equal(app.generalUnread({ count: 1, threads: [consultantThread] }), 0, "a sleep's comment isn't a note");
   assert.equal(app.generalUnread({ count: 3, threads: [notesThread, consultantThread] }), 2);
   await app.refreshUnread();
-  for (const id of ["today-notes", "more-notes"]) {
+  for (const id of ["today-notes", "more-notes", "notes-btn"]) {
     assert.equal(el(id).count.hidden, false, id);
     assert.equal(el(id).count.textContent, "2", id);
     assert.equal(el(id).attrs["aria-label"], t("more.notesNew", { n: 2 }), id);
   }
   app.hideUnread(); // another baby was chosen
-  for (const id of ["today-notes", "more-notes"]) {
+  for (const id of ["today-notes", "more-notes", "notes-btn"]) {
     assert.equal(el(id).count.hidden, true, id);
     assert.equal(el(id).count.textContent, "", id);
     assert.equal(el(id).attrs["aria-label"], undefined, id);
@@ -328,7 +328,7 @@ test("one new note is read out in the singular (review on #331)", async () => {
   const { app, el } = sandbox({ unread: { count: 1, threads: [one] } });
   await app.refreshUnread();
   assert.ok("more.notesNew.one" in EN, "en.json has the singular");
-  for (const id of ["today-notes", "more-notes"]) {
+  for (const id of ["today-notes", "more-notes", "notes-btn"]) {
     assert.equal(el(id).attrs["aria-label"], t("more.notesNew.one", { n: 1 }), id);
   }
 });

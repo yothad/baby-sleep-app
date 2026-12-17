@@ -303,13 +303,28 @@
       <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
       <span class="topbar-baby" id="log-baby" dir="auto"></span>
     </header>
-    <!-- Weekly summary, Family and the downloads moved to More (#310); the header is redone
-         in slice 6. -->
+    <!-- The header (#313, slice 6): the title, "+" (the add sheet; parents only) and a "more"
+         menu (#log-menu: add several and import for parents, both downloads for everyone; the
+         same functions as the add sheet's "Add several", the Add several screen's upload and
+         More's downloads). Under it Weekly summary (Back returns here) and Notes with the
+         general notes' unread number. Weekly summary, Family and the downloads also stay on
+         More (#310), with their own ids. -->
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
-      <div class="log-actions">
-        <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
+      <button type="button" class="icon-btn" id="log-add" data-i18n-aria="manual.addTitle" aria-label="Add sleep"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div class="log-menu-wrap">
+        <button type="button" class="icon-btn" id="log-more" aria-expanded="false" aria-controls="log-menu" data-i18n-aria="log.menu" aria-label="More: add several sleeps, upload, download"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h.01M12 12h.01M12 18h.01"/></svg></button>
+        <div id="log-menu" class="log-menu" hidden>
+          <button type="button" class="log-menu-item" id="log-bulk" data-i18n="bulk.title">Add several sleeps</button>
+          <button type="button" class="log-menu-item" id="log-import" data-i18n="log.import">Upload a file</button>
+          <button type="button" class="log-menu-item" id="log-excel" data-i18n="more.excel">Download as Excel</button>
+          <button type="button" class="log-menu-item" id="log-csv" data-i18n="more.csv">Download as CSV</button>
+        </div>
       </div>
+    </div>
+    <div class="log-links">
+      <button type="button" class="log-link" id="log-weekly"><span data-i18n="weekly.title">Weekly summary</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button type="button" class="log-link" id="notes-btn"><span data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span></button>
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
     <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
