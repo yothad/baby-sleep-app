@@ -316,10 +316,13 @@ def test_today_is_finger_sized_and_fits_small_phones(app: App, lang: str, width:
 
 @pytest.mark.parametrize("hours", [12, 120])
 @pytest.mark.parametrize(("width", "height"), [(320, 780), (360, 568), (390, 844)])
-def test_a_long_hebrew_timer_stays_on_one_line(app: App, width: int, height: int, hours: int) -> None:
-    """QA on #335: from 10 h, "12 ש׳ 46 ד׳" wrapped ("ד׳" alone on a second line) at 320 to
-    390 px, and at 360x568 that pushed the links under the button below the tab bar. The
-    timer is one line, inside the screen, with the button and both links above the tab bar."""
+def test_a_long_hebrew_timer_stays_on_one_line(
+    app: App, width: int, height: int, hours: int
+) -> None:
+    """QA on #335: from 10 h, the Hebrew timer wrapped (the minutes' unit alone on a second
+    line) at 320 to 390 px, and at 360x568 that pushed the links under the button below the
+    tab bar. The timer is one line, inside the screen, with the button and both links above
+    the tab bar."""
     family = app.new_family("Long Baby")
     woke = datetime.now(TZ) - timedelta(hours=hours, minutes=5)
     family.api.add_sleep(family.baby_id, woke - timedelta(hours=1), woke)
