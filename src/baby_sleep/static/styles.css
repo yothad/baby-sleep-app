@@ -1,19 +1,69 @@
-/* Dark, low-glare palette: this gets used in a dark nursery at 3am. */
+/* Dark, low-glare palette: this gets used in a dark nursery at 3am.
+   Every colour of the app is a variable here, so the night look below can replace them all
+   (tests/test_night_mode.py fails on a colour written straight into a rule). The "-rgb"
+   ones are the same colour as three numbers, for see-through uses: rgb(var(--x-rgb) / .12). */
 :root {
   --bg: #14121f;
   --surface: #1f1c2e;
   --surface-2: #2a2640;
   --text: #ece9f5;
   --muted: #9a94b3;
+  --muted-rgb: 154 148 179;
   --line: #34304a;
   --accent: #b9a6ff;
+  --accent-rgb: 185 166 255;
+  --on-accent: #17132b; /* text on an accent-coloured button */
   --red: #e5484d;
+  --red-hi: #ff6b70;
   --red-deep: #b4232a;
+  --red-rgb: 229 72 77;
   --sleep: #5b6cff;
+  --sleep-hi: #8592ff;
   --sleep-deep: #3a45c4;
+  --sleep-rgb: 91 108 255;
+  --on-big: #ffffff; /* text on the big button and on the red emergency message */
+  --danger: #ff8b8f;
+  --danger-line: #5a2a33;
+  --warn: #ffcf8b;
+  --warn-deep: #f0b86e;
+  --ok: #9be3b0;
+  --chart-night: #5b6cff; /* the trends charts: the same day values as COLORS in trends.js */
+  --chart-naps: #c9923f;
   --radius: 18px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
+}
+
+/* Night mode: dim red and amber only, like a darkroom lamp. No blue, green or white: those
+   are the colours that wake a person (and a baby) in a dark room. app.js puts data-theme on
+   <html> by the phone's clock (nightmode.js: 20:00 to 06:00) or by the choice in Account. */
+:root[data-theme="night"] {
+  --bg: #0c0a09;
+  --surface: #17100e;
+  --surface-2: #211613;
+  --text: #e3bba6;
+  --muted: #93705f;
+  --muted-rgb: 147 112 95;
+  --line: #2a1a16;
+  --accent: #d9654f;
+  --accent-rgb: 217 101 79;
+  --on-accent: #1c0705;
+  --red: #c9553f;
+  --red-hi: #dd7a5c;
+  --red-deep: #96382a;
+  --red-rgb: 201 85 63;
+  --sleep: #7c3b3b;
+  --sleep-hi: #9a5048;
+  --sleep-deep: #552525;
+  --sleep-rgb: 124 59 59;
+  --on-big: #ecc9a8;
+  --danger: #f2cf7a;
+  --danger-line: #5a4a22;
+  --warn: #d6a15c;
+  --warn-deep: #d6a15c;
+  --ok: #d6a15c;
+  --chart-night: #7c3b3b;
+  --chart-naps: #d9654f;
 }
 
 * { box-sizing: border-box; }
@@ -31,11 +81,11 @@ body { -webkit-tap-highlight-color: transparent; }
 /* ---------- buttons ---------- */
 button { font: inherit; color: inherit; cursor: pointer; }
 .btn-primary {
-  background: var(--accent); color: #17132b; border: 0; border-radius: 12px;
+  background: var(--accent); color: var(--on-accent); border: 0; border-radius: 12px;
   padding: 12px 18px; font-weight: 600;
 }
 .btn-ghost { background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
-.btn-ghost.danger { color: #ff8b8f; border-color: #5a2a33; }
+.btn-ghost.danger { color: var(--danger); border-color: var(--danger-line); }
 .link { background: none; border: 0; color: var(--muted); padding: 8px 4px; }
 
 /* ---------- install hint ---------- */
@@ -70,7 +120,7 @@ body.has-install-bar .view { min-height: calc(100dvh - 60px); }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; }
 .banner {
-  background: rgba(185,166,255,.12); border: 1px solid rgba(185,166,255,.35); border-radius: 12px;
+  background: rgb(var(--accent-rgb) / .12); border: 1px solid rgb(var(--accent-rgb) / .35); border-radius: 12px;
   padding: 10px 12px; font-size: .9rem; margin: 0 0 14px; overflow-wrap: anywhere;
 }
 .banner .copy { margin-top: 8px; }
@@ -88,7 +138,7 @@ legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; 
   display: inline-block; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line);
   color: var(--text); background: var(--surface); font-size: .9rem;
 }
-.segmented input:checked + span { background: var(--accent); color: #17132b; border-color: var(--accent); font-weight: 600; }
+.segmented input:checked + span { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .moon {
@@ -101,7 +151,7 @@ input, textarea, select {
   border: 1px solid var(--line); border-radius: 12px; padding: 12px;
 }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-.error { color: #ff8b8f; min-height: 1.2em; margin: 0; font-size: .9rem; }
+.error { color: var(--danger); min-height: 1.2em; margin: 0; font-size: .9rem; }
 
 /* ---------- top bar ---------- */
 /* At 320 px the log's bar ("‹ Families", baby, "Account") is tight (#73). The links keep their
@@ -138,19 +188,19 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .big-btn {
   width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
   display: grid; place-content: center; gap: 10px; justify-items: center;
-  background: radial-gradient(circle at 35% 30%, #ff6b70, var(--red) 45%, var(--red-deep));
-  box-shadow: 0 0 0 10px rgba(229,72,77,.12), 0 18px 50px rgba(229,72,77,.35);
-  color: white; transition: transform .12s ease, box-shadow .3s ease;
+  background: radial-gradient(circle at 35% 30%, var(--red-hi), var(--red) 45%, var(--red-deep));
+  box-shadow: 0 0 0 10px rgb(var(--red-rgb) / .12), 0 18px 50px rgb(var(--red-rgb) / .35);
+  color: var(--on-big); transition: transform .12s ease, box-shadow .3s ease;
   touch-action: manipulation;
 }
 .big-btn:active { transform: scale(.96); }
 .big-btn[disabled] { opacity: .6; }
 .big-btn.sleeping {
-  background: radial-gradient(circle at 35% 30%, #8592ff, var(--sleep) 45%, var(--sleep-deep));
-  box-shadow: 0 0 0 10px rgba(91,108,255,.12), 0 18px 50px rgba(91,108,255,.35);
+  background: radial-gradient(circle at 35% 30%, var(--sleep-hi), var(--sleep) 45%, var(--sleep-deep));
+  box-shadow: 0 0 0 10px rgb(var(--sleep-rgb) / .12), 0 18px 50px rgb(var(--sleep-rgb) / .35);
   animation: breathe 4s ease-in-out infinite;
 }
-@keyframes breathe { 50% { box-shadow: 0 0 0 22px rgba(91,108,255,.08), 0 18px 60px rgba(91,108,255,.45); } }
+@keyframes breathe { 50% { box-shadow: 0 0 0 22px rgb(var(--sleep-rgb) / .08), 0 18px 60px rgb(var(--sleep-rgb) / .45); } }
 @media (prefers-reduced-motion: reduce) { .big-btn.sleeping { animation: none; } }
 /* Loading screen while the server wakes up (#137): a small spinner before the line, so it's
    clear something is happening. Logical margin, so it sits before the text in Hebrew too. */
@@ -208,7 +258,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 .nudge-text { flex: 1; display: grid; font-size: .85rem; color: var(--muted); }
 .nudge-text strong { color: var(--text); font-size: .9rem; }
-.btn-small-accent { background: var(--accent); color: #17132b; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
+.btn-small-accent { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
 .nudge-close { background: none; border: 0; color: var(--muted); padding: 6px; }
 /* not-saved taps (#231): the card's own list, aligned with its title, start-to-start in Hebrew */
 .dropped-taps { align-items: flex-start; }
@@ -233,7 +283,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
   padding: 6px 11px; font-size: .85rem; color: var(--text); white-space: nowrap;
 }
-.tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #17132b; font-weight: 600; }
+.tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .manual-tags { display: grid; gap: 8px; }
 .btn-small {
   flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
@@ -264,8 +314,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .entry .range { font-variant-numeric: tabular-nums; }
 .entry .dur { color: var(--accent); font-variant-numeric: tabular-nums; }
 .entry .meta { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
-.entry .meta .auto-stopped { color: #f0b86e; } /* stopped by the app at the limit (#29) */
-.entry.ongoing .dur { color: #8592ff; }
+.entry .meta .auto-stopped { color: var(--warn-deep); } /* stopped by the app at the limit (#29) */
+.entry.ongoing .dur { color: var(--sleep-hi); }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
 
 /* ---------- sheet ---------- */
@@ -273,7 +323,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   border: 0; border-radius: 22px 22px 0 0; padding: 20px 16px max(20px, env(safe-area-inset-bottom));
   width: 100%; max-width: 520px; margin: auto auto 0; background: var(--surface-2); color: var(--text);
 }
-.sheet::backdrop { background: rgba(5,4,12,.6); }
+.sheet::backdrop { background: rgba(0,0,0,.6); }
 .sheet { max-height: 92dvh; overflow-y: auto; }
 .sheet form { display: grid; gap: 14px; }
 .sheet h3 { margin: 0; }
@@ -295,7 +345,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .thread { display: grid; gap: 10px; max-height: 45dvh; overflow-y: auto; }
 .thread .empty-thread { color: var(--muted); font-size: .9rem; margin: 4px 0; }
 .bubble { background: var(--surface); border-radius: 14px; padding: 10px 12px; max-width: 88%; }
-.bubble.mine { background: rgba(185,166,255,.16); justify-self: end; }
+.bubble.mine { background: rgb(var(--accent-rgb) / .16); justify-self: end; }
 .bubble .who { font-size: .75rem; color: var(--muted); display: flex; gap: 8px; align-items: center; }
 .bubble .who .role { color: var(--accent); }
 .bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -337,9 +387,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
    break anywhere so they never widen the sheet. */
 .member-list .who span { overflow-wrap: anywhere; }
 .member-list .sub { color: var(--muted); font-size: .8rem; }
-.member-list .sub.ended { color: #ff8b8f; }
+.member-list .sub.ended { color: var(--danger); }
 .act { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; font-size: .8rem; white-space: nowrap; color: var(--text); }
-.act.danger { color: #ff8b8f; border-color: #5a2a33; }
+.act.danger { color: var(--danger); border-color: var(--danger-line); }
 /* inline-block + nowrap keep "consultant" / "יועץ/ת" in one piece when the name line wraps (#49). */
 .badge {
   display: inline-block; white-space: nowrap;
@@ -355,7 +405,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 .client .name { font-weight: 600; }
 .client .sub { color: var(--muted); font-size: .85rem; }
-.client .sub.ended { color: #ff8b8f; }
+.client .sub.ended { color: var(--danger); }
 .client .who { flex: 1; display: grid; gap: 2px; }
 .client .chev { color: var(--muted); font-size: 1.3rem; }
 .sheet-actions { display: flex; gap: 8px; align-items: center; }
@@ -386,7 +436,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #sleep-dialog .sheet-actions { flex-wrap: wrap; }
 #sleep-dialog .sheet-actions #sleep-reopen { white-space: normal; flex: 0 1 auto; min-width: 0; text-align: center; }
 /* The delete confirmation's warning about the note and comments that go too (#18). */
-.delete-warning { color: #ffcf8b; margin: 8px 0 0; font-size: .95rem; }
+.delete-warning { color: var(--warn); margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .sheet-actions button { white-space: nowrap; }
 /* A finger-sized tap target: the padding alone gives 43 px with some fonts (CI). */
@@ -401,9 +451,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
    page to the end so the newest message sits just above the sticky footer (#70). */
 .chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
 .chat-msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; }
-.chat-msg.user { align-self: flex-end; background: var(--accent); color: #17132b; border-end-end-radius: 4px; }
+.chat-msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-end-end-radius: 4px; }
 .chat-msg.assistant { align-self: flex-start; background: var(--surface-2); border-end-start-radius: 4px; }
-.chat-msg.emergency { background: var(--red-deep); color: #fff; }
+.chat-msg.emergency { background: var(--red-deep); color: var(--on-big); }
 .chat-msg.typing { color: var(--muted); font-style: italic; }
 .chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
 .chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
@@ -423,14 +473,14 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .bulk-rows { display: grid; gap: 12px; padding: 8px 0; }
 .bulk-row { display: grid; gap: 10px; margin: 0; padding: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .bulk-row input { background: var(--bg); width: 100%; min-width: 0; }
-.bulk-row.has-problem { border-color: #ff8b8f; }
-.bulk-row.has-warning { border-color: #ffcf8b; }
-.bulk-warning { margin: 0; color: #ffcf8b; font-size: .9rem; }
+.bulk-row.has-problem { border-color: var(--danger); }
+.bulk-row.has-warning { border-color: var(--warn); }
+.bulk-warning { margin: 0; color: var(--warn); font-size: .9rem; }
 .bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .bulk-num { font-weight: 600; flex: 1; }
 .bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }
-.bulk-status.added { color: #9be3b0; }
-.bulk-status.duplicate { color: #ffcf8b; }
+.bulk-status.added { color: var(--ok); }
+.bulk-status.duplicate { color: var(--warn); }
 .bulk-remove { padding: 4px 8px; font-size: 1rem; }
 .bulk-times { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .bulk-problem { min-height: 0; }
@@ -451,8 +501,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #view-import .sheet-actions button { flex: 1 1 0; min-width: 0; white-space: normal; }
 .import-row { gap: 6px; }
 .import-row p { margin: 0; overflow-wrap: anywhere; }
-.bulk-status.new { color: #9be3b0; }
-.bulk-status.problem { color: #ff8b8f; }
+.bulk-status.new { color: var(--ok); }
+.bulk-status.problem { color: var(--danger); }
 
 /* ---------- trends screen (#33) ---------- */
 .trends-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin: 4px 0 8px; }
@@ -463,7 +513,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .trend-center, .trend-band { margin: 0; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .trend-center { color: var(--text); }
 .trend-center::before { content: ""; display: inline-block; width: 14px; margin-inline-end: 6px; vertical-align: middle; border-top: 2px dashed var(--text); }
-.trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgba(154, 148, 179, .35); border-radius: 2px; }
+.trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgb(var(--muted-rgb) / .35); border-radius: 2px; }
 /* The chart itself always reads left to right (oldest day on the left), also in Hebrew. */
 .trend-plot { direction: ltr; min-height: 180px; width: 100%; }
 
