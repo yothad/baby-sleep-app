@@ -53,6 +53,7 @@ const CODE = [
   constLine("UNREAD_SHOWN"),
   constLine("UNREAD_BADGES"),
   constLine("NOTES_COUNTS"),
+  constLine("COMMENT_ICON"), // the unread head's line icon (#320)
   ...["escapeHtml", "unreadHtml", "refreshUnread", "hideUnread", "generalUnread", "drawNotesCount", "markThreadSeen", "loadThread",
     "onUnreadClick", "openUnreadThread", "findSleep"].map(topLevel),
   "globalThis.app = { unreadHtml, refreshUnread, hideUnread, generalUnread, loadThread, onUnreadClick, openUnreadThread };",

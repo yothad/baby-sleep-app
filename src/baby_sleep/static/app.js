@@ -3026,6 +3026,9 @@ function onLogDayClick(ev) {
   state.log.day = btn.dataset.day;
   renderLog();
 }
+// The comment line icon (a speech bubble, in the text colour, hidden from readers): on a log
+// row next to its count, and in the unread card's head (#320, where it replaced the emoji).
+const COMMENT_ICON = '<svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>';
 function entryHtml(r, now) {
   const ongoing = !r.end_at;
   const dur = ongoing ? (now - new Date(r.start_at)) / 6e4 : r.duration_minutes;
@@ -3037,7 +3040,7 @@ function entryHtml(r, now) {
   // "added manually" is in the sleep's own sheet (#313, PRD 0002 question 4), not on every row.
   const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.notes ? isolate(escapeHtml(r.notes)) : null].filter(Boolean).join(" · ");
   // The comment count with a line icon (a speech bubble, inline SVG in the text colour).
-  const comments = r.comment_count ? `<span class="comments" role="img" aria-label="${escapeHtml(tn("log.comments", r.comment_count, { n: r.comment_count }))}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>${r.comment_count}</span>` : "";
+  const comments = r.comment_count ? `<span class="comments" role="img" aria-label="${escapeHtml(tn("log.comments", r.comment_count, { n: r.comment_count }))}">${COMMENT_ICON}${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
     <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}</span>
     <span class="kind">${r.night ? t("log.night") : t("log.nap")}</span>${comments}
@@ -3264,7 +3267,7 @@ function unreadHtml(data) {
     return `<li><button type="button" class="unread-item" data-sleep="${th.sleep_session_id ?? ""}" data-start="${th.sleep_start_at ?? ""}"><span class="unread-who">${who}</span> <span class="unread-where">${where}</span>${n}</button></li>`;
   }).join("");
   const more = data.threads.length - UNREAD_SHOWN;
-  return `<div class="unread-head"><strong>💬 ${tn("unread.count", data.count, { n: data.count })}</strong>`
+  return `<div class="unread-head"><strong>${COMMENT_ICON}<span>${tn("unread.count", data.count, { n: data.count })}</span></strong>`
     + `<button type="button" class="link unread-all">${t("unread.markAll")}</button></div>`
     + `<ul class="unread-list">${items}</ul>`
     + (more > 0 ? `<p class="unread-more">${tn("unread.more", more, { n: more })}</p>` : "");

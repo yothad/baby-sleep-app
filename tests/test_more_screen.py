@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
+
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 HTML = (STATIC / "index.html").read_text("utf-8")
 APP_JS = (STATIC / "app.js").read_text("utf-8")
@@ -51,8 +53,6 @@ NEW_KEYS = [
 ]
 NODE = shutil.which("node")
 NODE_TEST = Path(__file__).resolve().parent / "js" / "more_screen.test.cjs"
-# Emoji and pictographs (the redesign uses thin line icons only).
-EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff\ufe0f]")
 
 
 def _section(view: str) -> str:

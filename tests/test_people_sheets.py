@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
+
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 HTML = (STATIC / "index.html").read_text("utf-8")
 APP_JS = (STATIC / "app.js").read_text("utf-8")
@@ -29,8 +31,6 @@ LOCALES = {
 }
 NODE = shutil.which("node")
 DAYS_LEFT_TEST = Path(__file__).resolve().parent / "js" / "days_left.test.cjs"
-# Emoji and pictographs, and the old full-width plus and "✕" symbols (as in test_sheets.py).
-EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff\ufe0f\u21bb\uff0b\u2715]")
 
 SHEETS = ["family-dialog", "invite-dialog", "until-dialog", "account-dialog"]
 

@@ -20,6 +20,8 @@ import json
 import re
 from pathlib import Path
 
+from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
+
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 HTML = (STATIC / "index.html").read_text("utf-8")
 APP_JS = (STATIC / "app.js").read_text("utf-8")
@@ -27,7 +29,6 @@ NEW_IDS = ("log-weekly", "log-add", "log-more", "log-menu", "log-bulk", "log-imp
 NEW_IDS += ("log-excel", "log-csv")
 NEW_KEYS = ("log.menu", "log.import", "log.nap", "log.night")
 NEW_KEYS += ("log.comments", "log.comments.one")
-EMOJI = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\u2b06\u2b07\u2b05\u27a1]")
 
 
 def _strings(lang: str) -> dict[str, str]:
@@ -89,7 +90,10 @@ def test_a_row_has_no_emoji_and_no_added_manually() -> None:
     assert "💬" not in row
     assert "log.addedManually" not in row
     assert 't("log.nap")' in row and 't("log.night")' in row
-    assert 'aria-hidden="true"' in row and "currentColor" in row
+    # The comment line icon is the shared COMMENT_ICON (#320), hidden and in currentColor.
+    icon = re.search(r"^const COMMENT_ICON = '(.*)';$", APP_JS, flags=re.M)
+    assert icon and "${COMMENT_ICON}" in row
+    assert 'aria-hidden="true"' in icon.group(1) and "currentColor" in icon.group(1)
     assert "log.addedManually" in _function("openSleep")
 
 

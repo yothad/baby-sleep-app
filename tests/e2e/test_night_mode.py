@@ -61,6 +61,26 @@ CHART_COLOURS_JS = """() => {
 }"""
 
 
+# Every colour the line icons draw with (#320): the computed SVG fill and stroke of each visible
+# shape in any inline SVG (currentColor gives the text's colour). The charts' own are in
+# CHART_COLOURS_JS.
+ICON_COLOURS_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll("svg *")) {
+    if (!el.checkVisibility() || el.closest("#trends-charts")) continue;
+    const cs = getComputedStyle(el);
+    for (const prop of ["fill", "stroke"]) {
+      const m = /rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?\\)/.exec(cs[prop]);
+      if (!m || m[4] === "0") continue;
+      const svg = el.closest("svg");
+      const who = (svg.closest("[id]")?.id || "") + " svg." + (svg.getAttribute("class") || "");
+      out.push([who + " " + prop, +m[1], +m[2], +m[3]]);
+    }
+  }
+  return out;
+}"""
+
+
 def _at(page: Page, hour: int, minute: int = 0, tz: ZoneInfo = TZ) -> None:
     """Set the clock to ``hour``:``minute`` today in ``tz`` (the baby's timezone; the
     phone's is TZ) and bring the app to the front."""
@@ -144,13 +164,30 @@ def test_the_choice_in_account(app: App) -> None:
 
 
 def test_no_blue_green_or_white_at_night(app: App) -> None:
-    """On the main screen, the add sheet, the log (with a night and a nap), a sleep's sheet with
-    a comment (#314), More, the Account sheet and Trends with its charts drawn (#315), every
-    colour drawn at night has red >= green >= blue."""
+    """On the main screen (with an unread comment and the "not saved" card, #320), the add
+    sheet, the log (with a night and a nap), a sleep's sheet with a comment (#314), More,
+    Add a baby, the Account sheet and Trends with its charts drawn (#315), every colour drawn
+    at night has red >= green >= blue: the text, the boxes and the line icons' strokes."""
     family = app.new_family()
+    nap = family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
-    family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
+    consultant = app.add_consultant(family)
+    app.api(consultant).post(
+        f"/api/babies/{family.baby_id}/comments",
+        json={"body": "Was she fed?", "sleep_session_id": nap["id"]},
+    )
+    # A tap the server refused, kept on this phone: the "not saved" card with its drawn ✕.
+    dropped = {
+        "userId": family.api.get("/api/me")["id"],
+        "babyId": family.baby_id,
+        "isSleeping": True,
+        "at": days_ago_at(1, 21).isoformat(),
+        "kind": "otherSleep",
+    }
     page = app.open(family.parent, clock=True)
+    page.evaluate(f"() => localStorage.setItem('droppedTaps', {json.dumps(json.dumps([dropped]))})")
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
     _at(page, 22)
     _is_night(page)
 
@@ -159,8 +196,14 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
         assert len(rows) > 20, where
         bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
         assert bad == [], f"{where}: not red or amber: {bad[:5]}"
+        icons = page.evaluate(ICON_COLOURS_JS)
+        assert icons, f"{where}: no line icon measured"
+        bad = [r for r in icons if not r[1] >= r[2] >= r[3]]
+        assert bad == [], f"{where}: icons not red or amber: {bad[:5]}"
 
-    check("main")
+    expect(page.locator("#unread-main .unread-head svg")).to_be_visible()
+    expect(page.locator("#dropped-dismiss svg")).to_be_visible()
+    check("main, with an unread comment and a tap not saved")
     page.click("#manual-btn")
     expect(page.locator("#manual-dialog")).to_be_visible()
     page.locator("#manual-tags .tag-chip").first.click()  # a pressed (violet) chip too
@@ -185,6 +228,10 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
     page.click("#tab-more")
     expect(page.locator("#view-more")).to_be_visible()
     check("more")
+    page.click("#more-add-baby")  # Back with its arrow (#320)
+    expect(page.locator("#add-baby-back svg")).to_be_visible()
+    check("add a baby")
+    page.click("#add-baby-back")
     page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
     check("account")
