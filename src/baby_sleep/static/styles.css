@@ -397,7 +397,7 @@ body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-
 /* The menu opens under its button, on the end side (left in Hebrew). */
 .log-menu { position: absolute; inset-inline-end: 0; top: 48px; z-index: 5; min-width: 220px; max-width: calc(100vw - 32px);
   display: flex; flex-direction: column; padding: 4px 0;
-  background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / .5); }
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
 .log-menu-item { min-height: 48px; padding: 0 16px; background: none; border: 0; border-radius: 0; color: var(--text); text-align: start; font: inherit; }
 .log-links { display: flex; gap: 10px; padding-bottom: 14px; }
 /* One line on a 360 px phone; at 320 px a long label may wrap, centred. */
