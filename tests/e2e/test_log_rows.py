@@ -208,6 +208,7 @@ def test_the_log_fits_small_phones_in_both_languages(app: App, lang: str, width:
         f"/api/babies/{family.baby_id}/comments",
         json={"body": "Ok.", "sleep_session_id": nap["id"]},
     )
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
     page = app.open(family.parent, width=width, lang=lang)
     page.click("#log-btn")
     expect(page.locator("#log-list .entry").first).to_be_visible()

@@ -292,6 +292,7 @@ def test_weekly_summary_and_ask_are_red_and_amber_at_night(app: App) -> None:
     family = app.new_family()
     for d in (6, 5, 4, 3):
         family.api.add_sleep(family.baby_id, days_ago_at(d, 19, 30), days_ago_at(d - 1, 6))
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
     history = [
         {"id": "1", "role": "user", "content": "How did she sleep?", "kind": None},
         {"id": "2", "role": "assistant", "content": "She slept 10h 30m.", "kind": None},

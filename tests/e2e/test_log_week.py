@@ -210,6 +210,7 @@ def test_an_empty_log_says_no_sleeps_yet(app: App) -> None:
 def test_a_failed_week_shows_the_error_and_try_again(app: App) -> None:
     family = app.new_family("Failing Baby")
     family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
     page = app.open(family.parent)
     page.route("**/api/babies/*/sleep?*", lambda route: route.abort())
     page.click("#log-btn")
@@ -228,6 +229,7 @@ def test_the_week_fits_small_phones_in_both_languages(app: App, lang: str, width
     for n in range(1, 8):
         family.api.add_sleep(family.baby_id, days_ago_at(n + 1, 19, 30), days_ago_at(n, 6, 15))
         family.api.add_sleep(family.baby_id, days_ago_at(n, 9), days_ago_at(n, 10, 30))
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
     page = app.open(family.parent, width=width, lang=lang)
     page.click("#log-btn")
     expect(page.locator("#log-week .log-day")).to_have_count(7)
