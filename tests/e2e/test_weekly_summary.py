@@ -11,6 +11,7 @@ from datetime import timedelta
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import pytest
 from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, days_ago_at, en, he, isolated
@@ -50,9 +51,18 @@ def _row(page: Page, key: str) -> list[str]:
 
 
 def _open_weekly_as_consultant(
-    app: App, baby_id: str, lang: str = "en", phone: bool = False
+    app: App,
+    baby_id: str,
+    lang: str = "en",
+    phone: bool = False,
+    clock: bool = False,
+    init_script: str = "",
 ) -> Page:
-    page = app.open(app.auth.people[CONSULTANT], lang=lang, phone=phone)
+    page = app.open(app.auth.people[CONSULTANT], lang=lang, phone=phone, clock=clock)
+    if init_script:
+        page.add_init_script(init_script)
+        page.reload()
+        page.wait_for_selector("#view-loading", state="hidden")
     page.locator(f'.client[data-id="{baby_id}"]').click()
     page.click("#tab-more")  # a consultant lands on Today (#309); the summary is on More (#310)
     expect(page.locator("#view-more")).to_be_visible()
@@ -115,16 +125,49 @@ def test_summary_matches_the_stats_api(app: App, qa_seed: dict[str, Any]) -> Non
     assert not app.page_errors, app.page_errors
 
 
-def test_print_shows_only_the_summary(app: App, qa_seed: dict[str, Any]) -> None:
-    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"])
+# The printed summary's elements drawn in a colour that isn't black, white or grey (text, and
+# the hairlines that are drawn): [what, property, value].
+PRINT_COLOURS_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll("#weekly, #weekly *")) {
+    if (!el.checkVisibility()) continue;
+    const cs = getComputedStyle(el);
+    const props = ["color"];
+    if (parseFloat(cs.borderTopWidth) > 0) props.push("borderTopColor");
+    if (parseFloat(cs.borderBottomWidth) > 0) props.push("borderBottomColor");
+    for (const prop of props) {
+      const m = /rgba?\\((\\d+), (\\d+), (\\d+)/.exec(cs[prop]);
+      const grey = m && m[1] === m[2] && m[2] === m[3];
+      if (m && !grey) out.push([el.tagName + "." + el.className, prop, cs[prop]]);
+    }
+  }
+  return out;
+}"""
+
+
+@pytest.mark.parametrize("hour", [12, 21])
+def test_print_shows_only_the_summary(app: App, qa_seed: dict[str, Any], hour: int) -> None:
+    """Black on white with no buttons or top bar, by day and at night: night mode (#305)
+    never reaches the paper (#316)."""
+    page = _open_weekly_as_consultant(app, qa_seed["babies"]["full"], clock=True)
+    page.clock.set_system_time(days_ago_at(0, hour))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    theme = page.locator("html")
+    if hour == 21:
+        expect(theme).to_have_attribute("data-theme", "night")
+    else:
+        expect(theme).not_to_have_attribute("data-theme", "night")
     page.emulate_media(media="print")
     expect(page.locator("#weekly")).to_be_visible()
     expect(page.locator("#view-summary .topbar")).to_be_hidden()
     expect(page.locator("#weekly-actions")).to_be_hidden()
     bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
     assert bg == "rgb(255, 255, 255)"
-    color = page.eval_on_selector("#weekly-rows td", "el => getComputedStyle(el).color")
-    assert color == "rgb(0, 0, 0)"
+    for cell in page.locator("#weekly-rows td").all():
+        assert cell.evaluate("el => getComputedStyle(el).color") == "rgb(0, 0, 0)"
+    # Nothing on the paper keeps a screen colour: text and hairlines are black or grey.
+    coloured = page.evaluate(PRINT_COLOURS_JS)
+    assert coloured == [], coloured[:5]
 
 
 def _email_body(page: Page) -> tuple[str, list[str]]:
@@ -137,7 +180,7 @@ def test_summary_in_hebrew_on_a_phone(app: App, qa_seed: dict[str, Any]) -> None
     assert page.evaluate("matchMedia('(pointer: coarse)').matches")
     assert page.evaluate("document.documentElement.dir") == "rtl"
     expect(page.locator("#view-summary .topbar-title")).to_have_text("סיכום שבועי")
-    expect(page.locator("#weekly-email")).to_have_text("✉ שליחה במייל")
+    expect(page.locator("#weekly-email")).to_have_text(he("weekly.email"))  # a line icon, no ✉
     # Nothing wider than the phone at 360 px.
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
     # The Hebrew email has the whole table, "vs last week" and the comments heading: each
@@ -153,6 +196,62 @@ def test_summary_in_hebrew_on_a_phone(app: App, qa_seed: dict[str, Any]) -> None
     assert he("week.vs.previous_week") in body
     assert he("weekly.comments") in body
     assert he("weekly.shortened") not in body
+    assert not app.page_errors, app.page_errors
+
+
+# A share sheet that keeps what it was given, so the test can read the shared text.
+CAPTURE_SHARE = "navigator.share = (d) => { window.__shared = d; return Promise.resolve(); };"
+# isolate()'s marks (FSI, PDI): on the page around typed names, never in the email.
+ISOLATE_MARKS = str.maketrans("", "", "\u2068\u2069")
+
+
+def _text_from_the_page(page: Page, word: Any) -> str:
+    """The summary as text, built from what the page shows in the order and format the
+    email always had (summary.js summaryParts: title, range, a line per row, the sparse
+    note, then "vs last week" and the comments after a blank line)."""
+    plain = lambda s: s.translate(ISOLATE_MARKS)  # noqa: E731 - a one-line helper
+    lines = [word("weekly.heading", baby="Full Baby"), page.inner_text("#weekly-range"), ""]
+    for row in page.locator("#weekly-rows tr").all():
+        cur, prev = row.locator("td").all_inner_texts()
+        label = row.locator("th").inner_text()
+        lines.append(word("weekly.textLine", label=label, current=cur, previous=prev))
+    if page.locator("#weekly-sparse").is_visible():
+        lines.append(page.inner_text("#weekly-sparse"))
+    changes = page.locator("#weekly-changes li").all_inner_texts()
+    if changes:
+        lines += ["", word("week.vs.previous_week"), *(f"- {c}" for c in changes)]
+    lines += ["", word("weekly.comments")]
+    for item in page.locator("#weekly-comments li").all():
+        if "dash-note" in (item.get_attribute("class") or ""):
+            lines.append(item.inner_text())  # "No comments this week." or "…and n more"
+        else:
+            meta = plain(item.locator(".weekly-comment-meta").inner_text())
+            lines.append(f"{meta}: {item.locator('.weekly-comment-body').inner_text()}")
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_email_and_share_text_are_unchanged(app: App, qa_seed: dict[str, Any], lang: str) -> None:
+    """The restyle (#316) changes only the look: the share text and the email body (on a
+    phone, where nothing is shortened) are the page's table, "vs last week" and comments in
+    the email's own format, line for line, and the subject is as before."""
+    word = en if lang == "en" else he
+    page = _open_weekly_as_consultant(
+        app, qa_seed["babies"]["full"], lang=lang, phone=True, init_script=CAPTURE_SHARE
+    )
+    expect(page.locator("#weekly-changes li").first).to_be_visible()
+    want = _text_from_the_page(page, word)
+
+    page.click("#weekly-share")
+    shared = page.evaluate("window.__shared")
+    assert shared["text"] == want
+    # The subject: "{baby}: sleep summary {range}", the plain name (no isolate marks).
+    assert shared["title"].startswith(word("weekly.subject", baby="Full Baby", range=""))
+
+    href, body = _email_body(page)
+    assert word("weekly.shortened") not in body
+    assert "\n".join(body) == want
+    assert unquote(urlsplit(href).query.split("&body=", 1)[0]) == f"subject={shared['title']}"
     assert not app.page_errors, app.page_errors
 
 

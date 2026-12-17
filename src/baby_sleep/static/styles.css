@@ -695,13 +695,26 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
 /* ---------- end of start screens (#317) ---------- */
 
 /* ---- chat ---- */
+/* "Quiet night" (#316, drawing Ask): a large light title with the disclaimer small and muted
+   under it; the question in a bubble with a hairline at the end side, the answer as plain
+   text across the width, the emergency reply a filled block of its own (red in both looks).
+   overflow-wrap: a long link or word wraps instead of running off the screen (off the left
+   edge in Hebrew, which the page's width doesn't show). */
+.chat-head { padding: 6px 0 10px; }
+.chat-title { margin: 0; font-size: 2.1rem; font-weight: 300; overflow-wrap: anywhere; }
+.chat-disclaimer { margin: 4px 0 0; color: var(--muted); font-size: .8rem; line-height: 1.4; }
 /* The list grows with its messages and the page scrolls (no overflow here): app.js scrolls the
    page to the end so the newest message sits just above the sticky footer (#70). */
-.chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
-.chat-msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; }
-.chat-msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-end-end-radius: 4px; }
-.chat-msg.assistant { align-self: flex-start; background: var(--surface-2); border-end-start-radius: 4px; }
+.chat-list { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; padding: 4px 0 12px; min-width: 0; }
+.chat-msg { max-width: 85%; min-width: 0; padding: 10px 14px; border-radius: 18px; white-space: pre-wrap; line-height: 1.45; overflow-wrap: anywhere; }
+.chat-text { min-width: 0; overflow-wrap: anywhere; }
+.chat-msg.user {
+  align-self: flex-end; background: var(--surface); color: var(--text);
+  border: 1px solid var(--line); border-end-end-radius: 4px;
+}
+.chat-msg.assistant { align-self: stretch; max-width: none; padding: 0; background: none; border-radius: 0; font-size: 1rem; }
 .chat-msg.emergency { background: var(--red-deep); color: var(--on-big); }
+.chat-msg.assistant.emergency { padding: 12px 14px; border-radius: 16px; }
 .chat-msg.typing { color: var(--muted); font-style: italic; }
 .chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
 .chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
@@ -713,8 +726,16 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
    a home indicator look exactly as before. */
 .chat-footer { position: sticky; bottom: 0; background: var(--bg); padding: 8px 0 max(8px, env(safe-area-inset-bottom)); }
 #view-chat { padding-bottom: 16px; }
+/* Above the tab bar the chat ends where the bar starts, so the send box's place in the page and
+   its sticky place are the same: otherwise sticky lifted it over the newest message (#316). */
+body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); }
 .chat-footer .error { margin-bottom: 6px; }
 .chat-footer .error:empty { display: none; }
+/* The send row (#316): the text box takes the width and may shrink (the comment form's
+   min-width: 0), the round Send keeps its 52 px (.btn-send: flex: none), so at 320 px the
+   box gives way, never Send. Only .chat-form: the sleep sheet's comment form shares .comment-form. */
+.chat-form { min-width: 0; }
+.chat-form textarea { background: var(--surface); border-color: var(--line); font-size: 1rem; }
 
 /* ---- add several sleeps (#38) ---- */
 /* One card per sleep: date on its own line, the two times side by side, then the note. At
@@ -808,23 +829,46 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
 .trend-plot { direction: ltr; min-height: 180px; width: 100%; }
 
 /* ---------- weekly summary (#23) ---------- */
-.weekly { background: var(--surface); border-radius: var(--radius); padding: 14px 12px; display: grid; gap: 10px; min-width: 0; margin-top: 4px; }
-.weekly-heading { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
-.weekly-range { margin: 0; color: var(--muted); font-size: .85rem; }
-.weekly-table { width: 100%; border-collapse: collapse; font-size: .92rem; table-layout: fixed; }
-.weekly-table th, .weekly-table td { padding: 7px 4px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
-.weekly-table thead th { color: var(--muted); font-size: .78rem; font-weight: 600; }
+/* "Quiet night" (#316, drawing Weekly): no card; the table, "vs last week" and the comments are
+   rows divided by hairlines, labels muted, this week's numbers in the text colour and the week
+   before muted. The three actions at the bottom: Send by email filled violet across the width,
+   Share and Print outlined side by side under it, each with a line icon. min-width: 0 on every
+   flex child, so a long Hebrew label wraps inside its button instead of widening the screen. */
+.weekly { display: grid; gap: 14px; min-width: 0; margin-top: 8px; }
+.weekly-heading { margin: 0; font-size: 1.5rem; font-weight: 300; overflow-wrap: anywhere; }
+.weekly-range { margin: -8px 0 0; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
+.weekly-table { width: 100%; border-collapse: collapse; font-size: .95rem; table-layout: fixed; }
+.weekly-table th, .weekly-table td { padding: 12px 4px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+.weekly-table th:first-child { padding-inline-start: 0; }
+.weekly-table thead th { padding-top: 4px; padding-bottom: 8px; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .weekly-table tbody th { font-weight: 400; color: var(--muted); width: 38%; }
 .weekly-table td { font-variant-numeric: tabular-nums; }
+.weekly-table td:last-child { color: var(--muted); }
 .weekly-table tbody tr:last-child th, .weekly-table tbody tr:last-child td { border-bottom: 0; }
-.weekly-comments h3 { margin: 0 0 6px; font-size: .95rem; }
-.weekly-comment-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.weekly-comment-list li { display: grid; gap: 2px; overflow-wrap: anywhere; }
-.weekly-comment-meta { color: var(--muted); font-size: .78rem; }
-.weekly-comment-body { white-space: pre-wrap; font-size: .92rem; }
+#weekly-how, #weekly-sparse { line-height: 1.4; }
+.weekly .dash-week { border-top: 1px solid var(--line); padding-top: 12px; gap: 0; }
+.weekly .dash-week h5 { margin: 0 0 4px; font-size: .8rem; font-weight: 400; letter-spacing: .04em; text-transform: uppercase; }
+.weekly .dash-changes { gap: 0; font-size: .95rem; }
+.weekly .dash-changes li { padding: 10px 0; border-top: 1px solid var(--line); }
+.weekly .dash-changes li:first-child { border-top: 0; }
+.weekly-comments { border-top: 1px solid var(--line); padding-top: 12px; }
+.weekly-comments h3 { margin: 0 0 4px; color: var(--muted); font-size: .8rem; font-weight: 400; letter-spacing: .04em; text-transform: uppercase; }
+.weekly-comment-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.weekly-comment-list li { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.weekly-comment-list li:first-child { border-top: 0; }
+.weekly-comment-meta { color: var(--muted); font-size: .8rem; }
+.weekly-comment-body { white-space: pre-wrap; font-size: .95rem; }
 .weekly-footer { margin: 0; color: var(--muted); font-size: .75rem; }
-.weekly-actions { display: grid; gap: 8px; margin-top: 12px; }
-.weekly-actions .btn-primary { display: block; text-align: center; text-decoration: none; }
+.weekly-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.weekly-actions :is(.btn-primary, .btn-ghost) {
+  flex: 1 1 0; min-width: 0; min-height: 52px; border-radius: 16px; padding: 8px 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  text-align: center; text-decoration: none; color: var(--text); overflow-wrap: anywhere;
+}
+.weekly-actions .btn-primary { flex-basis: 100%; color: var(--on-accent); }
+.weekly-actions svg { flex: none; }
+.weekly-actions span { min-width: 0; }
+.weekly-actions .dash-note { flex-basis: 100%; margin-top: 2px; }
 
 /* Printing the summary (browser "Print" or "Save as PDF"): one A4 page, black on white,
    only the summary itself. The app's other screens are hidden anyway; the bars, buttons and
@@ -838,8 +882,11 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
   .weekly { background: none; padding: 0; border-radius: 0; gap: 8px; }
   .weekly, .weekly-table, .weekly-table th, .weekly-table td, .weekly .dash-changes li { color: #000 !important; }
   .weekly-range, .weekly-table thead th, .weekly-table tbody th, .weekly .dash-note, .weekly-comment-meta,
-  .weekly-footer, .weekly .dash-week h5 { color: #444 !important; }
-  .weekly-table th, .weekly-table td, .weekly .dash-week { border-color: #bbb; }
+  .weekly-footer, .weekly .dash-week h5, .weekly-comments h3 { color: #444 !important; }
+  .weekly-table th, .weekly-table td, .weekly .dash-week, .weekly .dash-changes li, .weekly-comments,
+  .weekly-comment-list li { border-color: #bbb !important; }
+  /* The screen's small capitals (#316) stay on the screen: paper keeps the headings as written. */
+  .weekly .dash-week h5, .weekly-comments h3 { text-transform: none; letter-spacing: 0; }
   .weekly-table { font-size: 11pt; }
   .weekly-table tr, .weekly-comment-list li { break-inside: avoid; }
 }
