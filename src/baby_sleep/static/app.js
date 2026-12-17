@@ -4,7 +4,7 @@
 
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
-import { NIGHT_START_H, NIGHT_END_H, normalMode, themeFor } from "/nightmode.js";
+import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -15,13 +15,14 @@ const store = {
 
 // ---------------- night mode ----------------
 // At night the whole app turns dim red and amber (styles.css, :root[data-theme="night"]):
-// by the phone's clock, or always / never by the choice in Account, kept on this phone.
+// during the baby's night on the baby's clock (no baby chosen yet, e.g. the sign-in screen:
+// the phone's clock), or always / never by the choice in Account, kept on this phone.
 
 /** Set the page's look for the time now and the saved choice. Cheap, so it runs at start,
- *  once a minute, and when the app comes back to the front; it changes the page only when
- *  the look really changes (at 20:00, at 06:00, or after a new choice). */
+ *  once a minute, when the app comes back to the front and when a baby is chosen; it changes
+ *  the page only when the look really changes (at 19:00, at 07:00, or after a new choice). */
 function applyTheme() {
-  const theme = themeFor(store.get("nightMode"), new Date().getHours());
+  const theme = themeFor(store.get("nightMode"), hourIn(new Date(), babyTimezone()));
   const html = document.documentElement;
   if ((html.dataset.theme || "day") === theme) return;
   if (theme === "night") html.dataset.theme = "night"; else delete html.dataset.theme;
@@ -31,6 +32,9 @@ function applyTheme() {
 }
 /** Set by the trends screen (further down): what to draw again when the look changes. */
 let themeChanged = null;
+/** The chosen baby's timezone, or undefined. Set once `state` exists (further down): the
+ *  first look is set before it, when no baby is known yet. */
+let babyTimezone = () => undefined;
 
 /** A colour variable of the page as it is now (day or night), e.g. cssColor("--bg"). */
 function cssColor(name) {
@@ -58,6 +62,7 @@ const state = { sb: null, me: null, baby: null, status: null, timer: null, recov
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
   prompt: null, promptsShown: new Set(), addingFor: null };
+babyTimezone = () => state.baby?.timezone; // night mode: the baby's night (nightmode.js)
 
 // ---------------- helpers ----------------
 function escapeHtml(s) {
@@ -613,6 +618,7 @@ async function route() {
   const saved = store.get("babyId");
   state.baby = usable.find((b) => b.id === saved) || usable[0];
   fillBabySelects();
+  applyTheme(); // the baby's night, now that the baby is known
   isParent() ? openMain() : openLog();
 }
 
@@ -629,6 +635,7 @@ function fillBabySelects() {
 function selectBaby(id) {
   state.baby = state.me.babies.find((b) => b.id === id);
   store.set("babyId", id);
+  applyTheme(); // another baby may be in another timezone
   fillBabySelects();
   // Forget the previous baby's status, so its button never shows (or acts) for this baby
   // while this baby's status loads, or if loading it fails (#89).

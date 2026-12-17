@@ -1,7 +1,8 @@
 """Night mode in the browser: the app turns dim red and amber at night.
 
-From 20:00 to 06:00 on the phone's clock the page is ``data-theme="night"`` and every colour
-is a red or an amber (no blue, green or white: the light that wakes people in a dark room).
+During the baby's night (19:00 to 07:00 in the baby's timezone) the page is
+``data-theme="night"`` and every colour is a red or an amber (no blue, green or white:
+the light that wakes people in a dark room).
 Account has the choice Automatic / Always on / Off, kept on the phone.
 
 The page's clock is set by the test (Playwright's fake clock). The app looks at the clock
@@ -10,6 +11,7 @@ the page the same event. Synthetic family only.
 """
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -37,9 +39,10 @@ COLOURS_JS = """() => {
 }"""
 
 
-def _at(page: Page, hour: int, minute: int = 0) -> None:
-    """Set the phone's clock to ``hour``:``minute`` today and bring the app to the front."""
-    now = datetime.now(TZ).replace(hour=hour, minute=minute, second=0, microsecond=0)
+def _at(page: Page, hour: int, minute: int = 0, tz: ZoneInfo = TZ) -> None:
+    """Set the clock to ``hour``:``minute`` today in ``tz`` (the baby's timezone; the
+    phone's is TZ) and bring the app to the front."""
+    now = datetime.now(tz).replace(hour=hour, minute=minute, second=0, microsecond=0)
     page.clock.set_system_time(now)
     page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
 
@@ -59,21 +62,37 @@ def _open_account(page: Page) -> None:
     expect(page.locator("#account-dialog")).to_be_visible()
 
 
-def test_the_look_follows_the_clock(app: App) -> None:
-    """Day until 19:59, night from 20:00, day again at 06:00; the phone's own bar follows."""
+def test_the_look_follows_the_babys_night(app: App) -> None:
+    """Day until 18:59, night from 19:00, day again at 07:00; the phone's own bar follows."""
     family = app.new_family()
     page = app.open(family.parent, clock=True)
     bar = page.locator('meta[name="theme-color"]')
-    _at(page, 19, 59)
+    _at(page, 18, 59)
     _is_day(page)
-    _at(page, 20, 0)
+    _at(page, 19, 0)
     _is_night(page)
     expect(bar).to_have_attribute("content", "#0c0a09")
-    _at(page, 5, 59)
+    _at(page, 6, 59)
     _is_night(page)
-    _at(page, 6, 0)
+    _at(page, 7, 0)
     _is_day(page)
     expect(bar).to_have_attribute("content", "#14121f")
+
+
+def test_the_babys_timezone_decides_not_the_phones(app: App) -> None:
+    """A baby in New York, a phone in Jerusalem: at 22:00 in New York (05:00 on the phone,
+    the next morning) it is night; at 12:00 in New York (19:00 on the phone) it is day."""
+    new_york = ZoneInfo("America/New_York")
+    family = app.new_family()
+    other = family.api.post("/api/babies", json={"name": "Far Baby", "timezone": str(new_york)})
+    page = app.open(family.parent, clock=True)
+    page.evaluate(f"() => localStorage.setItem('babyId', '{other['id']}')")
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    _at(page, 22, 0, new_york)
+    _is_night(page)
+    _at(page, 12, 0, new_york)
+    _is_day(page)
 
 
 def test_the_choice_in_account(app: App) -> None:
@@ -85,7 +104,7 @@ def test_the_choice_in_account(app: App) -> None:
     choice = page.locator("#night-mode-select")
     expect(choice).to_have_value("auto")
     expect(choice.locator("option").first).to_have_text(
-        en("nightMode.auto", start="20:00", end="06:00")
+        en("nightMode.auto", start="19:00", end="07:00")
     )
     choice.select_option("on")
     _is_night(page)
@@ -135,7 +154,7 @@ def test_the_choice_fits_in_hebrew(app: App, width: int) -> None:
     _open_account(page)
     choice = page.locator("#night-mode-select")
     expect(choice.locator("option").first).to_have_text(
-        he("nightMode.auto", start="20:00", end="06:00")
+        he("nightMode.auto", start="19:00", end="07:00")
     )
     assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
     box = choice.bounding_box()

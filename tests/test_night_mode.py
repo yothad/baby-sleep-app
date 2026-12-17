@@ -1,9 +1,10 @@
 """Night mode: at night the app is shown in dim red and amber.
 
 A phone checked in a dark room at 3am should not light it up, and blue and green light are
-the most disturbing there. From 20:00 to 06:00 on the phone's clock (browsers can't read
-the phone's own night hours) the page gets ``data-theme="night"`` and styles.css swaps its
-colour variables for a red-and-amber set. Account has a choice: Automatic / Always on / Off.
+the most disturbing there. During the baby's night (19:00 to 07:00 in the baby's timezone,
+the same window as the sleep numbers) the page gets ``data-theme="night"`` and styles.css
+swaps its colour variables for a red-and-amber set. Account has a choice: Automatic /
+Always on / Off.
 
 Here: the rule itself (``tests/js/night_mode.test.cjs``, the real functions in node), and
 guards on the files the rule relies on. The browser test is ``tests/e2e/test_night_mode.py``.
@@ -129,8 +130,22 @@ def test_the_choice_has_its_words(lang: str) -> None:
 
 def test_service_worker_saves_the_new_file() -> None:
     """nightmode.js is part of the app shell (it must open offline), and the cache was bumped
-    (v70 was the version before night mode)."""
+    (v71 was the version before the baby's night hours)."""
     sw = (STATIC / "sw.js").read_text("utf-8")
     assert '"/nightmode.js"' in sw
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 71
+    assert version >= 72
+
+
+def test_night_hours_are_the_babys_night_window() -> None:
+    """nightmode.js uses the same night as the sleep numbers (sleepstats/rules.py), so the
+    app turns red exactly when the log starts counting a sleep as night."""
+    from baby_sleep.sleepstats.rules import DayNightRules
+
+    js = (STATIC / "nightmode.js").read_text("utf-8")
+    start = re.search(r"NIGHT_START_H = (\d+);", js)
+    end = re.search(r"NIGHT_END_H = (\d+);", js)
+    assert start and end
+    rules = DayNightRules()
+    assert (int(start.group(1)), 0) == (rules.night_start.hour, rules.night_start.minute)
+    assert (int(end.group(1)), 0) == (rules.night_end.hour, rules.night_end.minute)
