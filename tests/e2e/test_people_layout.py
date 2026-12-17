@@ -66,6 +66,10 @@ def test_family_rows_as_a_parent(app: App, qa_seed: dict[str, Any], width: int, 
     expect(page.locator("#until-dialog")).to_be_visible()
     for sel in ("#until-end-now", "#until-cancel", "#until-form button[type=submit]"):
         assert_fits(page, sel, "until")
+    # The three may wrap their labels: a later `.sheet-actions button { nowrap }` once won, and
+    # "Tap to confirm" pushed Save 4 px off a 320 px screen with CI's fonts.
+    for sel in ("#until-end-now", "#until-cancel", "#until-form button[type=submit]"):
+        assert page.eval_on_selector(sel, "e => getComputedStyle(e).whiteSpace") == "normal", sel
     page.click("#until-end-now")  # "Tap to confirm"
     for sel in ("#until-end-now", "#until-cancel", "#until-form button[type=submit]"):
         assert_fits(page, sel, "until, tap to confirm")

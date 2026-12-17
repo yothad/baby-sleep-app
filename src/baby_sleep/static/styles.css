@@ -628,7 +628,8 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 #invite-result { margin: 0; }
 #invite-result .act { margin-top: 2px; }
 /* Change date: End now, Cancel and Save in one row; each shrinks and wraps "Tap to confirm". */
-.until-actions button { flex: 1 1 auto; min-width: 0; white-space: normal; padding-inline: 12px; }
+.sheet-actions.until-actions { align-items: stretch; }
+.sheet-actions.until-actions button { flex: 1 1 auto; min-width: 0; white-space: normal; padding-inline: 12px; }
 /* Account: rows divided by hairlines, the label above its field (Language beside its
    select). Its fields and buttons are 44 px, the app's minimum: the sheets' 52 px fields
    (#314) made it taller than a phone. */
