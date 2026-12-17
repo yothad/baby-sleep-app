@@ -2520,8 +2520,11 @@ function drawWeekly() {
   $("weekly-heading").textContent = t("weekly.heading", { baby: isolate(baby) });
   $("weekly-range").textContent = range;
 
+  // Each value on one line ("3h 23m" never splits, QA on #347); a cell of two values
+  // ("3 · 3h 23m", naps) may wrap only at the "·". The text is the same as before.
+  const val = (v) => escapeHtml(v).split(" · ").map((p) => `<span class="weekly-val">${p}</span>`).join(" · ");
   const tr = (label, cur, prev, key) =>
-    `<tr data-row="${key}"><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(cur)}</td><td>${escapeHtml(prev)}</td></tr>`;
+    `<tr data-row="${key}"><th scope="row">${escapeHtml(label)}</th><td>${val(cur)}</td><td>${val(prev)}</td></tr>`;
   $("weekly-rows").innerHTML = table.rows.map((r) => tr(r.label, r.current, r.previous, r.key)).join("")
     + tr(t("weekly.complete"), table.complete.current, table.complete.previous, "complete");
   const notes = table.sparse ? [t("weekly.sparse", { min: DASH_MIN_COMPLETE })] : [];

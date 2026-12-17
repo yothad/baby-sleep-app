@@ -10,6 +10,7 @@ once a minute and whenever it comes back to the front; the tests use the second,
 the page the same event. Synthetic family only.
 """
 
+import json
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -235,3 +236,58 @@ def test_today_asleep_with_its_bars_is_red_and_amber_at_night(app: App) -> None:
     stroke = page.evaluate('() => getComputedStyle(document.querySelector("#big-icon svg")).stroke')
     m = re.match(r"rgb\((\d+), (\d+), (\d+)\)", stroke)
     assert m and int(m[1]) >= int(m[2]) >= int(m[3]), stroke
+
+
+def test_weekly_summary_and_ask_are_red_and_amber_at_night(app: App) -> None:
+    """The weekly summary (table, "vs last week", comments, the three actions) and Ask (a
+    question, an answer and the fixed emergency reply, which keeps a look of its own) in the
+    "Quiet night" look (#316): red and amber only at night."""
+    family = app.new_family()
+    for d in (6, 5, 4, 3):
+        family.api.add_sleep(family.baby_id, days_ago_at(d, 19, 30), days_ago_at(d - 1, 6))
+    history = [
+        {"id": "1", "role": "user", "content": "How did she sleep?", "kind": None},
+        {"id": "2", "role": "assistant", "content": "She slept 10h 30m.", "kind": None},
+        {"id": "3", "role": "user", "content": "She is not breathing", "kind": None},
+        {
+            "id": "4",
+            "role": "assistant",
+            "content": "Call emergency services.",
+            "kind": "emergency",
+        },
+    ]
+    page = app.open(family.parent, clock=True)
+    page.add_init_script("navigator.share = () => Promise.resolve();")
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    page.route(
+        re.compile(r".*/api/babies/[^/]+/chat$"),
+        lambda route: route.fulfill(
+            status=200, content_type="application/json", body=json.dumps(history)
+        ),
+    )
+    _at(page, 22)
+    _is_night(page)
+
+    def check(where: str) -> None:
+        rows = page.evaluate(COLOURS_JS)
+        assert len(rows) > 20, where
+        bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+        assert bad == [], f"{where}: not red or amber: {bad[:5]}"
+
+    page.click("#tab-more")
+    page.click("#weekly-btn")
+    expect(page.locator("#weekly")).to_be_visible()
+    expect(page.locator("#weekly-share")).to_be_visible()
+    check("weekly summary")
+
+    page.click("#weekly-back")
+    page.click("#chat-btn")
+    emergency = page.locator(".chat-msg.emergency")
+    expect(emergency).to_be_visible()
+    check("ask")
+    # The emergency reply keeps its own look: a filled block, unlike a plain answer.
+    plain = page.locator(".chat-msg.assistant:not(.emergency)").first
+    assert emergency.evaluate("el => getComputedStyle(el).backgroundColor") != plain.evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )

@@ -296,12 +296,16 @@
 
   </section>
 
-  <!-- ===== Chat with the sleep assistant (parents) ===== -->
+  <!-- ===== Chat with the sleep assistant (parents) =====
+       "Quiet night" (#316, drawing Ask): a large light title with the disclaimer small and
+       muted under it (its words are the chatbot's, unchanged); the question in a hairline
+       bubble, the answer as plain text; the round violet Send arrow. The drawing's suggested
+       questions and "Based on the last 14 days" line need chatbot work (Track B): not here. -->
   <section id="view-chat" class="view" hidden>
-    <header class="topbar">
-      <span class="topbar-title" data-i18n="chat.title">Sleep assistant</span>
+    <header class="chat-head">
+      <h1 class="chat-title" data-i18n="chat.title">Sleep assistant</h1>
+      <p class="chat-disclaimer" data-i18n="chat.disclaimer">Answers come from your log and general guidance. Not medical advice. English only for now.</p>
     </header>
-    <p class="hint" data-i18n="chat.disclaimer">Answers come from your log and general guidance. Not medical advice. English only for now.</p>
     <div id="chat-list" class="chat-list" aria-live="polite"></div>
     <!-- The error line sits with the send box, inside the part that stays at the bottom of the
          screen, so a failed send's error is always visible (#70). -->
@@ -309,7 +313,7 @@
       <p class="error" id="chat-error" role="alert"></p>
       <form id="chat-form" class="comment-form chat-form">
         <textarea name="message" dir="auto" rows="1" maxlength="2000" data-i18n-placeholder="chat.placeholder" placeholder="Ask about sleep…" required></textarea>
-        <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
+        <button type="submit" class="btn-primary btn-send" data-i18n-aria="common.send" aria-label="Send"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
       </form>
     </div>
   </section>
@@ -399,9 +403,14 @@
 
   <!-- ===== Weekly summary (#23): this week vs the week before, from GET /stats/weekly.
        Filled by loadWeekly() and drawWeekly(); prints on one A4 page (print CSS hides the rest). ===== -->
+  <!-- "Quiet night" (#316, drawing Weekly): a back arrow and the title, then the summary as
+       rows divided by hairlines (no card), the three actions at the bottom with line icons.
+       Not built from the drawing (new logic or data, spec of #316): the headline sentence,
+       the week pager, the "Change" column and folding the comments into one row. Print stays
+       black on white (the @media print rules at the end of styles.css). -->
   <section id="view-summary" class="view" hidden>
-    <header class="topbar">
-      <button class="link" id="weekly-back" data-i18n="nav.back">‹ Back</button>
+    <header class="topbar sheet-top">
+      <button type="button" class="icon-btn" id="weekly-back" data-i18n-aria="weekly.back" aria-label="Back"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
       <span class="topbar-title" data-i18n="weekly.title">Weekly summary</span>
       <span class="topbar-spacer"></span>
     </header>
@@ -430,9 +439,9 @@
       <p class="weekly-footer" id="weekly-footer"></p>
     </article>
     <div class="weekly-actions" id="weekly-actions" hidden>
-      <a class="btn-primary" id="weekly-email" href="mailto:" data-i18n="weekly.email">✉ Send by email</a>
-      <button type="button" class="btn-ghost" id="weekly-share" data-i18n="weekly.share" hidden>Share…</button>
-      <button type="button" class="btn-ghost" id="weekly-print" data-i18n="weekly.print">🖨 Print or save as PDF</button>
+      <a class="btn-primary" id="weekly-email" href="mailto:"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span data-i18n="weekly.email">Send by email</span></a>
+      <button type="button" class="btn-ghost" id="weekly-share" hidden><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5"/></svg><span data-i18n="weekly.share">Share…</span></button>
+      <button type="button" class="btn-ghost" id="weekly-print"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9V3h10v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M7 14h10v7H7z"/></svg><span data-i18n="weekly.print">Print or save as PDF</span></button>
       <p class="dash-note" data-i18n="weekly.emailHow">Opens your own email app with the summary filled in, addressed to the baby's current members. Nothing is sent until you press Send there.</p>
     </div>
   </section>
