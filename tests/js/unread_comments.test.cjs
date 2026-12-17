@@ -297,3 +297,14 @@ test("every unread string is in English and Hebrew", () => {
   assert.ok(keys.length >= 6, keys.join());
   for (const k of keys) assert.ok(HE[k], `he.json is missing ${k}`);
 });
+
+test("one new note is read out in the singular (review on #331)", async () => {
+  // Hebrew "1 חדשות" is wrong: one new note needs its own string, as every counted sentence has.
+  const one = { ...notesThread, count: 1 };
+  const { app, el } = sandbox({ unread: { count: 1, threads: [one] } });
+  await app.refreshUnread();
+  assert.ok("more.notesNew.one" in EN, "en.json has the singular");
+  for (const id of ["today-notes", "more-notes"]) {
+    assert.equal(el(id).attrs["aria-label"], t("more.notesNew.one", { n: 1 }), id);
+  }
+});

@@ -659,7 +659,10 @@ function fillBabyList() {
 /** A baby's age for the baby list (#310): "7 months", or "3 weeks" under a month (at least
  *  1 week). Whole calendar months since the birth date, counted on this phone's calendar. */
 function babyAge(birthDate, now = new Date()) {
-  const born = new Date(birthDate);
+  // The API sends a date ("2026-05-20"): read it as that day on this phone's calendar.
+  // new Date("2026-05-20") would be UTC midnight, still the day before west of UTC (#331 review).
+  const [y, m, d] = String(birthDate).slice(0, 10).split("-").map(Number);
+  const born = new Date(y, m - 1, d);
   let months = (now.getFullYear() - born.getFullYear()) * 12 + now.getMonth() - born.getMonth();
   if (now.getDate() < born.getDate()) months -= 1;
   if (months >= 1) return tn("more.ageMonths", months, { n: months });
@@ -3051,7 +3054,7 @@ function drawNotesCount() {
     const count = $(id).querySelector(".notes-count");
     count.textContent = n ? String(n) : "";
     count.hidden = !n;
-    if (n) $(id).setAttribute("aria-label", t("more.notesNew", { n }));
+    if (n) $(id).setAttribute("aria-label", tn("more.notesNew", n, { n }));
     else $(id).removeAttribute("aria-label");
   }
 }

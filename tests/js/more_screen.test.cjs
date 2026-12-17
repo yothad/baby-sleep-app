@@ -80,6 +80,20 @@ test("babyAge: whole months, weeks under a month", () => {
   assert.equal(app.babyAge("2025-12-17T00:00:00", on("2026-12-17T12:00:00")), "12 months");
 });
 
+test("babyAge: the API's date-only birth date is a day on the phone's calendar, not UTC midnight", () => {
+  // Review on #331: new Date("2026-11-18") is UTC midnight, which is still the 17th west of
+  // UTC, so the age turned a month a day early there. Checked on a New York phone.
+  const before = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const { app } = sandbox();
+    assert.equal(app.babyAge("2026-11-18", new Date(2026, 11, 17, 23, 0)), "4 weeks", "not 1 month yet");
+    assert.equal(app.babyAge("2026-11-18", new Date(2026, 11, 18, 0, 30)), "1 month");
+  } finally {
+    if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+  }
+});
+
 test("fillBabyList: the names on the top lines, the babies with access, the current one marked", () => {
   const { app, $ } = sandbox();
   app.fillBabyList();
