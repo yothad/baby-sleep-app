@@ -46,7 +46,7 @@ function constLine(name) {
 const CODE = [
   ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
-    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "isMistap", "openManual", "onSaveManual"].map(topLevel),
+    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual"].map(topLevel),
   "let editing = null;",
   "globalThis.app = { sleepTagsText, offerSleepTags, onSameTags, toastLogged, openManual, onSaveManual, readTagChips, openMain };",
 ].join("\n");
@@ -114,7 +114,6 @@ function sandbox() {
     undoMistap() {}, refreshStatus() {}, openLog() {},
     show() {}, refreshInviteCard() {}, refreshUnread() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
     syncTaps() { ctx.synced = (ctx.synced || 0) + 1; }, // the offline queue (#26) has its own tests
-    drawMainCard() {},
     isParent: () => ctx.state.baby?.role === "parent",
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
@@ -343,7 +342,7 @@ test("a consultant's Today (#309): no big button, links or chips, and no waiting
   const w = sandbox();
   w.ctx.state.baby = { id: "baby-c", name: "Synthetic C", role: "consultant", timezone: "UTC" };
   await w.app.openMain();
-  for (const id of ["big-btn", "earlier-btn", "manual-btn"]) assert.equal(w.$(id).hidden, true, id);
+  for (const id of ["big-btn", "earlier-btn", "manual-btn", "fix-start-btn"]) assert.equal(w.$(id).hidden, true, id);
   assert.equal(w.ctx.synced, undefined, "no taps sent from a consultant's Today");
   // A wake-up shown to a consultant (it can't happen from their screen) never offers chips.
   w.app.offerSleepTags(stopped({ baby_id: "baby-c" }));
@@ -355,6 +354,8 @@ test("a consultant's Today (#309): no big button, links or chips, and no waiting
   w.ctx.state.baby = BABIES[0];
   await w.app.openMain();
   for (const id of ["big-btn", "earlier-btn", "manual-btn"]) assert.equal(w.$(id).hidden, false, id);
+  // "Fix start time" only while asleep (#311): this baby's status isn't loaded here.
+  assert.equal(w.$("fix-start-btn").hidden, true);
   assert.equal(w.ctx.synced, 1);
 });
 

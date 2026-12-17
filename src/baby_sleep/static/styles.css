@@ -185,42 +185,69 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 }
 .topbar-spacer { width: 48px; }
 
-/* ---------- main ---------- */
-.status { text-align: center; margin-top: 4vh; }
-.status-label { color: var(--muted); margin: 0; font-size: 1rem; }
-.status-timer { font-size: 2.6rem; font-variant-numeric: tabular-nums; margin: 6px 0 0; font-weight: 300; }
+/* ---------- main (Today, #311) ---------- */
+/* While asleep the page is a little darker (the reference screens' #07060a): a mix of the page's
+   own background with black, so night mode keeps its red-black. */
+#view-main.asleep { background: color-mix(in srgb, var(--bg) 60%, rgb(0, 0, 0)); }
+/* The state fills the free space above the bars and the button, which stay at the bottom, in
+   the thumb's reach. Aligned to the start of the line (the right in Hebrew). */
+.status { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 8px 12px; }
+.status-label { color: var(--accent); margin: 0; font-size: 1rem; letter-spacing: .04em; }
+/* "Asleep": between the text and the secondary grey (the reference's #bcb8c8). */
+.asleep .status-label { color: color-mix(in srgb, var(--text), var(--muted)); }
+/* Light, large numbers (84 px on a 390 px phone), smaller on narrow phones so "12 ש׳ 46 ד׳" fits. */
+.status-timer {
+  font-size: clamp(2.6rem, 17vw, 84px); font-weight: 300; line-height: 1.05; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere;
+}
+.status-since { margin: 2px 0 0; color: var(--muted); font-size: 1rem; }
 /* "1 change waiting to sync" (#26): taps kept on the phone until the server answers. */
 .sync-status { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); }
 .sync-status::before { content: "⟳ "; }
 
-/* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
-.big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
-.earlier-link { text-decoration: underline; font-size: .95rem; }
-/* "Fell asleep earlier…" and "＋ Add" side by side under the big button (#309). */
-.big-links { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 20px; }
+/* Today's and yesterday's bars (#311): name | 07:00-to-07:00 track | note, the hour marks above
+   the track. Naps in the chart violet, nights in the chart grey (the same variables as Trends,
+   so night mode turns them red and amber). */
+.today-bars { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) 4.6em; column-gap: 10px; padding: 0 8px 10px; }
+.bar-ticks-row, .bar-row { display: contents; }
+.bar-ticks { position: relative; height: 1.2em; font-size: .75rem; color: var(--muted); }
+.bar-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+[dir="rtl"] .bar-ticks span { transform: translateX(50%); }
+.bar-name, .bar-note { font-size: .875rem; min-height: 30px; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.bar-note { justify-content: flex-end; color: var(--muted); }
+.bar-row-past .bar-name { color: var(--muted); }
+.bar-track { position: relative; align-self: center; height: 8px; background: var(--line); border-radius: 3px; }
+.bar-seg { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; background: var(--chart-naps); }
+.bar-seg.night { background: var(--chart-night); }
+.bar-now { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-inline-start: -1px; background: var(--text); }
+.yesterday-line {
+  grid-column: 1 / -1; margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: .875rem; color: var(--text);
+}
+
+/* The big button (#311): full width, 112 px, 28 px corners. Filled violet "Start sleep" while
+   awake; outlined violet "Wake up" while asleep. */
+.big-wrap { display: grid; gap: 6px; padding: 0 8px; }
+.big-btn {
+  width: 100%; height: 112px; border-radius: 28px; border: 2px solid var(--accent);
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  background: var(--accent); color: var(--on-accent);
+  transition: transform .12s ease; touch-action: manipulation;
+}
+.big-btn:active { transform: scale(.98); }
+.big-btn[disabled] { opacity: .6; }
+.big-btn.sleeping { background: transparent; color: var(--accent); }
+.big-text { font-size: 1.6rem; font-weight: 500; }
+.big-icon { display: inline-flex; line-height: 0; }
+/* The two links under it: one at each end of the line. */
+.big-links { display: flex; justify-content: space-between; column-gap: 12px; }
+.earlier-link { font-size: .95rem; text-align: start; }
 /* While the selected baby's answers load after a switch: invisible (can't be focused or
    tapped, screen readers skip it) but keeping its space, so the big button and what's below
-   don't jump. The "Earlier…" link waits for the status (#95); the last-night card (empty,
+   don't jump. The "Earlier" link waits for the status (#95); the last-night card (empty,
    holding the previous card's height: holdCardSpace in app.js) and the invite card wait for
    their own answers (#108). */
 .earlier-link.pending, .dash.pending, .nudge.pending { visibility: hidden; }
-.big-btn {
-  width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
-  display: grid; place-content: center; gap: 10px; justify-items: center;
-  background: radial-gradient(circle at 35% 30%, var(--red-hi), var(--red) 45%, var(--red-deep));
-  box-shadow: 0 0 0 10px rgb(var(--red-rgb) / .12), 0 18px 50px rgb(var(--red-rgb) / .35);
-  color: var(--on-big); transition: transform .12s ease, box-shadow .3s ease;
-  touch-action: manipulation;
-}
-.big-btn:active { transform: scale(.96); }
-.big-btn[disabled] { opacity: .6; }
-.big-btn.sleeping {
-  background: radial-gradient(circle at 35% 30%, var(--sleep-hi), var(--sleep) 45%, var(--sleep-deep));
-  box-shadow: 0 0 0 10px rgb(var(--sleep-rgb) / .12), 0 18px 50px rgb(var(--sleep-rgb) / .35);
-  animation: breathe 4s ease-in-out infinite;
-}
-@keyframes breathe { 50% { box-shadow: 0 0 0 22px rgb(var(--sleep-rgb) / .08), 0 18px 60px rgb(var(--sleep-rgb) / .45); } }
-@media (prefers-reduced-motion: reduce) { .big-btn.sleeping { animation: none; } }
 /* Loading screen while the server wakes up (#137): a small spinner before the line, so it's
    clear something is happening. Logical margin, so it sits before the text in Hebrew too. */
 .loading-text::before { content: ""; display: inline-block; width: .9em; height: .9em; margin-inline-end: .5em;
@@ -229,19 +256,12 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-more { position: absolute; top: 100%; inset-inline: 0; display: grid; gap: 12px; padding-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .loading-text::before { animation: none; } }
-.big-text { font-size: 1.6rem; font-weight: 700; letter-spacing: .03em; }
-.big-icon { font-size: 2.6rem; line-height: 1; }
-/* After .big-btn so it wins. */
-/* Very short phones (e.g. 360x568): a slightly smaller big button pays for the link's height,
-   so the bottom buttons stay on screen as before the link was added (#17). */
-@media (max-height: 600px) { .big-btn { width: min(60vw, 320px); } }
 
 /* "Last night" card and "today so far" (#32): two stats per row at 360 px. */
 .dash {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 12px 14px; margin: 4px auto 14px; width: 100%; max-width: 420px; display: grid; gap: 10px;
 }
-.dash-below { margin-top: 12px; }
 .dash-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .dash h3, .dash h4 { margin: 0; font-size: 1rem; font-weight: 600; }
 .dash h4 { color: var(--muted); font-size: .85rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }

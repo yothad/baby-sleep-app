@@ -17,7 +17,7 @@ from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, Family, Person, days_ago_at, en, he, new_person
 
-AWAKE = en("main.awakeSince", time="").strip()  # "Awake since", from GET /sleep/status
+AWAKE = en("main.awake")  # "Awake", from GET /sleep/status
 
 # Each visible button or link on More (and the tabs): its box, and whether its text is cut.
 BOXES_JS = """(sel) => [...document.querySelectorAll(sel)]
@@ -103,7 +103,8 @@ def test_parent_switches_baby_from_more(app: App) -> None:
     # Each baby's own state: awake since 14:30 and since 09:00.
     family.api.add_sleep(second["id"], days_ago_at(4, 8), days_ago_at(4, 9))
     page = app.open(family.parent)
-    expect(page.locator("#status-label")).to_contain_text(f"{AWAKE} 14:30")
+    expect(page.locator("#status-label")).to_have_text(AWAKE)
+    expect(page.locator("#status-since")).to_have_text(en("main.since", time="14:30"))
     _open_more(page)
 
     babies = page.locator("#baby-list button")
@@ -121,7 +122,8 @@ def test_parent_switches_baby_from_more(app: App) -> None:
     expect(page.locator("#view-main")).to_be_visible()
     assert _current_tab(page) == ["tab-today"]
     expect(page.locator("#today-baby")).to_have_text("Second Baby")
-    expect(page.locator("#status-label")).to_contain_text(f"{AWAKE} 09:00")
+    expect(page.locator("#status-label")).to_have_text(AWAKE)
+    expect(page.locator("#status-since")).to_have_text(en("main.since", time="09:00"))
     page.click("#log-btn")
     expect(page.locator("#log-baby")).to_have_text("Second Baby")
     _open_more(page)

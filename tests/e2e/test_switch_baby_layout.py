@@ -13,6 +13,10 @@ same way while the baby's members loaded, a second dip; it now keeps its space t
 button's top is sampled on every frame in the page, so a short dip can't slip between two
 checks.
 
+Since #311 the last-night card is on Trends and Today has two bars above the button instead;
+the button sits at the bottom of the screen, so the bars appearing above it don't move it
+either. The checks below wait for the bars where they waited for the card.
+
 Synthetic family only: made-up baby names, sleeps logged through the API.
 """
 
@@ -22,7 +26,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import App, Family, days_ago_at
+from tests.e2e.harness import App, Family, days_ago_at, en
 
 # Nights and naps 4 to 6 days back: inside the card's 7 days, but older than what the main
 # screen's questions (#30) look at, so no sheet opens over the screen.
@@ -108,7 +112,7 @@ def _switch_and_sample(page: Page, baby_id: str) -> tuple[int, list[int], int]:
     page.wait_for_timeout(600)
     release_status()
     expect(page.locator("#big-btn")).to_be_enabled()
-    expect(page.locator("#dash-main.pending")).to_have_count(0)  # the card has loaded
+    expect(page.locator("#today-bars")).to_be_visible()  # the bars have loaded (#311)
     page.wait_for_timeout(300)
     release_members()
     page.wait_for_load_state("networkidle")
@@ -134,10 +138,10 @@ def test_big_button_moves_at_most_once_on_a_switch(app: App, lang: str, width: i
     other = _add_baby(family, "Synthetic Ben", logged=True)
 
     page = app.open(family.parent, width=width, lang=lang)
-    expect(page.locator("#dash-main .dash-stat").first).to_be_visible()
+    expect(page.locator("#today-bars")).to_be_visible()
     before, tops, after = _switch_and_sample(page, other)
 
-    expect(page.locator("#dash-main .dash-stat").first).to_be_visible()
+    expect(page.locator("#yesterday-line")).to_be_visible()
     path = _moves(before, tops)
     # At most one move (before -> after); never a dip below both while the card loads.
     assert len(path) <= 2, f"the big button moved more than once: {path}"
@@ -153,17 +157,17 @@ def test_switch_to_a_baby_with_no_card_puts_the_button_where_it_belongs(app: App
     empty = _add_baby(family, "Synthetic Cal", logged=False)
 
     page = app.open(family.parent)
-    expect(page.locator("#dash-main .dash-stat").first).to_be_visible()
+    expect(page.locator("#today-bars")).to_be_visible()
     before, tops, after = _switch_and_sample(page, empty)
 
-    expect(page.locator("#dash-main")).to_be_hidden()
+    expect(page.locator("#bar-today-note")).to_have_text(en("today.noNaps"))
     path = _moves(before, tops)
     assert len(path) <= 2, f"the big button moved more than once: {path}"
     # The same place as opening the app on that baby directly.
     page.reload()
     page.wait_for_selector("#view-loading", state="hidden")
     expect(page.locator("#big-btn")).to_be_enabled()
-    expect(page.locator("#dash-main")).to_be_hidden()
+    expect(page.locator("#bar-today-note")).to_have_text(en("today.noNaps"))
     # Measure once everything has loaded, like ``after``: the invite card appears when the
     # baby's members arrive, and measuring before that would compare two different screens.
     page.wait_for_load_state("networkidle")

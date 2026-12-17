@@ -52,7 +52,7 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("UNDO_MS"),
   constLine("MISTAP_MINUTES"),
-  ...["toastHome", "toast", "startRequest", "refreshStatus", "drawMainCard", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+  ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
     "openSleep", "onReopenSleep", "askOverdue", "answerOverdue", "mayHaveLanded"].map(topLevel),
@@ -176,7 +176,9 @@ function sandbox() {
     // The offline queue (#26) has its own tests (tap_queue / tap_time_retry): nothing waits here.
     withQueued: (s) => s, renderSyncStatus() {}, queuedTaps: () => [], keepTap: () => false,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
-    fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    // Today's bars (#311) have their own tests (today_bars.test.cjs, e2e/test_today.py).
+    loadTodayBars() {}, drawTodayBars() {},
+    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`,
     fmtDay: (iso) => iso, fmtDur: (m) => `${m}m`, isParent: () => true, loadThread: async () => {},
     sleepTagsText: () => null, // the where/how text (#21) has its own test
     busy: (btn, on) => { if (btn) btn.disabled = on; },
