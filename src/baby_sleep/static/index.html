@@ -16,10 +16,10 @@
 
   <!-- ===== "Install the app" hint (hidden once installed or dismissed) ===== -->
   <div id="install-bar" class="install-bar" hidden>
-    <span class="install-icon" aria-hidden="true">📲</span>
+    <svg class="install-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><rect x="6.5" y="2.5" width="11" height="19" rx="2"/><path d="M12 7v7M9.5 11.5 12 14l2.5-2.5M10.5 18.5h3"/></svg>
     <span class="install-text" id="install-text"></span>
     <button id="install-btn" class="btn-small-accent" data-i18n="install.button" hidden>Install</button>
-    <button id="install-close" class="nudge-close" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+    <button id="install-close" class="nudge-close" data-i18n-aria="common.dismiss" aria-label="Dismiss"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
 
   <!-- ===== Start screens ("Quiet night", #317) =====
@@ -149,7 +149,7 @@
   <section id="view-add-baby" class="view start" hidden>
     <header class="topbar">
       <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->
-      <button class="link" id="add-baby-back" data-i18n="nav.back" hidden>‹ Back</button>
+      <button class="link back-link" id="add-baby-back" hidden><svg class="icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M15 6l-6 6 6 6"/></svg><span data-i18n="nav.back">Back</span></button>
       <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
@@ -273,7 +273,7 @@
         <span id="invite-card-text" data-i18n="main.invitePartner">Invite your partner so you can both log sleep.</span>
       </div>
       <button class="btn-small-accent" id="invite-card-btn" data-i18n="main.invite">Invite</button>
-      <button class="nudge-close" id="invite-card-close" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+      <button class="nudge-close" id="invite-card-close" data-i18n-aria="common.dismiss" aria-label="Dismiss"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
     <!-- "n new comments" (#20): comments by others since this parent last opened their thread,
@@ -287,7 +287,7 @@
         <strong id="dropped-title"></strong>
         <ul class="dropped-list" id="dropped-list"></ul>
       </div>
-      <button class="nudge-close" id="dropped-dismiss" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+      <button class="nudge-close" id="dropped-dismiss" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
 
     <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
@@ -297,7 +297,7 @@
       <div class="tags-head">
         <strong id="tags-title"></strong>
         <span class="tags-optional" data-i18n="common.optional">(optional)</span>
-        <button class="nudge-close" id="tags-close" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
+        <button class="nudge-close" id="tags-close" type="button" data-i18n-aria="common.dismiss" aria-label="Dismiss"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <button class="tag-same" id="tags-same" type="button" hidden></button>
       <div id="tags-chips"></div>
@@ -493,7 +493,7 @@
   <!-- ===== Upload a file of sleeps: preview, then import (#38, slice 2) ===== -->
   <section id="view-import" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="import-back" data-i18n="nav.back">‹ Back</button>
+      <button class="link back-link" id="import-back"><svg class="icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M15 6l-6 6 6 6"/></svg><span data-i18n="nav.back">Back</span></button>
       <span class="topbar-title" data-i18n="import.title">Upload sleeps</span>
       <span class="topbar-spacer"></span>
     </header>
@@ -517,21 +517,21 @@
   <section id="view-more" class="view" hidden>
     <h1 class="more-title" data-i18n="tabs.more">More</h1>
     <h2 class="more-label" id="more-baby-name" dir="auto"></h2>
-    <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><span class="more-chev" aria-hidden="true">›</span></button>
-    <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><span class="more-chev" aria-hidden="true">›</span></button>
-    <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><span class="more-chev" aria-hidden="true">›</span></button>
-    <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><span class="more-chev" aria-hidden="true">›</span></button>
-    <button type="button" class="more-row" id="export-csv-btn" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file"><span class="more-text" data-i18n="more.csv">Download as CSV</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
+    <button type="button" class="more-row" id="export-csv-btn" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file"><span class="more-text" data-i18n="more.csv">Download as CSV</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <div id="more-babies">
       <h2 class="more-label" data-i18n="more.switchBaby">Switch baby</h2>
       <!-- One button per baby with access, filled by fillBabyList(); the current one has
            aria-current="true" and a tick. -->
       <div id="baby-list" class="baby-list"></div>
-      <button type="button" class="more-row" id="more-add-baby"><span class="more-text" data-i18n="more.addBaby">Add a baby</span><span class="more-chev" aria-hidden="true">›</span></button>
+      <button type="button" class="more-row" id="more-add-baby"><span class="more-text" data-i18n="more.addBaby">Add a baby</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     </div>
-    <button type="button" class="more-row more-gap" id="more-families" hidden><span class="more-text" data-i18n="clients.title">My families</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row more-gap" id="more-families" hidden><span class="more-text" data-i18n="clients.title">My families</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <h2 class="more-label" data-i18n="more.you">You</h2>
-    <button type="button" class="more-row" id="more-account"><span class="more-text" data-i18n="account.title">Account</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="more-account"><span class="more-text" data-i18n="account.title">Account</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
   </section>
 
   <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends, Ask and More.

@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
+
 STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 HTML = (STATIC / "index.html").read_text("utf-8")
 APP_JS = (STATIC / "app.js").read_text("utf-8")
@@ -23,8 +25,6 @@ LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
 }
-# Emoji and pictographs, and the old full-width plus, "⬆" and "✕" symbols.
-EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff\ufe0f\u21bb\uff0b\u2715]")
 
 SHEETS = ["when-dialog", "manual-dialog", "delete-dialog", "sleep-dialog", "notes-dialog"]
 

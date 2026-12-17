@@ -58,8 +58,8 @@ def test_the_day_look_is_black_and_violet(app: App) -> None:
 def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     """The main screen, its sheets, the log, one sleep with a comment, the delete question,
     Notes, family (with a pending invitation, #318), Change date, the invite sheet for a
-    consultant, trends, the weekly summary, add several, the chat, Account and "Fix start
-    time" of a running sleep (#314)."""
+    consultant, trends, the weekly summary, add several, the chat, Account, "Fix start
+    time" of a running sleep (#314), Add a baby and Upload sleeps (their Back, #320)."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
     family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
@@ -159,6 +159,21 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     page.click("#fix-start-btn")
     expect(page.locator("#when-dialog")).to_be_visible()
     _check(page, "fix start time")
+    page.click("#when-cancel")
+
+    # Back as a line arrow and the word (#320), on Add a baby and on Upload sleeps. The cards'
+    # drawn ✕ (44 x 44 px) are measured in test_icons_layout.py, where the cards are shown.
+    page.click("#tab-more")
+    page.click("#more-add-baby")
+    expect(page.locator("#add-baby-back")).to_be_visible()
+    _check(page, "add a baby")
+    page.click("#add-baby-back")
+    page.click("#log-btn")
+    page.set_input_files(
+        "#import-file", {"name": "sleeps.csv", "mimeType": "text/csv", "buffer": b"start,end\n"}
+    )
+    expect(page.locator("#import-back")).to_be_visible()
+    _check(page, "upload sleeps")
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])
