@@ -76,9 +76,10 @@ def local_input(dt: datetime) -> str:
 
 
 def days_ago_at(days: int, hh: int, mm: int = 0) -> datetime:
-    """A time ``days`` days ago at hh:mm on the baby's clock. A sleep more than a day ago
-    keeps the main screen's "Did you forget to log a sleep?" question away (it only asks
-    about the last 24 hours, services/prompts.py)."""
+    """A time ``days`` days ago at hh:mm on the baby's clock. Note: a sleep ``days=1`` ago can
+    be less than 24 hours old (from midnight on), and the server, by the real clock, may then
+    ask "Did you forget to log a sleep?" (services/prompts.py). Tests whose subject isn't that
+    question call ``Family.skip_log_questions()`` after logging their sleeps."""
     day = datetime.now(TZ).date() - timedelta(days=days)
     return datetime(day.year, day.month, day.day, hh, mm, tzinfo=TZ)
 
