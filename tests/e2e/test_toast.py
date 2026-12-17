@@ -2,7 +2,7 @@
 
 The unit tests pin the CSS (``pointer-events: none`` on ``.toast``, ``auto`` on its Undo).
 This checks what a finger meets: with a toast showing, the topmost element at the centre
-of Add, Log, Ask and the big button is that button, never the toast, and the Undo button is
+of Add, the big button and each tab (#309) is that button, never the toast, and the Undo button is
 topmost at its own centre. At 320 and 360 px. Today the toast sits under the top bar, away
 from those buttons, so the check also taps the toast's own text: what is under it (the
 status line) must get the tap, which is what ``pointer-events: none`` guarantees wherever
@@ -19,7 +19,16 @@ from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, en
 
-BUTTONS = ("#manual-btn", "#log-btn", "#chat-btn", "#big-btn")
+# Add, the big button and the five tabs (#309).
+BUTTONS = (
+    "#manual-btn",
+    "#big-btn",
+    "#tab-today",
+    "#log-btn",
+    "#trends-btn",
+    "#chat-btn",
+    "#tab-more",
+)
 
 # The element at the centre of `sel`'s box: `sel` itself (or inside it), or what covers it.
 TOPMOST_JS = """(sel) => {

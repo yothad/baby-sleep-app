@@ -44,7 +44,7 @@ function constLine(name) {
 }
 
 const CODE = [
-  ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS"].map(constLine),
+  ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
     "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "isMistap", "openManual", "onSaveManual"].map(topLevel),
   "let editing = null;",
@@ -113,7 +113,9 @@ function sandbox() {
     toast: (m, action) => toasts.push({ m, action }),
     undoMistap() {}, refreshStatus() {}, openLog() {},
     show() {}, refreshInviteCard() {}, refreshUnread() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
-    syncTaps() {}, // the offline queue (#26) has its own tests
+    syncTaps() { ctx.synced = (ctx.synced || 0) + 1; }, // the offline queue (#26) has its own tests
+    drawMainCard() {},
+    isParent: () => ctx.state.baby?.role === "parent",
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
@@ -335,6 +337,25 @@ test("opening the main screen (baby switch, back from the log) hides the card", 
   await w.app.openMain();
   assert.equal(w.$("tags-card").hidden, true);
   assert.equal(w.ctx.state.tagsFor, null);
+});
+
+test("a consultant's Today (#309): no big button, links or chips, and no waiting taps sent", async () => {
+  const w = sandbox();
+  w.ctx.state.baby = { id: "baby-c", name: "Synthetic C", role: "consultant", timezone: "UTC" };
+  await w.app.openMain();
+  for (const id of ["big-btn", "earlier-btn", "manual-btn"]) assert.equal(w.$(id).hidden, true, id);
+  assert.equal(w.ctx.synced, undefined, "no taps sent from a consultant's Today");
+  // A wake-up shown to a consultant (it can't happen from their screen) never offers chips.
+  w.app.offerSleepTags(stopped({ baby_id: "baby-c" }));
+  assert.equal(w.$("tags-card").hidden, true);
+  assert.equal(w.ctx.state.tagsFor, null);
+  eq(w.calls, []);
+
+  // A parent's Today has them all again.
+  w.ctx.state.baby = BABIES[0];
+  await w.app.openMain();
+  for (const id of ["big-btn", "earlier-btn", "manual-btn"]) assert.equal(w.$(id).hidden, false, id);
+  assert.equal(w.ctx.synced, 1);
 });
 
 test("editing an older sleep doesn't change 'Same as last time'", async () => {

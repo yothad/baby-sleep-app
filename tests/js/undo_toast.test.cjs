@@ -52,7 +52,7 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("UNDO_MS"),
   constLine("MISTAP_MINUTES"),
-  ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+  ...["toastHome", "toast", "startRequest", "refreshStatus", "drawMainCard", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
     "openSleep", "onReopenSleep", "askOverdue", "answerOverdue", "mayHaveLanded"].map(topLevel),

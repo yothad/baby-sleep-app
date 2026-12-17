@@ -42,9 +42,11 @@ def _add_consultant(app: App, family: Family) -> Person:
 
 
 def _open_as_consultant(app: App, consultant: Person, family: Family, lang: str = "en") -> Page:
-    """The consultant's view of the baby: the log, with the stats card above it (#32)."""
+    """The consultant's view of the baby: the log, with the stats card above it (#32). They
+    land on Today (#309); the card stays on the log until slice 4."""
     page = app.open(consultant, lang=lang)
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
+    page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
     return page
 
@@ -136,6 +138,7 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
     page.reload()
     page.wait_for_selector("#view-loading", state="hidden")
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
+    page.click("#log-btn")
     expect(page.locator("#dash-log .dash-hints")).to_be_visible()
     expect(page.locator("#dash-log .dash-unsaved")).to_have_count(0)
 

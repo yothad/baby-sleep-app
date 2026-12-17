@@ -179,8 +179,8 @@ def test_hebrew_screen_is_right_to_left(app: App) -> None:
 
 
 def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
-    """Check 21: a consultant never gets the main screen's "Earlier…" link, and a running
-    sleep's sheet shows neither Edit nor Edit start time."""
+    """Check 21: a consultant never gets the main screen's "Earlier…" link (they land on a
+    read-only Today, #309), and a running sleep's sheet shows neither Edit nor Edit start time."""
     family = app.new_family()
     sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
     consultant = app.auth.add(new_person("consultant", "consultant"))
@@ -189,8 +189,9 @@ def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
 
     page = app.open(consultant)
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#earlier-btn")).to_be_hidden()
+    page.click("#log-btn")
     page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
     expect(page.locator("#sleep-dialog")).to_be_visible()
     expect(page.locator("#sleep-edit")).to_be_hidden()

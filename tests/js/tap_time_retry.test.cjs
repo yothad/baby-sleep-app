@@ -75,7 +75,7 @@ const CODE = [
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when",
     "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync"].map(constLine),
-  ...["toastHome", "toast", "startRequest", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+  ...["toastHome", "toast", "startRequest", "refreshStatus", "drawMainCard", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
@@ -232,7 +232,7 @@ function sandbox({ store = null, userId = null } = {}) {
     // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
     store: store ?? { get: () => null, set() {}, del() {} }, fillBabySelects() {}, applyTheme() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
-    renderDashboard: () => {}, openLog: async () => {},
+    renderDashboard: () => {}, openLog: async () => {}, isParent: () => true,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     fmtTime: (iso) => iso, fmtClock: () => "0:00", fmtDay: (iso) => `day(${iso})`,
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.

@@ -61,6 +61,8 @@ def test_active_consultant_reads_the_log(app: App, qa_seed: dict[str, Any]) -> N
     client = page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]')
     expect(client).to_contain_text("Full Baby")
     client.click()
+    expect(page.locator("#view-main")).to_be_visible()  # a read-only Today (#309)
+    page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
     expect(page.locator("#log-list .entry").first).to_be_visible()
     # A consultant only reads: no Add, no Edit (DEVELOPMENT.md, consultants never write).

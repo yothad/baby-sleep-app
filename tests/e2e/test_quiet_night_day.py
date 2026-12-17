@@ -81,7 +81,7 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     page.click("#chat-btn")
     expect(page.locator("#view-chat")).to_be_visible()
     _check(page, "chat")
-    page.click("#chat-back")
+    page.click("#tab-today")
 
     page.locator("#view-main .account-open").click()
     expect(page.locator("#account-dialog")).to_be_visible()
@@ -108,7 +108,7 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     page.click("#trends-btn")
     expect(page.locator("#trends-note")).not_to_be_empty()
     _check(page, "trends")
-    page.click("#trends-back")
+    page.click("#log-btn")
 
     page.click("#weekly-btn")
     expect(page.locator("#view-summary")).to_be_visible()
