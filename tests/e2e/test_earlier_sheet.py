@@ -11,7 +11,7 @@ from typing import Any
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import Api, App, Family, en, isolated, local_input, new_person
+from tests.e2e.harness import Api, App, Family, days_ago_at, en, isolated, local_input, new_person
 
 LEEWAY = timedelta(seconds=75)
 
@@ -282,7 +282,11 @@ def test_stale_sheet_other_parent_started(app: App) -> None:
     red, and the other parent's sleep is the only one."""
     family = app.new_family()
     other = _second_parent(app, family)
-    page = app.open(family.parent)
+    # At midday: from 19:00 night mode (#305) shows the error in amber, and this checks the red.
+    page = app.open(family.parent, clock=True)
+    page.clock.set_system_time(days_ago_at(0, 12))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
     _open_sheet(page)
     expect(page.locator("#when-title")).to_have_text(
         en("when.startTitle", baby=isolated("Test Baby"))
