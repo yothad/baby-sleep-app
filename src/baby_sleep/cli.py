@@ -27,6 +27,10 @@ QA families for the browser tests and QA agents (#42; synthetic, never in produc
 Free-tier usage (#43; read-only, no network):
     uv run baby-sleep usage                          # database size, LLM calls/tokens vs limits
 
+Render and Supabase MCP, read-only, from a cloud run (docs/MCP.md "Project threads"):
+    uv run baby-sleep mcp-tools render               # the read-only tools and their inputs
+    uv run baby-sleep mcp-call render list_deploys '{"serviceId": "srv-..."}'
+
 A user created here has no password: they sign up in the app with the same email and
 are linked to this account automatically.
 """
@@ -55,6 +59,7 @@ from baby_sleep.devtools import (
     unknown_password,
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
+from baby_sleep.ops_mcp import McpBridge, McpError
 from baby_sleep.services.demo import (
     DEMO_AGE_MONTHS,
     DEMO_CONSULTANT_EMAIL,
@@ -406,3 +411,33 @@ def qa_seed(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command("mcp-tools")
+def mcp_tools(server: str) -> None:
+    """List the read-only tools of the Render or Supabase MCP server, with their inputs."""
+    try:
+        tools = McpBridge(server).list_tools()
+    except McpError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    for tool in tools:
+        typer.echo(f"{tool.name}: {tool.description.splitlines()[0] if tool.description else ''}")
+        typer.echo(f"  input: {json.dumps(tool.input_schema.get('properties', {}))}")
+
+
+@app.command("mcp-call")
+def mcp_call(
+    server: str,
+    tool: str,
+    arguments: Annotated[str, typer.Argument(help="The tool's input as JSON")] = "{}",
+) -> None:
+    """Call one read-only tool of the Render or Supabase MCP server and print its output."""
+    try:
+        args = json.loads(arguments)
+        if not isinstance(args, dict):
+            raise McpError("the arguments must be a JSON object")
+        typer.echo(McpBridge(server).call(tool, args))
+    except (McpError, json.JSONDecodeError) as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
