@@ -26,6 +26,7 @@ export const COLORS = {
   axis: "#9d99a8", // --muted
   surface: "#14131a", // --surface: the ring around a dot
   surface2: "#1d1b25", // --surface-2: the box of a touched value
+  bg: "#0b0a0f", // --bg: the thin gap between a day's night and nap bars (#315)
 };
 
 /** Every sleep day from `start` to `end` ("YYYY-MM-DD", both included), oldest first. */
@@ -174,7 +175,9 @@ export function buildTrends(stats, typical, opts) {
     if (total != null) layout.shapes.push(centerLine(total));
     const bar = (name, y, color) => ({
       type: "bar", name, x: dates, y,
-      marker: { color, opacity },
+      // A thin line in the page's background around each bar: a small gap between a day's
+      // night and its naps, as in the "Quiet night" drawing (#315; #324 point 2, option A).
+      marker: { color, opacity, line: { color: colors.bg, width: 1.5 } },
       customdata: y.map((v, i) => [fmtTick(dates[i], 0), v == null ? "–" : fmtDur(v)]),
       hovertemplate: `%{customdata[0]}<br>${name}: %{customdata[1]}<extra></extra>`,
     });
@@ -255,4 +258,36 @@ export function buildTrends(stats, typical, opts) {
   // fading means instead of leaving it to colour alone. Days with nothing logged draw nothing.
   const faded = rows.some((r) => r && !r.complete);
   return { complete: summary.complete_days, days: summary.days, enough, faded, charts };
+}
+
+// ---- the headline (#315): this week vs last week, in one or two sentences ----
+
+/** How many changes the large line names; the others go on the small line. */
+const HEADLINE_BIG = 2;
+
+/** Phrases as sentences: "A. B." (the phrases are the card's own, without a full stop). */
+const sentences = (phrases) => phrases.map((p) => `${p}.`).join(" ");
+
+/**
+ * The Trends headline from GET /stats/compare's `week` (null when the request failed or
+ * there is no completed night yet): always this week against last week, whatever window
+ * the charts show. Nothing is computed here: the changes, their order, their direction and
+ * their size are the server's (sleepstats.compare), and `opts.phrase(change)` writes one the
+ * way the card's "vs last week" list does (changeText in app.js), so both say the same.
+ *
+ * @returns null when there isn't enough to compare (this week below its minimum of complete
+ *          days, or last week's comparison without enough data); otherwise `{big, small}`:
+ *          the first two changes that went up or down, then the further ones and "everything
+ *          else about the same"; "about the same as last week" when nothing moved.
+ */
+export function buildHeadline(week, opts) {
+  const { phrase, translate: t } = opts;
+  if (!week || week.complete_days < week.min_complete_days) return null;
+  const vsLastWeek = week.comparisons?.find((c) => c.against === "previous_week");
+  if (!vsLastWeek?.enough_data) return null;
+  const moved = vsLastWeek.changes.filter((ch) => ch.direction === "up" || ch.direction === "down");
+  if (!moved.length) return { big: t("trends.headlineSame"), small: "" };
+  const rest = moved.slice(HEADLINE_BIG).map(phrase);
+  if (vsLastWeek.changes.some((ch) => ch.direction === "same")) rest.push(t("trends.headlineRest"));
+  return { big: sentences(moved.slice(0, HEADLINE_BIG).map(phrase)), small: sentences(rest) };
 }

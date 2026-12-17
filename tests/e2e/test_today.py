@@ -245,8 +245,11 @@ def test_consultant_sees_state_and_bars_read_only(app: App, qa_seed: dict[str, A
         expect(page.locator(parent_only)).to_be_hidden()
 
 
+# The visible blocks of Trends in order, under the top bar. Since #315 the 7 / 14 / 30 tabs, the
+# headline and the median / mean switch come first, then the card, before the charts.
 FIRST_ON_TRENDS_JS = """() => [...document.querySelectorAll("#view-trends > *")]
-  .filter((e) => e.tagName !== "HEADER" && e.checkVisibility())[0]?.id"""
+  .filter((e) => e.tagName !== "HEADER" && e.checkVisibility()
+    && !["trends-days", "trends-headline", "trends-center"].includes(e.id))[0]?.id"""
 
 
 @pytest.mark.parametrize("who", [QA_PARENT, QA_CONSULTANT])

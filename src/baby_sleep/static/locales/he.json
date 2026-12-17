@@ -497,6 +497,8 @@
   "trends.evidence.convention": "מוסכמה",
   "trends.evidence.limited": "ראיות מעטות",
   "trends.faded": "דהוי: ימים לא שלמים, שלא נכללים בממוצע",
+  "trends.headlineSame": "בערך כמו בשבוע שעבר",
+  "trends.headlineRest": "כל השאר בערך אותו דבר",
   "weekly.title": "סיכום שבועי",
   "weekly.heading": "{baby}: סיכום שבועי",
   "weekly.range": "{from} – {to}",

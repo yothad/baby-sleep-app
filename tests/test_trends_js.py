@@ -73,3 +73,34 @@ def test_trends_strings_exist_in_both_languages() -> None:
         assert key in en and key in he, key
     # Never presented as a target (#33).
     assert "not a target" in en["trends.band"]
+
+
+# ---------- the "Quiet night" Trends (#315) ----------
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_headline_has_its_words(lang: str) -> None:
+    strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
+    for key in ("trends.headlineSame", "trends.headlineRest"):
+        assert strings.get(key), f"{lang}: {key} is missing"
+
+
+def test_headline_is_wired_to_the_compare_api() -> None:
+    """One new id (#trends-headline); its words come from GET /stats/compare through the
+    card's own phrases (changeText), so the two never disagree; the card has no switch of
+    its own (one median / mean switch on the screen)."""
+    html = (STATIC / "index.html").read_text("utf-8")
+    assert html.count('id="trends-headline"') == 1
+    js = (STATIC / "app.js").read_text("utf-8")
+    start = js.index("async function loadHeadline(")
+    body = js[start : js.index("\n}\n", start)]
+    assert 'babyPath("/stats/compare")' in body
+    assert "phrase: changeText" in body
+    start = js.index("function dashboardHtml(")
+    assert "dash-toggle" not in js[start : js.index("\n}\n", start)]
+
+
+def test_service_worker_cache_bumped_for_trends() -> None:
+    sw = (STATIC / "sw.js").read_text("utf-8")
+    version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
+    assert version >= 80  # v79 is #314 (sheets); this PR is v80 (#315)

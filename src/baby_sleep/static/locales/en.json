@@ -497,6 +497,8 @@
   "trends.evidence.convention": "convention",
   "trends.evidence.limited": "limited evidence",
   "trends.faded": "Faded: incomplete days, not in the average",
+  "trends.headlineSame": "About the same as last week",
+  "trends.headlineRest": "Everything else about the same",
   "weekly.title": "Weekly summary",
   "weekly.heading": "{baby}: weekly summary",
   "weekly.range": "{from} – {to}",

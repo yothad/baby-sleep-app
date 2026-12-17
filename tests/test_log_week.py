@@ -332,7 +332,9 @@ def test_wakings_change_has_a_singular_in_both_languages() -> None:
         strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
         for dir_ in ("up", "down"):
             assert f"week.night_wakings.{dir_}.one" in strings, (lang, dir_)
-    assert "tn(key, Math.abs(ch.diff), { size })" in _function("comparisonHtml")
+    # One change's words live in changeText since #315 (the Trends headline uses them too).
+    assert "changeText(ch)" in _function("comparisonHtml")
+    assert "tn(key, Math.abs(ch.diff), { size })" in _function("changeText")
 
 
 NODE_HARNESS = """
