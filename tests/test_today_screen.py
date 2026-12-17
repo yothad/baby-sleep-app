@@ -157,9 +157,12 @@ def test_the_last_night_card_moved_to_the_top_of_trends() -> None:
     trends = _section("view-trends")
     assert 'id="dash-main"' in trends
     assert 'id="dash-main"' not in _section("view-main")
-    # Right under the top bar, above the period buttons and the charts.
+    # Under the period tabs, the headline and the median / mean switch since #315, above the
+    # charts.
     after_header = trends.split("</header>")[1]
-    assert after_header.index('id="dash-main"') < after_header.index('id="trends-days"')
+    order = ["trends-days", "trends-headline", "trends-center", "dash-main", "trends-charts"]
+    places = [after_header.index(f'id="{i}"') for i in order]
+    assert places == sorted(places)
     # The consultant's copy on the log is gone.
     for text in (HTML, APP_JS):
         assert "dash-log" not in text

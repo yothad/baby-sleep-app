@@ -55,7 +55,7 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("DASH_DAYS"),
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
+    "renderStatus", "forgetCard", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
     "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "barSegmentsHtml", "yesterdayText",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
@@ -103,6 +103,8 @@ function sandbox() {
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     // The card's content is not under test here: it says whose numbers it holds. Like the
     // real one, it ends the hold on the card's space first (#108; pinned in the .py test).
+    showHeadline() {}, // Trends' headline (#315) has its own tests (trends.test.cjs, e2e/test_trends.py)
+    syncCenterSwitch() {}, // Trends' median / mean switch (#315): trends_center_switch.test.cjs
     fillDashboard: (el, data) => { ctx.releaseCardSpace(el); el.hidden = false; el.innerHTML = `card of ${data.baby}`; },
     // Today's bars (#311) run for real here, on the baby's clock (UTC); their numbers have their
     // own tests (today_bars.test.cjs).
