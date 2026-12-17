@@ -119,3 +119,10 @@ def test_the_emergency_reply_keeps_its_own_look() -> None:
     rules = _declarations(".chat-msg.emergency")
     assert rules.get("background") == "var(--red-deep)"
     assert rules.get("color") == "var(--on-big)"
+
+
+def test_service_worker_cache_bumped() -> None:
+    """Phones fetch the new screens: v81 is #346 (start screens); this PR is v82 (#347)."""
+    sw = (STATIC / "sw.js").read_text("utf-8")
+    found = re.search(r'"sleep-log-v(\d+)"', sw)
+    assert found and int(found.group(1)) >= 82

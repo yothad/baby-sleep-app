@@ -40,6 +40,40 @@ BOXES_JS = """(sel) => [...document.querySelectorAll(sel)]
     return [who, b.left, b.right, b.top, b.bottom, b.height];
   })"""
 
+# Values of the table split over lines: [row, the value's text, its lines]. A value is one
+# part of a cell between " · " separators; each part is measured with a Range over its words.
+BROKEN_VALUES_JS = """() => {
+  const out = [];
+  for (const td of document.querySelectorAll("#weekly-rows td")) {
+    const text = td.textContent;
+    const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      let at = 0;
+      for (const part of node.data.split(" · ")) {
+        const r = document.createRange();
+        r.setStart(node, at);
+        r.setEnd(node, at + part.length);
+        at += part.length + 3;
+        const tops = new Set([...r.getClientRects()].map((b) => Math.round(b.top)));
+        if (part.trim() && tops.size > 1) {
+          out.push([td.parentElement.dataset.row, part, tops.size, text]);
+        }
+      }
+    }
+  }
+  return out;
+}"""
+
+# How many lines an element's text takes.
+LINES_JS = """(sel) => {
+  const el = document.querySelector(sel);
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size;
+}"""
+
 # A share sheet, so "Share" shows too (headless Chromium has none) and is measured.
 FAKE_SHARE = "navigator.share = () => Promise.resolve();"
 
@@ -94,6 +128,18 @@ def test_weekly_summary_fits(app: App, qa_seed: dict[str, Any], width: int, lang
 
     _no_sideways_scroll(page, width)
     _inside(page, "#weekly-rows th, #weekly-rows td", width)
+    # Each value stays on one line ("3h 23m", never "3h" over "23m"; QA on #347, Hebrew at
+    # 320 px); a value with two parts ("3 · 3h 23m") may wrap only at the "·".
+    broken = page.evaluate(BROKEN_VALUES_JS)
+    assert broken == [], broken
+    spilling = page.evaluate(
+        """() => [...document.querySelectorAll("#weekly-rows td")]
+          .filter((td) => td.scrollWidth > td.clientWidth + 1).map((td) => td.textContent)"""
+    )
+    assert spilling == [], spilling
+    # "Print or save as PDF" takes at most two lines.
+    print_lines = page.evaluate(LINES_JS, "#weekly-print span")
+    assert print_lines <= 2, print_lines
     _inside(page, "#weekly-actions a, #weekly-actions button", width)
     _inside(page, "#weekly-back", width)
     # The back arrow points to the start side: left in English, right in Hebrew (mirrored).
