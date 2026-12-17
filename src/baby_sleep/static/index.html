@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#14121f">
+  <meta name="theme-color" content="#0b0a0f">
   <title>Sleep Log</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
@@ -134,6 +134,8 @@
   <!-- ===== Parent onboarding: add your baby ===== -->
   <section id="view-add-baby" class="view" hidden>
     <header class="topbar">
+      <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->
+      <button class="link" id="add-baby-back" data-i18n="nav.back" hidden>‹ Back</button>
       <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
@@ -182,27 +184,61 @@
     </form>
   </section>
 
-  <!-- ===== Main (parents) ===== -->
+  <!-- ===== Today (parents; read-only for a consultant, #309) ===== -->
   <section id="view-main" class="view" hidden>
+    <!-- The top line (#310): "‹ Families" (a consultant's way back to "My families", #309;
+         shown by show()), the baby's name (filled by fillBabyList; babies are switched on More)
+         and "Notes" with the general notes' unread count (drawNotesCount). -->
     <header class="topbar">
-      <select id="baby-select" data-i18n-aria="field.baby" aria-label="Baby"></select>
-      <button class="link account-open" data-i18n="nav.account">Account</button>
+      <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
+      <span class="topbar-baby" id="today-baby" dir="auto"></span>
+      <button type="button" class="link notes-link" id="today-notes"><span data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span></button>
     </header>
 
+    <!-- The baby's state (#311): "Awake" / "Asleep", how long in hours and minutes, and since
+         when. Filled by renderStatus(); a consultant sees it too, read-only. -->
     <div class="status">
       <p class="status-label" id="status-label">&nbsp;</p>
       <p class="status-timer" id="status-timer">&nbsp;</p>
+      <p class="status-since" id="status-since" hidden></p>
       <p class="sync-status" id="sync-status" role="status" hidden></p>
     </div>
 
+    <!-- Today's and yesterday's sleep days as two bars, 07:00 to 07:00 (#311), and yesterday's
+         numbers from GET /stats under them. Drawn by drawTodayBars() (static/todaybars.js);
+         hidden while offline or when a request failed. The bars are pictures of the line under
+         them (aria-hidden); the line is the text. -->
+    <div class="today-bars" id="today-bars" hidden>
+      <div class="bar-ticks-row" aria-hidden="true"><span></span><span class="bar-ticks" id="bar-ticks"></span><span></span></div>
+      <div class="bar-row">
+        <span class="bar-name" data-i18n="today.today">Today</span>
+        <span class="bar-track" id="bar-today" aria-hidden="true"></span>
+        <span class="bar-note" id="bar-today-note"></span>
+      </div>
+      <div class="bar-row bar-row-past">
+        <span class="bar-name" data-i18n="today.yesterday">Yesterday</span>
+        <span class="bar-track" id="bar-yesterday" aria-hidden="true"></span>
+        <span class="bar-note"></span><!-- an empty Yesterday says "no naps" in the line below -->
+      </div>
+      <p class="yesterday-line" id="yesterday-line" hidden></p>
+    </div>
+
     <div class="big-wrap">
+      <!-- Filled violet "Start sleep" while awake, outlined "Wake up" (class "sleeping") while
+           asleep (#311). The icon is a line drawing in currentColor (bigIcon), so night mode
+           recolours it. -->
       <button id="big-btn" class="big-btn" aria-live="polite">
         <span class="big-icon" id="big-icon" aria-hidden="true"></span>
         <span class="big-text" id="big-text">…</span>
       </button>
-      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus();
-           "pending" keeps it invisible until the selected baby's status has loaded (#95). -->
-      <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
+      <!-- Under it, by the state (renderStatus): awake "Fell asleep earlier" and "Add a past
+           sleep"; asleep "Woke up earlier" and "Fix start time" (the running sleep's start, #17).
+           "pending" keeps the first one invisible until the baby's status has loaded (#95). -->
+      <div class="big-links">
+        <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier</button>
+        <button class="link earlier-link" id="manual-btn" data-i18n="main.addManually">Add a past sleep</button>
+        <button class="link earlier-link" id="fix-start-btn" data-i18n="main.fixStart" hidden>Fix start time</button>
+      </div>
     </div>
 
     <div id="invite-card" class="nudge" hidden>
@@ -214,18 +250,12 @@
       <button class="nudge-close" id="invite-card-close" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
     </div>
 
-    <nav class="bottom-actions">
-      <button class="btn-small" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
-      <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ Log</button>
-      <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
-    </nav>
-
     <!-- "n new comments" (#20): comments by others since this parent last opened their thread,
          each linking to its sleep or the general notes. Filled by refreshUnread(). -->
     <div id="unread-main" class="unread" role="status" aria-live="polite" hidden></div>
     <!-- Waiting taps the server refused (the offline queue, Yotam on #231): listed on this phone
          only, for this person and baby, until dismissed. Filled by renderDroppedTaps(). Under
-         the bottom buttons, like the cards below, so the big button never moves for it (#17). -->
+         the big button, like the cards below, so the big button never moves for it (#17). -->
     <div id="dropped-taps" class="nudge dropped-taps" role="status" hidden>
       <div class="nudge-text">
         <strong id="dropped-title"></strong>
@@ -235,8 +265,8 @@
     </div>
 
     <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
-         Below the bottom buttons, like the card under it: the big button and the three actions
-         stay on screen without scrolling (#17), even on a short phone. -->
+         Below the big button and Add, like the card under it: they stay on screen without
+         scrolling (#17), even on a short phone. -->
     <div id="tags-card" class="tags-card" hidden>
       <div class="tags-head">
         <strong id="tags-title"></strong>
@@ -247,18 +277,12 @@
       <div id="tags-chips"></div>
     </div>
 
-    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
-         Below the bottom buttons, so the big button and the three actions stay on screen
-         without scrolling (#17); scroll down for the card. -->
-    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
   <section id="view-chat" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="chat-back" data-i18n="nav.back">‹ Back</button>
       <span class="topbar-title" data-i18n="chat.title">Sleep assistant</span>
-      <span class="topbar-spacer"></span>
     </header>
     <p class="hint" data-i18n="chat.disclaimer">Answers come from your log and general guidance. Not medical advice. English only for now.</p>
     <div id="chat-list" class="chat-list" aria-live="polite"></div>
@@ -276,25 +300,48 @@
   <!-- ===== Log (parents + consultant) ===== -->
   <section id="view-log" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="log-back" data-i18n="nav.back">‹ Back</button>
-      <select id="baby-select-log" data-i18n-aria="field.baby" aria-label="Baby"></select>
-      <button class="link account-open" data-i18n="nav.account">Account</button>
+      <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
+      <span class="topbar-baby" id="log-baby" dir="auto"></span>
     </header>
+    <!-- The header (#313, slice 6): the title, "+" (the add sheet; parents only) and a "more"
+         menu (#log-menu: add several and import for parents, both downloads for everyone; the
+         same functions as the add sheet's "Add several", the Add several screen's upload and
+         More's downloads). Under it Weekly summary (Back returns here) and Notes with the
+         general notes' unread number. Weekly summary, Family and the downloads also stay on
+         More (#310), with their own ids. -->
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
-      <div class="log-actions">
-        <button class="chip" id="trends-btn" data-i18n="log.trends">📊 Trends</button>
-        <button class="chip" id="weekly-btn" data-i18n="weekly.open">🗓 Weekly summary</button>
-        <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
-        <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
-        <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
-        <button class="chip" id="export-csv-btn" data-i18n="log.csv" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file">⬇ CSV</button>
+      <button type="button" class="icon-btn" id="log-add" data-i18n-aria="manual.addTitle" aria-label="Add sleep"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div class="log-menu-wrap">
+        <button type="button" class="icon-btn" id="log-more" aria-expanded="false" aria-controls="log-menu" data-i18n-aria="log.menu" aria-label="More: add several sleeps, upload, download"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h.01M12 12h.01M12 18h.01"/></svg></button>
+        <div id="log-menu" class="log-menu" hidden>
+          <button type="button" class="log-menu-item" id="log-bulk" data-i18n="bulk.title">Add several sleeps</button>
+          <button type="button" class="log-menu-item" id="log-import" data-i18n="log.import">Upload a file</button>
+          <button type="button" class="log-menu-item" id="log-excel" data-i18n="more.excel">Download as Excel</button>
+          <button type="button" class="log-menu-item" id="log-csv" data-i18n="more.csv">Download as CSV</button>
+        </div>
       </div>
+    </div>
+    <div class="log-links">
+      <button type="button" class="log-link" id="log-weekly"><span data-i18n="weekly.title">Weekly summary</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button type="button" class="log-link" id="notes-btn"><span data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span></button>
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
     <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
-    <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
-    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
+    <!-- The week (#312): seven sleep days ending with today's, one bar each, 07:00 to 07:00
+         (static/todaybars.js); previous / next week; a tap on a day shows its sleeps in the
+         list below. Filled by renderLog(); hidden until the week is loaded. In Hebrew the rows
+         mirror but time runs left to right, as on Today's bars and the Trends charts. -->
+    <div id="log-week-box" class="log-week-box" hidden>
+      <div class="log-week-nav">
+        <button class="week-step" id="log-prev-week" type="button" data-i18n-aria="log.prevWeek" aria-label="Previous week"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div class="log-week-title"><span id="log-week-range"></span><span class="log-week-note" id="log-week-note"></span></div>
+        <button class="week-step" id="log-next-week" type="button" data-i18n-aria="log.nextWeek" aria-label="Next week"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="log-ticks-row" aria-hidden="true"><span class="lw-name"></span><span class="bar-ticks" id="log-ticks"></span><span class="lw-total"></span></div>
+      <div id="log-week" class="log-week"></div>
+      <div class="log-legend"><span class="legend-key night" data-i18n="log.legendNight">Night</span><span class="legend-key nap" data-i18n="log.legendNaps">Naps</span><span class="log-legend-hint" data-i18n="log.tapDay">Tap a day to see it below</span></div>
+    </div>
     <div id="log-list" class="log-list"></div>
   </section>
 
@@ -302,21 +349,31 @@
        Filled by loadTrends() and drawTrends(); the chart library loads only when this screen opens. ===== -->
   <section id="view-trends" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="trends-back" data-i18n="nav.back">‹ Back</button>
+      <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
       <span class="topbar-title" data-i18n="trends.title">Trends</span>
       <span class="topbar-spacer"></span>
     </header>
-    <div class="trends-controls">
-      <div class="dash-toggle" id="trends-days" role="group" data-i18n-aria="trends.daysAria" aria-label="Period">
-        <button type="button" data-days="7" data-i18n="trends.days7">7 days</button>
-        <button type="button" data-days="14" data-i18n="trends.days14">14 days</button>
-        <button type="button" data-days="30" data-i18n="trends.days30">30 days</button>
-      </div>
-      <div class="dash-toggle" id="trends-center" role="group" data-i18n-aria="card.toggleAria" aria-label="Show the median or the mean" hidden>
-        <button type="button" data-center="median" data-i18n="card.median">Median</button>
-        <button type="button" data-center="mean" data-i18n="card.mean">Mean</button>
-      </div>
+    <!-- 7 / 14 / 30 days as underlined tabs (#315, the "Quiet night" drawing); mirrored in Hebrew. -->
+    <div class="trends-tabs" id="trends-days" role="group" data-i18n-aria="trends.daysAria" aria-label="Period">
+      <button type="button" data-days="7" data-i18n="trends.days7">7 days</button>
+      <button type="button" data-days="14" data-i18n="trends.days14">14 days</button>
+      <button type="button" data-days="30" data-i18n="trends.days30">30 days</button>
     </div>
+    <!-- The headline (#315): this week vs last week from GET /stats/compare, whatever tab is
+         chosen. Filled by loadHeadline(); hidden when there isn't enough to compare. -->
+    <section id="trends-headline" class="trends-headline" aria-live="polite" hidden>
+      <p class="headline-big"></p>
+      <p class="headline-small"></p>
+    </section>
+    <!-- The one median / mean switch on the screen (#315): the card and the charts. -->
+    <div class="trends-switch" id="trends-center" role="group" data-i18n-aria="card.toggleAria" aria-label="Show the median or the mean" hidden>
+      <button type="button" data-center="median" data-i18n="card.median">Median</button>
+      <button type="button" data-center="mean" data-i18n="card.mean">Mean</button>
+    </div>
+    <!-- "Last night" card and "today so far" (#32), on Trends for parents and consultants
+         (#311; it was on Today and the consultant's log), as rows since #315. Filled by
+         renderDashboard(); read-only; refreshed every 60 s while Trends is shown (openTrends). -->
+    <section id="dash-main" class="dash" aria-live="polite" hidden></section>
     <p class="dash-note trends-note" id="trends-note" role="status" aria-live="polite"></p>
     <p class="dash-note trends-note" id="trends-faded" data-i18n="trends.faded" hidden>Faded: incomplete days, not in the average</p>
     <button type="button" class="btn-ghost" id="trends-retry" data-i18n="offline.retry" hidden>Try again</button>
@@ -363,33 +420,37 @@
     </div>
   </section>
 
-  <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() ===== -->
+  <!-- ===== Add several sleeps at once (#38): rows filled by renderBulk() =====
+       "Quiet night" (#314, drawing Bulk): ✕ and the title at the top, the rows divided by
+       hairlines, "Add row" and the upload link under them, Cancel and Save all at the bottom
+       (sticky, so they stay on screen with the keyboard open). ✕ and Cancel go back to the
+       screen that opened it (closeBulk). -->
   <section id="view-bulk" class="view" hidden>
-    <header class="topbar">
-      <button class="link" id="bulk-back" data-i18n="nav.back">‹ Back</button>
+    <header class="topbar sheet-top">
+      <button type="button" class="icon-btn" id="bulk-back" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       <span class="topbar-title" data-i18n="bulk.title">Add several sleeps</span>
       <span class="topbar-spacer"></span>
     </header>
     <p class="hint" id="bulk-hint"></p>
+    <div id="bulk-rows" class="bulk-rows"></div>
+    <button type="button" class="link text-link" id="bulk-add"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span data-i18n="bulk.addRow">Add row</span></button>
     <!-- Upload a file of sleeps instead (#38, slice 2): the template, or an exported file. -->
     <div class="bulk-file">
-      <button type="button" class="btn-ghost" id="import-pick" data-i18n="import.pick">⬆ Upload a file (CSV or Excel)</button>
+      <button type="button" class="link text-link" id="import-pick"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7 9l5-5 5 5M5 20h14"/></svg><span data-i18n="import.pick">Upload a file (CSV or Excel)</span></button>
       <input type="file" id="import-file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <p class="hint bulk-template"><span data-i18n="import.template">Empty file to fill in:</span>
         <button type="button" class="link" id="template-csv" data-i18n="import.templateCsv">CSV</button>
         <span aria-hidden="true">·</span>
         <button type="button" class="link" id="template-xlsx" data-i18n="import.templateXlsx">Excel</button></p>
     </div>
-    <div id="bulk-rows" class="bulk-rows"></div>
     <div class="bulk-footer">
       <p class="error" id="bulk-error" role="alert"></p>
       <p class="bulk-summary" id="bulk-summary" role="status" hidden></p>
       <div class="sheet-actions">
-        <button type="button" class="btn-ghost" id="bulk-add" data-i18n="bulk.addRow">＋ Add row</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn-primary" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
+        <button type="button" class="btn-ghost" id="bulk-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn-primary grow" id="bulk-save" data-i18n="bulk.saveAll">Save all</button>
         <button type="button" class="btn-ghost" id="bulk-more" data-i18n="bulk.addMore" hidden>Add more</button>
-        <button type="button" class="btn-primary" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
+        <button type="button" class="btn-primary grow" id="bulk-done" data-i18n="bulk.viewLog" hidden>View log</button>
       </div>
     </div>
   </section>
@@ -415,23 +476,61 @@
     </div>
   </section>
 
+  <!-- ===== More (#310, "Quiet night" slice 3): what was scattered, listed by name. Opened by
+       the More tab (openMore). A parent sees the babies (to switch) and Add a baby; a consultant
+       sees "My families" in their place. Rows keep the ids the log's chips had. ===== -->
+  <section id="view-more" class="view" hidden>
+    <h1 class="more-title" data-i18n="tabs.more">More</h1>
+    <h2 class="more-label" id="more-baby-name" dir="auto"></h2>
+    <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="export-csv-btn" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file"><span class="more-text" data-i18n="more.csv">Download as CSV</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <div id="more-babies">
+      <h2 class="more-label" data-i18n="more.switchBaby">Switch baby</h2>
+      <!-- One button per baby with access, filled by fillBabyList(); the current one has
+           aria-current="true" and a tick. -->
+      <div id="baby-list" class="baby-list"></div>
+      <button type="button" class="more-row" id="more-add-baby"><span class="more-text" data-i18n="more.addBaby">Add a baby</span><span class="more-chev" aria-hidden="true">›</span></button>
+    </div>
+    <button type="button" class="more-row more-gap" id="more-families" hidden><span class="more-text" data-i18n="clients.title">My families</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <h2 class="more-label" data-i18n="more.you">You</h2>
+    <button type="button" class="more-row" id="more-account"><span class="more-text" data-i18n="account.title">Account</span><span class="more-chev" aria-hidden="true">›</span></button>
+  </section>
+
+  <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends, Ask and More.
+       Fixed at the bottom, shown by show() on those five screens only. The current tab gets
+       aria-current="page". Ask is for parents only (chat needs write access); More opens
+       the More screen (#310). Log, Trends and Ask keep their old ids. ===== -->
+  <nav id="tabbar" class="tabbar" data-i18n-aria="tabs.aria" aria-label="Main screens" hidden>
+    <button type="button" id="tab-today" data-i18n="tabs.today">Today</button>
+    <button type="button" id="log-btn" data-i18n="tabs.log">Log</button>
+    <button type="button" id="trends-btn" data-i18n="tabs.trends">Trends</button>
+    <button type="button" id="chat-btn" data-i18n="tabs.ask">Ask</button>
+    <button type="button" id="tab-more" data-i18n="tabs.more">More</button>
+  </nav>
+
   <!-- ===== Manual entry / edit sheet ===== -->
+  <!-- "Quiet night" (#314, drawing Add): ✕ (Cancel) and the title at the top, the two times,
+       where / how, the note; Delete (editing) and Save at the bottom, sticky. -->
   <dialog id="manual-dialog" class="sheet">
     <form id="manual-form" method="dialog" novalidate>
-      <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="manual-cancel" data-i18n-aria="common.cancel" aria-label="Cancel"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 id="manual-title" data-i18n="manual.addTitle">Add sleep</h3>
+      </div>
       <label><span data-i18n="field.fellAsleep">Fell asleep</span><input type="datetime-local" name="start_at" required></label>
       <label><span data-i18n="field.wokeUp">Woke up</span><input type="datetime-local" name="end_at" required></label>
-      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" dir="auto" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <!-- Where / How the baby fell asleep, optional (#21). Filled by fillTagChips(). -->
       <div id="manual-tags" class="manual-tags"></div>
+      <label><span data-i18n="field.notes">Notes</span><textarea name="notes" dir="auto" rows="2" maxlength="2000" data-i18n-placeholder="common.optionalPlaceholder" placeholder="Optional"></textarea></label>
       <p class="error" id="manual-error" role="alert"></p>
       <!-- Only when adding: several sleeps at once, e.g. a weekend away (#38). -->
       <button type="button" class="link small manual-several" id="manual-several" data-i18n="bulk.open">Add several sleeps at once…</button>
       <div class="sheet-actions">
         <button type="button" class="btn-ghost danger" id="manual-delete" data-i18n="common.delete" hidden>Delete</button>
-        <span class="spacer"></span>
-        <button type="button" class="btn-ghost" id="manual-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
       </div>
     </form>
   </dialog>
@@ -443,9 +542,8 @@
       <p class="delete-warning" id="delete-warning" hidden></p>
       <p class="error" id="delete-error" role="alert"></p>
       <div class="sheet-actions">
-        <span class="spacer"></span>
         <button type="button" class="btn-ghost" id="delete-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="button" class="btn-ghost danger" id="delete-confirm" data-i18n="common.delete">Delete</button>
+        <button type="button" class="btn-ghost danger grow" id="delete-confirm" data-i18n="common.delete">Delete</button>
       </div>
     </div>
   </dialog>
@@ -456,15 +554,14 @@
       <!-- The ✕ is only on the "stopped automatically" question (#159); Cancel and Back close it too. -->
       <div class="sheet-head">
         <h3 id="when-title" data-i18n="when.startTitle">When did the baby fall asleep?</h3>
-        <button type="button" class="nudge-close" id="when-close" data-i18n-aria="common.close" aria-label="Close" hidden>✕</button>
+        <button type="button" class="icon-btn" id="when-close" data-i18n-aria="common.close" aria-label="Close" hidden><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
       <div class="when-options" id="when-options"><!-- quick buttons, filled by openWhen() --></div>
       <label><span id="when-pick-label" data-i18n="when.pickTime">Or pick a time</span><input type="datetime-local" name="at" required></label>
       <p class="error" id="when-error" role="alert"></p>
       <div class="sheet-actions">
-        <span class="spacer"></span>
         <button type="button" class="btn-ghost" id="when-cancel" data-i18n="common.cancel">Cancel</button>
-        <button type="submit" class="btn-primary" data-i18n="common.save">Save</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
       </div>
     </form>
   </dialog>
@@ -503,38 +600,53 @@
   </dialog>
 
   <!-- ===== One sleep: details + comments ===== -->
+  <!-- "Quiet night" (#314, drawing Sleep): ✕ (Close) at the top with Edit / Fix start time
+       (parents), "Night" or "Nap", the time range large, the details line (#sleep-sub), then
+       the comments as hairline rows and the comment box pinned at the bottom (sticky). -->
   <dialog id="sleep-dialog" class="sheet">
     <div class="sheet-body">
-      <div class="sheet-head">
-        <div>
-          <h3 id="sleep-title"></h3>
-          <p class="muted small" id="sleep-sub"></p>
-        </div>
-        <button class="btn-ghost" id="sleep-edit" data-i18n="common.edit" hidden>Edit</button>
-        <button class="btn-ghost" id="sleep-edit-start" data-i18n="when.editStart" hidden>Edit start time</button>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="sleep-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <span class="spacer"></span>
+        <button type="button" class="link top-link" id="sleep-edit" data-i18n="common.edit" hidden>Edit</button>
+        <button type="button" class="link top-link" id="sleep-edit-start" data-i18n="main.fixStart" hidden>Fix start time</button>
       </div>
+      <div class="sleep-head">
+        <p class="sleep-kind" id="sleep-kind" hidden></p>
+        <h3 class="sleep-range" id="sleep-title"></h3>
+        <p class="muted" id="sleep-sub"></p>
+      </div>
+      <div class="sleep-reopen-row"><button type="button" class="btn-ghost" id="sleep-reopen" data-i18n="sleep.reopen" hidden>Still asleep: reopen</button></div>
+      <h4 class="thread-title" data-i18n="comments.title">Comments</h4>
       <div id="sleep-comments" class="thread"></div>
-      <form id="sleep-comment-form" class="comment-form">
-        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
-        <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
-      </form>
-      <p class="error" id="sleep-error" role="alert"></p>
-      <div class="sheet-actions"><button class="btn-ghost" id="sleep-reopen" data-i18n="sleep.reopen" hidden>Still asleep: reopen</button><span class="spacer"></span><button class="btn-ghost" id="sleep-close" data-i18n="common.close">Close</button></div>
+      <div class="sheet-foot">
+        <p class="error" id="sleep-error" role="alert"></p>
+        <form id="sleep-comment-form" class="comment-form">
+          <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-aria="comments.placeholder" data-i18n-placeholder="comments.placeholder" placeholder="Add a comment…" required></textarea>
+          <button type="submit" class="btn-primary btn-send" data-i18n-aria="common.send" aria-label="Send"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </form>
+      </div>
     </div>
   </dialog>
 
   <!-- ===== General notes thread ===== -->
+  <!-- "Quiet night" (#314, drawing Notes): ✕ (Close) and the title, the intro, the notes as
+       hairline rows, the box pinned at the bottom. General notes only. -->
   <dialog id="notes-dialog" class="sheet">
     <div class="sheet-body">
-      <h3 data-i18n="notes.title">Notes</h3>
-      <p class="muted small" data-i18n="notes.intro">General notes between the parents and the consultant.</p>
+      <div class="sheet-top">
+        <button type="button" class="icon-btn" id="notes-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <h3 data-i18n="notes.title">Notes</h3>
+      </div>
+      <p class="muted" data-i18n="notes.intro">General notes between the parents and the consultant.</p>
       <div id="notes-thread" class="thread"></div>
-      <form id="notes-form" class="comment-form">
-        <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
-        <button type="submit" class="btn-primary" data-i18n="common.send">Send</button>
-      </form>
-      <p class="error" id="notes-error" role="alert"></p>
-      <div class="sheet-actions"><span class="spacer"></span><button class="btn-ghost" id="notes-close" data-i18n="common.close">Close</button></div>
+      <div class="sheet-foot">
+        <p class="error" id="notes-error" role="alert"></p>
+        <form id="notes-form" class="comment-form">
+          <textarea name="body" dir="auto" rows="1" maxlength="4000" data-i18n-aria="notes.placeholder" data-i18n-placeholder="notes.placeholder" placeholder="Write a note…" required></textarea>
+          <button type="submit" class="btn-primary btn-send" data-i18n-aria="common.send" aria-label="Send"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </form>
+      </div>
     </div>
   </dialog>
 
@@ -588,6 +700,13 @@
         <select id="lang-select">
           <option value="he">עברית</option>
           <option value="en">English</option>
+        </select>
+      </label>
+      <label><span data-i18n="field.nightMode">Night mode (dim red colours)</span>
+        <select id="night-mode-select">
+          <option value="auto"></option>
+          <option value="on" data-i18n="nightMode.on">Always on</option>
+          <option value="off" data-i18n="nightMode.off">Off</option>
         </select>
       </label>
       <form id="name-form" class="inline-form">

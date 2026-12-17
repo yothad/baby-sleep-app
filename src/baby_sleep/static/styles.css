@@ -1,19 +1,72 @@
-/* Dark, low-glare palette: this gets used in a dark nursery at 3am. */
+/* Dark, low-glare palette: this gets used in a dark nursery at 3am. The day values are the
+   "Quiet night" design (docs/design/quiet-night/README.md): black, one violet for actions and
+   nap bars, grey night bars (tests/test_quiet_night_day.py compares them with its table).
+   Every colour of the app is a variable here, so the night look below can replace them all
+   (tests/test_night_mode.py fails on a colour written straight into a rule). The "-rgb"
+   ones are the same colour as three numbers, for see-through uses: rgb(var(--x-rgb) / .12). */
 :root {
-  --bg: #14121f;
-  --surface: #1f1c2e;
-  --surface-2: #2a2640;
-  --text: #ece9f5;
-  --muted: #9a94b3;
-  --line: #34304a;
-  --accent: #b9a6ff;
+  --bg: #0b0a0f;
+  --surface: #14131a;
+  --surface-2: #1d1b25;
+  --text: #e9e6ee;
+  --muted: #9d99a8;
+  --muted-rgb: 157 153 168;
+  --line: #26242e;
+  --accent: #a999ee;
+  --accent-rgb: 169 153 238;
+  --on-accent: #140d30; /* text on an accent-coloured button */
   --red: #e5484d;
+  --red-hi: #ff6b70;
   --red-deep: #b4232a;
+  --red-rgb: 229 72 77;
   --sleep: #5b6cff;
+  --sleep-hi: #8592ff;
   --sleep-deep: #3a45c4;
+  --sleep-rgb: 91 108 255;
+  --on-big: #ffffff; /* text on the big button and on the red emergency message */
+  --danger: #e58f7d;
+  --danger-line: #5a2a33;
+  --warn: #ffcf8b;
+  --warn-deep: #f0b86e;
+  --ok: #9be3b0;
+  --chart-night: #878491; /* the trends charts: the same day values as COLORS in trends.js */
+  --chart-naps: #a999ee;
   --radius: 18px;
+  --tabbar-h: 53px; /* the tab bar's height above the phone's home bar: 52 px tabs + 1 px line */
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
+}
+
+/* Night mode: dim red and amber only, like a darkroom lamp. No blue, green or white: those
+   are the colours that wake a person (and a baby) in a dark room. app.js puts data-theme on
+   <html> by the phone's clock (nightmode.js: 20:00 to 06:00) or by the choice in Account. */
+:root[data-theme="night"] {
+  --bg: #0c0a09;
+  --surface: #17100e;
+  --surface-2: #211613;
+  --text: #e3bba6;
+  --muted: #93705f;
+  --muted-rgb: 147 112 95;
+  --line: #2a1a16;
+  --accent: #d9654f;
+  --accent-rgb: 217 101 79;
+  --on-accent: #1c0705;
+  --red: #c9553f;
+  --red-hi: #dd7a5c;
+  --red-deep: #96382a;
+  --red-rgb: 201 85 63;
+  --sleep: #7c3b3b;
+  --sleep-hi: #9a5048;
+  --sleep-deep: #552525;
+  --sleep-rgb: 124 59 59;
+  --on-big: #ecc9a8;
+  --danger: #f2cf7a;
+  --danger-line: #5a4a22;
+  --warn: #d6a15c;
+  --warn-deep: #d6a15c;
+  --ok: #d6a15c;
+  --chart-night: #7c3b3b;
+  --chart-naps: #d9654f;
 }
 
 * { box-sizing: border-box; }
@@ -31,12 +84,16 @@ body { -webkit-tap-highlight-color: transparent; }
 /* ---------- buttons ---------- */
 button { font: inherit; color: inherit; cursor: pointer; }
 .btn-primary {
-  background: var(--accent); color: #17132b; border: 0; border-radius: 12px;
+  background: var(--accent); color: var(--on-accent); border: 0; border-radius: 12px;
   padding: 12px 18px; font-weight: 600;
 }
 .btn-ghost { background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
-.btn-ghost.danger { color: #ff8b8f; border-color: #5a2a33; }
+.btn-ghost.danger { color: var(--danger); border-color: var(--danger-line); }
 .link { background: none; border: 0; color: var(--muted); padding: 8px 4px; }
+/* A finger-sized target for everything tapped (#308): never under 44 px tall. inline-flex
+   centres the text of the two that aren't buttons (the email link, the role chips). */
+button, select, a.btn-primary, .segmented span { min-height: 44px; }
+a.btn-primary, .segmented span { display: inline-flex; align-items: center; justify-content: center; }
 
 /* ---------- install hint ---------- */
 .install-bar {
@@ -70,7 +127,7 @@ body.has-install-bar .view { min-height: calc(100dvh - 60px); }
 fieldset { border: 0; margin: 0; padding: 0; }
 legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; }
 .banner {
-  background: rgba(185,166,255,.12); border: 1px solid rgba(185,166,255,.35); border-radius: 12px;
+  background: rgb(var(--accent-rgb) / .12); border: 1px solid rgb(var(--accent-rgb) / .35); border-radius: 12px;
   padding: 10px 12px; font-size: .9rem; margin: 0 0 14px; overflow-wrap: anywhere;
 }
 .banner .copy { margin-top: 8px; }
@@ -88,7 +145,7 @@ legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; 
   display: inline-block; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line);
   color: var(--text); background: var(--surface); font-size: .9rem;
 }
-.segmented input:checked + span { background: var(--accent); color: #17132b; border-color: var(--accent); font-weight: 600; }
+.segmented input:checked + span { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .moon {
@@ -101,16 +158,26 @@ input, textarea, select {
   border: 1px solid var(--line); border-radius: 12px; padding: 12px;
 }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
-.error { color: #ff8b8f; min-height: 1.2em; margin: 0; font-size: .9rem; }
+.error { color: var(--danger); min-height: 1.2em; margin: 0; font-size: .9rem; }
 
 /* ---------- top bar ---------- */
-/* At 320 px the log's bar ("‹ Families", baby, "Account") is tight (#73). The links keep their
-   width and stay on one line; only the middle item (baby select or title) shrinks, with "…". */
+/* At 320 px a consultant's bar ("‹ Families", baby, "Notes 2") is tight (#73). The links keep
+   their width and stay on one line; only the baby's name or the title shrinks, with "…". */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .topbar .link { flex: none; white-space: nowrap; }
-.topbar select {
-  background: transparent; border: 0; font-size: 1.15rem; font-weight: 600; padding: 6px 0; max-width: 60%;
-  flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+/* The top line (#310): the baby's name takes the room that is left (babies are switched on More). */
+.topbar-baby {
+  color: var(--muted); font-size: 1rem; padding: 8px 0;
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+/* dir="auto" aligns a Latin name to the left even in Hebrew: keep it on the page's side. */
+html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
+.topbar .notes-link { color: var(--text); display: inline-flex; align-items: center; gap: 8px; }
+/* The general notes' unread number (#310), on the top line and on More's Notes row. */
+.notes-count {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+  background: var(--accent); color: var(--on-accent); font-size: .75rem; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center;
 }
 .topbar-title {
   font-size: 1.15rem; font-weight: 600;
@@ -118,40 +185,76 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 .topbar-spacer { width: 48px; }
 
-/* ---------- main ---------- */
-.status { text-align: center; margin-top: 4vh; }
-.status-label { color: var(--muted); margin: 0; font-size: 1rem; }
-.status-timer { font-size: 2.6rem; font-variant-numeric: tabular-nums; margin: 6px 0 0; font-weight: 300; }
+/* ---------- main (Today, #311) ---------- */
+/* While asleep the page is a little darker (the reference screens' #07060a): a mix of the page's
+   own background with black, so night mode keeps its red-black. */
+#view-main.asleep { background: color-mix(in srgb, var(--bg) 60%, rgb(0, 0, 0)); }
+/* The state fills the free space above the bars and the button, which stay at the bottom, in
+   the thumb's reach. Aligned to the start of the line (the right in Hebrew). */
+/* A size container, so the timer can size itself to the width it really has (cqi). */
+.status { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 8px 8px 12px; container-type: inline-size; }
+.status-label { color: var(--accent); margin: 0; font-size: 1rem; letter-spacing: .04em; }
+/* "Asleep": between the text and the secondary grey (the reference's #bcb8c8). */
+.asleep .status-label { color: color-mix(in srgb, var(--text), var(--muted)); }
+/* Light, large numbers (84 px on a wide phone), smaller on narrow phones. Always one line: a
+   wrapped "ד׳" alone on a second line pushed the links under the tab bar (QA on #335). */
+.status-timer {
+  font-size: clamp(2.6rem, 17vw, 84px); font-weight: 300; line-height: 1.05; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; margin: 0; white-space: nowrap;
+}
+/* Hebrew's units are longer ("120 ש׳ 05 ד׳" is about 5.9 times the font size, "120h 05m" 4.8),
+   so its size follows the width it has: 16% of it leaves room for any number of hours. */
+html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
+.status-since { margin: 2px 0 0; color: var(--muted); font-size: 1rem; }
 /* "1 change waiting to sync" (#26): taps kept on the phone until the server answers. */
 .sync-status { margin: 4px 0 0; font-size: 0.9rem; color: var(--muted); }
 .sync-status::before { content: "⟳ "; }
 
-/* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
-.big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
-.earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
+/* Today's and yesterday's bars (#311): name | 07:00-to-07:00 track | note, the hour marks above
+   the track. The rows mirror in Hebrew, but time on the track runs left to right (app.js uses
+   `left`), as on the Trends charts. Naps in the chart violet, nights in the chart grey (the same variables as Trends,
+   so night mode turns them red and amber). */
+.today-bars { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) 4.6em; column-gap: 10px; padding: 0 8px 10px; }
+.bar-ticks-row, .bar-row { display: contents; }
+.bar-ticks { position: relative; height: 1.2em; font-size: .75rem; color: var(--muted); }
+.bar-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
+.bar-name, .bar-note { font-size: .875rem; min-height: 30px; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
+.bar-note { justify-content: flex-end; color: var(--muted); }
+.bar-row-past .bar-name { color: var(--muted); }
+.bar-track { position: relative; align-self: center; height: 8px; background: var(--line); border-radius: 3px; }
+.bar-seg { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; background: var(--chart-naps); }
+.bar-seg.night { background: var(--chart-night); }
+.bar-now { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--text); }
+.yesterday-line {
+  grid-column: 1 / -1; margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--line);
+  font-size: .875rem; color: var(--text);
+}
+
+/* The big button (#311): full width, 112 px, 28 px corners. Filled violet "Start sleep" while
+   awake; outlined violet "Wake up" while asleep. */
+.big-wrap { display: grid; gap: 6px; padding: 0 8px; }
+.big-btn {
+  width: 100%; height: 112px; border-radius: 28px; border: 2px solid var(--accent);
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  background: var(--accent); color: var(--on-accent);
+  transition: transform .12s ease; touch-action: manipulation;
+}
+.big-btn:active { transform: scale(.98); }
+.big-btn[disabled] { opacity: .6; }
+.big-btn.sleeping { background: transparent; color: var(--accent); }
+.big-text { font-size: 1.6rem; font-weight: 500; }
+.big-icon { display: inline-flex; line-height: 0; }
+/* The two links under it: one at each end of the line. */
+.big-links { display: flex; justify-content: space-between; column-gap: 12px; }
+/* One line each, also at 320 px and in Hebrew: a link that wraps while its text loads makes
+   the big button jump on a baby switch (#108), so the text shrinks a little on narrow phones. */
+.earlier-link { font-size: clamp(.8rem, 4.1vw, .95rem); white-space: nowrap; text-align: start; }
 /* While the selected baby's answers load after a switch: invisible (can't be focused or
    tapped, screen readers skip it) but keeping its space, so the big button and what's below
-   don't jump. The "Earlier…" link waits for the status (#95); the last-night card (empty,
+   don't jump. The "Earlier" link waits for the status (#95); the last-night card (empty,
    holding the previous card's height: holdCardSpace in app.js) and the invite card wait for
    their own answers (#108). */
 .earlier-link.pending, .dash.pending, .nudge.pending { visibility: hidden; }
-.big-btn {
-  width: min(72vw, 320px); aspect-ratio: 1; border-radius: 50%; border: 0;
-  display: grid; place-content: center; gap: 10px; justify-items: center;
-  background: radial-gradient(circle at 35% 30%, #ff6b70, var(--red) 45%, var(--red-deep));
-  box-shadow: 0 0 0 10px rgba(229,72,77,.12), 0 18px 50px rgba(229,72,77,.35);
-  color: white; transition: transform .12s ease, box-shadow .3s ease;
-  touch-action: manipulation;
-}
-.big-btn:active { transform: scale(.96); }
-.big-btn[disabled] { opacity: .6; }
-.big-btn.sleeping {
-  background: radial-gradient(circle at 35% 30%, #8592ff, var(--sleep) 45%, var(--sleep-deep));
-  box-shadow: 0 0 0 10px rgba(91,108,255,.12), 0 18px 50px rgba(91,108,255,.35);
-  animation: breathe 4s ease-in-out infinite;
-}
-@keyframes breathe { 50% { box-shadow: 0 0 0 22px rgba(91,108,255,.08), 0 18px 60px rgba(91,108,255,.45); } }
-@media (prefers-reduced-motion: reduce) { .big-btn.sleeping { animation: none; } }
 /* Loading screen while the server wakes up (#137): a small spinner before the line, so it's
    clear something is happening. Logical margin, so it sits before the text in Hebrew too. */
 .loading-text::before { content: ""; display: inline-block; width: .9em; height: .9em; margin-inline-end: .5em;
@@ -160,19 +263,12 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 @keyframes spin { to { transform: rotate(360deg); } }
 .loading-more { position: absolute; top: 100%; inset-inline: 0; display: grid; gap: 12px; padding-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .loading-text::before { animation: none; } }
-.big-text { font-size: 1.6rem; font-weight: 700; letter-spacing: .03em; }
-.big-icon { font-size: 2.6rem; line-height: 1; }
-/* After .big-btn so it wins. */
-/* Very short phones (e.g. 360x568): a slightly smaller big button pays for the link's height,
-   so the bottom buttons stay on screen as before the link was added (#17). */
-@media (max-height: 600px) { .big-btn { width: min(60vw, 320px); } }
 
 /* "Last night" card and "today so far" (#32): two stats per row at 360 px. */
 .dash {
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 12px 14px; margin: 4px auto 14px; width: 100%; max-width: 420px; display: grid; gap: 10px;
 }
-.dash-below { margin-top: 12px; }
 .dash-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .dash h3, .dash h4 { margin: 0; font-size: 1rem; font-weight: 600; }
 .dash h4 { color: var(--muted); font-size: .85rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
@@ -195,9 +291,6 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .dash-hints { border-top: 1px solid var(--line); padding-top: 10px; display: grid; gap: 6px; }
 .dash-hint-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-size: .88rem; color: var(--muted); }
 .dash-hint-list li { overflow-wrap: anywhere; }
-.dash-toggle { display: inline-flex; background: var(--bg); border-radius: 999px; padding: 2px; }
-.dash-toggle button { background: none; border: 0; border-radius: 999px; padding: 5px 10px; font-size: .78rem; color: var(--muted); }
-.dash-toggle button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
 
 .bottom-actions { display: flex; gap: 12px; justify-content: center; padding-bottom: 8px; }
 
@@ -208,7 +301,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 .nudge-text { flex: 1; display: grid; font-size: .85rem; color: var(--muted); }
 .nudge-text strong { color: var(--text); font-size: .9rem; }
-.btn-small-accent { background: var(--accent); color: #17132b; border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
+.btn-small-accent { background: var(--accent); color: var(--on-accent); border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 600; font-size: .85rem; }
 .nudge-close { background: none; border: 0; color: var(--muted); padding: 6px; }
 /* not-saved taps (#231): the card's own list, aligned with its title, start-to-start in Hebrew */
 .dropped-taps { align-items: flex-start; }
@@ -233,73 +326,230 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
   padding: 6px 11px; font-size: .85rem; color: var(--text); white-space: nowrap;
 }
-.tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #17132b; font-weight: 600; }
-.manual-tags { display: grid; gap: 8px; }
+.tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.manual-tags { display: grid; gap: 12px; }
+/* In the add sheet (#314, drawing Add): each label over its chips, the chips 44 px. */
+.manual-tags .tag-group { display: grid; gap: 8px; }
+.manual-tags .tag-label { font-size: .9rem; }
+.manual-tags .tag-chips { gap: 8px; }
+.manual-tags .tag-chip { min-height: 44px; padding: 0 16px; font-size: .95rem; }
 .btn-small {
   flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
   border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);
 }
-/* Three equal pill buttons at 320-360 px leave ~70-100 px of text each, so the labels are short
-   ("＋ Add", "☰ Log") and never wrap: a longer translation is cut with "…" rather than making one
-   button taller than the others (#49). min-width: 0 lets flex shrink them below the text width. */
+/* The consultant's "＋ Add family" (the parents' row of buttons became the tab bar, #309): one
+   line, cut with "…" rather than wrapping (#49). min-width: 0 lets flex shrink it. */
 .bottom-actions .btn-small { min-width: 0; padding-inline: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* ---------- tabs (#309) ---------- */
+/* One bar for Today, Log, Trends, Ask and More, fixed at the bottom and above the phone's home bar
+   (the safe area under it). Shown only on those screens (show() in app.js adds body.has-tabs),
+   which then leave room for it, so their last line never hides under it. A sheet (top layer)
+   and the keyboard cover it; the toast is at the top, above it. Five equal tabs at 320 px are
+   about 60 px each: labels stay one line, cut with "…" if a translation is ever too long. */
+.tabbar {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
+  display: flex; padding: 0 8px; padding-bottom: env(safe-area-inset-bottom);
+  background: var(--bg); border-top: 1px solid var(--line);
+}
+.tabbar button {
+  flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 2px;
+  background: none; border: 0; border-top: 2px solid transparent;
+  color: var(--muted); font-size: .95rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.tabbar button[aria-current="page"] { border-top-color: var(--accent); color: var(--text); font-weight: 600; }
+.tabbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+body.has-tabs .view { padding-bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); }
+/* The chat's send box stays on top of the bar, not behind it. */
+body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom)); padding-bottom: 8px; }
+
+/* ---------- More (#310) ---------- */
+/* Rows divided by hairlines, not cards (docs/design/quiet-night): 56 px tall, the label taking
+   the width (a long name wraps rather than widening the screen), a "›" at the end (mirrored in
+   Hebrew by the browser). Section labels are small, muted capitals. */
+.more-title { margin: 6px 0 0; font-size: 2.1rem; font-weight: 300; }
+.more-label {
+  margin: 22px 0 8px; font-size: .875rem; font-weight: 400; color: var(--muted); letter-spacing: .04em;
+  text-transform: uppercase; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.more-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; padding: 0;
+  background: none; border: 0; border-top: 1px solid var(--line);
+  color: var(--text); font-size: 1.05rem; text-align: start;
+}
+.more-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.more-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.more-chev { flex: none; color: var(--muted); font-size: 1.3rem; }
+.more-gap { margin-top: 22px; }
+.baby-age { color: var(--muted); font-size: .875rem; }
+.baby-tick {
+  flex: none; width: 20px; height: 20px;
+  fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+
 /* ---------- log ---------- */
-.log-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.log-title { margin: 16px 0 8px; font-weight: 600; }
-.log-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-/* With ⬇ CSV the chips wrap onto a second line at 360 px: keep a gap above the first day. */
-.log-head { margin-bottom: 12px; }
-.chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
+/* The header (#313): the title, "+" and the "more" menu (44 px icon buttons); under it Weekly
+   summary and Notes, two 48 px buttons side by side (Log.png). */
+.log-head { display: flex; align-items: center; gap: 4px; margin: 8px 0 8px; }
+.log-title { flex: 1; min-width: 0; margin: 0; font-size: 2rem; font-weight: 300; }
+.icon-btn { flex: none; width: 44px; height: 44px; padding: 0; display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-radius: 12px; color: var(--text); }
+.log-menu-wrap { position: relative; }
+/* The menu opens under its button, on the end side (left in Hebrew). */
+.log-menu { position: absolute; inset-inline-end: 0; top: 48px; z-index: 5; min-width: 220px; max-width: calc(100vw - 32px);
+  display: flex; flex-direction: column; padding: 4px 0;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); }
+.log-menu-item { min-height: 48px; padding: 0 16px; background: none; border: 0; border-radius: 0; color: var(--text); text-align: start; font: inherit; }
+.log-links { display: flex; gap: 10px; padding-bottom: 14px; }
+/* One line on a 360 px phone; at 320 px a long label may wrap, centred. */
+.log-link { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 4px; display: flex; align-items: center; justify-content: center; gap: 4px;
+  background: none; border: 1px solid var(--line); border-radius: 14px; color: var(--text); font: inherit; font-size: .9375rem; text-align: center; }
+.log-link svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
+html[dir="rtl"] .log-link svg { transform: scaleX(-1); } /* the chevron points to the end side */
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
-/* "Show older" under the oldest day (#50): full width, an easy target at 320 px. */
-.log-older { width: 100%; color: var(--text); }
-.log-older[disabled] { opacity: .6; }
-.day h4 { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
-.day ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); overflow: hidden; }
-.entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-top: 1px solid var(--line); }
-.entry:first-child { border-top: 0; }
-.entry { cursor: pointer; }
-.entry .comments { color: var(--muted); font-size: .8rem; margin-inline-start: 8px; }
-.entry .range { font-variant-numeric: tabular-nums; }
-.entry .dur { color: var(--accent); font-variant-numeric: tabular-nums; }
-.entry .meta { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; }
-.entry .meta .auto-stopped { color: #f0b86e; } /* stopped by the app at the limit (#29) */
-.entry.ongoing .dur { color: #8592ff; }
+/* The week (#312): previous / next (44 px squares), the week's dates, and one bar per sleep day.
+   Each day is a 44 px button: its name, its 07:00-07:00 track (.bar-track, .bar-seg: the same
+   pieces and colours as Today's bars, so night mode turns them red and amber) and its total.
+   The rows mirror in Hebrew; the pieces are placed with `left`, so time runs left to right. */
+.log-week-box { padding-bottom: 14px; }
+.log-week-nav { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; }
+.week-step { flex: none; width: 44px; height: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid var(--line); border-radius: 14px; color: var(--text); padding: 0; }
+.week-step[disabled] { color: var(--muted); opacity: .5; }
+html[dir="rtl"] .week-step svg { transform: scaleX(-1); } /* previous points to the start side */
+.log-week-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+#log-week-range { font-size: 1.05rem; }
+.log-week-note { font-size: .8rem; color: var(--muted); min-height: 1.2em; }
+.log-ticks-row, .log-day { display: flex; align-items: center; gap: 10px; }
+.lw-name { flex: none; width: 4.6em; text-align: start; font-size: .875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lw-total { flex: none; width: 4.6em; text-align: end; font-size: .875rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html[dir="rtl"] .lw-name { width: 3.2em; } /* "ד׳ 16", "היום" */
+html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than "14h 13m" */
+.log-ticks-row .bar-ticks { flex: 1; min-width: 0; }
+.log-week { display: grid; }
+.log-day { width: 100%; min-height: 44px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; }
+.log-day .bar-track { flex: 1; min-width: 0; }
+.log-day[aria-pressed="true"] { color: var(--text); }
+.log-day[aria-pressed="true"] .bar-track { height: 12px; }
+.log-day[aria-current="date"] .lw-name { font-weight: 600; }
+.log-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-top: 6px; font-size: .8rem; color: var(--muted); }
+.legend-key { display: inline-flex; align-items: center; gap: 6px; }
+.legend-key::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--chart-naps); }
+.legend-key.night::before { background: var(--chart-night); }
+.log-legend-hint { margin-inline-start: auto; }
+.log-list .empty { margin-top: 12px; }
+.log-retry { display: block; margin: 12px auto 0; color: var(--text); }
+/* A day (#313): its name, then its total and its night's wakings; rows divided by hairlines,
+   not cards, each at least 52 px tall (Log.png). Colours are the theme's variables only, so
+   night mode turns them red and amber. */
+.day h4 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-weight: 400; }
+.day-name { font-size: 1.25rem; color: var(--text); }
+.day-sub { font-size: .875rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.day ul { list-style: none; margin: 0; padding: 0; }
+.entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 52px; box-sizing: border-box;
+  padding: 12px 2px; border-top: 1px solid var(--line); cursor: pointer; }
+.entry .range { flex: 1 1 auto; font-size: 1.125rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.entry .kind { color: var(--muted); font-size: .875rem; }
+.entry .comments { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: .8rem; }
+.entry .comments svg { flex: none; }
+.entry .dur { min-width: 4.4em; text-align: end; white-space: nowrap; color: var(--accent); font-variant-numeric: tabular-nums; }
+.entry .meta { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
+/* A 320 px phone: a little tighter, so a nap with comments stays on one line in Hebrew too. */
+@media (max-width: 340px) {
+  .entry { gap: 4px 8px; }
+  .entry .range { font-size: 1rem; }
+}
+.entry .meta .auto-stopped { color: var(--warn-deep); } /* stopped by the app at the limit (#29) */
+.entry.ongoing .dur { color: var(--sleep-hi); }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
 
 /* ---------- sheet ---------- */
+/* "Quiet night" sheets (#314, drawings Earlier, Add, Sleep, Notes): 28 px top corners, fields
+   at least 52 px, the action buttons 56 px with one filled violet button, colours from the
+   variables only (night mode follows). A sheet stays a bottom sheet (max 92dvh, scrolls) so
+   showModal() and the toast inside it (#151) keep working. */
 .sheet {
-  border: 0; border-radius: 22px 22px 0 0; padding: 20px 16px max(20px, env(safe-area-inset-bottom));
+  --sheet-pad-b: max(20px, env(safe-area-inset-bottom)); /* the bottom padding, for the sticky rows */
+  border: 0; border-top: 1px solid var(--line); border-radius: 28px 28px 0 0;
+  padding: 22px 20px var(--sheet-pad-b);
   width: 100%; max-width: 520px; margin: auto auto 0; background: var(--surface-2); color: var(--text);
 }
-.sheet::backdrop { background: rgba(5,4,12,.6); }
+.sheet::backdrop { background: rgba(0,0,0,.6); }
 .sheet { max-height: 92dvh; overflow-y: auto; }
-.sheet form { display: grid; gap: 14px; }
-.sheet h3 { margin: 0; }
+.sheet form { display: grid; gap: 16px; }
+.sheet h3 { margin: 0; font-size: 1.4rem; font-weight: 300; line-height: 1.25; overflow-wrap: anywhere; }
 .sheet-body { display: grid; gap: 14px; }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-/* "Earlier…" sheet: quick "N min ago" buttons, two or three per row at 360 px. */
-.when-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+/* The sheet's (or Add several's) top line: ✕ at the start, the title, links at the end. */
+.sheet-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sheet-top h3 { flex: 1; min-width: 0; }
+/* The ✕ (the log's .icon-btn, #313) lines its drawing up with the sheet's text edge. */
+.sheet-top > .icon-btn:first-child { margin-inline-start: -10px; }
+.icon-btn:focus-visible, .text-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.top-link { color: var(--text); padding: 0 6px; font-size: 1rem; white-space: nowrap; }
+/* Fields: 52 px, rounder corners. Not the hidden radio of a segmented switch. */
+.sheet :is(input:not([type=radio]):not([type=checkbox]), textarea, select) { min-height: 52px; border-radius: 14px; font-size: 1rem; }
+.sheet label { font-size: .9rem; }
+/* The action row: 56 px, the filled button takes the room left. Sticky at the bottom of the
+   sheet, so Save stays on screen when the keyboard takes half the phone. */
+.sheet-actions button { min-height: 56px; border-radius: 16px; padding-inline: 18px; font-size: 1rem; }
+.sheet-actions .grow { flex: 1 1 auto; min-width: 0; }
+/* A sticky box sticks to the sheet's content edge, above its bottom padding: the negative
+   bottom (and margin) put it on the sheet's very edge, its own padding in the sheet's place. */
+.sheet form > .sheet-actions {
+  position: sticky; bottom: calc(-1 * var(--sheet-pad-b)); z-index: 1;
+  background: var(--surface-2); padding: 8px 0 var(--sheet-pad-b); margin-bottom: calc(-1 * var(--sheet-pad-b));
+}
+/* "Earlier…" sheet: the quick "N min ago" buttons in two columns, "Now" across both. */
+.when-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.when-options .btn-option[data-min="0"] { grid-column: 1 / -1; }
 /* WAKE UP on an overdue sleep (#29): the two answers one under the other, full width, so a
    long Hebrew or English label wraps inside its button at 360 px instead of overflowing. */
 .overdue-choices { display: grid; gap: 8px; }
 .overdue-choices button { white-space: normal; text-align: center; }
-.btn-option { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 8px; color: var(--text); font-size: .95rem; }
+.btn-option { min-height: 56px; background: transparent; border: 1px solid var(--line); border-radius: 16px; padding: 8px; color: var(--text); font-size: 1.05rem; }
 .btn-option[disabled] { opacity: .35; }
 .section-label { margin: 6px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .inline-form { display: flex !important; gap: 8px; align-items: end; }
+/* The name field (Account) shrinks to leave its Save on screen: the sheets' larger field text
+   (#314) made its default width push Save off a 360 px screen (QA on #341). */
+.inline-form > .grow { min-width: 0; }
+.inline-form input { width: 100%; min-width: 0; }
 .grow { flex: 1; }
 
-/* comment threads */
-.thread { display: grid; gap: 10px; max-height: 45dvh; overflow-y: auto; }
+/* comment threads: rows divided by hairlines (#314, drawings Sleep and Notes): the name, a
+   "consultant" tag, the time, and Delete on my own; the text under them. */
+.thread { display: grid; max-height: 45dvh; overflow-y: auto; }
 .thread .empty-thread { color: var(--muted); font-size: .9rem; margin: 4px 0; }
-.bubble { background: var(--surface); border-radius: 14px; padding: 10px 12px; max-width: 88%; }
-.bubble.mine { background: rgba(185,166,255,.16); justify-self: end; }
-.bubble .who { font-size: .75rem; color: var(--muted); display: flex; gap: 8px; align-items: center; }
-.bubble .who .role { color: var(--accent); }
-.bubble p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bubble .del { background: none; border: 0; color: var(--muted); font-size: .75rem; padding: 0; margin-inline-start: auto; }
+.bubble { border-top: 1px solid var(--line); padding: 10px 0 12px; min-width: 0; }
+.bubble .who { font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; column-gap: 8px; align-items: center; }
+.bubble .who > span:first-child { color: var(--text); font-weight: 600; font-size: .95rem; }
+.bubble .who .role { color: var(--muted); }
+.bubble p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.4; }
+.bubble .del { background: none; border: 0; color: var(--muted); font-size: .8rem; padding: 0 4px; margin-inline-start: auto; }
+.thread-title { margin: 6px 0 0; font-size: 1.15rem; font-weight: 400; }
+/* One sleep (#314, drawing Sleep): "Night" / "Nap", the times large and light, the details. */
+.sleep-head { display: grid; gap: 4px; min-width: 0; }
+.sleep-kind { margin: 0; color: var(--muted); letter-spacing: .04em; }
+.sheet .sleep-range { font-size: clamp(2rem, 11vw, 2.75rem); font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; }
+#sleep-sub { font-size: .95rem; overflow-wrap: anywhere; }
+.sleep-reopen-row:has(> [hidden]) { display: none; }
+#sleep-reopen { white-space: normal; text-align: center; min-height: 52px; border-radius: 16px; }
+/* The comment / note box, pinned at the bottom of the sheet (sticky), so it stays on screen
+   with the keyboard open; Send is the round violet arrow (its name, "Send", is its label). */
+.sheet-foot {
+  position: sticky; bottom: calc(-1 * var(--sheet-pad-b)); z-index: 1; display: grid; gap: 6px;
+  background: var(--surface-2); border-top: 1px solid var(--line);
+  padding: 10px 0 var(--sheet-pad-b); margin-bottom: calc(-1 * var(--sheet-pad-b));
+}
+/* One column that may shrink below the comment box's own width (a textarea is about 20
+   characters wide): without it the box and Send pushed the sheet wider than a 320 px screen,
+   and it scrolled sideways (QA on #341; the same fix as .sheet-body, #49). */
+.sheet-foot { grid-template-columns: minmax(0, 1fr); }
+.sheet-foot .error:empty { display: none; }
+.btn-send { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
 /* "n new comments" on the main screen and in the log header (#20). */
 .unread { background: var(--surface); border-radius: 14px; border-inline-start: 4px solid var(--accent); padding: 8px 12px; margin: 10px 0 12px; display: grid; gap: 2px; min-width: 0; }
 .unread-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .95rem; }
@@ -316,7 +566,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
    and cut the Send / Edit / Close buttons (#49). The sheet column may now shrink below that
    (minmax(0, 1fr)), and so may the textarea inside the row (min-width: 0). */
 .sheet-body { grid-template-columns: minmax(0, 1fr); }
-.comment-form textarea { flex: 1; min-width: 0; resize: none; min-height: 46px; }
+.comment-form textarea { flex: 1; min-width: 0; resize: none; min-height: 52px; border-radius: 26px; padding: 14px 18px; }
 /* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
    instead of wrapping to a half-hidden second line (#49). */
 .chat-form textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -337,9 +587,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
    break anywhere so they never widen the sheet. */
 .member-list .who span { overflow-wrap: anywhere; }
 .member-list .sub { color: var(--muted); font-size: .8rem; }
-.member-list .sub.ended { color: #ff8b8f; }
+.member-list .sub.ended { color: var(--danger); }
 .act { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 6px 10px; font-size: .8rem; white-space: nowrap; color: var(--text); }
-.act.danger { color: #ff8b8f; border-color: #5a2a33; }
+.act.danger { color: var(--danger); border-color: var(--danger-line); }
 /* inline-block + nowrap keep "consultant" / "יועץ/ת" in one piece when the name line wraps (#49). */
 .badge {
   display: inline-block; white-space: nowrap;
@@ -355,7 +605,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 }
 .client .name { font-weight: 600; }
 .client .sub { color: var(--muted); font-size: .85rem; }
-.client .sub.ended { color: #ff8b8f; }
+.client .sub.ended { color: var(--danger); }
 .client .who { flex: 1; display: grid; gap: 2px; }
 .client .chev { color: var(--muted); font-size: 1.3rem; }
 .sheet-actions { display: flex; gap: 8px; align-items: center; }
@@ -370,6 +620,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
   position: fixed; left: 50%; top: calc(max(16px, env(safe-area-inset-top)) + 44px); transform: translateX(-50%);
   background: var(--surface-2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 999px;
   max-width: calc(100% - 32px); font-size: .9rem; pointer-events: none;
+  z-index: 20; /* above the tab bar (#309) */
   /* Stands out from the timer digits it covers for a few seconds. */
   box-shadow: 0 6px 20px rgba(0, 0, 0, .45);
   /* As wide as its text (up to max-width): centred with left: 50%, it would otherwise wrap at
@@ -379,18 +630,12 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* Undo after a big-button tap (#76): a real button, big enough for a thumb at night. */
 .toast-action {
   background: transparent; border: 0; color: var(--accent); font-weight: 700; font-size: .9rem;
-  padding: 8px 4px; margin: -8px 0; min-height: 40px; white-space: nowrap; pointer-events: auto;
+  padding: 8px 4px; margin: -10px 0; white-space: nowrap; pointer-events: auto;
 }
-/* The detail sheet's actions: "Still asleep: reopen" may wrap onto two lines rather than push
-   the row wider than the sheet (Hebrew at 320 px was 7 px too wide, QA on #117). */
-#sleep-dialog .sheet-actions { flex-wrap: wrap; }
-#sleep-dialog .sheet-actions #sleep-reopen { white-space: normal; flex: 0 1 auto; min-width: 0; text-align: center; }
 /* The delete confirmation's warning about the note and comments that go too (#18). */
-.delete-warning { color: #ffcf8b; margin: 8px 0 0; font-size: .95rem; }
+.delete-warning { color: var(--warn); margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .sheet-actions button { white-space: nowrap; }
-/* A finger-sized tap target: the padding alone gives 43 px with some fonts (CI). */
-#email-clash-ok { min-height: 44px; }
 
 /* Language switch on the sign-in card (top corner, follows the reading direction). */
 .card-narrow { position: relative; }
@@ -401,13 +646,14 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
    page to the end so the newest message sits just above the sticky footer (#70). */
 .chat-list { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
 .chat-msg { max-width: 85%; padding: 10px 14px; border-radius: 16px; white-space: pre-wrap; line-height: 1.4; }
-.chat-msg.user { align-self: flex-end; background: var(--accent); color: #17132b; border-end-end-radius: 4px; }
+.chat-msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-end-end-radius: 4px; }
 .chat-msg.assistant { align-self: flex-start; background: var(--surface-2); border-end-start-radius: 4px; }
-.chat-msg.emergency { background: var(--red-deep); color: #fff; }
+.chat-msg.emergency { background: var(--red-deep); color: var(--on-big); }
 .chat-msg.typing { color: var(--muted); font-style: italic; }
 .chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
 .chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
-.chat-retry { background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+/* A link inside the "Not sent" sentence, not a button of its own: no 44 px minimum (#308). */
+.chat-retry { min-height: 0; background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 /* Send box and error line stay at the bottom of the screen together (#70). While the parent scrolls
    up, the footer sits at the very bottom, so it keeps clear of the iPhone home indicator itself.
    The view's own bottom padding is then a plain 16px (not the safe area again), so screens without
@@ -420,18 +666,20 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* ---- add several sleeps (#38) ---- */
 /* One card per sleep: date on its own line, the two times side by side, then the note. At
    320-360 px a date and two times in one line didn't fit with their labels. */
-.bulk-rows { display: grid; gap: 12px; padding: 8px 0; }
-.bulk-row { display: grid; gap: 10px; margin: 0; padding: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
-.bulk-row input { background: var(--bg); width: 100%; min-width: 0; }
-.bulk-row.has-problem { border-color: #ff8b8f; }
-.bulk-row.has-warning { border-color: #ffcf8b; }
-.bulk-warning { margin: 0; color: #ffcf8b; font-size: .9rem; }
+/* "Quiet night" (#314, drawing Bulk): rows divided by hairlines, fields 48 px; a row with a
+   problem or a warning gets a coloured line at its start. */
+.bulk-rows { display: grid; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.bulk-row { display: grid; gap: 10px; margin: 0; padding: 12px 0; min-width: 0; border: 0; border-top: 1px solid var(--line); }
+.bulk-row input { background: var(--surface); width: 100%; min-width: 0; min-height: 48px; border-radius: 14px; }
+.bulk-row.has-problem, .bulk-row.has-warning { border-inline-start: 3px solid var(--danger); padding-inline-start: 10px; }
+.bulk-row.has-warning { border-inline-start-color: var(--warn); }
+.bulk-warning { margin: 0; color: var(--warn); font-size: .9rem; }
 .bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .bulk-num { font-weight: 600; flex: 1; }
 .bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }
-.bulk-status.added { color: #9be3b0; }
-.bulk-status.duplicate { color: #ffcf8b; }
-.bulk-remove { padding: 4px 8px; font-size: 1rem; }
+.bulk-status.added { color: var(--ok); }
+.bulk-status.duplicate { color: var(--warn); }
+.bulk-remove { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; padding: 0; color: var(--muted); }
 .bulk-times { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .bulk-problem { min-height: 0; }
 .manual-several { justify-self: start; padding: 4px 0; color: var(--accent); }
@@ -440,7 +688,9 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #view-bulk { padding-bottom: 16px; }
 .bulk-footer .error:empty { display: none; }
 .bulk-summary { margin: 0; }
-/* Upload a file (#38, slice 2): the button and the template links under the hint. */
+/* "Add row" and the upload link (#38, slice 2) under the rows, as text links with a line icon. */
+.text-link { display: inline-flex; align-items: center; gap: 8px; color: var(--text); text-decoration: underline; text-underline-offset: 3px; padding: 0 2px; justify-self: start; align-self: start; text-align: start; }
+.text-link svg { flex: none; }
 .bulk-file { display: grid; gap: 4px; justify-items: start; padding: 4px 0 8px; }
 .bulk-template { margin: 0; }
 .bulk-template .link { padding: 4px 2px; }
@@ -451,19 +701,56 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 #view-import .sheet-actions button { flex: 1 1 0; min-width: 0; white-space: normal; }
 .import-row { gap: 6px; }
 .import-row p { margin: 0; overflow-wrap: anywhere; }
-.bulk-status.new { color: #9be3b0; }
-.bulk-status.problem { color: #ff8b8f; }
+.bulk-status.new { color: var(--ok); }
+.bulk-status.problem { color: var(--danger); }
 
-/* ---------- trends screen (#33) ---------- */
-.trends-controls { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; margin: 4px 0 8px; }
+/* ---------- trends screen (#33; "Quiet night" look #315) ---------- */
+/* 7 / 14 / 30 days: underlined tabs across the width; the chosen one has an accent line. In
+   Hebrew the row runs right to left by itself (7 days on the right). */
+.trends-tabs { display: flex; margin: 4px 0 0; }
+.trends-tabs button {
+  flex: 1 1 0; min-width: 0; background: none; border: 0; border-bottom: 2px solid var(--line);
+  border-radius: 0; padding: 0 4px; color: var(--muted); font-size: .95rem;
+}
+.trends-tabs button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+/* The headline: this week vs last week in one large line and a small one under it. */
+.trends-headline { margin: 18px 0 4px; min-width: 0; }
+.trends-headline p { margin: 0; overflow-wrap: anywhere; }
+.headline-big { font-size: 1.35rem; font-weight: 300; line-height: 1.3; }
+.trends-headline .headline-small { margin-top: 6px; color: var(--muted); font-size: .95rem; }
+/* Median / mean: a small two-way switch at the line's end; each half a finger's height. */
+.trends-switch {
+  align-self: flex-end; display: inline-flex; margin: 10px 0 0; padding: 2px; gap: 2px;
+  border: 1px solid var(--line); border-radius: 14px;
+}
+.trends-switch button { background: none; border: 0; border-radius: 12px; padding: 0 14px; color: var(--muted); font-size: .85rem; }
+.trends-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }
+/* The "Last night" card on Trends: rows divided by hairlines, label at the start and value at
+   the end (mirrored in Hebrew), no card background (#315). Only here: the weekly summary
+   keeps its own look of the shared .dash-week / .dash-changes classes. */
+#dash-main { background: none; border: 0; border-radius: 0; padding: 0; margin: 10px 0 14px; max-width: none; gap: 0; }
+#dash-main .dash-head { padding: 10px 0 6px; }
+#dash-main .dash-grid { display: block; }
+#dash-main .dash-stat {
+  display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px;
+  border-top: 1px solid var(--line); padding: 10px 0;
+}
+#dash-main .dash-stat dt { font-size: .95rem; }
+#dash-main .dash-stat dd { font-size: 1.2rem; font-weight: 300; text-align: end; margin-inline-start: auto; }
+#dash-main .dash-stat .typical { font-weight: 400; }
+#dash-main > .dash-note { border-top: 1px solid var(--line); padding: 8px 0; }
+#dash-main .dash-today, #dash-main .dash-week, #dash-main .dash-hints { padding: 12px 0 10px; gap: 0; }
+#dash-main .dash-today h4 { margin-bottom: 6px; }
+#dash-main .dash-week { gap: 6px; }
 .trends-note { margin: 0 0 8px; }
-.trends-charts { display: grid; gap: 12px; }
-.trend-card { background: var(--surface); border-radius: var(--radius); padding: 12px 12px 6px; display: grid; gap: 2px; min-width: 0; }
+/* The four charts: sections divided by hairlines, not boxes. */
+.trends-charts { display: grid; gap: 0; }
+.trend-card { border-top: 1px solid var(--line); padding: 14px 0 6px; display: grid; gap: 2px; min-width: 0; }
 .trend-card h3 { margin: 0; font-size: 1rem; font-weight: 600; }
 .trend-center, .trend-band { margin: 0; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .trend-center { color: var(--text); }
 .trend-center::before { content: ""; display: inline-block; width: 14px; margin-inline-end: 6px; vertical-align: middle; border-top: 2px dashed var(--text); }
-.trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgba(154, 148, 179, .35); border-radius: 2px; }
+.trend-band::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-inline-end: 6px; vertical-align: middle; background: rgb(var(--muted-rgb) / .35); border-radius: 2px; }
 /* The chart itself always reads left to right (oldest day on the left), also in Hebrew. */
 .trend-plot { direction: ltr; min-height: 180px; width: 100%; }
 

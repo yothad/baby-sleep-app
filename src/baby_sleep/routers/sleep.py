@@ -200,6 +200,7 @@ def list_log(
                 "sleep_day": labels[r.id].sleep_day,
                 "night": labels[r.id].night,
                 "can_reopen": r.id == reopenable,
+                "whole_minutes": svc.whole_minutes(r),
             }
         )
         for r in rows

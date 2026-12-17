@@ -11,7 +11,7 @@ from typing import Any
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import Api, App, Family, en, isolated, local_input, new_person
+from tests.e2e.harness import Api, App, Family, days_ago_at, en, isolated, local_input, new_person
 
 LEEWAY = timedelta(seconds=75)
 
@@ -179,8 +179,8 @@ def test_hebrew_screen_is_right_to_left(app: App) -> None:
 
 
 def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
-    """Check 21: a consultant never gets the main screen's "Earlier…" link, and a running
-    sleep's sheet shows neither Edit nor Edit start time."""
+    """Check 21: a consultant never gets the main screen's "Earlier…" link (they land on a
+    read-only Today, #309), and a running sleep's sheet shows neither Edit nor Edit start time."""
     family = app.new_family()
     sleep = family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=15))
     consultant = app.auth.add(new_person("consultant", "consultant"))
@@ -189,8 +189,9 @@ def test_consultant_cannot_change_a_running_sleep(app: App) -> None:
 
     page = app.open(consultant)
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#earlier-btn")).to_be_hidden()
+    page.click("#log-btn")
     page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
     expect(page.locator("#sleep-dialog")).to_be_visible()
     expect(page.locator("#sleep-edit")).to_be_hidden()
@@ -281,7 +282,11 @@ def test_stale_sheet_other_parent_started(app: App) -> None:
     red, and the other parent's sleep is the only one."""
     family = app.new_family()
     other = _second_parent(app, family)
-    page = app.open(family.parent)
+    # At midday: from 19:00 night mode (#305) shows the error in amber, and this checks the red.
+    page = app.open(family.parent, clock=True)
+    page.clock.set_system_time(days_ago_at(0, 12))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
     _open_sheet(page)
     expect(page.locator("#when-title")).to_have_text(
         en("when.startTitle", baby=isolated("Test Baby"))

@@ -22,11 +22,11 @@ CONSULTANT = "qa.consultant@example.com"
 
 
 def _open_trends_as_consultant(app: App, baby_id: str, lang: str = "en") -> Page:
-    """The active consultant opens the Full Baby's log (no main-screen questions on the
-    way), then the trends screen, and waits for the four charts."""
+    """The active consultant opens the Full Baby (a read-only Today, no questions on the way,
+    #309), then the Trends tab, and waits for the four charts."""
     page = app.open(app.auth.people[CONSULTANT], lang=lang)
     page.locator(f'.client[data-id="{baby_id}"]').click()
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#view-main")).to_be_visible()
     page.click("#trends-btn")
     expect(page.locator("#view-trends")).to_be_visible()
     expect(page.locator(".trend-card .main-svg").first).to_be_visible()
@@ -114,8 +114,8 @@ def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]
     expect(bands).to_have_count(2)  # sleep per day and bedtime
     for text in bands.all_inner_texts():
         assert "not a target" in text
-    # Back to the log.
-    page.click("#trends-back")
+    # To the log, with its tab (#309).
+    page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
 
 
@@ -165,11 +165,147 @@ def test_chart_library_fails_then_try_again_works(app: App, qa_seed: dict[str, A
     expect(page.locator("#trends-note")).to_have_text(en("trends.loadFailed"))
     expect(page.locator("#trends-retry")).to_be_visible()
     expect(page.locator(".trend-card")).to_have_count(0)
+    # The card still has its averages: the median / mean switch stays for it (#315).
+    expect(page.locator("#dash-main .dash-stat .typical").first).to_be_visible()
+    expect(page.locator("#trends-center")).to_be_visible()
     page.unroute(plotly)
     page.click("#trends-retry")
     expect(page.locator(".trend-card")).to_have_count(4)
     expect(page.locator(".trend-card .main-svg").first).to_be_visible()
     expect(page.locator("#trends-retry")).to_be_hidden()
+
+
+# ---------- the "Quiet night" Trends (#315) ----------
+
+# The vs-last-week lines of the card's "This week" block that moved (up or down), and the
+# ones about the same, as the card writes them.
+CARD_LINES_JS = """() => {
+  const list = document.querySelector("#dash-main .dash-week .dash-changes");
+  const text = (sel) => [...list.querySelectorAll(sel)].map((li) => li.textContent.trim());
+  return { moved: text(".change-up, .change-down"), same: text(".change-same") };
+}"""
+
+
+def _sentences(phrases: list[str]) -> str:
+    return " ".join(f"{p}." for p in phrases)
+
+
+def test_headline_says_what_the_card_says(app: App, qa_seed: dict[str, Any]) -> None:
+    """The headline is GET /stats/compare's "vs last week", in the card's own words and sizes
+    (nothing recomputed), and stays the same on the 30-day tab."""
+    baby = qa_seed["babies"]["full"]
+    page = _open_trends_as_consultant(app, baby)
+    week = app.api(app.auth.people[CONSULTANT]).get(f"/api/babies/{baby}/stats/compare")["week"]
+    vs_last = next(c for c in week["comparisons"] if c["against"] == "previous_week")
+    assert vs_last["enough_data"], "the QA family should have two full weeks"
+    moved_api = [c for c in vs_last["changes"] if c["direction"] in ("up", "down")]
+
+    headline = page.locator("#trends-headline")
+    expect(headline).to_be_visible()
+    expect(page.locator("#dash-main .dash-week .dash-changes").first).to_be_visible()
+    card = page.evaluate(CARD_LINES_JS)
+    assert len(card["moved"]) == len(moved_api)
+    big, small = headline.locator(".headline-big"), headline.locator(".headline-small")
+    if moved_api:
+        expect(big).to_have_text(_sentences(card["moved"][:2]))
+        rest = card["moved"][2:] + ([en("trends.headlineRest")] if card["same"] else [])
+        if rest:
+            expect(small).to_have_text(_sentences(rest))
+        else:
+            expect(small).to_be_hidden()
+    else:
+        expect(big).to_have_text(en("trends.headlineSame"))
+        expect(small).to_be_hidden()
+    before = headline.inner_text()
+
+    page.click('#trends-days [data-days="30"]')
+    expect(page.locator("#trends-note")).to_contain_text("30")
+    expect(headline).to_be_visible()
+    assert headline.inner_text() == before
+    # One median / mean switch on the screen: the card has none of its own.
+    expect(page.locator("#dash-main .dash-toggle")).to_have_count(0)
+    expect(page.locator("#trends-center")).to_be_visible()
+
+
+def test_one_compare_request_per_opening(app: App, qa_seed: dict[str, Any]) -> None:
+    """The card and the headline share one GET /stats/compare when Trends opens (QA on #342),
+    and the 30-day tab sends none."""
+    page = app.open(app.auth.people[CONSULTANT])
+    page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    expect(page.locator("#view-main")).to_be_visible()
+    sent: list[str] = []
+    page.on("request", lambda r: sent.append(r.url) if "/stats/compare" in r.url else None)
+    page.click("#trends-btn")
+    expect(page.locator("#trends-headline")).to_be_visible()
+    expect(page.locator(".trend-card")).to_have_count(4)
+    page.click('#trends-days [data-days="30"]')
+    expect(page.locator("#trends-note")).to_contain_text("30")
+    assert len(sent) == 1, sent
+
+
+def test_one_switch_drives_the_card_and_the_charts(app: App, qa_seed: dict[str, Any]) -> None:
+    baby = qa_seed["babies"]["full"]
+    page = _open_trends_as_consultant(app, baby)
+    page.evaluate("localStorage.removeItem('dashCenter')")
+    page.click('#trends-center [data-center="median"]')
+    c = app.api(app.auth.people[CONSULTANT]).get(f"/api/babies/{baby}/stats", params={"days": 7})
+    expect(page.locator("#dash-main .dash-stat .typical").first).to_have_text(
+        en("card.typicalMedian", days=7, value=c["centers"]["bedtime"]["median"][:5])
+    )
+    page.click('#trends-center [data-center="mean"]')
+    expect(page.locator("#dash-main .dash-stat .typical").first).to_have_text(
+        en("card.typicalMean", days=7, value=c["centers"]["bedtime"]["mean"][:5])
+    )
+    expect(page.locator('.trend-card[data-chart="bedtime"] .trend-center')).to_have_text(
+        en("card.typicalMean", days=7, value=c["centers"]["bedtime"]["mean"][:5])
+    )
+
+
+def test_headline_hidden_without_enough_to_compare(app: App) -> None:
+    """A sparse week (one night) and an empty log: no headline."""
+    family = app.new_family("Sparse Headline Baby")
+    bed = days_ago_at(5, 19, 30)
+    family.api.add_sleep(family.baby_id, bed, bed + timedelta(hours=11))
+    page = app.open(family.parent)
+    page.click("#trends-btn")
+    expect(page.locator(".trend-card .main-svg").first).to_be_visible()
+    expect(page.locator("#trends-headline")).to_be_hidden()
+    empty = app.new_family("Empty Headline Baby")
+    page = app.open(empty.parent)
+    page.click("#trends-btn")
+    expect(page.locator("#trends-note")).to_have_text(en("trends.noData"))
+    expect(page.locator("#trends-headline")).to_be_hidden()
+
+
+FITS_JS = """() => {
+  const v = document.getElementById("view-trends");
+  return v.scrollWidth <= v.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+}"""
+TALL_ENOUGH_JS = """(min) => [...document.querySelectorAll(
+    "#view-trends .families-open, #trends-days button, #trends-center button, #trends-retry")]
+  .filter((el) => el.checkVisibility())
+  .map((el) => [el.id || el.className || el.textContent, el.getBoundingClientRect().height])
+  .filter(([, h]) => h < min - 0.01)"""
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("width", [320, 360])
+def test_trends_fit_a_small_phone(app: App, qa_seed: dict[str, Any], lang: str, width: int) -> None:
+    """With the headline shown: nothing wider than the screen; tabs, switch and "Families"
+    at least 44 px tall; the tabs mirror in Hebrew (7 days on the right)."""
+    page = app.open(app.auth.people[CONSULTANT], lang=lang, width=width)
+    page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    page.click("#trends-btn")
+    expect(page.locator(".trend-card")).to_have_count(4)
+    expect(page.locator("#trends-headline")).to_be_visible()
+    expect(page.locator("#trends-center")).to_be_visible()
+    expect(page.locator("#view-trends .families-open")).to_be_visible()
+    assert page.evaluate(FITS_JS)
+    assert page.evaluate(TALL_ENOUGH_JS, 44) == []
+    seven = page.locator('#trends-days [data-days="7"]').bounding_box()
+    thirty = page.locator('#trends-days [data-days="30"]').bounding_box()
+    assert seven and thirty
+    assert (seven["x"] > thirty["x"]) == (lang == "he")
 
 
 # ---------- the staging app: typical ranges shown ----------

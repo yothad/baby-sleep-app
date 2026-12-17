@@ -225,3 +225,90 @@ test("day labels stay level (not tilted)", async () => {
     assert.equal(c.layout.xaxis.tickangle, 0, c.key);
   }
 });
+
+// ---- the night / nap gap (#315, #324 point 2 option A) ----
+
+test("night and nap bars have a thin gap in the page's background colour", async () => {
+  const { buildTrends, COLORS } = await import(TRENDS_JS);
+  const day = chart(buildTrends(weekStats(), null, { ...OPTS, center: "median" }), "sleep");
+  for (const bar of day.data) {
+    assert.equal(bar.marker.line.color, COLORS.bg);
+    assert.ok(bar.marker.line.width > 0 && bar.marker.line.width <= 2);
+  }
+  // At night the page's own background (opts.colors), not the day one.
+  const night = chart(buildTrends(weekStats(), null, { ...OPTS, center: "median", colors: { bg: "#0c0a09" } }), "sleep");
+  assert.deepEqual(night.data.map((b) => b.marker.line.color), ["#0c0a09", "#0c0a09"]);
+  // The colours of the bars themselves don't change here (#324 point 1 waits).
+  assert.equal(day.data[0].marker.color, COLORS.night);
+  assert.equal(day.data[1].marker.color, COLORS.naps);
+});
+
+// ---- the headline (#315): this week vs last week, from GET /stats/compare ----
+
+/** A change as GET /stats/compare gives it. */
+const change = (metric, direction, diff, kind = "minutes") => ({ metric, kind, direction, diff });
+/** GET /stats/compare's `week`, with the vs-last-week changes and a 30-day comparison after. */
+function compareWeek(changes, { enough = true, complete = 6, min = 4 } = {}) {
+  return {
+    start: "2026-12-01", end: "2026-12-07", days: 7, complete_days: complete, min_complete_days: min,
+    comparisons: [
+      { against: "previous_week", start: "2026-11-24", end: "2026-11-30", days: 7, complete_days: 6, enough_data: enough, changes: enough ? changes : [] },
+      // The 30-day comparison never makes the headline, whatever it says.
+      { against: "last_30_days", start: "2026-11-01", end: "2026-11-30", days: 30, complete_days: 25, enough_data: true, changes: [change("bedtime", "up", 90)] },
+    ],
+  };
+}
+// The phrase of one change: the screen passes the card's own (changeText in app.js).
+const HOPTS = {
+  phrase: (ch) => `${ch.metric}.${ch.direction}(${Math.abs(ch.diff)})`,
+  translate: (key) => `<${key}>`,
+};
+
+test("headline: two ups make the large line; the rest is about the same", async () => {
+  const { buildHeadline } = await import(TRENDS_JS);
+  const h = buildHeadline(compareWeek([
+    change("bedtime", "same", 5), change("night_sleep_min", "up", 48),
+    change("wake_time", "up", 30), change("night_wakings", "same", 0.2, "count"),
+  ]), HOPTS);
+  // In the server's order, with its sizes as sent.
+  assert.equal(h.big, "night_sleep_min.up(48). wake_time.up(30).");
+  assert.equal(h.small, "<trends.headlineRest>.");
+});
+
+test("headline: further changes go on the small line, before 'everything else'", async () => {
+  const { buildHeadline } = await import(TRENDS_JS);
+  const h = buildHeadline(compareWeek([
+    change("bedtime", "down", 20), change("wake_time", "up", 30),
+    change("night_wakings", "up", 0.5, "count"), change("nap_min_total", "same", 4),
+  ]), HOPTS);
+  assert.equal(h.big, "bedtime.down(20). wake_time.up(30).");
+  assert.equal(h.small, "night_wakings.up(0.5). <trends.headlineRest>.");
+});
+
+test("headline: one down, the rest the same", async () => {
+  const { buildHeadline } = await import(TRENDS_JS);
+  const h = buildHeadline(compareWeek([
+    change("bedtime", "same", 3), change("night_sleep_min", "down", 35), change("wake_time", "same", 2),
+  ]), HOPTS);
+  assert.equal(h.big, "night_sleep_min.down(35).");
+  assert.equal(h.small, "<trends.headlineRest>.");
+});
+
+test("headline: nothing moved says 'about the same as last week'", async () => {
+  const { buildHeadline } = await import(TRENDS_JS);
+  const h = buildHeadline(compareWeek([change("bedtime", "same", 3), change("wake_time", "same", 2), change("night_sleep_min", null, null)]), HOPTS);
+  assert.equal(h.big, "<trends.headlineSame>");
+  assert.equal(h.small, "");
+});
+
+test("headline: hidden without enough to compare, or when the request failed", async () => {
+  const { buildHeadline } = await import(TRENDS_JS);
+  // Last week had too few complete days (enough_data false).
+  assert.equal(buildHeadline(compareWeek([change("bedtime", "up", 30)], { enough: false }), HOPTS), null);
+  // This week has too few complete days.
+  assert.equal(buildHeadline(compareWeek([change("bedtime", "up", 30)], { complete: 3 }), HOPTS), null);
+  // No completed night yet (week null), or the request failed (the screen passes null).
+  assert.equal(buildHeadline(null, HOPTS), null);
+  // No vs-last-week comparison at all.
+  assert.equal(buildHeadline({ ...compareWeek([]), comparisons: [] }, HOPTS), null);
+});

@@ -18,7 +18,7 @@ def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
     # The parent invites by email from the Family sheet. The test server has no Supabase
     # secret key, so no email goes out and the sheet offers the link to copy (#172).
     page = app.open(family.parent)
-    page.click("#log-btn")
+    page.click("#tab-more")
     page.click("#family-btn")
     expect(page.locator("#invite-form")).to_be_visible()
     page.fill("#invite-form input[name=email]", partner.email)
@@ -45,7 +45,7 @@ def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
     )
     other.click("#invite-accept")
     expect(other.locator("#view-main")).to_be_visible()
-    expect(other.locator("#baby-select option:checked")).to_have_text("Lior")
+    expect(other.locator("#today-baby")).to_have_text("Lior")
 
     members: list[dict[str, Any]] = family.api.get(f"/api/babies/{family.baby_id}/members")[
         "members"
@@ -61,6 +61,8 @@ def test_active_consultant_reads_the_log(app: App, qa_seed: dict[str, Any]) -> N
     client = page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]')
     expect(client).to_contain_text("Full Baby")
     client.click()
+    expect(page.locator("#view-main")).to_be_visible()  # a read-only Today (#309)
+    page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
     expect(page.locator("#log-list .entry").first).to_be_visible()
     # A consultant only reads: no Add, no Edit (DEVELOPMENT.md, consultants never write).

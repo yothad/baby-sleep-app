@@ -1,0 +1,237 @@
+"""Night mode in the browser: the app turns dim red and amber at night.
+
+During the baby's night (19:00 to 07:00 in the baby's timezone) the page is
+``data-theme="night"`` and every colour is a red or an amber (no blue, green or white:
+the light that wakes people in a dark room).
+Account has the choice Automatic / Always on / Off, kept on the phone.
+
+The page's clock is set by the test (Playwright's fake clock). The app looks at the clock
+once a minute and whenever it comes back to the front; the tests use the second, by sending
+the page the same event. Synthetic family only.
+"""
+
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from playwright.sync_api import Page, expect
+
+from tests.e2e.harness import TZ, App, days_ago_at, en, he, show_log_day
+
+NIGHT_BG = "rgb(12, 10, 9)"  # --bg at night
+DAY_BG = "rgb(11, 10, 15)"  # --bg by day
+
+# Every colour an element on screen is drawn with (text, background, borders), for the
+# elements that are visible; fully see-through ones are left out.
+COLOURS_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll("body, body *")) {
+    if (!el.checkVisibility()) continue;
+    const cs = getComputedStyle(el);
+    for (const prop of ["color", "backgroundColor", "borderTopColor", "borderBottomColor"]) {
+      const m = /rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?\\)/.exec(cs[prop]);
+      if (!m || m[4] === "0") continue;
+      const who = el.tagName + (el.id ? "#" + el.id : "") + "." + el.className;
+      out.push([who, prop, +m[1], +m[2], +m[3]]);
+    }
+  }
+  return out;
+}"""
+
+# Every colour the trends charts draw with (SVG fill and stroke), for the visible shapes.
+CHART_COLOURS_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll("#trends-charts svg *")) {
+    // A shape with no width and no height draws nothing (the legend's scrollbar, shown only
+    // when it overflows). Grid and axis lines have one of the two and are checked.
+    const box = el.getBoundingClientRect();
+    if (!el.checkVisibility() || (box.width === 0 && box.height === 0)) continue;
+    const cs = getComputedStyle(el);
+    for (const prop of ["fill", "stroke"]) {
+      const m = /rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?\\)/.exec(cs[prop]);
+      if (!m || m[4] === "0") continue;
+      const chart = el.closest(".trend-card").dataset.chart;
+      const who = el.tagName + "." + (el.getAttribute("class") || "") + " in " + chart;
+      out.push([who + " " + prop, +m[1], +m[2], +m[3]]);
+    }
+  }
+  return out;
+}"""
+
+
+def _at(page: Page, hour: int, minute: int = 0, tz: ZoneInfo = TZ) -> None:
+    """Set the clock to ``hour``:``minute`` today in ``tz`` (the baby's timezone; the
+    phone's is TZ) and bring the app to the front."""
+    now = datetime.now(tz).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    page.clock.set_system_time(now)
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+
+
+def _is_night(page: Page) -> None:
+    expect(page.locator("html")).to_have_attribute("data-theme", "night")
+    expect(page.locator("body")).to_have_css("background-color", NIGHT_BG)
+
+
+def _is_day(page: Page) -> None:
+    expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
+    expect(page.locator("body")).to_have_css("background-color", DAY_BG)
+
+
+def _open_account(page: Page) -> None:
+    page.click("#tab-more")  # Account is on More (#310)
+    page.click("#more-account")
+    expect(page.locator("#account-dialog")).to_be_visible()
+
+
+def test_the_look_follows_the_babys_night(app: App) -> None:
+    """Day until 18:59, night from 19:00, day again at 07:00; the phone's own bar follows."""
+    family = app.new_family()
+    page = app.open(family.parent, clock=True)
+    bar = page.locator('meta[name="theme-color"]')
+    _at(page, 18, 59)
+    _is_day(page)
+    _at(page, 19, 0)
+    _is_night(page)
+    expect(bar).to_have_attribute("content", "#0c0a09")
+    _at(page, 6, 59)
+    _is_night(page)
+    _at(page, 7, 0)
+    _is_day(page)
+    expect(bar).to_have_attribute("content", "#0b0a0f")
+
+
+def test_the_babys_timezone_decides_not_the_phones(app: App) -> None:
+    """A baby in New York, a phone in Jerusalem: at 22:00 in New York (05:00 on the phone,
+    the next morning) it is night; at 12:00 in New York (19:00 on the phone) it is day."""
+    new_york = ZoneInfo("America/New_York")
+    family = app.new_family()
+    other = family.api.post("/api/babies", json={"name": "Far Baby", "timezone": str(new_york)})
+    page = app.open(family.parent, clock=True)
+    page.evaluate(f"() => localStorage.setItem('babyId', '{other['id']}')")
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    _at(page, 22, 0, new_york)
+    _is_night(page)
+    _at(page, 12, 0, new_york)
+    _is_day(page)
+
+
+def test_the_choice_in_account(app: App) -> None:
+    """Always on at noon, Off at night, and the choice is still there after a reload."""
+    family = app.new_family()
+    page = app.open(family.parent, clock=True)
+    _at(page, 12)
+    _open_account(page)
+    choice = page.locator("#night-mode-select")
+    expect(choice).to_have_value("auto")
+    expect(choice.locator("option").first).to_have_text(
+        en("nightMode.auto", start="19:00", end="07:00")
+    )
+    choice.select_option("on")
+    _is_night(page)
+    page.reload()
+    page.wait_for_selector("#view-loading", state="hidden")
+    _is_night(page)
+    _open_account(page)
+    expect(choice).to_have_value("on")
+    _at(page, 22)
+    choice.select_option("off")
+    _is_day(page)
+    choice.select_option("auto")
+    _is_night(page)
+
+
+def test_no_blue_green_or_white_at_night(app: App) -> None:
+    """On the main screen, the add sheet, the log (with a night and a nap), a sleep's sheet with
+    a comment (#314), More, the Account sheet and Trends with its charts drawn (#315), every
+    colour drawn at night has red >= green >= blue."""
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
+    family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
+    page = app.open(family.parent, clock=True)
+    _at(page, 22)
+    _is_night(page)
+
+    def check(where: str) -> None:
+        rows = page.evaluate(COLOURS_JS)
+        assert len(rows) > 20, where
+        bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+        assert bad == [], f"{where}: not red or amber: {bad[:5]}"
+
+    check("main")
+    page.click("#manual-btn")
+    expect(page.locator("#manual-dialog")).to_be_visible()
+    page.locator("#manual-tags .tag-chip").first.click()  # a pressed (violet) chip too
+    check("add a sleep")
+    page.click("#manual-cancel")
+    page.get_by_role("button", name=en("tabs.log")).click()
+    expect(page.locator("#view-log")).to_be_visible()
+    show_log_day(page, days_ago_at(4, 9))  # the nap's day under the week's bars (#312)
+    expect(page.locator("#view-log .entry").first).to_be_visible()
+    # The week's bars (#312) are measured too: a night and a nap.
+    expect(page.locator("#log-week .bar-seg.night")).not_to_have_count(0)
+    expect(page.locator("#log-week .bar-seg.nap")).not_to_have_count(0)
+    assert any("bar-seg" in r[0] for r in page.evaluate(COLOURS_JS))
+    check("log")
+    page.locator("#view-log .entry").first.click()
+    expect(page.locator("#sleep-dialog")).to_be_visible()
+    page.fill("#sleep-comment-form textarea", "Slept well.")
+    page.click("#sleep-comment-form button[type=submit]")
+    expect(page.locator("#sleep-comments .bubble .del")).to_be_visible()
+    check("one sleep, with a comment")
+    page.click("#sleep-close")
+    page.click("#tab-more")
+    expect(page.locator("#view-more")).to_be_visible()
+    check("more")
+    page.click("#more-account")
+    expect(page.locator("#account-dialog")).to_be_visible()
+    check("account")
+    page.click("#account-close")
+    # Trends (#315), with the charts drawn: the page's colours and the charts' own (SVG fills
+    # and strokes, the night and nap bars with their gap included).
+    page.click("#trends-btn")
+    expect(page.locator(".trend-card .main-svg").first).to_be_visible()
+    check("trends")
+    drawn = page.evaluate(CHART_COLOURS_JS)
+    assert len(drawn) > 10
+    bad = [r for r in drawn if not r[1] >= r[2] >= r[3]]
+    assert bad == [], f"trends charts: not red or amber: {bad[:5]}"
+
+
+@pytest.mark.parametrize("width", [320, 360])
+def test_the_choice_fits_in_hebrew(app: App, width: int) -> None:
+    """The new line in Account doesn't make the sheet wider than a small phone, in Hebrew."""
+    family = app.new_family()
+    page = app.open(family.parent, width=width, lang="he")
+    _open_account(page)
+    choice = page.locator("#night-mode-select")
+    expect(choice.locator("option").first).to_have_text(
+        he("nightMode.auto", start="19:00", end="07:00")
+    )
+    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+    box = choice.bounding_box()
+    assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= width
+
+
+def test_today_asleep_with_its_bars_is_red_and_amber_at_night(app: App) -> None:
+    """Today while asleep (#311): the outlined button, its line icon, the darker page, the two
+    bars with a nap, a night and the running sleep, and yesterday's line: red and amber only."""
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, days_ago_at(2, 19, 30), days_ago_at(1, 6))
+    family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
+    family.api.post(f"/api/babies/{family.baby_id}/sleep/start")
+    page = app.open(family.parent, clock=True)
+    _at(page, 22)
+    _is_night(page)
+    expect(page.locator("#big-btn")).to_have_class(re.compile(r"\bsleeping\b"))
+    expect(page.locator("#today-bars")).to_be_visible()
+    expect(page.locator("#bar-yesterday .bar-seg")).not_to_have_count(0)
+    rows = page.evaluate(COLOURS_JS)
+    assert any("bar-seg" in r[0] for r in rows), "the bars are measured"
+    bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+    assert bad == [], f"Today asleep: not red or amber: {bad[:5]}"
+    # The icon is drawn in the button's own colour (currentColor), so it is the same red.
+    stroke = page.evaluate('() => getComputedStyle(document.querySelector("#big-icon svg")).stroke')
+    m = re.match(r"rgb\((\d+), (\d+), (\d+)\)", stroke)
+    assert m and int(m[1]) >= int(m[2]) >= int(m[3]), stroke

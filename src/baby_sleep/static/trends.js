@@ -14,15 +14,19 @@ export const BEDTIME_CUT_H = 12;
 /** Where the morning circle starts (hours): wake times are counted from midnight (§7). */
 export const MORNING_CUT_H = 0;
 
-// Colours. Night and naps were checked as a pair against the card background (#1f1c2e)
-// for colour-blind separation and contrast; night is the app's --sleep blue.
+// Colours: the day values from the "Quiet night" design table (docs/design/quiet-night/README.md):
+// grey night bars, violet nap bars, on the #14131a card. The trends screen passes the page's
+// current ones (styles.css, which night mode changes) as opts.colors.
 export const COLORS = {
-  night: "#5b6cff",
-  naps: "#c9923f",
-  center: "#ece9f5", // --text: the mean / median line
-  band: "rgba(154, 148, 179, 0.18)", // --muted, faint: the typical range
-  grid: "#34304a", // --line
-  axis: "#9a94b3", // --muted
+  night: "#878491",
+  naps: "#a999ee",
+  center: "#e9e6ee", // --text: the mean / median line
+  band: "rgba(157, 153, 168, 0.18)", // --muted, faint: the typical range
+  grid: "#26242e", // --line
+  axis: "#9d99a8", // --muted
+  surface: "#14131a", // --surface: the ring around a dot
+  surface2: "#1d1b25", // --surface-2: the box of a touched value
+  bg: "#0b0a0f", // --bg: the thin gap between a day's night and nap bars (#315)
 };
 
 /** Every sleep day from `start` to `end` ("YYYY-MM-DD", both included), oldest first. */
@@ -89,6 +93,8 @@ function span(values, pad, fallback) {
  *          `faded`: some logged day is incomplete, so it is drawn faded.
  */
 export function buildTrends(stats, typical, opts) {
+  // The day colours, or the page's own (opts.colors, from the CSS variables: red at night).
+  const colors = { ...COLORS, ...(opts.colors || {}) };
   const { summary, centers, daily } = stats;
   if (!summary) return null;
   const { center, minComplete, translate: t, fmtDur, fmtHm, fmtNum, fmtTick } = opts;
@@ -116,7 +122,7 @@ export function buildTrends(stats, typical, opts) {
     // the 30-day charts even though six short dates fit.
     tickangle: 0,
     showgrid: false,
-    linecolor: COLORS.grid,
+    linecolor: colors.grid,
   };
   const baseLayout = (yaxis, extra = {}) => ({
     height: 180,
@@ -125,26 +131,26 @@ export function buildTrends(stats, typical, opts) {
     margin: { l: 46, r: 18, t: 6, b: 26 },
     paper_bgcolor: "rgba(0,0,0,0)",
     plot_bgcolor: "rgba(0,0,0,0)",
-    font: { color: COLORS.axis, size: 11, family: "system-ui, -apple-system, Segoe UI, Roboto, sans-serif" },
+    font: { color: colors.axis, size: 11, family: "system-ui, -apple-system, Segoe UI, Roboto, sans-serif" },
     showlegend: false,
     dragmode: false,
     hovermode: "closest",
-    hoverlabel: { bgcolor: "#2a2640", bordercolor: COLORS.grid, font: { color: COLORS.center } },
+    hoverlabel: { bgcolor: colors.surface2, bordercolor: colors.grid, font: { color: colors.center } },
     bargap: 0.35,
     xaxis,
-    yaxis: { fixedrange: true, gridcolor: COLORS.grid, zeroline: false, tickfont: { size: 10 }, ...yaxis },
+    yaxis: { fixedrange: true, gridcolor: colors.grid, zeroline: false, tickfont: { size: 10 }, ...yaxis },
     shapes: [],
     ...extra,
   });
   /** A dashed line across the chart at `y` (the mean or the median). */
   const centerLine = (y) => ({
     type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: y, y1: y,
-    line: { color: COLORS.center, width: 1.5, dash: "dash" },
+    line: { color: colors.center, width: 1.5, dash: "dash" },
   });
   /** A faint band from `y0` to `y1` behind the data (the typical range for the age). */
   const bandRect = (y0, y1) => ({
     type: "rect", xref: "paper", x0: 0, x1: 1, yref: "y", y0, y1,
-    fillcolor: COLORS.band, line: { width: 0 }, layer: "below",
+    fillcolor: colors.band, line: { width: 0 }, layer: "below",
   });
   const ageText = typical
     ? t("trends.age", { from: typical.min_months, to: typical.max_months - 1 })
@@ -169,7 +175,9 @@ export function buildTrends(stats, typical, opts) {
     if (total != null) layout.shapes.push(centerLine(total));
     const bar = (name, y, color) => ({
       type: "bar", name, x: dates, y,
-      marker: { color, opacity },
+      // A thin line in the page's background around each bar: a small gap between a day's
+      // night and its naps, as in the "Quiet night" drawing (#315; #324 point 2, option A).
+      marker: { color, opacity, line: { color: colors.bg, width: 1.5 } },
       customdata: y.map((v, i) => [fmtTick(dates[i], 0), v == null ? "–" : fmtDur(v)]),
       hovertemplate: `%{customdata[0]}<br>${name}: %{customdata[1]}<extra></extra>`,
     });
@@ -178,7 +186,7 @@ export function buildTrends(stats, typical, opts) {
       title: t("trends.sleepTitle"),
       center: total == null ? "" : centerLabel(t("trends.totalValue", { dur: fmtDur(total) })),
       band: band ? t("trends.band", { age: ageText, from: fmtDur(band[0]), to: fmtDur(band[1]), evidence: t(`trends.evidence.${typical.total_sleep_evidence}`) }) : "",
-      data: [bar(t("trends.night"), night, COLORS.night), bar(t("trends.naps"), naps, COLORS.naps)],
+      data: [bar(t("trends.night"), night, colors.night), bar(t("trends.naps"), naps, colors.naps)],
       layout,
     });
   }
@@ -202,17 +210,17 @@ export function buildTrends(stats, typical, opts) {
       band: band ? t("trends.band", { age: ageText, from: fmtHm(band[0]), to: fmtHm(band[1]), evidence: t(`trends.evidence.${typical.schedule_evidence}`) }) : "",
       data: [{
         type: "scatter", mode: "markers", x: dates, y,
-        marker: { color, size: 9, opacity, line: { color: "#1f1c2e", width: 2 } },
+        marker: { color, size: 9, opacity, line: { color: colors.surface, width: 2 } },
         customdata: times.map((v, i) => [fmtTick(dates[i], 0), v == null ? "–" : fmtHm(v)]),
         hovertemplate: "%{customdata[0]}: %{customdata[1]}<extra></extra>",
       }],
       layout,
     };
   };
-  charts.push(clockChart("bedtime", "bedtime", "bedtime", BEDTIME_CUT_H, COLORS.night,
+  charts.push(clockChart("bedtime", "bedtime", "bedtime", BEDTIME_CUT_H, colors.night,
     typical ? [typical.bedtime_from, typical.bedtime_to] : null));
   // No typical range for wake-up time: the age bands don't have one.
-  charts.push(clockChart("wake", "wake_time", "wake_time", MORNING_CUT_H, COLORS.naps, null));
+  charts.push(clockChart("wake", "wake_time", "wake_time", MORNING_CUT_H, colors.naps, null));
 
   // ---- 4. Wakings per night ----
   {
@@ -230,7 +238,7 @@ export function buildTrends(stats, typical, opts) {
       band: "",
       data: [
         {
-          type: "bar", x: dates, y, marker: { color: COLORS.night, opacity },
+          type: "bar", x: dates, y, marker: { color: colors.night, opacity },
           customdata: y.map((v, i) => [fmtTick(dates[i], 0), v == null ? "–" : fmtNum(v)]),
           hovertemplate: "%{customdata[0]}: %{customdata[1]}<extra></extra>",
         },
@@ -239,7 +247,7 @@ export function buildTrends(stats, typical, opts) {
         {
           type: "scatter", mode: "text", x: dates, y: y.map((v) => (v === 0 ? 0 : null)),
           text: y.map((v) => (v === 0 ? fmtNum(0) : "")), textposition: "top center",
-          textfont: { color: COLORS.axis, size: 11 }, hoverinfo: "skip", cliponaxis: false,
+          textfont: { color: colors.axis, size: 11 }, hoverinfo: "skip", cliponaxis: false,
         },
       ],
       layout,
@@ -250,4 +258,36 @@ export function buildTrends(stats, typical, opts) {
   // fading means instead of leaving it to colour alone. Days with nothing logged draw nothing.
   const faded = rows.some((r) => r && !r.complete);
   return { complete: summary.complete_days, days: summary.days, enough, faded, charts };
+}
+
+// ---- the headline (#315): this week vs last week, in one or two sentences ----
+
+/** How many changes the large line names; the others go on the small line. */
+const HEADLINE_BIG = 2;
+
+/** Phrases as sentences: "A. B." (the phrases are the card's own, without a full stop). */
+const sentences = (phrases) => phrases.map((p) => `${p}.`).join(" ");
+
+/**
+ * The Trends headline from GET /stats/compare's `week` (null when the request failed or
+ * there is no completed night yet): always this week against last week, whatever window
+ * the charts show. Nothing is computed here: the changes, their order, their direction and
+ * their size are the server's (sleepstats.compare), and `opts.phrase(change)` writes one the
+ * way the card's "vs last week" list does (changeText in app.js), so both say the same.
+ *
+ * @returns null when there isn't enough to compare (this week below its minimum of complete
+ *          days, or last week's comparison without enough data); otherwise `{big, small}`:
+ *          the first two changes that went up or down, then the further ones and "everything
+ *          else about the same"; "about the same as last week" when nothing moved.
+ */
+export function buildHeadline(week, opts) {
+  const { phrase, translate: t } = opts;
+  if (!week || week.complete_days < week.min_complete_days) return null;
+  const vsLastWeek = week.comparisons?.find((c) => c.against === "previous_week");
+  if (!vsLastWeek?.enough_data) return null;
+  const moved = vsLastWeek.changes.filter((ch) => ch.direction === "up" || ch.direction === "down");
+  if (!moved.length) return { big: t("trends.headlineSame"), small: "" };
+  const rest = moved.slice(HEADLINE_BIG).map(phrase);
+  if (vsLastWeek.changes.some((ch) => ch.direction === "same")) rest.push(t("trends.headlineRest"));
+  return { big: sentences(moved.slice(0, HEADLINE_BIG).map(phrase)), small: sentences(rest) };
 }

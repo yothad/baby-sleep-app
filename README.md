@@ -9,7 +9,7 @@ Parents log baby sleep with one big button. A sleep consultant follows the log (
 - **Phone app:** an installable PWA (served by the backend). On Android: open the site in Chrome → *Install app*. It gets its own icon and opens full-screen like a native app, with no app store.
 - **Sign-up:** Supabase Auth (email + password, email confirmation, password reset). Parents and sleep consultants sign up themselves and invite each other by email. The rules as built: [docs/APP_LOGIC.md](docs/APP_LOGIC.md) §1–§3.
 - **Languages:** English, and Hebrew with right-to-left layout. Text lives in `src/baby_sleep/static/locales/`. New text goes into `en.json` and `he.json` together (tests check that both have the same keys and placeholders); `static/i18n.js` falls back to English for a missing key. Text people type (notes, comments, chat, names) keeps its own direction: `dir="auto"` on its box, `isolate()` inside a sentence (#44).
-- **Chatbot (sleep assistant):** live for parents (main screen → 💬 Ask) and still being developed. Retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
+- **Chatbot (sleep assistant):** live for parents (the Ask tab) and still being developed. Retrieval and the LLM cost ladder live in `src/baby_sleep/rag/` and `src/baby_sleep/llm/`. See [docs/RAG_LEARNING.md](docs/RAG_LEARNING.md).
 - **Access:** each person only sees the babies they're a member of. A consultant's access ends on a date that both sides can change.
 
 | Role | Big button | Add / edit sleeps | View log | Comments | Invite |
@@ -23,7 +23,7 @@ Noticed late? Parents tap **Fell asleep earlier… / Woke up earlier…** under 
 
 **Where and how the baby fell asleep** (optional): after **WAKE UP**, a small card offers one-tap chips, *Where* (crib / contact / stroller / car / other) and *How* (on their own / breast / bottle / rocked / other). Each tap saves at once; the phone remembers each baby's last choice, so **Same as last time** logs both in one tap. The same chips are in the edit sheet, and the log shows them on each sleep.
 
-Everyone who can see the log can also **download it as Excel or CSV** (log view → ⬇ Excel / ⬇ CSV): one row per sleep in the baby's local time (with where/how it fell asleep, and how it ended: *button*, *automatic* when the app set the wake-up time by stopping a forgotten sleep at its time limit (it stays *automatic* even after a parent confirms it with "Right"; a time a parent corrects becomes *typed*), or *typed*; empty while it is still running, #174), plus, in Excel, daily totals and all comments. Text people typed that starts with "=" (or, in the CSV, "+", "-", "@") is written as text, never as a spreadsheet formula (#47).
+Everyone who can see the log can also **download it as Excel or CSV** (the More tab → Download as Excel / Download as CSV): one row per sleep in the baby's local time (with where/how it fell asleep, and how it ended: *button*, *automatic* when the app set the wake-up time by stopping a forgotten sleep at its time limit (it stays *automatic* even after a parent confirms it with "Right"; a time a parent corrects becomes *typed*), or *typed*; empty while it is still running, #174), plus, in Excel, daily totals and all comments. Text people typed that starts with "=" (or, in the CSV, "+", "-", "@") is written as text, never as a spreadsheet formula (#47).
 
 ## Quick start (Windows / PowerShell)
 
@@ -168,7 +168,7 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 
 Bugs and the feature backlog (with design notes) are in [docs/BACKLOG.md](docs/BACKLOG.md).
 
-**Sleep assistant (chatbot v1):** parents can ask questions about their baby's sleep (main screen → 💬 Ask). Design, files, configuration and evaluation: [docs/CHATBOT_V1.md](docs/CHATBOT_V1.md). How the sleep log becomes numbers (and every decision behind them): [docs/SLEEP_METRICS.md](docs/SLEEP_METRICS.md).
+**Sleep assistant (chatbot v1):** parents can ask questions about their baby's sleep (the Ask tab). Design, files, configuration and evaluation: [docs/CHATBOT_V1.md](docs/CHATBOT_V1.md). How the sleep log becomes numbers (and every decision behind them): [docs/SLEEP_METRICS.md](docs/SLEEP_METRICS.md).
 
 | Feature | Where |
 |---|---|

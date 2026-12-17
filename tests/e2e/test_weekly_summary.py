@@ -54,7 +54,8 @@ def _open_weekly_as_consultant(
 ) -> Page:
     page = app.open(app.auth.people[CONSULTANT], lang=lang, phone=phone)
     page.locator(f'.client[data-id="{baby_id}"]').click()
-    expect(page.locator("#view-log")).to_be_visible()
+    page.click("#tab-more")  # a consultant lands on Today (#309); the summary is on More (#310)
+    expect(page.locator("#view-more")).to_be_visible()
     page.click("#weekly-btn")
     expect(page.locator("#view-summary")).to_be_visible()
     expect(page.locator("#weekly")).to_be_visible()
@@ -110,7 +111,7 @@ def test_summary_matches_the_stats_api(app: App, qa_seed: dict[str, Any]) -> Non
     assert len(href) <= 1900
 
     page.click("#weekly-back")
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#view-more")).to_be_visible()  # opened from More (#310)
     assert not app.page_errors, app.page_errors
 
 
@@ -214,6 +215,7 @@ def test_page_still_draws_when_the_email_link_fails(app: App, qa_seed: dict[str,
     page.reload()
     page.wait_for_selector("#view-loading", state="hidden")
     page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    page.click("#tab-more")
     page.click("#weekly-btn")
     expect(page.locator("#weekly")).to_be_visible()
     expect(page.locator("#weekly-rows tr")).to_have_count(7)
@@ -232,7 +234,7 @@ def test_sparse_week_shows_no_averages(app: App) -> None:
         bed = days_ago_at(d, 19, 30)
         family.api.add_sleep(family.baby_id, bed, bed + timedelta(hours=11))
     page = app.open(family.parent)
-    page.click("#log-btn")
+    page.click("#tab-more")
     page.click("#weekly-btn")
     expect(page.locator("#weekly")).to_be_visible()
     s7 = family.api.get(f"/api/babies/{family.baby_id}/stats", params={"days": 7})["summary"]
@@ -248,7 +250,7 @@ def test_sparse_week_shows_no_averages(app: App) -> None:
 def test_no_completed_night_yet(app: App) -> None:
     family = app.new_family("Empty Summary Baby")
     page = app.open(family.parent)
-    page.click("#log-btn")
+    page.click("#tab-more")
     page.click("#weekly-btn")
     expect(page.locator("#weekly-note")).to_have_text(en("weekly.noData"))
     expect(page.locator("#weekly")).to_be_hidden()
