@@ -9,6 +9,7 @@ invite flow end to end: a partner who signs up and joins, a consultant invited w
 date, a pending invitation cancelled, and a partner who already has an account and logs in.
 """
 
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -183,6 +184,26 @@ def test_a_partner_with_an_account_logs_in_and_joins(app: App) -> None:
 
     members = _members(family)["members"]
     assert (partner.email, "parent") in [(m["email"], m["role"]) for m in members]
+
+
+def test_a_failed_members_load_hides_invite_someone(app: App) -> None:
+    """Invite someone is hidden before the members load: if it fails, the sheet shows the
+    error and never the state of the family it showed before (review on #348)."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    page.click("#tab-more")
+    page.click("#family-btn")
+    expect(page.locator("#invite-open")).to_be_visible()
+    page.click("#family-close")
+    page.route(
+        re.compile(r".*/api/babies/[^/]+/members$"),
+        lambda route: route.fulfill(
+            status=500, content_type="application/json", body='{"detail": "Server error"}'
+        ),
+    )
+    page.click("#family-btn")
+    expect(page.locator("#family-error")).not_to_be_empty()
+    expect(page.locator("#invite-open")).to_be_hidden()
 
 
 def test_active_consultant_reads_the_log(app: App, qa_seed: dict[str, Any]) -> None:

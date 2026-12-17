@@ -174,3 +174,65 @@ def test_access_ended_is_in_the_warning_colour(app: App, qa_seed: dict[str, Any]
     expect(page.locator("#member-list .person", has_text="Active Consultant")).to_contain_text(
         "days left"
     )
+
+
+# How far a sheet scrolls, and how much room is left under its tallest allowed height
+# (92dvh): a sheet that fits has scroll 0, and the room is the margin for CI's fonts,
+# which draw a little taller than a developer's machine.
+SHEET_ROOM_JS = """(sel) => {
+  const d = document.querySelector(sel);
+  return { scroll: d.scrollHeight - d.clientHeight,
+           room: parseFloat(getComputedStyle(d).maxHeight) - d.scrollHeight };
+}"""
+# On a 360 x 568 phone, `dev` before this slice scrolled Account 189 px and the Full
+# family's Family sheet 33 px (QA on #348). These sheets must not scroll more than that.
+# CI_MARGIN: the room a sheet that fits a 360 x 780 phone keeps under its 92dvh limit.
+DEV_SCROLL_568 = {"#account-dialog": 189, "#family-dialog": 33}
+CI_MARGIN = 24  # px
+
+
+def _sheet_room(page: Page, sel: str) -> dict[str, float]:
+    got: dict[str, float] = page.evaluate(SHEET_ROOM_JS, sel)
+    return got
+
+
+def _open_family_then_account(page: Page, check: Any) -> None:
+    _open_family(page)
+    page.wait_for_load_state("networkidle")
+    check("#family-dialog")
+    page.click("#family-close")
+    page.click("#more-account")
+    expect(page.locator("#account-dialog")).to_be_visible()
+    check("#account-dialog")
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_account_and_family_fit_a_phone_without_scrolling(
+    app: App, qa_seed: dict[str, Any], lang: str
+) -> None:
+    """360 x 780 (QA on #348): Account (Log out included) and the Full family's Family sheet
+    are wholly on screen, with room to spare for taller fonts."""
+    page = app.open(app.auth.people["qa.parent1@example.com"], lang=lang, height=780)
+
+    def check(sel: str) -> None:
+        got = _sheet_room(page, sel)
+        assert got["scroll"] <= 0 and got["room"] >= CI_MARGIN, (sel, got)
+
+    _open_family_then_account(page, check)
+    box = page.locator("#logout-btn").bounding_box()
+    assert box and box["y"] + box["height"] <= 780, box
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_a_short_phone_scrolls_no_more_than_before(
+    app: App, qa_seed: dict[str, Any], lang: str
+) -> None:
+    """360 x 568: Account and Family scroll no more than on `dev` before this slice. Locally
+    they scroll 108 and 0 px, which leaves room for CI's taller fonts."""
+    page = app.open(app.auth.people["qa.parent1@example.com"], lang=lang, height=568)
+
+    def check(sel: str) -> None:
+        got = _sheet_room(page, sel)
+        assert got["scroll"] <= DEV_SCROLL_568[sel], (sel, got)
+
+    _open_family_then_account(page, check)

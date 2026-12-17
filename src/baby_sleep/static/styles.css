@@ -576,23 +576,28 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
    Account): rows divided by hairlines, not cards; small muted group headings; buttons at least
    44 px. Every flex and grid child here has min-width: 0 and the buttons may wrap their label,
    so nothing pushes a sheet wider than a 320 px phone (an inline Save and a round Send
-   overflowed twice this cycle: QA on #341, #347). Colours are variables only (night mode). */
+   overflowed twice this cycle: QA on #341, #347). Colours are variables only (night mode).
+   Spacing is tight on purpose: Account fits a 360 x 780 phone without scrolling, and Family
+   and Account scroll no more on a 360 x 568 one than before this slice (QA on #348). */
+.people-sheet { padding-top: 14px; }
+.people-sheet .sheet-body { gap: 10px; }
+.people-sheet .error:empty { display: none; }
 .people { display: grid; min-width: 0; }
 .people-label {
-  margin: 12px 0 6px; font-size: .875rem; font-weight: 400; color: var(--muted);
+  margin: 6px 0 2px; font-size: .8rem; font-weight: 400; color: var(--muted);
   letter-spacing: .04em; overflow-wrap: anywhere;
 }
 .people-group, #pending-wrap .people-label { text-transform: uppercase; }
 .member-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
-.member-list li { display: flex; align-items: center; gap: 10px; min-height: 68px; padding: 10px 0; border-top: 1px solid var(--line); }
+.member-list li { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 7px 0; border-top: 1px solid var(--line); }
 /* At 320-360 px the name and email keep at least 12rem; when the buttons don't fit beside
    them they wrap onto their own line, at the end (#49). */
-.member-list li { flex-wrap: wrap; justify-content: flex-end; row-gap: 8px; }
-.member-list .who { flex: 1 1 12rem; display: grid; gap: 2px; min-width: 0; }
+.member-list li { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+.member-list .who { flex: 1 1 12rem; display: grid; gap: 0; min-width: 0; line-height: 1.3; }
 /* Names and long addresses break anywhere rather than widen the sheet. */
 .member-list .who span { overflow-wrap: anywhere; }
-.member-list .name { font-size: 1.05rem; }
-.member-list .sub { color: var(--muted); font-size: .875rem; }
+.member-list .name { font-size: 1rem; }
+.member-list .sub { color: var(--muted); font-size: .84rem; }
 .member-list .sub.ended { color: var(--danger); }
 .member-list .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; min-width: 0; max-width: 100%; }
 .member-list .act { flex: 0 1 auto; min-width: 0; }
@@ -611,7 +616,7 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 /* Invite someone: full width, violet, with a "+" line icon. */
 .people-cta {
   display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-width: 0;
-  min-height: 56px; margin-top: 6px; border-radius: 18px; font-size: 1.05rem; white-space: normal;
+  min-height: 52px; margin-top: 4px; border-radius: 16px; font-size: 1.05rem; white-space: normal;
 }
 .people-cta svg { flex: none; }
 /* The invite sheet: the role cards (the start screens' .role-cards, #346), the fields, and
@@ -622,21 +627,27 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 .invite-form .sheet-actions .grow { flex: 1 1 auto; }
 #invite-result { margin: 0; }
 #invite-result .act { margin-top: 2px; }
-.invite-form .error:empty, #account-error:empty, #family-error:empty { min-height: 0; }
 /* Change date: End now, Cancel and Save in one row; each shrinks and wraps "Tap to confirm". */
 .until-actions button { flex: 1 1 auto; min-width: 0; white-space: normal; padding-inline: 12px; }
-/* Account: rows divided by hairlines, the label above its field. */
+/* Account: rows divided by hairlines, the label above its field (Language beside its
+   select). Its fields and buttons are 44 px, the app's minimum: the sheets' 52 px fields
+   (#314) made it taller than a phone. */
 .account-rows { display: grid; min-width: 0; }
-.account-row { display: grid; gap: 8px; min-width: 0; padding: 14px 0; border-top: 1px solid var(--line); }
-.account-rows > .account-row:first-child { border-top: 0; padding-top: 2px; }
-.sheet form.account-row { gap: 12px; }
+.account-row { display: grid; gap: 4px; min-width: 0; padding: 8px 0; border-top: 1px solid var(--line); }
+.account-rows > .account-row:first-child { border-top: 0; padding-top: 0; }
+.sheet form.account-row { gap: 8px; }
 .account-row > * { min-width: 0; }
+.account-row label { gap: 4px; }
 .account-key { color: var(--muted); font-size: .9rem; }
-.account-value { font-size: 1rem; overflow-wrap: anywhere; }
+.account-value { font-size: .95rem; overflow-wrap: anywhere; }
+.people-sheet .account-row :is(input:not([type=radio]):not([type=checkbox]), select) { min-height: 44px; height: 44px; padding-block: 0; }
 .account-row select { width: 100%; min-width: 0; }
-#name-form button { flex: 0 0 auto; min-height: 52px; border-radius: 14px; }
-#password-form button { min-height: 52px; border-radius: 14px; white-space: normal; }
-.account-logout { width: 100%; min-height: 56px; border-radius: 16px; color: var(--text); font-size: 1rem; }
+.account-inline { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+.account-inline select { width: auto; max-width: 100%; }
+#name-form button, #password-form button { min-height: 44px; border-radius: 14px; }
+#name-form button { flex: 0 0 auto; }
+#password-form button { white-space: normal; }
+.account-logout { width: 100%; min-height: 48px; border-radius: 16px; color: var(--text); font-size: 1rem; margin-top: 2px; }
 /* ---------- end of people sheets (#318) ---------- */
 
 /* consultant client list */

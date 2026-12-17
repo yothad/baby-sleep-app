@@ -681,7 +681,7 @@
        the people as hairline rows in groups (Parents, Consultant: drawn by renderFamily into
        #member-list), the pending invitations, and Invite someone, which opens the invite
        sheet. Remove and Leave stay visible buttons (no ⋮ menu). -->
-  <dialog id="family-dialog" class="sheet">
+  <dialog id="family-dialog" class="sheet people-sheet">
     <div class="sheet-body">
       <div class="sheet-top">
         <button type="button" class="icon-btn" id="family-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -703,7 +703,7 @@
        card on Today). The role as two cards (the start screens' .role-cards, #346), their
        email, the consultant's end date (a date field, 8 weeks ahead by default: the drawing's
        chips aren't built), the result with Copy invite link, and Cancel next to Send. -->
-  <dialog id="invite-dialog" class="sheet">
+  <dialog id="invite-dialog" class="sheet people-sheet">
     <div class="sheet-body">
       <div class="sheet-top">
         <button type="button" class="icon-btn" id="invite-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -748,7 +748,7 @@
        the name (with Save), the email (read only), the language, night mode, the password
        (two fields and Change password), and Log out at the bottom. Rows that open their own
        screens, Install, Download everything and Delete my account aren't built. -->
-  <dialog id="account-dialog" class="sheet">
+  <dialog id="account-dialog" class="sheet people-sheet">
     <div class="sheet-body">
       <div class="sheet-top">
         <button type="button" class="icon-btn" id="account-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -763,7 +763,7 @@
           <span class="account-key" data-i18n="field.email">Email</span>
           <span class="account-value" id="account-email"></span>
         </div>
-        <label class="account-row"><span data-i18n="field.language">Language</span>
+        <label class="account-row account-inline"><span data-i18n="field.language">Language</span>
           <select id="lang-select">
             <option value="he">עברית</option>
             <option value="en">English</option>

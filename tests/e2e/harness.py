@@ -109,6 +109,9 @@ def show_log_day(page: Page, when: datetime) -> None:
 # Where a control lies: wholly inside the screen's width, inside the box of its sheet (or
 # screen), and its label not cut (no wider than the button). Checking only the page's
 # scrollWidth isn't enough: in Hebrew an overflow goes off the left edge (QA on #341, #347).
+# Limit: "cut" compares scrollWidth with clientWidth, which are 0 for an inline element (a
+# <span>, an <a> without display: block), so it can't spot a cut-off label there; it works
+# for buttons, inputs, selects and block or flex boxes. Measure an inline label's box instead.
 FITS_JS = """(el) => {
   const r = el.getBoundingClientRect();
   const home = el.closest("dialog[open], .view") || document.documentElement;

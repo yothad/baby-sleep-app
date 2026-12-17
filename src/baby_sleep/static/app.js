@@ -3942,6 +3942,9 @@ async function renderFamily() {
     return;
   }
   $("family-intro").hidden = false;
+  // Hidden until this family's members arrive: a failed load never shows the button as it
+  // was for the family (or baby) shown before (review on #348).
+  $("invite-open").hidden = true;
   let m;
   try { m = state.members = await api(babyPath("/members")); }
   catch (e) { $("family-error").textContent = e.message; return; }
