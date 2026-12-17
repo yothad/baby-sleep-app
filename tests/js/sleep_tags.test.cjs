@@ -251,7 +251,7 @@ test("the log text names the tags, and 'other' reads as other place / other way"
 test("the edit sheet shows the sleep's tags and Save sends both; clearing sends null", async () => {
   const w = sandbox();
   const entry = stopped({ fell_asleep_where: "crib", fell_asleep_how: "breast" });
-  w.ctx.state.log = { rows: [entry] }; // the newest sleep: its tags become "last time"
+  w.ctx.state.log = { current: true, rows: [entry] }; // this week's newest sleep: its tags become "last time"
   w.app.openManual(entry);
   eq(w.els["manual-tags"].pressed(), { where: ["crib"], how: ["breast"] });
   w.els["manual-tags"].chip("how", "breast").click(); // clear
@@ -362,8 +362,20 @@ test("a consultant's Today (#309): no big button, links or chips, and no waiting
 test("editing an older sleep doesn't change 'Same as last time'", async () => {
   const w = sandbox();
   const older = stopped({ id: "old", fell_asleep_where: "crib" });
-  w.ctx.state.log = { rows: [stopped({ id: "newest" }), older] };
+  w.ctx.state.log = { current: true, rows: [stopped({ id: "newest" }), older] };
   w.app.openManual(older);
+  w.els["manual-tags"].chip("where", "car").click();
+  await w.app.onSaveManual({ preventDefault() {}, target: w.form });
+  assert.equal(w.calls[0].body.fell_asleep_where, "car");
+  assert.equal(w.storage.get("sleepTags:baby-a"), undefined);
+});
+
+test("editing the newest sleep of an earlier week doesn't change 'Same as last time' (#312)", async () => {
+  const w = sandbox();
+  const entry = stopped({ id: "week-ago" });
+  // The log shows an earlier week: its newest sleep is not the baby's newest.
+  w.ctx.state.log = { current: false, rows: [entry] };
+  w.app.openManual(entry);
   w.els["manual-tags"].chip("where", "car").click();
   await w.app.onSaveManual({ preventDefault() {}, target: w.form });
   assert.equal(w.calls[0].body.fell_asleep_where, "car");
@@ -390,7 +402,7 @@ test("after a saved tap, a failed one goes back to the saved chip, not to none",
 test("editing the newest finished sleep is remembered while the baby sleeps again", async () => {
   const w = sandbox();
   const justEnded = stopped({ id: "ended" });
-  w.ctx.state.log = { rows: [stopped({ id: "running", end_at: null, duration_minutes: null }), justEnded] };
+  w.ctx.state.log = { current: true, rows: [stopped({ id: "running", end_at: null, duration_minutes: null }), justEnded] };
   w.app.openManual(justEnded);
   w.els["manual-tags"].chip("how", "bottle").click();
   await w.app.onSaveManual({ preventDefault() {}, target: w.form });

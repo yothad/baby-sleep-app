@@ -11,7 +11,15 @@
 //     are, so the hour marks move;
 //   - the colour is the row's own `night` flag, never worked out again here;
 //   - yesterday's line takes yesterday's GET /stats row as it is (#92: never summed here).
-// The screen itself: tests/test_today_screen.py and tests/e2e/test_today.py.
+// The log's week (#312, slice 5) uses the same tracks, one per sleep day of the week:
+//   - the week's seven sleep days and the `since` / `until` of its one GET /sleep, for this
+//     week and earlier ones, before and after 07:00, and across both clock changes, in exact
+//     ISO strings; the week a sleep day falls in (an unread comment's sleep);
+//   - each day's total: its own rows' `whole_minutes` (by `sleep_day`, #92), a running sleep
+//     adds its minutes so far, rounded down; no sleeps, no total;
+//   - the bars of a 23-hour and a 25-hour day.
+// The screens: tests/test_today_screen.py, tests/e2e/test_today.py, tests/test_log_week.py
+// and tests/e2e/test_log_week.py.
 // Run by tests/test_today_screen.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -175,4 +183,130 @@ test("no row for yesterday: 'no naps' with an empty track, otherwise no line", a
     { naps_count: 0, nap_min_total: 0, night_sleep_min: null, night_wakings: null });
   assert.equal(yesterdayLine([], "2026-12-15", false), null);
   assert.equal(yesterdayLine(null, "2026-12-15", true), null, "the stats didn't load: no line");
+});
+
+// ---------- the log's week (#312) ----------
+
+/** A GET /sleep row as the log gets it: with its sleep day and whole minutes. */
+const logRow = (start, end, day, whole, night = false) => ({ start_at: start, end_at: end, sleep_day: day, whole_minutes: whole, night });
+
+test("this week: seven sleep days ending today, newest first, and its request", async () => {
+  const { logWeek, sleepDayOf } = await load();
+  const week = logWeek(sleepDayOf(NOW, TZ), NOW, TZ);
+  assert.deepEqual(week.days, ["2026-12-16", "2026-12-15", "2026-12-14", "2026-12-13", "2026-12-12", "2026-12-11", "2026-12-10"]);
+  assert.equal(week.since, "2026-12-09T05:00:00.000Z", "07:00 on the day before the week's first day");
+  assert.equal(week.until, null, "this week: up to now");
+  assert.equal(week.current, true);
+});
+
+test("one and two weeks back: `since` and `until` at 07:00 around the week", async () => {
+  const { logWeek } = await load();
+  const one = logWeek("2026-12-09", NOW, TZ);
+  assert.deepEqual([one.days[0], one.days[6]], ["2026-12-09", "2026-12-03"]);
+  assert.equal(one.since, "2026-12-02T05:00:00.000Z");
+  assert.equal(one.until, "2026-12-10T05:00:00.000Z", "07:00 after the week's last day");
+  assert.equal(one.current, false);
+  const two = logWeek("2026-12-02", NOW, TZ);
+  assert.deepEqual([two.days[0], two.days[6]], ["2026-12-02", "2026-11-26"]);
+  assert.equal(two.since, "2026-11-25T05:00:00.000Z");
+  assert.equal(two.until, "2026-12-03T05:00:00.000Z");
+});
+
+test("before 07:00 the week ends with yesterday's sleep day", async () => {
+  const { logWeek, sleepDayOf } = await load();
+  const early = Date.parse("2026-12-16T03:00:00Z"); // 05:00 local
+  const week = logWeek(sleepDayOf(early, TZ), early, TZ);
+  assert.deepEqual([week.days[0], week.days[6]], ["2026-12-15", "2026-12-09"]);
+  assert.equal(week.since, "2026-12-08T05:00:00.000Z");
+  assert.equal(week.until, null);
+  // At 07:00 the week moves on by a day.
+  const seven = Date.parse("2026-12-16T05:00:00Z");
+  assert.equal(logWeek(sleepDayOf(seven, TZ), seven, TZ).days[0], "2026-12-16");
+});
+
+test("across the clock change (27 Mar 2026, forward): `until` is 07:00 summer time", async () => {
+  const { logWeek, sleepDayOf } = await load();
+  const now = Date.parse("2026-04-02T09:00:00Z"); // 2 Apr, 12:00 (+3)
+  const week = logWeek(sleepDayOf(now, TZ), now, TZ);
+  assert.deepEqual([week.days[0], week.days[6]], ["2026-04-02", "2026-03-27"]);
+  assert.equal(week.since, "2026-03-26T05:00:00.000Z", "07:00 winter time (+2)");
+  const back = logWeek("2026-03-26", now, TZ);
+  assert.equal(back.since, "2026-03-19T05:00:00.000Z");
+  assert.equal(back.until, "2026-03-27T04:00:00.000Z", "07:00 summer time (+3)");
+});
+
+test("across the clock change (25 Oct 2026, back): `since` in summer time, the week after it", async () => {
+  const { logWeek, sleepDayOf } = await load();
+  const now = Date.parse("2026-10-28T10:00:00Z"); // 28 Oct, 12:00 (+2)
+  const week = logWeek(sleepDayOf(now, TZ), now, TZ);
+  assert.deepEqual([week.days[0], week.days[6]], ["2026-10-28", "2026-10-22"]);
+  assert.equal(week.since, "2026-10-21T04:00:00.000Z", "07:00 summer time (+3)");
+  const next = logWeek("2026-11-04", Date.parse("2026-11-04T10:00:00Z"), TZ);
+  assert.equal(next.since, "2026-10-28T05:00:00.000Z", "07:00 winter time (+2)");
+});
+
+test("the week a sleep day falls in: weeks end on today's sleep day and step by seven", async () => {
+  const { weekEnd } = await load();
+  assert.equal(weekEnd("2026-12-16", NOW, TZ), "2026-12-16");
+  assert.equal(weekEnd("2026-12-10", NOW, TZ), "2026-12-16");
+  assert.equal(weekEnd("2026-12-09", NOW, TZ), "2026-12-09");
+  assert.equal(weekEnd("2026-12-03", NOW, TZ), "2026-12-09");
+  assert.equal(weekEnd("2026-12-02", NOW, TZ), "2026-12-02");
+  assert.equal(weekEnd("2026-11-20", NOW, TZ), "2026-11-25");
+});
+
+test("the week's bars: one per day, totals from each day's own rows' whole minutes", async () => {
+  const { weekBars } = await load();
+  const rows = [
+    logRow("2026-12-16T11:00:00Z", null, "2026-12-16", null), // asleep since 13:00: 120 min at NOW
+    logRow("2026-12-16T08:00:00Z", "2026-12-16T09:00:00Z", "2026-12-16", 60), // nap 10:00-11:00
+    // A night 19:00 on 15 Dec to 07:40 on 16 Dec: 15 Dec's, drawn on both tracks.
+    { ...logRow("2026-12-15T17:00:00Z", "2026-12-16T05:40:00Z", "2026-12-15", 760, true), duration_minutes: 760.4 },
+    // Two naps whose exact minutes add up to 120.2 but whose whole minutes are 60 + 61 (#92).
+    { ...logRow("2026-12-12T08:00:00Z", "2026-12-12T09:00:00Z", "2026-12-12", 60), duration_minutes: 59.6 },
+    { ...logRow("2026-12-12T11:00:00Z", "2026-12-12T12:00:00Z", "2026-12-12", 61), duration_minutes: 60.6 },
+    // The night before the week (9 Dec's) ends at 07:30 on its first day: drawn, not counted.
+    logRow("2026-12-09T17:00:00Z", "2026-12-10T05:30:00Z", "2026-12-09", 750, true),
+  ];
+  const week = weekBars(rows, "2026-12-16", NOW, TZ);
+  assert.equal(week.bars.length, 7);
+  assert.deepEqual(week.bars.map((b) => b.date), week.days);
+  assert.deepEqual(week.bars.map((b) => b.total), [180, 760, null, null, 121, null, null]);
+  assert.deepEqual(week.bars.map((b) => b.today), [true, false, false, false, false, false, false]);
+  assert.deepEqual(segs(week.bars[0]), [
+    { left: 0, width: 2.78, night: true, running: false }, // 07:00-07:40, the night before
+    { left: 12.5, width: 4.17, night: false, running: false },
+    { left: 25, width: 8.33, night: false, running: true },
+  ]);
+  assert.deepEqual(segs(week.bars[6]), [{ left: 0, width: 2.08, night: true, running: false }]);
+  assert.equal(week.bars[6].total, null, "9 Dec's night is not 10 Dec's");
+  // A running sleep's minutes are rounded down: 30 s later it is still 120.
+  assert.equal(weekBars(rows, "2026-12-16", NOW + 3e4, TZ).bars[0].total, 180);
+  assert.equal(weekBars(rows, "2026-12-16", NOW + 6e4, TZ).bars[0].total, 181);
+  assert.deepEqual(week.ticks.map((x) => x.label), ["07", "13", "19", "01", "07"]);
+});
+
+test("an earlier week has no today", async () => {
+  const { weekBars } = await load();
+  const week = weekBars([], "2026-12-09", NOW, TZ);
+  assert.ok(week.bars.every((b) => !b.today && b.total == null && !b.segments.length));
+});
+
+test("the bars of a 23-hour and a 25-hour day are as long as they are", async () => {
+  const { weekBars } = await load();
+  const spring = weekBars([
+    logRow("2026-03-26T17:00:00Z", "2026-03-27T03:00:00Z", "2026-03-26", 600, true), // 19:00 (+2) - 06:00 (+3)
+  ], "2026-03-26", Date.parse("2026-04-02T09:00:00Z"), TZ);
+  const day = spring.bars.find((b) => b.date === "2026-03-26");
+  assert.equal(day.hours, 23);
+  assert.deepEqual(segs(day), [{ left: 52.17, width: 43.48, night: true, running: false }]); // 12/23, 10/23
+  assert.equal(day.total, 600);
+  assert.ok(spring.bars.filter((b) => b !== day).every((b) => b.hours === 24));
+  const autumn = weekBars([
+    logRow("2026-10-24T16:00:00Z", "2026-10-25T04:00:00Z", "2026-10-24", 720, true), // 19:00 (+3) - 06:00 (+2): 12 h
+  ], "2026-10-28", Date.parse("2026-10-28T10:00:00Z"), TZ);
+  const long = autumn.bars.find((b) => b.date === "2026-10-24");
+  assert.equal(long.hours, 25);
+  assert.deepEqual(segs(long), [{ left: 48, width: 48, night: true, running: false }]); // 12/25, 12/25
+  assert.equal(long.total, 720);
 });

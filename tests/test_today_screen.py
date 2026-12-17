@@ -175,7 +175,8 @@ def test_the_last_night_card_moved_to_the_top_of_trends() -> None:
 def test_todaybars_is_saved_for_offline_and_the_cache_bumped() -> None:
     shell = re.search(r"const SHELL = \[(.*?)\];", SW_JS, re.S)
     assert shell and '"/todaybars.js"' in shell.group(1)
-    assert 'const CACHE = "sleep-log-v76";' in SW_JS
+    version = re.search(r'const CACHE = "sleep-log-v(\d+)";', SW_JS)
+    assert version and int(version.group(1)) >= 76  # v76 is #311; later slices bump it again
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])

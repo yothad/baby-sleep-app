@@ -394,9 +394,38 @@ body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-
 .log-head { margin-bottom: 12px; }
 .chip { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 7px 12px; font-size: .85rem; }
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
-/* "Show older" under the oldest day (#50): full width, an easy target at 320 px. */
-.log-older { width: 100%; color: var(--text); }
-.log-older[disabled] { opacity: .6; }
+/* The week (#312): previous / next (44 px squares), the week's dates, and one bar per sleep day.
+   Each day is a 44 px button: its name, its 07:00-07:00 track (.bar-track, .bar-seg: the same
+   pieces and colours as Today's bars, so night mode turns them red and amber) and its total.
+   The rows mirror in Hebrew; the pieces are placed with `left`, so time runs left to right. */
+.log-week-box { padding-bottom: 14px; }
+.log-week-nav { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; }
+.week-step { flex: none; width: 44px; height: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
+  background: transparent; border: 1px solid var(--line); border-radius: 14px; color: var(--text); padding: 0; }
+.week-step[disabled] { color: var(--muted); opacity: .5; }
+html[dir="rtl"] .week-step svg { transform: scaleX(-1); } /* previous points to the start side */
+.log-week-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+#log-week-range { font-size: 1.05rem; }
+.log-week-note { font-size: .8rem; color: var(--muted); min-height: 1.2em; }
+.log-ticks-row, .log-day { display: flex; align-items: center; gap: 10px; }
+.lw-name { flex: none; width: 4.6em; text-align: start; font-size: .875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lw-total { flex: none; width: 4.6em; text-align: end; font-size: .875rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+html[dir="rtl"] .lw-name { width: 3.2em; } /* "ד׳ 16", "היום" */
+html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than "14h 13m" */
+.log-ticks-row .bar-ticks { flex: 1; min-width: 0; }
+.log-week { display: grid; }
+.log-day { width: 100%; min-height: 44px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; }
+.log-day .bar-track { flex: 1; min-width: 0; }
+.log-day[aria-pressed="true"] { color: var(--text); }
+.log-day[aria-pressed="true"] .bar-track { height: 12px; }
+.log-day[aria-current="date"] .lw-name { font-weight: 600; }
+.log-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding-top: 6px; font-size: .8rem; color: var(--muted); }
+.legend-key { display: inline-flex; align-items: center; gap: 6px; }
+.legend-key::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--chart-naps); }
+.legend-key.night::before { background: var(--chart-night); }
+.log-legend-hint { margin-inline-start: auto; }
+.log-list .empty { margin-top: 12px; }
+.log-retry { display: block; margin: 12px auto 0; color: var(--text); }
 .day h4 { display: flex; flex-wrap: wrap; gap: 0 12px; justify-content: space-between; margin: 0 0 8px; font-size: .9rem; color: var(--muted); font-weight: 500; }
 .day ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--radius); overflow: hidden; }
 .entry { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 14px; border-top: 1px solid var(--line); }

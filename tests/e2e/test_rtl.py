@@ -22,7 +22,7 @@ from typing import Any
 
 from playwright.sync_api import Locator, Page, Route, expect
 
-from tests.e2e.harness import App, Person, days_ago_at, he, isolated, new_person
+from tests.e2e.harness import App, Person, days_ago_at, he, isolated, new_person, show_log_sleep
 
 ENGLISH_QUESTION = "How did she sleep last night?"
 HEBREW_QUESTION = "כמה שינה היא צריכה בגיל 7 חודשים?"
@@ -115,6 +115,7 @@ def test_notes_and_comments_keep_their_own_direction_in_hebrew(app: App) -> None
 
     page = app.open(family.parent, lang="he")
     page.click("#log-btn")
+    show_log_sleep(page, sleep["id"])  # three days back: tap its day (#312)
     entry = page.locator(f'.entry[data-id="{sleep["id"]}"]')
     # In the row's Hebrew line ("added by hand · <note>") the note keeps its full stop at its end.
     expect(entry.locator(".meta")).to_contain_text(isolated(ENGLISH_NOTE))

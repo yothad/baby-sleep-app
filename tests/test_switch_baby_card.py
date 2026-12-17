@@ -13,8 +13,8 @@ baby's members load. The browser test is ``tests/e2e/test_switch_baby_layout.py`
 
 #96 item 1: if the new baby's status failed, the big button stayed disabled on "Loading…".
 It now says "Try again" (a tap reloads the status, never logs a sleep), with one automatic
-retry after 5 s. Item 2: "Show older" waits for a running reload with a loop that can't spin
-on a finished promise.
+retry after 5 s. Item 2 ("Show older" waiting for a running reload) went with "Show older"
+itself: the log loads one week at a time since #312.
 
 The behaviour is checked in node with the real functions from app.js and a fake server
 (``tests/js/switch_baby_card.test.cjs``; skipped where node isn't installed, CI has it). The

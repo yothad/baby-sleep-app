@@ -14,7 +14,7 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, START_IN_FUTURE, WAKE_BEFORE_START
-from tests.e2e.harness import STATIC, App, Family, days_ago_at, local_input
+from tests.e2e.harness import STATIC, App, Family, days_ago_at, local_input, show_log_sleep
 
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
@@ -57,6 +57,7 @@ def _open_edit(page: Page, sleep_id: str) -> None:
     """The log, then the sleep's sheet, then Edit."""
     page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
+    show_log_sleep(page, sleep_id)  # its day may be older than the two shown first (#312)
     page.locator(f'.entry[data-id="{sleep_id}"]').click()
     page.click("#sleep-edit")
     expect(page.locator("#manual-dialog")).to_be_visible()

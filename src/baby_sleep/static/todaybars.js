@@ -1,11 +1,17 @@
-// Today's two bars, Today and Yesterday (#311, slice 4 of PRD 0002 "Quiet night"). Plain JS, no
-// build step; imported by app.js.
+// The sleep-day bars: Today's two, Today and Yesterday (#311, slice 4 of PRD 0002 "Quiet
+// night"), and the log's week, seven of them (#312, slice 5). Plain JS, no build step; imported
+// by app.js.
 //
 // Each bar is one sleep day (SLEEP_METRICS §1): from 07:00 on the baby's clock to 07:00 the next
 // day, as long as that really is (23 or 25 hours on the days the clocks change). A sleep is
 // drawn where its clock time falls, cut at the bar's ends: a night that ends at 07:40 shows its
 // 07:00-07:40 at the start of Today's bar. Naps and nights are told apart by the row's own
 // `night` flag from GET /sleep (sleepstats.label_sleeps), never worked out again here.
+//
+// The log's week is seven sleep days ending with today's (weeks step back by seven days from
+// it), loaded with one GET /sleep from 07:00 on the day before the week to 07:00 after it. Its
+// rows say which sleep day they belong to (`sleep_day`): a day's total adds up only its own
+// rows' `whole_minutes`, the /stats rounding (#92), never what falls on its track by the clock.
 //
 // Yesterday's line takes its numbers from yesterday's GET /stats row as they are: the app never
 // adds up the log's durations for it (#92: those sums differ from /stats by a minute or two).
@@ -39,7 +45,7 @@ function wallMs(ms, timeZone) {
 }
 
 /** "YYYY-MM-DD" plus ``n`` days. */
-function addDays(date, n) {
+export function addDays(date, n) {
   return new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 }
 
@@ -83,6 +89,15 @@ function segmentsIn(tr, rows, nowMs) {
   return out.sort((a, b) => a.left - b.left);
 }
 
+/** The hour marks above a track of sleep day ``date``: { label: "07", at: % of the track }. */
+function ticksOn(date, timeZone) {
+  const tr = track(date, timeZone);
+  return TICKS.map(([hour, days]) => ({
+    label: String(hour).padStart(2, "0"),
+    at: pct((localInstant(addDays(date, days), hour, timeZone) - tr.start) / (tr.end - tr.start)),
+  }));
+}
+
 /** Everything the two bars need, for GET /sleep ``rows`` at ``nowMs`` on ``timeZone``'s clock:
  *  - ``today`` / ``yesterday``: ``date`` (the sleep day), ``hours`` (its real length),
  *    ``segments`` (segmentsIn); ``today.marker``: where now is on it (%);
@@ -94,10 +109,7 @@ export function todayBars(rows, nowMs, timeZone) {
   const today = track(todayDate, timeZone);
   const yesterday = track(addDays(todayDate, -1), timeZone);
   const len = today.end - today.start;
-  const ticks = TICKS.map(([hour, days]) => ({
-    label: String(hour).padStart(2, "0"),
-    at: pct((localInstant(addDays(todayDate, days), hour, timeZone) - today.start) / len),
-  }));
+  const ticks = ticksOn(todayDate, timeZone);
   return {
     since: new Date(yesterday.start).toISOString(),
     today: { date: today.date, hours: today.hours, segments: segmentsIn(today, rows, nowMs),
@@ -105,6 +117,57 @@ export function todayBars(rows, nowMs, timeZone) {
     yesterday: { date: yesterday.date, hours: yesterday.hours, segments: segmentsIn(yesterday, rows, nowMs) },
     ticks,
   };
+}
+
+/** The log's week that ends with sleep day ``last`` ("YYYY-MM-DD"), at ``nowMs``:
+ *  - ``days``: its seven sleep days, newest first;
+ *  - ``since`` / ``until``: the one GET /sleep that brings every sleep of those days (ISO):
+ *    from 07:00 on the day before the first day (the server sends what ends after it, so the
+ *    night that ends inside the week and an early-morning nap, SLEEP_METRICS rule 4a, come
+ *    too) to 07:00 after the last day; ``until`` null for this week (up to now);
+ *  - ``today``: today's sleep day; ``current``: whether this is this week. */
+export function logWeek(last, nowMs, timeZone) {
+  const today = sleepDayOf(nowMs, timeZone);
+  const current = last >= today;
+  return {
+    days: [0, 1, 2, 3, 4, 5, 6].map((i) => addDays(last, -i)),
+    since: new Date(localInstant(addDays(last, -7), DAY_START_HOUR, timeZone)).toISOString(),
+    until: current ? null : new Date(localInstant(addDays(last, 1), DAY_START_HOUR, timeZone)).toISOString(),
+    today,
+    current,
+  };
+}
+
+/** The last sleep day of the log's week that holds sleep day ``date``: weeks end on today's
+ *  sleep day and step back by seven days. */
+export function weekEnd(date, nowMs, timeZone) {
+  const today = sleepDayOf(nowMs, timeZone);
+  const back = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${date}T00:00:00Z`)) / DAY_MS);
+  return back <= 0 ? today : addDays(today, -7 * Math.floor(back / 7));
+}
+
+/** A sleep day's total in minutes from its own rows: each ended sleep's ``whole_minutes``
+ *  (#92), a running one its minutes so far, rounded down; null with no rows. */
+function dayTotal(rows, nowMs) {
+  if (!rows.length) return null;
+  return rows.reduce((sum, r) => sum + (r.end_at == null
+    ? Math.floor((nowMs - Date.parse(r.start_at)) / 6e4)
+    : (r.whole_minutes ?? Math.round(r.duration_minutes ?? 0))), 0);
+}
+
+/** The log's week ending with ``last`` (logWeek's fields) and its ``bars``, newest first,
+ *  from the week's GET /sleep ``rows``: per sleep day ``date``, ``hours`` (its real length),
+ *  ``segments`` (what falls on its track by the clock, as on Today's bars), ``total``
+ *  (dayTotal of the rows whose ``sleep_day`` it is) and ``today``; and the ``ticks`` of the
+ *  week's last day. */
+export function weekBars(rows, last, nowMs, timeZone) {
+  const week = logWeek(last, nowMs, timeZone);
+  const bars = week.days.map((date) => {
+    const tr = track(date, timeZone);
+    return { date, hours: tr.hours, today: date === week.today, segments: segmentsIn(tr, rows, nowMs),
+      total: dayTotal(rows.filter((r) => r.sleep_day === date), nowMs) };
+  });
+  return { ...week, bars, ticks: ticksOn(last, timeZone) };
 }
 
 /** The numbers of yesterday's line, from GET /stats ``daily`` rows, or null for no line:

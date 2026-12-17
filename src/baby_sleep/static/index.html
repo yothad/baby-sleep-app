@@ -313,6 +313,20 @@
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
     <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
+    <!-- The week (#312): seven sleep days ending with today's, one bar each, 07:00 to 07:00
+         (static/todaybars.js); previous / next week; a tap on a day shows its sleeps in the
+         list below. Filled by renderLog(); hidden until the week is loaded. In Hebrew the rows
+         mirror but time runs left to right, as on Today's bars and the Trends charts. -->
+    <div id="log-week-box" class="log-week-box" hidden>
+      <div class="log-week-nav">
+        <button class="week-step" id="log-prev-week" type="button" data-i18n-aria="log.prevWeek" aria-label="Previous week"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div class="log-week-title"><span id="log-week-range"></span><span class="log-week-note" id="log-week-note"></span></div>
+        <button class="week-step" id="log-next-week" type="button" data-i18n-aria="log.nextWeek" aria-label="Next week"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="log-ticks-row" aria-hidden="true"><span class="lw-name"></span><span class="bar-ticks" id="log-ticks"></span><span class="lw-total"></span></div>
+      <div id="log-week" class="log-week"></div>
+      <div class="log-legend"><span class="legend-key night" data-i18n="log.legendNight">Night</span><span class="legend-key nap" data-i18n="log.legendNaps">Naps</span><span class="log-legend-hint" data-i18n="log.tapDay">Tap a day to see it below</span></div>
+    </div>
     <div id="log-list" class="log-list"></div>
   </section>
 
