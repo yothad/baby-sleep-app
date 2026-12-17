@@ -2080,6 +2080,7 @@ async function renderDashboard(el) {
     if (stale()) return;
     releaseCardSpace(el);
     el.hidden = true; // the card is extra: never block the screen on it
+    syncCenterSwitch(); // no card averages now: the switch is for the charts only
     return;
   }
   if (stale()) return;

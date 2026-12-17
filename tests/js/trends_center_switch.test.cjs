@@ -131,4 +131,11 @@ test("the switch shows for the card's averages even when the charts failed", asy
   app.renderDashboard(card);
   await answer(A, false, 2);
   assert.equal(center.hidden, true);
+  // The card's numbers failing after it had averages: the switch goes with them.
+  app.renderDashboard(card);
+  await answer(A);
+  assert.equal(center.hidden, false);
+  app.renderDashboard(card);
+  await answer(A, true);
+  assert.equal(center.hidden, true);
 });

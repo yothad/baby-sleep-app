@@ -104,6 +104,7 @@ function sandbox() {
     // The card's content is not under test here: it says whose numbers it holds. Like the
     // real one, it ends the hold on the card's space first (#108; pinned in the .py test).
     showHeadline() {}, // Trends' headline (#315) has its own tests (trends.test.cjs, e2e/test_trends.py)
+    syncCenterSwitch() {}, // Trends' median / mean switch (#315): trends_center_switch.test.cjs
     fillDashboard: (el, data) => { ctx.releaseCardSpace(el); el.hidden = false; el.innerHTML = `card of ${data.baby}`; },
     // Today's bars (#311) run for real here, on the baby's clock (UTC); their numbers have their
     // own tests (today_bars.test.cjs).
