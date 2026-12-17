@@ -96,6 +96,10 @@ def test_weekly_summary_fits(app: App, qa_seed: dict[str, Any], width: int, lang
     _inside(page, "#weekly-rows th, #weekly-rows td", width)
     _inside(page, "#weekly-actions a, #weekly-actions button", width)
     _inside(page, "#weekly-back", width)
+    # The back arrow points to the start side: left in English, right in Hebrew (mirrored).
+    transform = page.eval_on_selector("#weekly-back svg", "el => getComputedStyle(el).transform")
+    want = "matrix(-1, 0, 0, 1, 0, 0)" if lang == "he" else "none"
+    assert transform == want, transform
     _finger_sized(page, "view-summary")
     assert not app.page_errors, app.page_errors
 

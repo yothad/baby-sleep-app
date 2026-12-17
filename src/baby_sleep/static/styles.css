@@ -546,6 +546,7 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
 .sheet-foot .error:empty { display: none; }
 .btn-send { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
 html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
+html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow points to the start side */
 /* "n new comments" on the main screen and in the log header (#20). */
 .unread { background: var(--surface); border-radius: 14px; border-inline-start: 4px solid var(--accent); padding: 8px 12px; margin: 10px 0 12px; display: grid; gap: 2px; min-width: 0; }
 .unread-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: .95rem; }
@@ -707,7 +708,6 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
    page to the end so the newest message sits just above the sticky footer (#70). */
 .chat-list { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; padding: 4px 0 12px; min-width: 0; }
 .chat-msg { max-width: 85%; min-width: 0; padding: 10px 14px; border-radius: 18px; white-space: pre-wrap; line-height: 1.45; overflow-wrap: anywhere; }
-.chat-text { min-width: 0; overflow-wrap: anywhere; }
 .chat-msg.user {
   align-self: flex-end; background: var(--surface); color: var(--text);
   border: 1px solid var(--line); border-end-end-radius: 4px;
@@ -879,7 +879,7 @@ body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-
   html, body { background: #fff !important; color: #000; height: auto; }
   #view-summary .topbar, .weekly-actions, #weekly-note, #weekly-retry, .install-bar, #toast, dialog { display: none !important; }
   .view { min-height: 0; padding: 0; }
-  .weekly { background: none; padding: 0; border-radius: 0; gap: 8px; }
+  .weekly { gap: 8px; }
   .weekly, .weekly-table, .weekly-table th, .weekly-table td, .weekly .dash-changes li { color: #000 !important; }
   .weekly-range, .weekly-table thead th, .weekly-table tbody th, .weekly .dash-note, .weekly-comment-meta,
   .weekly-footer, .weekly .dash-week h5, .weekly-comments h3 { color: #444 !important; }
