@@ -401,9 +401,9 @@ body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-
 .log-menu-item { min-height: 48px; padding: 0 16px; background: none; border: 0; border-radius: 0; color: var(--text); text-align: start; font: inherit; }
 .log-links { display: flex; gap: 10px; padding-bottom: 14px; }
 /* One line on a 360 px phone; at 320 px a long label may wrap, centred. */
-.log-link { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 8px; display: flex; align-items: center; justify-content: center; gap: 6px;
+.log-link { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 4px; display: flex; align-items: center; justify-content: center; gap: 4px;
   background: none; border: 1px solid var(--line); border-radius: 14px; color: var(--text); font: inherit; font-size: .9375rem; text-align: center; }
-.log-link svg { flex: none; color: var(--muted); }
+.log-link svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
 html[dir="rtl"] .log-link svg { transform: scaleX(-1); } /* the chevron points to the end side */
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
 /* The week (#312): previous / next (44 px squares), the week's dates, and one bar per sleep day.
@@ -453,6 +453,11 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
 .entry .comments svg { flex: none; }
 .entry .dur { min-width: 4.4em; text-align: end; white-space: nowrap; color: var(--accent); font-variant-numeric: tabular-nums; }
 .entry .meta { flex-basis: 100%; color: var(--muted); font-size: .8rem; }
+/* A 320 px phone: a little tighter, so a nap with comments stays on one line in Hebrew too. */
+@media (max-width: 340px) {
+  .entry { gap: 4px 8px; }
+  .entry .range { font-size: 1rem; }
+}
 .entry .meta .auto-stopped { color: var(--warn-deep); } /* stopped by the app at the limit (#29) */
 .entry.ongoing .dur { color: var(--sleep-hi); }
 .empty { color: var(--muted); text-align: center; margin-top: 15vh; }
