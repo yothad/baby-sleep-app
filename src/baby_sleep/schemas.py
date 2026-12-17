@@ -462,6 +462,9 @@ class SleepLogOut(SleepOut):
     # endpoint's own rule (``services.sleep.reopen_refusal``), so the app never copies it.
     # True on at most one row, the newest, and only for a parent.
     can_reopen: bool = False
+    # The sleep's length in whole minutes, rounded per sleep like the daily stats (#92), so
+    # a sleep day's rows add up to its /stats totals. None while the sleep is open.
+    whole_minutes: int | None = None
 
 
 # ---------- add several sleeps at once (#38) ----------
