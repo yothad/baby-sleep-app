@@ -10,13 +10,14 @@ once a minute and whenever it comes back to the front; the tests use the second,
 the page the same event. Synthetic family only.
 """
 
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, App, days_ago_at, en, he
+from tests.e2e.harness import TZ, App, days_ago_at, en, he, show_log_day
 
 NIGHT_BG = "rgb(12, 10, 9)"  # --bg at night
 DAY_BG = "rgb(11, 10, 15)"  # --bg by day
@@ -58,7 +59,8 @@ def _is_day(page: Page) -> None:
 
 
 def _open_account(page: Page) -> None:
-    page.locator("#view-main .account-open").click()
+    page.click("#tab-more")  # Account is on More (#310)
+    page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
 
 
@@ -121,7 +123,7 @@ def test_the_choice_in_account(app: App) -> None:
 
 
 def test_no_blue_green_or_white_at_night(app: App) -> None:
-    """On the main screen, the log (with a night and a nap) and the Account sheet, every
+    """On the main screen, the log (with a night and a nap), More and the Account sheet, every
     colour drawn at night has red >= green >= blue."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
@@ -139,9 +141,17 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
     check("main")
     page.get_by_role("button", name=en("tabs.log")).click()
     expect(page.locator("#view-log")).to_be_visible()
+    show_log_day(page, days_ago_at(4, 9))  # the nap's day under the week's bars (#312)
     expect(page.locator("#view-log .entry").first).to_be_visible()
+    # The week's bars (#312) are measured too: a night and a nap.
+    expect(page.locator("#log-week .bar-seg.night")).not_to_have_count(0)
+    expect(page.locator("#log-week .bar-seg.nap")).not_to_have_count(0)
+    assert any("bar-seg" in r[0] for r in page.evaluate(COLOURS_JS))
     check("log")
-    page.locator("#view-log .account-open").click()
+    page.click("#tab-more")
+    expect(page.locator("#view-more")).to_be_visible()
+    check("more")
+    page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
     check("account")
 
@@ -159,3 +169,26 @@ def test_the_choice_fits_in_hebrew(app: App, width: int) -> None:
     assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
     box = choice.bounding_box()
     assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= width
+
+
+def test_today_asleep_with_its_bars_is_red_and_amber_at_night(app: App) -> None:
+    """Today while asleep (#311): the outlined button, its line icon, the darker page, the two
+    bars with a nap, a night and the running sleep, and yesterday's line: red and amber only."""
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, days_ago_at(2, 19, 30), days_ago_at(1, 6))
+    family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
+    family.api.post(f"/api/babies/{family.baby_id}/sleep/start")
+    page = app.open(family.parent, clock=True)
+    _at(page, 22)
+    _is_night(page)
+    expect(page.locator("#big-btn")).to_have_class(re.compile(r"\bsleeping\b"))
+    expect(page.locator("#today-bars")).to_be_visible()
+    expect(page.locator("#bar-yesterday .bar-seg")).not_to_have_count(0)
+    rows = page.evaluate(COLOURS_JS)
+    assert any("bar-seg" in r[0] for r in rows), "the bars are measured"
+    bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+    assert bad == [], f"Today asleep: not red or amber: {bad[:5]}"
+    # The icon is drawn in the button's own colour (currentColor), so it is the same red.
+    stroke = page.evaluate('() => getComputedStyle(document.querySelector("#big-icon svg")).stroke')
+    m = re.match(r"rgb\((\d+), (\d+), (\d+)\)", stroke)
+    assert m and int(m[1]) >= int(m[2]) >= int(m[3]), stroke

@@ -1,9 +1,9 @@
 """The tab bar in the browser (#309, slice 2 of PRD 0002 "Quiet night").
 
-A parent moves between Today, Log, Trends and Ask with one tab bar at the bottom (More opens
-Account until slice 3). A consultant looking at a family lands on a read-only Today, gets
-Today, Log, Trends and More (no Ask), and a "Families" link back to their list. Checked at
-320 and 360 px, in English and Hebrew. Synthetic families only.
+A parent moves between Today, Log, Trends, Ask and More with one tab bar at the bottom (More
+is its own screen since #310, tests/e2e/test_more.py). A consultant looking at a family lands
+on a read-only Today, gets Today, Log, Trends and More (no Ask), and a "Families" link back
+to their list. Checked at 320 and 360 px, in English and Hebrew. Synthetic families only.
 """
 
 import pytest
@@ -11,8 +11,14 @@ from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, days_ago_at, en, he
 
-AWAKE = en("main.awakeSince", time="").strip()  # "Awake since", from GET /sleep/status
-TABS = {"main": "#tab-today", "log": "#log-btn", "trends": "#trends-btn", "chat": "#chat-btn"}
+AWAKE = en("main.awake")  # "Awake", from GET /sleep/status
+TABS = {
+    "main": "#tab-today",
+    "log": "#log-btn",
+    "trends": "#trends-btn",
+    "chat": "#chat-btn",
+    "more": "#tab-more",
+}
 
 # Each visible tab's box and whether its label fits without "…".
 TAB_BOXES_JS = """() => [...document.querySelectorAll("#tabbar button")]
@@ -78,34 +84,40 @@ def test_parent_moves_between_the_tabs(app: App) -> None:
     expect(page.locator("#manual-dialog")).to_be_visible()
     page.click("#manual-cancel")
 
-    # More opens Account until the More screen comes (slice 3).
+    # More opens the More screen (#310).
     page.click("#tab-more")
-    expect(page.locator("#account-dialog")).to_be_visible()
-    page.click("#account-close")
+    expect(page.locator("#view-more")).to_be_visible()
+    expect(page.locator("#account-dialog")).to_be_hidden()
+    assert _current(page) == ["tab-more"]
 
     # Screens that aren't tabs have no tab bar: the weekly summary, add several.
-    page.click("#log-btn")
     page.click("#weekly-btn")
     expect(page.locator("#view-summary")).to_be_visible()
     expect(bar).to_be_hidden()
     page.click("#weekly-back")
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#view-more")).to_be_visible()
     expect(bar).to_be_visible()
     # The consultant's way back isn't there for a parent.
     expect(page.locator(".families-open:visible")).to_have_count(0)
 
 
-def test_parent_switching_baby_on_the_log_stays_on_the_log(app: App) -> None:
+def test_parent_switching_baby_on_more_lands_on_today(app: App) -> None:
+    """The baby pickers on Today and the Log became More's baby list (#310): a switch opens
+    the other baby's Today, and the Log then shows that baby too."""
     family = app.new_family("First Baby")
     second = family.api.post(
         "/api/babies", json={"name": "Second Baby", "timezone": "Asia/Jerusalem"}
     )
     page = app.open(family.parent)
     page.click("#log-btn")
-    page.select_option("#baby-select-log", second["id"])
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#log-baby")).to_have_text("First Baby")
+    page.click("#tab-more")
+    page.locator(f'#baby-list [data-id="{second["id"]}"]').click()
+    expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#tabbar")).to_be_visible()
-    assert _current(page) == ["log-btn"]
+    assert _current(page) == ["tab-today"]
+    page.click("#log-btn")
+    expect(page.locator("#log-baby")).to_have_text("Second Baby")
 
 
 def test_chat_send_box_sits_above_the_tabs(app: App) -> None:
@@ -130,7 +142,14 @@ def test_consultant_lands_on_a_read_only_today_without_ask(app: App) -> None:
     expect(page.locator("#view-main")).to_be_visible()
     # The state from GET /sleep/status, and nothing that writes.
     expect(page.locator("#status-label")).to_contain_text(AWAKE)
-    for parent_only in ("#big-btn", "#earlier-btn", "#manual-btn", "#invite-card", "#tags-card"):
+    for parent_only in (
+        "#big-btn",
+        "#earlier-btn",
+        "#manual-btn",
+        "#fix-start-btn",
+        "#invite-card",
+        "#tags-card",
+    ):
         expect(page.locator(parent_only)).to_be_hidden()
     expect(page.locator("#chat-btn")).to_be_hidden()
     expect(page.locator("#tabbar button:visible")).to_have_text(
@@ -138,12 +157,12 @@ def test_consultant_lands_on_a_read_only_today_without_ask(app: App) -> None:
     )
     assert _current(page) == ["tab-today"]
 
-    # The log keeps the consultant's last-night card (it moves to Trends in slice 4).
+    # The last-night card is on Trends (#311), not on the log.
     page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
-    expect(page.locator("#dash-log")).to_be_visible()
     page.click("#trends-btn")
     expect(page.locator("#view-trends")).to_be_visible()
+    expect(page.locator("#dash-main")).to_be_visible()
     page.click("#tab-today")
     expect(page.locator("#status-label")).to_contain_text(AWAKE)
     page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
@@ -178,8 +197,10 @@ def test_the_tabs_fit_a_small_phone(app: App, lang: str, width: int) -> None:
     consultant = app.add_consultant(family)
     cons = app.open(consultant, width=width, lang=lang)
     cons.locator(f'.client[data-id="{family.baby_id}"]').click()
-    for view in ("main", "log", "trends"):
+    for view in ("main", "log", "trends", "more"):
         cons.click(TABS[view])
         expect(cons.locator(f"#view-{view}")).to_be_visible()
-        expect(cons.locator(f"#view-{view} .families-open")).to_be_visible()
+        # The way back to "My families": the top bar's link, or More's row (#310).
+        back = "#more-families" if view == "more" else f"#view-{view} .families-open"
+        expect(cons.locator(back)).to_be_visible()
         _check_tabs_fit(cons, f"consultant {view} {lang} {width}")

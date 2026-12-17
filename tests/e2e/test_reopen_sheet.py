@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import STATIC, App, Family, days_ago_at
+from tests.e2e.harness import STATIC, App, Family, days_ago_at, show_log_sleep
 
 _LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
@@ -25,6 +25,7 @@ def _open_row(app: App, family: Family, sleep_id: str, lang: str) -> Page:
     page = app.open(family.parent, lang=lang)
     page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
+    show_log_sleep(page, sleep_id)  # its day may be older than the two shown first (#312)
     page.locator(f'.entry[data-id="{sleep_id}"]').click()
     expect(page.locator("#sleep-dialog")).to_be_visible()
     return page

@@ -12,7 +12,7 @@ the PRD. Synthetic family only.
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, days_ago_at
+from tests.e2e.harness import App, days_ago_at, show_log_day
 
 DAY_BG = "rgb(11, 10, 15)"  # --bg by day: #0b0a0f
 VIOLET = "rgb(169, 153, 238)"  # --accent by day: #a999ee
@@ -49,6 +49,7 @@ def test_the_day_look_is_black_and_violet(app: App) -> None:
     expect(page.locator("body")).to_have_css("background-color", DAY_BG)
     expect(page.locator('meta[name="theme-color"]')).to_have_attribute("content", "#0b0a0f")
     page.click("#log-btn")
+    show_log_day(page, days_ago_at(5, 19, 30))  # the night's sleep day (#312)
     expect(page.locator("#view-log .entry .dur").first).to_have_css("color", VIOLET)
 
 
@@ -83,12 +84,16 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     _check(page, "chat")
     page.click("#tab-today")
 
-    page.locator("#view-main .account-open").click()
+    page.click("#tab-more")  # More, then Account from it (#310)
+    expect(page.locator("#view-more")).to_be_visible()
+    _check(page, "more")
+    page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
     _check(page, "account")
     page.click("#account-close")
 
     page.click("#log-btn")
+    show_log_day(page, days_ago_at(4, 9))  # the nap's day under the week's bars (#312)
     expect(page.locator("#view-log .entry").first).to_be_visible()
     _check(page, "log")
 
@@ -100,6 +105,7 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     _check(page, "one sleep, with my comment")
     page.click("#sleep-close")
 
+    page.click("#tab-more")
     page.click("#family-btn")
     expect(page.locator("#invite-form")).to_be_visible()
     _check(page, "family")
@@ -108,7 +114,7 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
     page.click("#trends-btn")
     expect(page.locator("#trends-note")).not_to_be_empty()
     _check(page, "trends")
-    page.click("#log-btn")
+    page.click("#tab-more")
 
     page.click("#weekly-btn")
     expect(page.locator("#view-summary")).to_be_visible()

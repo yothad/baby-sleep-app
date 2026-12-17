@@ -46,7 +46,7 @@ function constLine(name) {
 const CODE = [
   ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
-    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "isMistap", "openManual", "onSaveManual"].map(topLevel),
+    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual"].map(topLevel),
   "let editing = null;",
   "globalThis.app = { sleepTagsText, offerSleepTags, onSameTags, toastLogged, openManual, onSaveManual, readTagChips, openMain };",
 ].join("\n");
@@ -114,7 +114,6 @@ function sandbox() {
     undoMistap() {}, refreshStatus() {}, openLog() {},
     show() {}, refreshInviteCard() {}, refreshUnread() {}, checkPrompt() {}, renderDashboard() {}, setInterval: () => 1, clearInterval() {},
     syncTaps() { ctx.synced = (ctx.synced || 0) + 1; }, // the offline queue (#26) has its own tests
-    drawMainCard() {},
     isParent: () => ctx.state.baby?.role === "parent",
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
     state: { baby: BABIES[0], tagsFor: null },
@@ -252,7 +251,7 @@ test("the log text names the tags, and 'other' reads as other place / other way"
 test("the edit sheet shows the sleep's tags and Save sends both; clearing sends null", async () => {
   const w = sandbox();
   const entry = stopped({ fell_asleep_where: "crib", fell_asleep_how: "breast" });
-  w.ctx.state.log = { rows: [entry] }; // the newest sleep: its tags become "last time"
+  w.ctx.state.log = { current: true, rows: [entry] }; // this week's newest sleep: its tags become "last time"
   w.app.openManual(entry);
   eq(w.els["manual-tags"].pressed(), { where: ["crib"], how: ["breast"] });
   w.els["manual-tags"].chip("how", "breast").click(); // clear
@@ -343,7 +342,7 @@ test("a consultant's Today (#309): no big button, links or chips, and no waiting
   const w = sandbox();
   w.ctx.state.baby = { id: "baby-c", name: "Synthetic C", role: "consultant", timezone: "UTC" };
   await w.app.openMain();
-  for (const id of ["big-btn", "earlier-btn", "manual-btn"]) assert.equal(w.$(id).hidden, true, id);
+  for (const id of ["big-btn", "earlier-btn", "manual-btn", "fix-start-btn"]) assert.equal(w.$(id).hidden, true, id);
   assert.equal(w.ctx.synced, undefined, "no taps sent from a consultant's Today");
   // A wake-up shown to a consultant (it can't happen from their screen) never offers chips.
   w.app.offerSleepTags(stopped({ baby_id: "baby-c" }));
@@ -355,14 +354,28 @@ test("a consultant's Today (#309): no big button, links or chips, and no waiting
   w.ctx.state.baby = BABIES[0];
   await w.app.openMain();
   for (const id of ["big-btn", "earlier-btn", "manual-btn"]) assert.equal(w.$(id).hidden, false, id);
+  // "Fix start time" only while asleep (#311): this baby's status isn't loaded here.
+  assert.equal(w.$("fix-start-btn").hidden, true);
   assert.equal(w.ctx.synced, 1);
 });
 
 test("editing an older sleep doesn't change 'Same as last time'", async () => {
   const w = sandbox();
   const older = stopped({ id: "old", fell_asleep_where: "crib" });
-  w.ctx.state.log = { rows: [stopped({ id: "newest" }), older] };
+  w.ctx.state.log = { current: true, rows: [stopped({ id: "newest" }), older] };
   w.app.openManual(older);
+  w.els["manual-tags"].chip("where", "car").click();
+  await w.app.onSaveManual({ preventDefault() {}, target: w.form });
+  assert.equal(w.calls[0].body.fell_asleep_where, "car");
+  assert.equal(w.storage.get("sleepTags:baby-a"), undefined);
+});
+
+test("editing the newest sleep of an earlier week doesn't change 'Same as last time' (#312)", async () => {
+  const w = sandbox();
+  const entry = stopped({ id: "week-ago" });
+  // The log shows an earlier week: its newest sleep is not the baby's newest.
+  w.ctx.state.log = { current: false, rows: [entry] };
+  w.app.openManual(entry);
   w.els["manual-tags"].chip("where", "car").click();
   await w.app.onSaveManual({ preventDefault() {}, target: w.form });
   assert.equal(w.calls[0].body.fell_asleep_where, "car");
@@ -389,7 +402,7 @@ test("after a saved tap, a failed one goes back to the saved chip, not to none",
 test("editing the newest finished sleep is remembered while the baby sleeps again", async () => {
   const w = sandbox();
   const justEnded = stopped({ id: "ended" });
-  w.ctx.state.log = { rows: [stopped({ id: "running", end_at: null, duration_minutes: null }), justEnded] };
+  w.ctx.state.log = { current: true, rows: [stopped({ id: "running", end_at: null, duration_minutes: null }), justEnded] };
   w.app.openManual(justEnded);
   w.els["manual-tags"].chip("how", "bottle").click();
   await w.app.onSaveManual({ preventDefault() {}, target: w.form });

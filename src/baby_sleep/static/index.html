@@ -134,6 +134,8 @@
   <!-- ===== Parent onboarding: add your baby ===== -->
   <section id="view-add-baby" class="view" hidden>
     <header class="topbar">
+      <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->
+      <button class="link" id="add-baby-back" data-i18n="nav.back" hidden>‹ Back</button>
       <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
@@ -182,32 +184,60 @@
     </form>
   </section>
 
-  <!-- ===== Main (parents) ===== -->
+  <!-- ===== Today (parents; read-only for a consultant, #309) ===== -->
   <section id="view-main" class="view" hidden>
-    <!-- "‹ Families": a consultant's way back to "My families" (#309); shown by show(). -->
+    <!-- The top line (#310): "‹ Families" (a consultant's way back to "My families", #309;
+         shown by show()), the baby's name (filled by fillBabyList; babies are switched on More)
+         and "Notes" with the general notes' unread count (drawNotesCount). -->
     <header class="topbar">
       <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
-      <select id="baby-select" data-i18n-aria="field.baby" aria-label="Baby"></select>
-      <button class="link account-open" data-i18n="nav.account">Account</button>
+      <span class="topbar-baby" id="today-baby" dir="auto"></span>
+      <button type="button" class="link notes-link" id="today-notes"><span data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span></button>
     </header>
 
+    <!-- The baby's state (#311): "Awake" / "Asleep", how long in hours and minutes, and since
+         when. Filled by renderStatus(); a consultant sees it too, read-only. -->
     <div class="status">
       <p class="status-label" id="status-label">&nbsp;</p>
       <p class="status-timer" id="status-timer">&nbsp;</p>
+      <p class="status-since" id="status-since" hidden></p>
       <p class="sync-status" id="sync-status" role="status" hidden></p>
     </div>
 
+    <!-- Today's and yesterday's sleep days as two bars, 07:00 to 07:00 (#311), and yesterday's
+         numbers from GET /stats under them. Drawn by drawTodayBars() (static/todaybars.js);
+         hidden while offline or when a request failed. The bars are pictures of the line under
+         them (aria-hidden); the line is the text. -->
+    <div class="today-bars" id="today-bars" hidden>
+      <div class="bar-ticks-row" aria-hidden="true"><span></span><span class="bar-ticks" id="bar-ticks"></span><span></span></div>
+      <div class="bar-row">
+        <span class="bar-name" data-i18n="today.today">Today</span>
+        <span class="bar-track" id="bar-today" aria-hidden="true"></span>
+        <span class="bar-note" id="bar-today-note"></span>
+      </div>
+      <div class="bar-row bar-row-past">
+        <span class="bar-name" data-i18n="today.yesterday">Yesterday</span>
+        <span class="bar-track" id="bar-yesterday" aria-hidden="true"></span>
+        <span class="bar-note"></span><!-- an empty Yesterday says "no naps" in the line below -->
+      </div>
+      <p class="yesterday-line" id="yesterday-line" hidden></p>
+    </div>
+
     <div class="big-wrap">
+      <!-- Filled violet "Start sleep" while awake, outlined "Wake up" (class "sleeping") while
+           asleep (#311). The icon is a line drawing in currentColor (bigIcon), so night mode
+           recolours it. -->
       <button id="big-btn" class="big-btn" aria-live="polite">
         <span class="big-icon" id="big-icon" aria-hidden="true"></span>
         <span class="big-text" id="big-text">…</span>
       </button>
-      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus();
-           "pending" keeps it invisible until the selected baby's status has loaded (#95). -->
+      <!-- Under it, by the state (renderStatus): awake "Fell asleep earlier" and "Add a past
+           sleep"; asleep "Woke up earlier" and "Fix start time" (the running sleep's start, #17).
+           "pending" keeps the first one invisible until the baby's status has loaded (#95). -->
       <div class="big-links">
-        <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
-        <!-- Add a past sleep: on Today now that Log and Ask are tabs (#309). -->
-        <button class="link earlier-link" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
+        <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier</button>
+        <button class="link earlier-link" id="manual-btn" data-i18n="main.addManually">Add a past sleep</button>
+        <button class="link earlier-link" id="fix-start-btn" data-i18n="main.fixStart" hidden>Fix start time</button>
       </div>
     </div>
 
@@ -247,10 +277,6 @@
       <div id="tags-chips"></div>
     </div>
 
-    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
-         Below the big button, so it stays on screen without scrolling (#17); scroll down
-         for the card. Parents only: the consultant's card is on the log until slice 4 (#309). -->
-    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
@@ -275,23 +301,32 @@
   <section id="view-log" class="view" hidden>
     <header class="topbar">
       <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
-      <select id="baby-select-log" data-i18n-aria="field.baby" aria-label="Baby"></select>
-      <button class="link account-open" data-i18n="nav.account">Account</button>
+      <span class="topbar-baby" id="log-baby" dir="auto"></span>
     </header>
+    <!-- Weekly summary, Family and the downloads moved to More (#310); the header is redone
+         in slice 6. -->
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
       <div class="log-actions">
-        <button class="chip" id="weekly-btn" data-i18n="weekly.open">🗓 Weekly summary</button>
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
-        <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
-        <button class="chip" id="export-btn" data-i18n="log.excel" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file">⬇ Excel</button>
-        <button class="chip" id="export-csv-btn" data-i18n="log.csv" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file">⬇ CSV</button>
       </div>
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
     <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
-    <!-- Same card for the consultant (#32), who has no card on Today until slice 4 (#309). -->
-    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
+    <!-- The week (#312): seven sleep days ending with today's, one bar each, 07:00 to 07:00
+         (static/todaybars.js); previous / next week; a tap on a day shows its sleeps in the
+         list below. Filled by renderLog(); hidden until the week is loaded. In Hebrew the rows
+         mirror but time runs left to right, as on Today's bars and the Trends charts. -->
+    <div id="log-week-box" class="log-week-box" hidden>
+      <div class="log-week-nav">
+        <button class="week-step" id="log-prev-week" type="button" data-i18n-aria="log.prevWeek" aria-label="Previous week"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div class="log-week-title"><span id="log-week-range"></span><span class="log-week-note" id="log-week-note"></span></div>
+        <button class="week-step" id="log-next-week" type="button" data-i18n-aria="log.nextWeek" aria-label="Next week"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="log-ticks-row" aria-hidden="true"><span class="lw-name"></span><span class="bar-ticks" id="log-ticks"></span><span class="lw-total"></span></div>
+      <div id="log-week" class="log-week"></div>
+      <div class="log-legend"><span class="legend-key night" data-i18n="log.legendNight">Night</span><span class="legend-key nap" data-i18n="log.legendNaps">Naps</span><span class="log-legend-hint" data-i18n="log.tapDay">Tap a day to see it below</span></div>
+    </div>
     <div id="log-list" class="log-list"></div>
   </section>
 
@@ -303,6 +338,10 @@
       <span class="topbar-title" data-i18n="trends.title">Trends</span>
       <span class="topbar-spacer"></span>
     </header>
+    <!-- "Last night" card and "today so far" (#32), first on Trends for parents and consultants
+         (#311; it was on Today and the consultant's log). Filled by renderDashboard(); read-only;
+         refreshed every 60 s while Trends is shown (openTrends). -->
+    <section id="dash-main" class="dash" aria-live="polite" hidden></section>
     <div class="trends-controls">
       <div class="dash-toggle" id="trends-days" role="group" data-i18n-aria="trends.daysAria" aria-label="Period">
         <button type="button" data-days="7" data-i18n="trends.days7">7 days</button>
@@ -412,10 +451,33 @@
     </div>
   </section>
 
-  <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends and Ask.
-       Fixed at the bottom, shown by show() on those four screens only. The current tab gets
+  <!-- ===== More (#310, "Quiet night" slice 3): what was scattered, listed by name. Opened by
+       the More tab (openMore). A parent sees the babies (to switch) and Add a baby; a consultant
+       sees "My families" in their place. Rows keep the ids the log's chips had. ===== -->
+  <section id="view-more" class="view" hidden>
+    <h1 class="more-title" data-i18n="tabs.more">More</h1>
+    <h2 class="more-label" id="more-baby-name" dir="auto"></h2>
+    <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <button type="button" class="more-row" id="export-csv-btn" data-i18n-title="log.csvTitle" title="Download the sleeps as a CSV file"><span class="more-text" data-i18n="more.csv">Download as CSV</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <div id="more-babies">
+      <h2 class="more-label" data-i18n="more.switchBaby">Switch baby</h2>
+      <!-- One button per baby with access, filled by fillBabyList(); the current one has
+           aria-current="true" and a tick. -->
+      <div id="baby-list" class="baby-list"></div>
+      <button type="button" class="more-row" id="more-add-baby"><span class="more-text" data-i18n="more.addBaby">Add a baby</span><span class="more-chev" aria-hidden="true">›</span></button>
+    </div>
+    <button type="button" class="more-row more-gap" id="more-families" hidden><span class="more-text" data-i18n="clients.title">My families</span><span class="more-chev" aria-hidden="true">›</span></button>
+    <h2 class="more-label" data-i18n="more.you">You</h2>
+    <button type="button" class="more-row" id="more-account"><span class="more-text" data-i18n="account.title">Account</span><span class="more-chev" aria-hidden="true">›</span></button>
+  </section>
+
+  <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends, Ask and More.
+       Fixed at the bottom, shown by show() on those five screens only. The current tab gets
        aria-current="page". Ask is for parents only (chat needs write access); More opens
-       Account until the More screen comes (slice 3). Log, Trends and Ask keep their old ids. ===== -->
+       the More screen (#310). Log, Trends and Ask keep their old ids. ===== -->
   <nav id="tabbar" class="tabbar" data-i18n-aria="tabs.aria" aria-label="Main screens" hidden>
     <button type="button" id="tab-today" data-i18n="tabs.today">Today</button>
     <button type="button" id="log-btn" data-i18n="tabs.log">Log</button>

@@ -52,7 +52,7 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("UNDO_MS"),
   constLine("MISTAP_MINUTES"),
-  ...["toastHome", "toast", "startRequest", "refreshStatus", "drawMainCard", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
+  ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
     "openSleep", "onReopenSleep", "askOverdue", "answerOverdue", "mayHaveLanded"].map(topLevel),
@@ -176,7 +176,9 @@ function sandbox() {
     // The offline queue (#26) has its own tests (tap_queue / tap_time_retry): nothing waits here.
     withQueued: (s) => s, renderSyncStatus() {}, queuedTaps: () => [], keepTap: () => false,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
-    fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    // Today's bars (#311) have their own tests (today_bars.test.cjs, e2e/test_today.py).
+    loadTodayBars() {}, drawTodayBars() {},
+    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`,
     fmtDay: (iso) => iso, fmtDur: (m) => `${m}m`, isParent: () => true, loadThread: async () => {},
     sleepTagsText: () => null, // the where/how text (#21) has its own test
     busy: (btn, on) => { if (btn) btn.disabled = on; },
@@ -342,9 +344,9 @@ test("hideUndo takes an Undo toast away, not a plain one (background, baby switc
   assert.equal(s.$("toast").hidden, false, "a plain message stays");
 });
 
-test("hideUndo is wired to going to the background and to the baby menus", () => {
+test("hideUndo is wired to going to the background and to the baby list on More (#310)", () => {
   assert.match(APP_JS, /visibilitychange", \(\) => \{ if \(document\.visibilityState === "hidden"\) hideUndo\(\); \}\)/);
-  assert.match(APP_JS, /addEventListener\("change", \(ev\) => \{ hideUndo\(\); selectBaby\(ev\.target\.value\)/);
+  assert.match(APP_JS, /\{ hideUndo\(\); show\("main"\); selectBaby\(row\.dataset\.id\); \}/);
 });
 
 // ---------------- delete confirmation (#18) ----------------
