@@ -695,6 +695,7 @@ function selectBaby(id) {
   $("view-main").classList.remove("asleep");
   $("status-label").textContent = t("common.loading");
   $("status-timer").innerHTML = "&nbsp;";
+  $("status-timer").hidden = false; // keeps its space while the status loads
   $("status-since").hidden = true;
   // The last-night card (on Trends since #311), Today's bars and the "Woke up / Fell asleep
   // earlier" link are the previous baby's too: hide them until this baby's own answers
@@ -1078,6 +1079,7 @@ function showStatusFailed() {
   $("big-icon").innerHTML = bigIcon("retry");
   $("status-label").textContent = t("main.statusFailed");
   $("status-timer").innerHTML = "&nbsp;";
+  $("status-timer").hidden = false;
   $("status-since").hidden = true;
   hideEarlierLink();
   renderSyncStatus();
@@ -1112,6 +1114,8 @@ function renderStatus() {
   $("status-label").textContent = since ? t(asleep ? "main.asleep" : "main.awake") : t("main.noSleepYet");
   $("status-since").textContent = since ? t("main.since", { time: fmtTime(since) }) : "";
   $("status-since").hidden = !since;
+  // An empty log has no duration: "No sleep logged yet" alone, as in the reference screen.
+  $("status-timer").hidden = !since;
   // The timer shows whole minutes, rounded down (12 min 59 s is "12m"), so it changes once a
   // minute; the running bar and the "now" mark move on the clock's minute. Checked every
   // second, so neither is ever a minute late.
@@ -1163,7 +1167,7 @@ function drawTodayBars() {
   const box = $("today-bars"), data = state.todayBars;
   if (!data || data.babyId !== state.baby?.id) { box.hidden = true; return; }
   const bars = todayBars(data.rows, Date.now(), tz());
-  $("bar-ticks").innerHTML = bars.ticks.map((x) => `<span style="inset-inline-start:${x.at}%">${x.label}</span>`).join("");
+  $("bar-ticks").innerHTML = bars.ticks.map((x) => `<span style="left:${x.at}%">${x.label}</span>`).join("");
   drawBarTrack($("bar-today"), bars.today.segments, bars.today.marker);
   drawBarTrack($("bar-yesterday"), bars.yesterday.segments, null);
   // An empty Today says so at its end; an empty Yesterday says so in the line under it.
@@ -1174,10 +1178,11 @@ function drawTodayBars() {
   box.hidden = false;
 }
 /** One bar's pieces (nap: violet, night: grey, by the row's own flag) and, on Today's, the
- *  mark at now. Positions are percentages from the bar's start (its right end in Hebrew). */
+ *  mark at now. Positions are percentages from the bar's left end: time runs left to right in
+ *  Hebrew too, like the Trends charts' time axis (the rows themselves are mirrored). */
 function drawBarTrack(el, segments, marker) {
-  el.innerHTML = segments.map((x) => `<span class="bar-seg ${x.night ? "night" : "nap"}${x.running ? " running" : ""}" style="inset-inline-start:${x.left}%;width:${x.width}%"></span>`).join("")
-    + (marker == null ? "" : `<span class="bar-now" style="inset-inline-start:${marker}%"></span>`);
+  el.innerHTML = segments.map((x) => `<span class="bar-seg ${x.night ? "night" : "nap"}${x.running ? " running" : ""}" style="left:${x.left}%;width:${x.width}%"></span>`).join("")
+    + (marker == null ? "" : `<span class="bar-now" style="left:${marker}%"></span>`);
 }
 /** "3 naps 3h 03m · night 11h 10m · 1 waking", or "no naps", from yesterdayLine's numbers;
  *  null for no line. While that night is still running (no night numbers yet): naps only. */

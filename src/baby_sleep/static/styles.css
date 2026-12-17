@@ -206,20 +206,20 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 .sync-status::before { content: "⟳ "; }
 
 /* Today's and yesterday's bars (#311): name | 07:00-to-07:00 track | note, the hour marks above
-   the track. Naps in the chart violet, nights in the chart grey (the same variables as Trends,
+   the track. The rows mirror in Hebrew, but time on the track runs left to right (app.js uses
+   `left`), as on the Trends charts. Naps in the chart violet, nights in the chart grey (the same variables as Trends,
    so night mode turns them red and amber). */
 .today-bars { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) 4.6em; column-gap: 10px; padding: 0 8px 10px; }
 .bar-ticks-row, .bar-row { display: contents; }
 .bar-ticks { position: relative; height: 1.2em; font-size: .75rem; color: var(--muted); }
 .bar-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
-[dir="rtl"] .bar-ticks span { transform: translateX(50%); }
 .bar-name, .bar-note { font-size: .875rem; min-height: 30px; display: flex; align-items: center; white-space: nowrap; overflow: hidden; }
 .bar-note { justify-content: flex-end; color: var(--muted); }
 .bar-row-past .bar-name { color: var(--muted); }
 .bar-track { position: relative; align-self: center; height: 8px; background: var(--line); border-radius: 3px; }
 .bar-seg { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; background: var(--chart-naps); }
 .bar-seg.night { background: var(--chart-night); }
-.bar-now { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-inline-start: -1px; background: var(--text); }
+.bar-now { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; background: var(--text); }
 .yesterday-line {
   grid-column: 1 / -1; margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--line);
   font-size: .875rem; color: var(--text);
@@ -241,7 +241,9 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 .big-icon { display: inline-flex; line-height: 0; }
 /* The two links under it: one at each end of the line. */
 .big-links { display: flex; justify-content: space-between; column-gap: 12px; }
-.earlier-link { font-size: .95rem; text-align: start; }
+/* One line each, also at 320 px and in Hebrew: a link that wraps while its text loads makes
+   the big button jump on a baby switch (#108), so the text shrinks a little on narrow phones. */
+.earlier-link { font-size: clamp(.8rem, 4.1vw, .95rem); white-space: nowrap; text-align: start; }
 /* While the selected baby's answers load after a switch: invisible (can't be focused or
    tapped, screen readers skip it) but keeping its space, so the big button and what's below
    don't jump. The "Earlier" link waits for the status (#95); the last-night card (empty,

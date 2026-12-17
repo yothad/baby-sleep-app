@@ -29,7 +29,7 @@ QA_CONSULTANT = "qa.consultant@example.com"
 # The bars' segments as drawn: [track, kind ("nap" / "night"), left %], in page order.
 SEGMENTS_JS = """() => ["bar-today", "bar-yesterday"].flatMap((id) =>
   [...document.querySelectorAll(`#${id} .bar-seg`)].map((s) => [
-    id, s.classList.contains("night") ? "night" : "nap", parseFloat(s.style.insetInlineStart)]))"""
+    id, s.classList.contains("night") ? "night" : "nap", parseFloat(s.style.left)]))"""
 
 
 def _fmt_dur(minutes: float) -> str:
@@ -189,6 +189,7 @@ def test_an_empty_log_says_no_sleep_yet_and_no_naps(app: App) -> None:
     page = app.open(family.parent)
     expect(page.locator("#status-label")).to_have_text(en("main.noSleepYet"))
     expect(page.locator("#status-since")).to_be_hidden()
+    expect(page.locator("#status-timer")).to_be_hidden()  # no duration to show
     expect(page.locator("#bar-today .bar-seg")).to_have_count(0)
     expect(page.locator("#bar-today-note")).to_have_text(en("today.noNaps"))
     expect(page.locator("#yesterday-line")).to_have_text(en("today.noNaps"))
@@ -284,6 +285,14 @@ def test_today_is_finger_sized_and_fits_small_phones(app: App, lang: str, width:
         for el in shown:
             box = page.locator(el).bounding_box()
             assert box and box["x"] >= -0.5 and box["x"] + box["width"] <= width + 0.5, (el, box)
+        # The two links stay on one line each (a wrapping one moved the button, #108).
+        for link in page.locator(".big-links button:visible").all():
+            box = link.bounding_box()
+            assert box and box["height"] < 50, (state, box)
+        # Time runs left to right on the bars in Hebrew too, as on the Trends charts.
+        marks = page.locator("#bar-ticks span").all()
+        ticks = [b["x"] for b in (m.bounding_box() for m in marks) if b]
+        assert ticks == sorted(ticks) and len(ticks) == 5, ticks
         if state == "awake":
             page.click("#big-btn")
             expect(page.locator("#big-btn")).to_have_class(re.compile("sleeping"))
