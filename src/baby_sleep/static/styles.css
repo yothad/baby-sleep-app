@@ -654,6 +654,8 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
 .start-text strong { color: var(--text); font-weight: 500; }
 .start-note { color: var(--muted); font-size: .85rem; line-height: 1.4; margin: 0; text-align: center; }
 #have-invite-hint { margin-top: 20px; }
+/* "Connecting…" / "Still can't connect" under "Try again": apart from the button (QA on #346). */
+#offline-status { margin-top: 14px; }
 /* Log in / Sign up: two tabs on a hairline, the chosen one underlined in the action colour. */
 .start .tabs { background: none; border-radius: 0; padding: 0; margin: 0 0 20px; border-bottom: 1px solid var(--line); }
 .start .tab { border-radius: 0; padding: 10px 8px; margin-bottom: -1px; border-bottom: 2px solid transparent; min-width: 0; }

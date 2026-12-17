@@ -1,6 +1,6 @@
 {
   "app.title": "יומן שינה",
-  "auth.tagline": "כפתור אחד לתיעוד השינה של התינוק. משתפים את היומן עם בן/בת הזוג ועם יועץ/ת השינה.",
+  "auth.tagline": "כפתור אחד לתיעוד השינה של התינוק/ת. משתפים את היומן עם בן/בת הזוג ועם יועץ/ת השינה.",
   "lang.other": "English",
   "common.dismiss": "סגירה",
   "common.optional": "(לא חובה)",
@@ -55,7 +55,7 @@
   "nightMode.off": "כבוי",
   "role.parent": "הורה",
   "role.consultant": "יועץ/ת שינה",
-  "role.parentHint": "תיעוד השינה של התינוק שלי",
+  "role.parentHint": "תיעוד השינה של התינוק/ת שלי",
   "role.consultantHint": "מעקב אחרי יומני משפחות",
   "role.partner": "בן/בת זוג",
   "role.parentWord": "הורה",

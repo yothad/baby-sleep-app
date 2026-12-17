@@ -201,3 +201,15 @@ def test_start_screen_rules_use_only_variables() -> None:
     assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(\s*\d", block)
     # Fields 52 px tall.
     assert re.search(r"\.start input[^{]*\{[^}]*min-height: 52px", block)
+
+
+@pytest.mark.parametrize("key", NEW_KEYS)
+def test_hebrew_says_baby_the_screens_way(key: str) -> None:
+    """The start screens say "התינוק/ת" (QA on #346): the new lines use the same form."""
+    assert not re.search(r"התינוק(?!/ת)", HE[key]), HE[key]
+
+
+def test_a_gap_between_the_status_line_and_try_again() -> None:
+    """Offline: "Still can't connect" doesn't touch "Try again" (QA on #346)."""
+    css = (STATIC / "styles.css").read_text("utf-8")
+    assert re.search(r"#offline-status\s*\{[^}]*margin-top:\s*1[2-9]px", css)
