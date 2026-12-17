@@ -576,7 +576,7 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).

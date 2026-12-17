@@ -33,7 +33,7 @@ export function hourIn(date, timeZone) {
 }
 
 /** Is `hour` (0-23, the baby's clock) in the night? From `start` up to, not including,
- *  `end`; the night may cross midnight (20 to 6) or not (1 to 5). */
+ *  `end`; the night may cross midnight (19 to 7) or not (1 to 5). */
 export function isNight(hour, start = NIGHT_START_H, end = NIGHT_END_H) {
   return start <= end ? hour >= start && hour < end : hour >= start || hour < end;
 }
