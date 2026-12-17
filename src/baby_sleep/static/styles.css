@@ -691,7 +691,7 @@ html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
   background: transparent; color: var(--text); font-size: .95rem;
 }
 /* The first day on Today (#317): one line under "No sleep logged yet". */
-.status-first { margin: 6px 0 0; color: var(--muted); font-size: 1rem; line-height: 1.45; }
+.status-first { margin: 2px 0 0; color: var(--muted); font-size: .875rem; line-height: 1.3; }
 /* ---------- end of start screens (#317) ---------- */
 
 /* ---- chat ---- */
