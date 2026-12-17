@@ -77,7 +77,7 @@ const CODE = [
     "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
-    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
+    "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen", "endedMeanwhile",
     // The offline queue (#26).

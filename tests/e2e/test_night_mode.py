@@ -39,6 +39,26 @@ COLOURS_JS = """() => {
   return out;
 }"""
 
+# Every colour the trends charts draw with (SVG fill and stroke), for the visible shapes.
+CHART_COLOURS_JS = """() => {
+  const out = [];
+  for (const el of document.querySelectorAll("#trends-charts svg *")) {
+    // A shape with no width and no height draws nothing (the legend's scrollbar, shown only
+    // when it overflows). Grid and axis lines have one of the two and are checked.
+    const box = el.getBoundingClientRect();
+    if (!el.checkVisibility() || (box.width === 0 && box.height === 0)) continue;
+    const cs = getComputedStyle(el);
+    for (const prop of ["fill", "stroke"]) {
+      const m = /rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?\\)/.exec(cs[prop]);
+      if (!m || m[4] === "0") continue;
+      const chart = el.closest(".trend-card").dataset.chart;
+      const who = el.tagName + "." + (el.getAttribute("class") || "") + " in " + chart;
+      out.push([who + " " + prop, +m[1], +m[2], +m[3]]);
+    }
+  }
+  return out;
+}"""
+
 
 def _at(page: Page, hour: int, minute: int = 0, tz: ZoneInfo = TZ) -> None:
     """Set the clock to ``hour``:``minute`` today in ``tz`` (the baby's timezone; the
@@ -124,8 +144,8 @@ def test_the_choice_in_account(app: App) -> None:
 
 def test_no_blue_green_or_white_at_night(app: App) -> None:
     """On the main screen, the add sheet, the log (with a night and a nap), a sleep's sheet with
-    a comment (#314), More and the Account sheet, every colour drawn at night has red >= green
-    >= blue."""
+    a comment (#314), More, the Account sheet and Trends with its charts drawn (#315), every
+    colour drawn at night has red >= green >= blue."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
     family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
@@ -167,6 +187,16 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
     page.click("#more-account")
     expect(page.locator("#account-dialog")).to_be_visible()
     check("account")
+    page.click("#account-close")
+    # Trends (#315), with the charts drawn: the page's colours and the charts' own (SVG fills
+    # and strokes, the night and nap bars with their gap included).
+    page.click("#trends-btn")
+    expect(page.locator(".trend-card .main-svg").first).to_be_visible()
+    check("trends")
+    drawn = page.evaluate(CHART_COLOURS_JS)
+    assert len(drawn) > 10
+    bad = [r for r in drawn if not r[1] >= r[2] >= r[3]]
+    assert bad == [], f"trends charts: not red or amber: {bad[:5]}"
 
 
 @pytest.mark.parametrize("width", [320, 360])

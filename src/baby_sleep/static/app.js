@@ -48,7 +48,7 @@ function chartColors() {
   return {
     night: cssColor("--chart-night"), naps: cssColor("--chart-naps"), center: cssColor("--text"),
     band: `rgba(${muted.split(" ").join(", ")}, 0.18)`, grid: cssColor("--line"), axis: cssColor("--muted"),
-    surface: cssColor("--surface"), surface2: cssColor("--surface-2"),
+    surface: cssColor("--surface"), surface2: cssColor("--surface-2"), bg: cssColor("--bg"),
   };
 }
 
@@ -61,7 +61,7 @@ const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "
 // The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
 const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
-  members: null, openSleep: null, dashTimer: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
+  members: null, openSleep: null, dashTimer: null, dashShown: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
   prompt: null, promptsShown: new Set(), addingFor: null };
@@ -603,7 +603,7 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -713,6 +713,7 @@ function selectBaby(id) {
   // arrive, so a slow or failed request never leaves one baby's numbers under another
   // baby's name (#95).
   holdCardSpace($("dash-main"));
+  forgetCard();
   state.todayBars = null;
   drawTodayBars();
   hideEarlierLink();
@@ -2059,28 +2060,36 @@ function calendarDays() {
 }
 
 async function renderDashboard(el) {
+  forgetCard(); // until this baby's answers arrive (or if they fail), nothing to redraw
   // Only the newest render for the baby still selected may touch the card (#88): each
   // card element is its own kind, so the main screen's and the log's don't cancel out.
   const stale = startRequest(el);
   let data, week, hints;
+  // One GET /stats/compare for the card's "This week" block and Trends' headline (#315).
+  const weekRequest = api(babyPath("/stats/compare")).then((r) => r.week, () => null);
+  showHeadline(weekRequest);
   try {
     // The week comparison (#34) and the data-quality hints (#36) are optional: if only
     // they fail, the card still shows.
     [data, week, hints] = await Promise.all([
       api(babyPath(`/stats?days=${DASH_DAYS}`)),
-      api(babyPath("/stats/compare")).then((r) => r.week, () => null),
+      weekRequest,
       api(babyPath(`/stats/hints?days=${DASH_DAYS}`)).catch(() => null),
     ]);
   } catch {
     if (stale()) return;
     releaseCardSpace(el);
     el.hidden = true; // the card is extra: never block the screen on it
+    syncCenterSwitch(); // no card averages now: the switch is for the charts only
     return;
   }
   if (stale()) return;
   fillDashboard(el, data, week, hints);
 }
 function fillDashboard(el, data, week, hints) {
+  // The card's answers and whose they are, so Trends' median / mean switch (#315) redraws it
+  // without fetching (redrawCard), and never for another baby.
+  state.dashShown = { babyId: state.baby?.id, el, data, week, hints };
   // The card already says "n of 7 days complete" for the same 7 days; the week block
   // doesn't repeat it when it has nothing else to say (sparse data).
   const cardCount = !!data.summary && data.summary.days === week?.days;
@@ -2089,11 +2098,8 @@ function fillDashboard(el, data, week, hints) {
   releaseCardSpace(el);
   el.hidden = !html;
   el.innerHTML = html;
-  // Mean / median: remembered on this phone; re-renders without fetching again.
-  el.querySelectorAll(".dash-toggle button").forEach((b) => b.addEventListener("click", () => {
-    store.set("dashCenter", b.dataset.center);
-    fillDashboard(el, data, week, hints);
-  }));
+  syncCenterSwitch();
+  // Mean / median: the one switch on Trends (#trends-center, #315) re-fills the card from dashShown.
 }
 
 function dashStat(label, value, typical) {
@@ -2121,10 +2127,8 @@ function dashboardHtml(data, unsaved = null) {
     // "Last night" = the night that started yesterday evening. Until that night is over
     // (SLEEP_METRICS §6) the newest completed night is older, so it's shown with its date.
     const title = sum.end === yesterday ? t("card.lastNight") : t("card.nightOf", { day: fmtSleepDay(sum.end) });
-    const toggle = showTypical ? `<div class="dash-toggle" role="group" aria-label="${t("card.toggleAria")}">${
-      ["median", "mean"].map((c) => `<button type="button" data-center="${c}" aria-pressed="${c === center}">${t(c === "mean" ? "card.mean" : "card.median")}</button>`).join("")}</div>` : "";
     const val = (v, fmt) => (v == null ? "–" : fmt(v));
-    parts.push(`<div class="dash-head"><h3>${title}</h3>${toggle}</div>
+    parts.push(`<div class="dash-head"><h3>${title}</h3></div>
       <dl class="dash-grid">
         ${dashStat(t("card.bedtime"), val(night.bedtime, fmtHm), typ("bedtime", fmtHm))}
         ${dashStat(t("card.wokeUp"), val(night.wake_time, fmtHm), typ("wake_time", fmtHm))}
@@ -2157,6 +2161,18 @@ function dashboardHtml(data, unsaved = null) {
   return parts.join("");
 }
 
+/** Trends' median / mean switch (#315): the card again from its last answers, only if they are
+ *  the baby on screen's. A consultant who moved from one family to another never sees the
+ *  first family's numbers by tapping the switch. */
+function redrawCard() {
+  const d = state.dashShown;
+  if (d && d.babyId === state.baby?.id) fillDashboard(d.el, d.data, d.week, d.hints);
+}
+/** Forget the card's answers: while a new render loads, on a baby switch and on signing out. */
+function forgetCard() {
+  state.dashShown = null;
+}
+
 // ---------------- a stop shown but not saved yet (#199) ----------------
 // A consultant's read never saves anything, so a forgotten sleep past its automatic stop
 // shows stopped in their log (#176) while the card's numbers, from the saved stats, leave it
@@ -2184,6 +2200,16 @@ function unsavedStopHtml(stop) {
 /** "25m" / "1h 05m" for clock times and durations; "0.7" for wakings per night. */
 const changeSize = (ch) => (ch.kind === "count" ? fmtNum(Math.abs(ch.diff)) : fmtDur(Math.abs(ch.diff)));
 
+/** One change in plain words: "Night sleep up 48m", "1 more waking a night". Also the Trends
+ *  headline's phrases (#315), so the two always say the same. */
+function changeText(ch) {
+  const dir = ch.direction ?? "none"; // none: a number missing on one side
+  const size = dir === "up" || dir === "down" ? changeSize(ch) : "";
+  // Wakings are counted: "1 more waking", "2 more wakings" (tn picks the plural form).
+  const key = `week.${ch.metric}.${dir}`;
+  return ch.kind === "count" && size ? tn(key, Math.abs(ch.diff), { size }) : t(key, { size });
+}
+
 /** One comparison: its plain-words lines, or "last week: 2 of 7 days complete" when the
  * earlier period has too few complete days to compare with. */
 function comparisonHtml(c) {
@@ -2192,14 +2218,7 @@ function comparisonHtml(c) {
     const short = t(`week.baselineComplete.${c.against}`, { n: c.complete_days, days: c.days });
     return `${title}<p class="dash-note">${short} · ${t("week.tooFew")}</p>`;
   }
-  const lines = c.changes.map((ch) => {
-    const dir = ch.direction ?? "none"; // none: a number missing on one side
-    const size = dir === "up" || dir === "down" ? changeSize(ch) : "";
-    // Wakings are counted: "1 more waking", "2 more wakings" (tn picks the plural form).
-    const key = `week.${ch.metric}.${dir}`;
-    const text = ch.kind === "count" && size ? tn(key, Math.abs(ch.diff), { size }) : t(key, { size });
-    return `<li class="change-${dir}">${text}</li>`;
-  });
+  const lines = c.changes.map((ch) => `<li class="change-${ch.direction ?? "none"}">${changeText(ch)}</li>`);
   return `${title}<ul class="dash-changes">${lines.join("")}</ul>`;
 }
 
@@ -2228,7 +2247,7 @@ const TRENDS_PERIODS = [7, 14, 30];
 // Plotly settings for a phone: no toolbar, no zoom or pan (a swipe scrolls the page), and
 // every number is also written above its chart, so nothing is only in the tap-up box.
 const PLOTLY_CONFIG = { displayModeBar: false, responsive: true, scrollZoom: false, doubleClick: false };
-const trends = { days: 7, data: null, typical: null, plotly: null, figures: null };
+const trends = { days: 7, data: null, typical: null, plotly: null, figures: null, averages: false };
 // Charts are drawn with fixed colours, so when the look changes (night mode) an open trends
 // screen is drawn again with the page's new ones.
 themeChanged = () => { if (trends.data && trends.plotly && !$("view-trends").hidden) drawTrends(); };
@@ -2258,6 +2277,7 @@ function trendsTick(d, days) {
 
 function openTrends() {
   show("trends");
+  $("trends-headline").hidden = true; // until this opening's answer (showHeadline)
   // The "Last night" card first (#32; here since #311, for parents and consultants). Its wake
   // window is "as of" the server's clock: refreshed every minute while Trends is shown (show()
   // stops it on any other screen).
@@ -2269,12 +2289,36 @@ function openTrends() {
   loadTrends();
 }
 
+/** The headline (#315): this week vs last week, from the card's own GET /stats/compare
+ *  (`weekRequest`, renderDashboard: one request per opening, then once a minute with the card;
+ *  the 7 / 14 / 30 tabs don't change it). Hidden while Trends opens (openTrends), when the
+ *  request fails (null) and when there isn't enough to compare (buildHeadline in trends.js). */
+async function showHeadline(weekRequest) {
+  const stale = startRequest("headline");
+  let week, figures;
+  try {
+    [week, figures] = await Promise.all([weekRequest, import("/trends.js")]);
+  } catch {
+    week = null; // trends.js didn't load: the headline is extra, never block the screen on it
+  }
+  if (stale()) return;
+  const box = $("trends-headline");
+  const h = week ? figures.buildHeadline(week, { phrase: changeText, translate: (key) => t(key) }) : null;
+  box.hidden = !h;
+  if (!h) return;
+  const small = box.querySelector(".headline-small");
+  box.querySelector(".headline-big").textContent = h.big;
+  small.textContent = h.small;
+  small.hidden = !h.small;
+}
+
 /** Fetch the window (and the typical range), load the chart code, then draw. */
 async function loadTrends() {
   const stale = startRequest("trends");
   trends.data = null;
   $("trends-charts").innerHTML = "";
-  $("trends-center").hidden = true;
+  trends.averages = false;
+  syncCenterSwitch();
   $("trends-faded").hidden = true;
   $("trends-retry").hidden = true;
   $("trends-note").textContent = t("common.loading");
@@ -2303,10 +2347,22 @@ async function loadTrends() {
 /** "Couldn't load the charts" with Try again, instead of the charts. */
 function showTrendsFailed() {
   $("trends-charts").innerHTML = "";
-  $("trends-center").hidden = true;
+  trends.averages = false;
+  syncCenterSwitch();
   $("trends-faded").hidden = true;
   $("trends-note").textContent = t("trends.loadFailed");
   $("trends-retry").hidden = false;
+}
+
+/** The median / mean switch (#315) is shown when it changes something: the charts have an
+ *  average line, or the "Last night" card has its averages (also while the charts load or
+ *  after they failed, so the card's numbers can still be switched). */
+function syncCenterSwitch() {
+  const d = state.dashShown;
+  const card = d && d.babyId === state.baby?.id ? d.data?.summary : null;
+  const cardAverages = !!card && card.complete_days >= DASH_MIN_COMPLETE;
+  $("trends-center").hidden = !(trends.averages || cardAverages);
+  markPressed("trends-center", "center", dashCenter());
 }
 
 /** Show which button of a toggle group is on. */
@@ -2330,7 +2386,8 @@ function drawTrends() {
   const notes = [t("card.complete", { n: built.complete, days: built.days })];
   if (!built.enough) notes.push(t("card.tooFew"));
   $("trends-note").textContent = notes.join(" · ");
-  $("trends-center").hidden = !built.enough;
+  trends.averages = built.enough;
+  syncCenterSwitch();
   $("trends-faded").hidden = !built.faded;
   markPressed("trends-center", "center", center);
   try {
@@ -4252,11 +4309,13 @@ $("trends-days").addEventListener("click", (ev) => {
   store.set("trendsDays", String(days));
   loadTrends();
 });
+// The one median / mean switch on Trends (#315): the charts and the "Last night" card above them.
 $("trends-center").addEventListener("click", (ev) => {
   const center = ev.target.closest("button")?.dataset.center;
-  if (!center || !trends.data) return;
+  if (!center) return;
   store.set("dashCenter", center);
-  drawTrends();
+  if (trends.data) drawTrends();
+  redrawCard();
 });
 $("weekly-btn").addEventListener("click", openWeekly);
 $("weekly-back").addEventListener("click", onWeeklyBack); // to the Log or More (#313)
