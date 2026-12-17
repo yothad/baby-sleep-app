@@ -4,6 +4,25 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
+## 0.4.0 — 17 Dec 2026 (#TBD)
+
+**Features**
+- The "Quiet night" redesign ([PRD 0002](docs/prd/0002-306-quiet-night-redesign.md), #306): five tabs (Today, Log, Trends, Ask, More) (#328), day colours and 44 px controls (#321), a More screen with the baby's name and an add-baby row (#331), a new Today with the day's bars (#335), the log as one week of bars (#338) with new rows and day headers (#340), new sheets and Add several (#341), Trends with a this-week headline (#342), start screens (#346), weekly summary and Ask (#347), family, invite and account (#348), the consultant's screens with "days left" (#349), and line icons in place of emoji (#350)
+- Night mode: from the baby's 19:00 to 07:00 the whole app turns dim red and amber (#305)
+
+**Fixes**
+- A new sign-in with an email already linked to another account gets a clear refusal instead of taking the account over, and an email change that clashes keeps the old email and tells the person (#289)
+- Two saves at the same moment no longer leave overlapping sleeps (#300)
+- The log's day totals match the dashboard to the minute (#333, closes #92 with #340)
+- A family member or invitation with a reserved email domain no longer breaks the family list (500) (#325); a comment on a sleep deleted at the same moment gets 404, not 500 (#327)
+- `baby_members.comments_seen_at` has a database default, so a rollback to an older version can still add members (#329, a migration that runs on deploy)
+
+**Chatbot:** no chatbot logic changed (a clock fix in its tests, #288).
+
+**Behind the scenes:** read-only Render and Supabase checks from the shell for the agents (#304); browser tests that pass at any hour (#337, #351); the nightly token-use report (#345); model and effort per agent (#323, #343, closes #190); agent rules, roadmap, PRDs, decision records and `APP_LOGIC.md` (#268, #278, #285, #287, #292, #307); setup docs (#290, #298); token-use analysis (#302).
+
+**Dependencies:** unchanged.
+
 ## 0.3.0 — 15 Dec 2026 (#267)
 
 **Features**
