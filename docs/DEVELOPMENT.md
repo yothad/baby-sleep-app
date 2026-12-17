@@ -231,13 +231,13 @@ Each agent file sets its model (and, where it helps, its reasoning effort) in it
 | developer | `opus` | not set (the session's level) |
 | reviewer | `opus` | `high` (on trial, see below) |
 | security-privacy | `opus` | `high` (on trial, see below) |
-| spec | `fable` | not set (the session's level) |
-| analyst | `fable` | not set (the session's level) |
+| spec | `claude-fable-5-2` | not set (the session's level) |
+| analyst | `claude-fable-5-2` | not set (the session's level) |
 | QA | `sonnet` | `medium` |
 | release | `opus` | not set (the session's level) |
 | orchestrator | not set: the session's model, unchanged until the test in §9 of the analysis | n/a |
 
-Accepted values are in Claude Code's [subagent documentation](https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields). The aliases move to a new version when one comes out. `.claude/commands/agent-cycle.md` must not pass a `model` when it starts an agent: that would override the frontmatter. Changing these lines changes the agents' rules, so Yotam merges it.
+Accepted values are in Claude Code's [subagent documentation](https://code.claude.com/docs/en/sub-agents#supported-frontmatter-fields). The aliases (`opus`, `sonnet`) move to a new version when one comes out; spec and analyst use the full ID `claude-fable-5-2` so they stay on Fable 5.2 (the `fable` alias gives Fable 5 in some sessions). `.claude/commands/agent-cycle.md` must not pass a `model` when it starts an agent: that would override the frontmatter. Changing these lines changes the agents' rules, so Yotam merges it.
 
 **Check after about three nights (set 17 Dec 2026):** compare the reviewer's and security-privacy's tokens and list cost per night, and what they found (must-fix points, review rounds, bugs caught), on the nights with `effort: high` against the nights before (the totals #303 records). Then keep `high` or remove the line.
 
