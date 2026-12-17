@@ -547,6 +547,18 @@ def list_sessions(
     return list(db.scalars(q))
 
 
+def whole_minutes(row: SleepSession) -> int | None:
+    """The sleep's length in whole minutes, or None while it is open (#92).
+
+    Rounded per sleep by ``Interval.minutes``, the same rule as the daily stats and the
+    Excel "Daily totals" sheet, so a sleep day's rows add up to exactly its ``/stats`` totals
+    (adding exact minutes and rounding the sum once can be 1-2 minutes off).
+    """
+    if row.end_at is None:
+        return None
+    return Interval(row.start_at, row.end_at).minutes
+
+
 def sleep_labels(
     db: Session, baby: Baby, rows: list[SleepSession], now: datetime | None = None
 ) -> dict[uuid.UUID, SleepLabel]:
