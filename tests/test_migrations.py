@@ -543,3 +543,82 @@ def test_unread_comments_backfill_and_round_trip(db_url: str) -> None:
             assert rls is True
     finally:
         engine.dispose()
+
+
+SEEN_DEFAULT_REV, BEFORE_SEEN_DEFAULT = "9608866f05a9", "8dfc8ba11f56"
+
+
+def test_comments_seen_at_has_a_database_default(db_url: str) -> None:
+    """9608866f05a9 (#266) gives baby_members.comments_seen_at a database default (now).
+    Code that doesn't know the column (v0.2.1, after a Render rollback) inserts members
+    without it; that insert must work, with the column set to about now and still NOT NULL.
+    Down removes only the default (the column and its values stay); up puts it back."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        members = table(
+            "baby_members",
+            column("id", Uuid()),
+            column("baby_id", Uuid()),
+            column("user_id", Uuid()),
+            column("role", SAEnum("parent", "consultant", name="member_role")),
+            column("created_at", UTCDateTime()),
+            column("updated_at", UTCDateTime()),
+            column("comments_seen_at", UTCDateTime()),
+        )
+        with Session(engine) as db:
+            baby_id = db.scalars(select(BabyMember.baby_id)).first()
+            assert baby_id is not None
+
+        def add_member_like_v021() -> uuid.UUID:
+            """A new user, then a baby_members row with only the columns v0.2.1 knows."""
+            with Session(engine) as db:
+                user = User(email=f"{uuid.uuid4().hex}@x.com", display_name="New")
+                db.add(user)
+                db.commit()
+                user_id = user.id
+            member_id = uuid.uuid4()
+            now = datetime.now(UTC)
+            with engine.begin() as c:
+                c.execute(
+                    members.insert().values(
+                        id=member_id,
+                        baby_id=baby_id,
+                        user_id=user_id,
+                        role="consultant",
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+            return member_id
+
+        def seen_at(member_id: uuid.UUID) -> datetime:
+            with engine.connect() as c:
+                return c.execute(
+                    select(members.c.comments_seen_at).where(members.c.id == member_id)
+                ).scalar_one()
+
+        def nullable() -> bool:
+            cols = {c["name"]: c for c in inspect(engine).get_columns("baby_members")}
+            return bool(cols["comments_seen_at"]["nullable"])
+
+        before = datetime.now(UTC)
+        new_id = add_member_like_v021()
+        after = datetime.now(UTC)
+        # CURRENT_TIMESTAMP on SQLite has whole seconds only, hence the one-second leeway.
+        assert before - timedelta(seconds=1) <= seen_at(new_id) <= after + timedelta(seconds=1)
+        assert nullable() is False
+
+        count = _counts(engine)["baby_members"]
+        command.downgrade(cfg, BEFORE_SEEN_DEFAULT)
+        assert _counts(engine)["baby_members"] == count
+        assert nullable() is False  # the column and NOT NULL stay; only the default goes
+        with pytest.raises(IntegrityError):
+            add_member_like_v021()
+        command.upgrade(cfg, SEEN_DEFAULT_REV)
+        add_member_like_v021()
+        assert _counts(engine)["baby_members"] == count + 1
+    finally:
+        engine.dispose()
