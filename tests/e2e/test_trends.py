@@ -165,6 +165,9 @@ def test_chart_library_fails_then_try_again_works(app: App, qa_seed: dict[str, A
     expect(page.locator("#trends-note")).to_have_text(en("trends.loadFailed"))
     expect(page.locator("#trends-retry")).to_be_visible()
     expect(page.locator(".trend-card")).to_have_count(0)
+    # The card still has its averages: the median / mean switch stays for it (#315).
+    expect(page.locator("#dash-main .dash-stat .typical").first).to_be_visible()
+    expect(page.locator("#trends-center")).to_be_visible()
     page.unroute(plotly)
     page.click("#trends-retry")
     expect(page.locator(".trend-card")).to_have_count(4)
@@ -222,6 +225,22 @@ def test_headline_says_what_the_card_says(app: App, qa_seed: dict[str, Any]) -> 
     # One median / mean switch on the screen: the card has none of its own.
     expect(page.locator("#dash-main .dash-toggle")).to_have_count(0)
     expect(page.locator("#trends-center")).to_be_visible()
+
+
+def test_one_compare_request_per_opening(app: App, qa_seed: dict[str, Any]) -> None:
+    """The card and the headline share one GET /stats/compare when Trends opens (QA on #342),
+    and the 30-day tab sends none."""
+    page = app.open(app.auth.people[CONSULTANT])
+    page.locator(f'.client[data-id="{qa_seed["babies"]["full"]}"]').click()
+    expect(page.locator("#view-main")).to_be_visible()
+    sent: list[str] = []
+    page.on("request", lambda r: sent.append(r.url) if "/stats/compare" in r.url else None)
+    page.click("#trends-btn")
+    expect(page.locator("#trends-headline")).to_be_visible()
+    expect(page.locator(".trend-card")).to_have_count(4)
+    page.click('#trends-days [data-days="30"]')
+    expect(page.locator("#trends-note")).to_contain_text("30")
+    assert len(sent) == 1, sent
 
 
 def test_one_switch_drives_the_card_and_the_charts(app: App, qa_seed: dict[str, Any]) -> None:

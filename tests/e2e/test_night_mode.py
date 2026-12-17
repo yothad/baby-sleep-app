@@ -43,9 +43,10 @@ COLOURS_JS = """() => {
 CHART_COLOURS_JS = """() => {
   const out = [];
   for (const el of document.querySelectorAll("#trends-charts svg *")) {
-    // Shapes of no size draw nothing (the legend's scrollbar, shown only when it overflows).
+    // A shape with no width and no height draws nothing (the legend's scrollbar, shown only
+    // when it overflows). Grid and axis lines have one of the two and are checked.
     const box = el.getBoundingClientRect();
-    if (!el.checkVisibility() || box.width === 0 || box.height === 0) continue;
+    if (!el.checkVisibility() || (box.width === 0 && box.height === 0)) continue;
     const cs = getComputedStyle(el);
     for (const prop of ["fill", "stroke"]) {
       const m = /rgba?\\((\\d+), (\\d+), (\\d+)(?:, ([\\d.]+))?\\)/.exec(cs[prop]);
