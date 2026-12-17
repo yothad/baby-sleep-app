@@ -137,7 +137,7 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
         assert bad == [], f"{where}: not red or amber: {bad[:5]}"
 
     check("main")
-    page.get_by_role("button", name=en("main.viewLog")).click()
+    page.get_by_role("button", name=en("tabs.log")).click()
     expect(page.locator("#view-log")).to_be_visible()
     expect(page.locator("#view-log .entry").first).to_be_visible()
     check("log")

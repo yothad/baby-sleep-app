@@ -68,7 +68,7 @@ def test_parent_sees_the_consultants_comments_until_opened(app: App) -> None:
     expect(page.locator("#notes-thread")).to_contain_text("bedtime 19:00")
     expect(log_badge).to_be_hidden()
     page.click("#notes-close")
-    page.click("#log-back")
+    page.click("#tab-today")
     expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#unread-main")).to_be_hidden()
 
@@ -89,6 +89,7 @@ def test_the_consultant_sees_the_parents_reply_and_nobody_their_own(app: App) ->
 
     cons = app.open(consultant)
     cons.locator(f'.client[data-id="{family.baby_id}"]').click()
+    cons.click("#log-btn")  # a consultant lands on Today (#309)
     expect(cons.locator("#view-log")).to_be_visible()
     badge = cons.locator("#unread-log")
     expect(badge.locator(".unread-head strong")).to_have_text(f"💬 {en('unread.count.one')}")

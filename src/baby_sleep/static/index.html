@@ -184,7 +184,9 @@
 
   <!-- ===== Main (parents) ===== -->
   <section id="view-main" class="view" hidden>
+    <!-- "‹ Families": a consultant's way back to "My families" (#309); shown by show(). -->
     <header class="topbar">
+      <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
       <select id="baby-select" data-i18n-aria="field.baby" aria-label="Baby"></select>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
@@ -202,7 +204,11 @@
       </button>
       <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus();
            "pending" keeps it invisible until the selected baby's status has loaded (#95). -->
-      <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
+      <div class="big-links">
+        <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
+        <!-- Add a past sleep: on Today now that Log and Ask are tabs (#309). -->
+        <button class="link earlier-link" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
+      </div>
     </div>
 
     <div id="invite-card" class="nudge" hidden>
@@ -214,18 +220,12 @@
       <button class="nudge-close" id="invite-card-close" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
     </div>
 
-    <nav class="bottom-actions">
-      <button class="btn-small" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
-      <button class="btn-small" id="log-btn" data-i18n="main.viewLog">☰ Log</button>
-      <button class="btn-small" id="chat-btn" data-i18n="main.ask">💬 Ask</button>
-    </nav>
-
     <!-- "n new comments" (#20): comments by others since this parent last opened their thread,
          each linking to its sleep or the general notes. Filled by refreshUnread(). -->
     <div id="unread-main" class="unread" role="status" aria-live="polite" hidden></div>
     <!-- Waiting taps the server refused (the offline queue, Yotam on #231): listed on this phone
          only, for this person and baby, until dismissed. Filled by renderDroppedTaps(). Under
-         the bottom buttons, like the cards below, so the big button never moves for it (#17). -->
+         the big button, like the cards below, so the big button never moves for it (#17). -->
     <div id="dropped-taps" class="nudge dropped-taps" role="status" hidden>
       <div class="nudge-text">
         <strong id="dropped-title"></strong>
@@ -235,8 +235,8 @@
     </div>
 
     <!-- Where and how the baby fell asleep, offered after WAKE UP (#21). Filled by offerSleepTags().
-         Below the bottom buttons, like the card under it: the big button and the three actions
-         stay on screen without scrolling (#17), even on a short phone. -->
+         Below the big button and Add, like the card under it: they stay on screen without
+         scrolling (#17), even on a short phone. -->
     <div id="tags-card" class="tags-card" hidden>
       <div class="tags-head">
         <strong id="tags-title"></strong>
@@ -248,17 +248,15 @@
     </div>
 
     <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
-         Below the bottom buttons, so the big button and the three actions stay on screen
-         without scrolling (#17); scroll down for the card. -->
+         Below the big button, so it stays on screen without scrolling (#17); scroll down
+         for the card. Parents only: the consultant's card is on the log until slice 4 (#309). -->
     <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
   <section id="view-chat" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="chat-back" data-i18n="nav.back">‹ Back</button>
       <span class="topbar-title" data-i18n="chat.title">Sleep assistant</span>
-      <span class="topbar-spacer"></span>
     </header>
     <p class="hint" data-i18n="chat.disclaimer">Answers come from your log and general guidance. Not medical advice. English only for now.</p>
     <div id="chat-list" class="chat-list" aria-live="polite"></div>
@@ -276,14 +274,13 @@
   <!-- ===== Log (parents + consultant) ===== -->
   <section id="view-log" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="log-back" data-i18n="nav.back">‹ Back</button>
+      <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
       <select id="baby-select-log" data-i18n-aria="field.baby" aria-label="Baby"></select>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
     <div class="log-head">
       <h2 class="log-title" data-i18n="log.title">Sleep log</h2>
       <div class="log-actions">
-        <button class="chip" id="trends-btn" data-i18n="log.trends">📊 Trends</button>
         <button class="chip" id="weekly-btn" data-i18n="weekly.open">🗓 Weekly summary</button>
         <button class="chip" id="notes-btn" data-i18n="log.notes">💬 Notes</button>
         <button class="chip" id="family-btn" data-i18n="log.family">👪 Family</button>
@@ -293,7 +290,7 @@
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
     <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
-    <!-- Same card for the consultant, who opens the log instead of the main screen (#32). -->
+    <!-- Same card for the consultant (#32), who has no card on Today until slice 4 (#309). -->
     <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
   </section>
@@ -302,7 +299,7 @@
        Filled by loadTrends() and drawTrends(); the chart library loads only when this screen opens. ===== -->
   <section id="view-trends" class="view" hidden>
     <header class="topbar">
-      <button class="link" id="trends-back" data-i18n="nav.back">‹ Back</button>
+      <button class="link families-open" data-i18n="nav.families" hidden>‹ Families</button>
       <span class="topbar-title" data-i18n="trends.title">Trends</span>
       <span class="topbar-spacer"></span>
     </header>
@@ -414,6 +411,18 @@
       </div>
     </div>
   </section>
+
+  <!-- ===== The tabs (#309, "Quiet night" slice 2): one bar for Today, Log, Trends and Ask.
+       Fixed at the bottom, shown by show() on those four screens only. The current tab gets
+       aria-current="page". Ask is for parents only (chat needs write access); More opens
+       Account until the More screen comes (slice 3). Log, Trends and Ask keep their old ids. ===== -->
+  <nav id="tabbar" class="tabbar" data-i18n-aria="tabs.aria" aria-label="Main screens" hidden>
+    <button type="button" id="tab-today" data-i18n="tabs.today">Today</button>
+    <button type="button" id="log-btn" data-i18n="tabs.log">Log</button>
+    <button type="button" id="trends-btn" data-i18n="tabs.trends">Trends</button>
+    <button type="button" id="chat-btn" data-i18n="tabs.ask">Ask</button>
+    <button type="button" id="tab-more" data-i18n="tabs.more">More</button>
+  </nav>
 
   <!-- ===== Manual entry / edit sheet ===== -->
   <dialog id="manual-dialog" class="sheet">

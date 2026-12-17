@@ -22,11 +22,11 @@ CONSULTANT = "qa.consultant@example.com"
 
 
 def _open_trends_as_consultant(app: App, baby_id: str, lang: str = "en") -> Page:
-    """The active consultant opens the Full Baby's log (no main-screen questions on the
-    way), then the trends screen, and waits for the four charts."""
+    """The active consultant opens the Full Baby (a read-only Today, no questions on the way,
+    #309), then the Trends tab, and waits for the four charts."""
     page = app.open(app.auth.people[CONSULTANT], lang=lang)
     page.locator(f'.client[data-id="{baby_id}"]').click()
-    expect(page.locator("#view-log")).to_be_visible()
+    expect(page.locator("#view-main")).to_be_visible()
     page.click("#trends-btn")
     expect(page.locator("#view-trends")).to_be_visible()
     expect(page.locator(".trend-card .main-svg").first).to_be_visible()
@@ -114,8 +114,8 @@ def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]
     expect(bands).to_have_count(2)  # sleep per day and bedtime
     for text in bands.all_inner_texts():
         assert "not a target" in text
-    # Back to the log.
-    page.click("#trends-back")
+    # To the log, with its tab (#309).
+    page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
 
 

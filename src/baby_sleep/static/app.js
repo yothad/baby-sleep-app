@@ -57,6 +57,8 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary"];
+// The screens with the tab bar, and each one's tab (#309). The other screens have none.
+const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn" };
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
@@ -133,10 +135,26 @@ function hideUndo() {
 }
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  showTabs(view);
   stopLoadingNotice(); // the loading screen is only ever the first one (#137)
   if (view !== "offline") stopOfflineRetry();
   if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
+}
+/** The tab bar (#309): on Today, Log, Trends and Ask only, with the current tab marked
+ *  (aria-current, which the CSS underlines). Ask is for parents only: chat needs write access
+ *  (APP_LOGIC §12). A consultant account gets "‹ Families" in the top bar, back to its list. */
+function showTabs(view) {
+  const current = TABS[view];
+  $("tabbar").hidden = !current;
+  document.body.classList.toggle("has-tabs", Boolean(current)); // room for the bar (styles.css)
+  if (!current) return;
+  for (const id of Object.values(TABS)) {
+    if (id === current) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+  $("chat-btn").hidden = !isParent();
+  for (const link of document.querySelectorAll(".families-open")) link.hidden = !isConsultantAccount();
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
 
@@ -619,7 +637,7 @@ async function route() {
   state.baby = usable.find((b) => b.id === saved) || usable[0];
   fillBabySelects();
   applyTheme(); // the baby's night, now that the baby is known
-  isParent() ? openMain() : openLog();
+  openMain(); // Today, also for a consultant: read-only there (#309)
 }
 
 function fillBabySelects() {
@@ -878,7 +896,7 @@ function openClients() {
     const b = state.me.babies.find((x) => x.id === el.dataset.id);
     selectBaby(b.id);
     if (!b.has_access) return openFamily(); // to extend access
-    b.role === "parent" ? openMain() : openLog();
+    openMain(); // Today, read-only for a consultant (#309)
   }));
 }
 function openAddFamily() {
@@ -940,18 +958,29 @@ function showAddFamilyResult(invs, noteHtml = "") {
   box.hidden = false;
 }
 
-// ---------------- main screen (parents) ----------------
+// ---------------- Today (the main screen) ----------------
+// Parents log here. A consultant gets it read-only (#309): the state and the timer from
+// GET /sleep/status, with no big button, no "…earlier" link, no Add, no invite card, no
+// where/how chips and no question; their "Last night" card stays on the log until slice 4.
+const PARENT_ONLY_TODAY = ["big-btn", "earlier-btn", "manual-btn"];
 async function openMain() {
   show("main");
+  const parent = isParent();
+  for (const id of PARENT_ONLY_TODAY) $(id).hidden = !parent;
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
-  syncTaps(); // taps kept on the phone while offline go now (#26)
-  refreshInviteCard();
+  if (parent) syncTaps(); // taps kept on the phone while offline go now (#26)
+  refreshInviteCard(); // parents only (it checks)
   refreshUnread(); // "n new comments" (#20)
-  checkPrompt(); // "Was this right?" / "Did you forget…?" (#30)
+  checkPrompt(); // "Was this right?" / "Did you forget…?" (#30); parents only (it checks)
   // The card's wake window is "as of" the server's clock: refresh it every minute.
   clearInterval(state.dashTimer);
-  state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
+  if (parent) state.dashTimer = setInterval(drawMainCard, 60_000);
+}
+/** Today's "Last night" card: a parent's only; a consultant's is on the log for now (#309). */
+function drawMainCard() {
+  if (isParent()) renderDashboard($("dash-main"));
+  else $("dash-main").hidden = true;
 }
 // After a failed status, one automatic retry this long after (#96); then "Try again" waits
 // for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
@@ -979,14 +1008,14 @@ async function refreshStatus({ auto = false } = {}) {
     // but it may have run before this answer arrived (review on #107).
     if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
     // The card doesn't need the status: draw this baby's own card (or none) (#95).
-    renderDashboard($("dash-main"));
+    drawMainCard();
     return;
   }
   // Never keep another baby's status: the big button acts on state.status (#89).
   if (stale()) return;
   state.status = withQueued(status); // with any taps still waiting on the phone (#26)
   renderStatus();
-  renderDashboard($("dash-main"));
+  drawMainCard();
 }
 /** Hide the "Woke up / Fell asleep earlier…" link (its text depends on the status) and
  *  empty it, until renderStatus draws it for the selected baby (#95). It keeps its space
@@ -1140,8 +1169,8 @@ const SLEEP_ENDED_MEANWHILE = "This sleep has already ended";
 async function onBigButton() {
   const btn = $("big-btn");
   // A tap is still being saved (or waiting to retry): the button is disabled meanwhile, and
-  // this guards a tap that lands before the page redraws.
-  if (state.tap) return;
+  // this guards a tap that lands before the page redraws. A consultant never has the button.
+  if (state.tap || !isParent()) return;
   btn.disabled = true;
   // No status (it failed to load): the button is "Try again" (#96).
   if (!state.status) {
@@ -2606,11 +2635,9 @@ async function openLog({ keepRange = false } = {}) {
   const keep = keepRange && !$("view-log").hidden && state.log?.babyId === state.baby?.id;
   if (!keep) {
     show("log");
-    $("log-back").hidden = false;
-    $("log-back").textContent = t(isConsultantAccount() ? "nav.families" : "nav.back");
     $("log-list").innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   }
-  // Parents have the card on the main screen; the consultant lands here instead (#32).
+  // Parents have the card on Today; the consultant's is here until slice 4 (#32, #309).
   if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
   refreshUnread(); // "n new comments" in the header (#20)
   // A reload goes back to the oldest point already asked for, however many sleeps that is.
@@ -2822,7 +2849,8 @@ const TAGS_SAVE_TIMEOUT_MS = 10000;
  *  another baby or screen, or a wake-up that may be a mistaken tap (it offers Undo instead). */
 function offerSleepTags(sleep) {
   const card = $("tags-card");
-  if (!sleep) { state.tagsFor = null; card.hidden = true; return; }
+  // Never for a consultant: the chips save to the sleep (#309, a consultant's Today is read-only).
+  if (!sleep || !isParent()) { state.tagsFor = null; card.hidden = true; return; }
   // Saves for this sleep run one after another (queue), so the last tap is what the server
   // keeps. ``saved``: the tags the server has; ``pending``: taps per row not answered yet.
   state.tagsFor = { babyId: sleep.baby_id, sleepId: sleep.id, queue: Promise.resolve(),
@@ -3886,11 +3914,12 @@ $("email-clash-ok").addEventListener("click", () => $("email-clash-dialog").clos
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
 $("chat-btn").addEventListener("click", openChat);
-$("chat-back").addEventListener("click", openMain);
 $("chat-form").addEventListener("submit", onChatSend);
 $("chat-list").addEventListener("click", onChatListClick);
 $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); } });
-$("log-back").addEventListener("click", () => (isConsultantAccount() ? route() : openMain()));
+$("tab-today").addEventListener("click", openMain); // the tabs (#309)
+$("tab-more").addEventListener("click", openAccount); // until the More screen (slice 3)
+document.querySelectorAll(".families-open").forEach((b) => b.addEventListener("click", route));
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
 $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });
 $("manual-form").addEventListener("submit", onSaveManual);
@@ -3927,7 +3956,6 @@ for (const id of UNREAD_BADGES) $(id).addEventListener("click", onUnreadClick); 
 $("notes-form").addEventListener("submit", (ev) => { ev.preventDefault(); postComment(ev.target, $("notes-thread"), { general: true }, $("notes-error")); });
 $("family-btn").addEventListener("click", () => openFamily());
 $("trends-btn").addEventListener("click", openTrends);
-$("trends-back").addEventListener("click", () => openLog());
 $("trends-retry").addEventListener("click", loadTrends);
 $("trends-days").addEventListener("click", (ev) => {
   const days = Number(ev.target.closest("button")?.dataset.days);
