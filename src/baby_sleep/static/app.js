@@ -5,6 +5,7 @@
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
+import { todayBars, yesterdayLine } from "/todaybars.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -60,7 +61,7 @@ const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "
 // The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
 const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
-  members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
+  members: null, openSleep: null, dashTimer: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
   prompt: null, promptsShown: new Set(), addingFor: null };
@@ -138,7 +139,9 @@ function show(view) {
   showTabs(view);
   stopLoadingNotice(); // the loading screen is only ever the first one (#137)
   if (view !== "offline") stopOfflineRetry();
-  if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
+  if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); }
+  // The "Last night" card's minute refresh runs only while Trends is shown (#311).
+  if (view !== "trends") { clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
 /** The tab bar (#309): on Today, Log, Trends, Ask and More only, with the current tab marked
@@ -191,11 +194,6 @@ const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
   return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
-}
-function fmtClock(ms) {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
-  return `${h}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 // ---- datetime-local pickers in the baby's timezone (#12) ----
 // A `datetime-local` value ("2026-12-03T10:00") is a wall-clock time with no zone. The log,
@@ -693,13 +691,19 @@ function selectBaby(id) {
   $("big-btn").classList.remove("sleeping");
   $("big-btn").setAttribute("aria-label", t("common.loading"));
   $("big-text").textContent = t("common.loading");
-  $("big-icon").textContent = "";
+  $("big-icon").innerHTML = "";
+  $("view-main").classList.remove("asleep");
   $("status-label").textContent = t("common.loading");
   $("status-timer").innerHTML = "&nbsp;";
-  // The last-night card and the "Woke up / Fell asleep earlier…" link are the previous
-  // baby's too: hide them until this baby's own answers arrive, so a slow or failed
-  // request never leaves one baby's numbers under another baby's name (#95).
+  $("status-timer").hidden = false; // keeps its space while the status loads
+  $("status-since").hidden = true;
+  // The last-night card (on Trends since #311), Today's bars and the "Woke up / Fell asleep
+  // earlier" link are the previous baby's too: hide them until this baby's own answers
+  // arrive, so a slow or failed request never leaves one baby's numbers under another
+  // baby's name (#95).
   holdCardSpace($("dash-main"));
+  state.todayBars = null;
+  drawTodayBars();
   hideEarlierLink();
   hideUnread(); // the previous baby's "n new comments" (#20)
 }
@@ -989,34 +993,35 @@ function showAddFamilyResult(invs, noteHtml = "") {
 }
 
 // ---------------- Today (the main screen) ----------------
-// Parents log here. A consultant gets it read-only (#309): the state and the timer from
-// GET /sleep/status, with no big button, no "…earlier" link, no Add, no invite card, no
-// where/how chips and no question; their "Last night" card stays on the log until slice 4.
-const PARENT_ONLY_TODAY = ["big-btn", "earlier-btn", "manual-btn"];
+// Parents log here. A consultant gets it read-only (#309, #311): the state, the timer, "since"
+// and the two bars, with no big button, no links under it, no invite card, no where/how chips
+// and no question. The "Last night" card is on Trends for everyone (#311).
+const PARENT_ONLY_TODAY = ["big-btn", "earlier-btn", "manual-btn", "fix-start-btn"];
 async function openMain() {
   show("main");
   const parent = isParent();
   for (const id of PARENT_ONLY_TODAY) $(id).hidden = !parent;
+  drawBigLinks(state.status?.is_sleeping);
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
   await refreshStatus();
   if (parent) syncTaps(); // taps kept on the phone while offline go now (#26)
   refreshInviteCard(); // parents only (it checks)
   refreshUnread(); // "n new comments" (#20)
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30); parents only (it checks)
-  // The card's wake window is "as of" the server's clock: refresh it every minute.
-  clearInterval(state.dashTimer);
-  if (parent) state.dashTimer = setInterval(drawMainCard, 60_000);
 }
-/** Today's "Last night" card: a parent's only; a consultant's is on the log for now (#309). */
-function drawMainCard() {
-  if (isParent()) renderDashboard($("dash-main"));
-  else $("dash-main").hidden = true;
+/** The second link under the big button, by the state (#311), for a parent only: awake, "Add a
+ *  past sleep"; asleep, "Fix start time" (the running sleep's start). ``asleep`` unknown
+ *  (no status yet): the awake one. */
+function drawBigLinks(asleep) {
+  const parent = isParent();
+  $("manual-btn").hidden = !parent || asleep === true;
+  $("fix-start-btn").hidden = !parent || asleep !== true;
 }
 // After a failed status, one automatic retry this long after (#96); then "Try again" waits
 // for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
 const STATUS_RETRY_MS = 5000;
-/** Load the selected baby's status, then draw the button and the card. ``auto``: this is
- *  the automatic retry, which doesn't schedule another one. */
+/** Load the selected baby's status, then draw the button, and load the bars. ``auto``: this
+ *  is the automatic retry, which doesn't schedule another one. */
 async function refreshStatus({ auto = false } = {}) {
   stopStatusRetry();
   const stale = startRequest("status");
@@ -1025,6 +1030,9 @@ async function refreshStatus({ auto = false } = {}) {
   catch (e) {
     if (stale()) return;
     toast(e.message);
+    // Offline or failing: no bars (#311). The button still works: it queues the tap (#26).
+    state.todayBars = null;
+    drawTodayBars();
     // A status already on screen (e.g. a refresh on coming back to the app, or a press the
     // server refused) stays usable; with none (after a baby switch or a logged press), the
     // button offers "Try again". A press that failed on a network error may still have
@@ -1037,23 +1045,23 @@ async function refreshStatus({ auto = false } = {}) {
     // Only while the main screen is shown: show() for another screen cancels the retry,
     // but it may have run before this answer arrived (review on #107).
     if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
-    // The card doesn't need the status: draw this baby's own card (or none) (#95).
-    drawMainCard();
     return;
   }
   // Never keep another baby's status: the big button acts on state.status (#89).
   if (stale()) return;
   state.status = withQueued(status); // with any taps still waiting on the phone (#26)
   renderStatus();
-  drawMainCard();
+  loadTodayBars();
 }
-/** Hide the "Woke up / Fell asleep earlier…" link (its text depends on the status) and
+/** Hide the "Woke up / Fell asleep earlier" link (its text depends on the status) and
  *  empty it, until renderStatus draws it for the selected baby (#95). It keeps its space
- *  (CSS: visibility), so nothing below jumps. */
+ *  (CSS: visibility), so nothing below jumps. The second link goes back to "Add a past sleep",
+ *  which needs no status. */
 function hideEarlierLink() {
   const link = $("earlier-btn");
   link.classList.add("pending");
   link.textContent = "";
+  drawBigLinks(null);
 }
 function stopStatusRetry() { clearTimeout(state.statusRetry); state.statusRetry = null; }
 /** The status didn't load (#96): instead of staying disabled on "Loading…", the big button
@@ -1065,34 +1073,132 @@ function showStatusFailed() {
   const btn = $("big-btn");
   btn.disabled = Boolean(state.tap); // still saving a tap: no second one meanwhile (#16)
   btn.classList.remove("sleeping");
+  $("view-main").classList.remove("asleep");
   btn.setAttribute("aria-label", t("main.retryAria"));
   $("big-text").textContent = t("main.retry");
-  $("big-icon").textContent = "↻";
+  $("big-icon").innerHTML = bigIcon("retry");
   $("status-label").textContent = t("main.statusFailed");
   $("status-timer").innerHTML = "&nbsp;";
+  $("status-timer").hidden = false;
+  $("status-since").hidden = true;
   hideEarlierLink();
   renderSyncStatus();
 }
+// The big button's icons (#311): thin line drawings in the button's own colour (currentColor),
+// so night mode turns them red and amber with the rest; no emoji. Drawn from the reference
+// screens (docs/design/quiet-night/).
+const BIG_ICONS = {
+  moon: '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
+  retry: '<svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v4.5h-4.5"/></svg>',
+};
+/** The big button's icon ("moon", "sun" or "retry") as SVG markup (fixed strings, no input). */
+function bigIcon(name) { return BIG_ICONS[name]; }
 function renderStatus() {
-  const s = state.status, btn = $("big-btn");
+  const s = state.status, btn = $("big-btn"), asleep = s.is_sleeping;
   // A status reload while a tap is still being saved (e.g. coming back to the app during the
   // retry's wait) must not free the button for a second tap (#16).
   btn.disabled = Boolean(state.tap);
-  btn.classList.toggle("sleeping", s.is_sleeping);
-  $("big-text").textContent = t(s.is_sleeping ? "main.wakeUp" : "main.sleep");
-  $("big-icon").textContent = s.is_sleeping ? "☀" : "☾";
-  btn.setAttribute("aria-label", t(s.is_sleeping ? "main.ariaStop" : "main.ariaStart"));
-  $("earlier-btn").textContent = t(s.is_sleeping ? "main.earlierWake" : "main.earlierSleep");
+  // Filled "Start sleep" while awake; outlined "Wake up" on the darker page while asleep (#311).
+  btn.classList.toggle("sleeping", asleep);
+  $("view-main").classList.toggle("asleep", asleep);
+  $("big-text").textContent = t(asleep ? "main.wakeUp" : "main.sleep");
+  $("big-icon").innerHTML = bigIcon(asleep ? "sun" : "moon");
+  btn.setAttribute("aria-label", t(asleep ? "main.ariaStop" : "main.ariaStart"));
+  $("earlier-btn").textContent = t(asleep ? "main.earlierWake" : "main.earlierSleep");
   $("earlier-btn").classList.remove("pending");
+  drawBigLinks(asleep);
   stopTimer();
-  const since = s.is_sleeping ? s.current.start_at : s.last_woke_at;
-  $("status-label").textContent = s.is_sleeping ? t("main.asleepSince", { time: fmtTime(since) })
-    : since ? t("main.awakeSince", { time: fmtTime(since) }) : t("main.noSleepYet");
-  if (since) {
-    const tick = () => ($("status-timer").textContent = fmtClock(Date.now() - new Date(since)));
-    tick(); state.timer = setInterval(tick, 1000);
-  } else $("status-timer").innerHTML = "&nbsp;";
+  const since = asleep ? s.current.start_at : s.last_woke_at;
+  // "Awake" / "Asleep", and "since 19:42" under the timer (#311); an empty log says so.
+  $("status-label").textContent = since ? t(asleep ? "main.asleep" : "main.awake") : t("main.noSleepYet");
+  $("status-since").textContent = since ? t("main.since", { time: fmtTime(since) }) : "";
+  $("status-since").hidden = !since;
+  // An empty log has no duration: "No sleep logged yet" alone, as in the reference screen.
+  $("status-timer").hidden = !since;
+  // The timer shows whole minutes, rounded down (12 min 59 s is "12m"), so it changes once a
+  // minute; the running bar and the "now" mark move on the clock's minute. Checked every
+  // second, so neither is ever a minute late.
+  let shownMin = null, shownClock = null;
+  const tick = () => {
+    const min = since ? Math.floor((Date.now() - Date.parse(since)) / 6e4) : null;
+    if (min !== shownMin) {
+      shownMin = min;
+      if (since) $("status-timer").textContent = fmtDur(Math.max(0, min));
+      else $("status-timer").innerHTML = "&nbsp;";
+    }
+    const clock = Math.floor(Date.now() / 6e4);
+    if (clock !== shownClock) { shownClock = clock; drawTodayBars(); }
+  };
+  tick(); state.timer = setInterval(tick, 1000);
   renderSyncStatus();
+}
+
+// ---------------- Today's bars (#311) ----------------
+// Today's and yesterday's sleep days as two bars, 07:00 to 07:00 (static/todaybars.js places
+// the sleeps), and yesterday's numbers under them, from yesterday's GET /stats row as they are
+// (#92: the app never adds up the log's durations for them). For parents and consultants.
+
+/** Load the sleeps of yesterday's and today's sleep days (GET /sleep?since=07:00 at the start
+ *  of yesterday's) and the last week's stats, then draw the bars. A failed request hides them. */
+async function loadTodayBars() {
+  const stale = startRequest("todayBars");
+  const babyId = state.baby?.id;
+  const { since, today } = todayBars([], Date.now(), tz());
+  let rows, stats;
+  try {
+    [rows, stats] = await Promise.all([
+      api(babyPath(`/sleep?since=${encodeURIComponent(since)}`)),
+      api(babyPath(`/stats?days=${DASH_DAYS}`)),
+    ]);
+  } catch {
+    if (stale()) return;
+    state.todayBars = null;
+    drawTodayBars();
+    return;
+  }
+  if (stale()) return;
+  state.todayBars = { babyId, rows, daily: stats.daily, day: today.date };
+  drawTodayBars();
+}
+/** Draw the bars from the last load at the time now (the running sleep grows to now), or hide
+ *  them when there is nothing loaded for the baby on screen. When the sleep day has turned
+ *  (07:00 on the baby's clock) since that load, load again: the new yesterday's numbers come
+ *  from a fresh GET /stats (review on #335). Until it answers, the old load is drawn. */
+function drawTodayBars() {
+  const box = $("today-bars"), data = state.todayBars;
+  if (!data || data.babyId !== state.baby?.id) { box.hidden = true; return; }
+  const bars = todayBars(data.rows, Date.now(), tz());
+  if (bars.today.date !== data.day) { data.day = bars.today.date; loadTodayBars(); }
+  // Rewritten only when the hours change (on a day of a clock change), not every minute.
+  const ticks = bars.ticks.map((x) => `<span style="left:${x.at}%">${x.label}</span>`).join("");
+  if ($("bar-ticks").innerHTML !== ticks) $("bar-ticks").innerHTML = ticks;
+  drawBarTrack($("bar-today"), bars.today.segments, bars.today.marker);
+  drawBarTrack($("bar-yesterday"), bars.yesterday.segments, null);
+  // An empty Today says so at its end; an empty Yesterday says so in the line under it.
+  $("bar-today-note").textContent = bars.today.segments.length ? "" : t("today.noNaps");
+  const line = yesterdayText(yesterdayLine(data.daily, bars.yesterday.date, !bars.yesterday.segments.length));
+  $("yesterday-line").textContent = line ?? "";
+  $("yesterday-line").hidden = !line;
+  box.hidden = false;
+}
+/** One bar's pieces (nap: violet, night: grey, by the row's own flag) and, on Today's, the
+ *  mark at now. Positions are percentages from the bar's left end: time runs left to right in
+ *  Hebrew too, like the Trends charts' time axis (the rows themselves are mirrored). */
+function drawBarTrack(el, segments, marker) {
+  el.innerHTML = segments.map((x) => `<span class="bar-seg ${x.night ? "night" : "nap"}${x.running ? " running" : ""}" style="left:${x.left}%;width:${x.width}%"></span>`).join("")
+    + (marker == null ? "" : `<span class="bar-now" style="left:${marker}%"></span>`);
+}
+/** "3 naps 3h 03m · night 11h 10m · 1 waking", or "no naps", from yesterdayLine's numbers;
+ *  null for no line. While that night is still running (no night numbers yet): naps only. */
+function yesterdayText(n) {
+  if (!n) return null;
+  const parts = [n.naps_count ? tn("today.naps", n.naps_count, { n: n.naps_count, dur: fmtDur(n.nap_min_total) }) : t("today.noNaps")];
+  if (n.night_sleep_min != null) {
+    parts.push(t("today.night", { dur: fmtDur(n.night_sleep_min) }));
+    if (n.night_wakings != null) parts.push(tn("today.wakings", n.night_wakings, { n: n.night_wakings }));
+  }
+  return parts.join(" · ");
 }
 function stopTimer() { clearInterval(state.timer); state.timer = null; }
 /** Stop the running sleep (isSleeping) or start a new one, then toast. `at` is an ISO time, or
@@ -1507,6 +1613,10 @@ function keepTap(tap) {
   if (!item) return false;
   hideTapRetrying();
   if (state.baby?.id === tap.babyId) state.status = withQueued(state.status);
+  // The server can't be reached: Today's bars would miss this tap, so they go until the next
+  // status that loads (#311).
+  state.todayBars = null;
+  drawTodayBars();
   renderSyncStatus();
   scheduleSync();
   return true;
@@ -2133,6 +2243,12 @@ function trendsTick(d, days) {
 
 function openTrends() {
   show("trends");
+  // The "Last night" card first (#32; here since #311, for parents and consultants). Its wake
+  // window is "as of" the server's clock: refreshed every minute while Trends is shown (show()
+  // stops it on any other screen).
+  renderDashboard($("dash-main"));
+  clearInterval(state.dashTimer);
+  state.dashTimer = setInterval(() => renderDashboard($("dash-main")), 60_000);
   const saved = Number(store.get("trendsDays"));
   trends.days = TRENDS_PERIODS.includes(saved) ? saved : 7;
   loadTrends();
@@ -2667,8 +2783,6 @@ async function openLog({ keepRange = false } = {}) {
     show("log");
     $("log-list").innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   }
-  // Parents have the card on Today; the consultant's is here until slice 4 (#32, #309).
-  if (isParent()) $("dash-log").hidden = true; else renderDashboard($("dash-log"));
   refreshUnread(); // "n new comments" in the header (#20)
   // A reload goes back to the oldest point already asked for, however many sleeps that is.
   const load = loadLogPage({ since: keep ? state.log.since : daysBefore(Date.now(), LOG_PAGE_DAYS), fresh: true, reload: keep });
@@ -3967,6 +4081,8 @@ $("add-family-back").addEventListener("click", openClients);
 $("add-family-form").addEventListener("submit", onAddFamily);
 $("big-btn").addEventListener("click", onBigButton);
 $("earlier-btn").addEventListener("click", () => openWhen());
+// "Fix start time" while asleep (#311): the start-time sheet of the running sleep (#17).
+$("fix-start-btn").addEventListener("click", () => openWhen(state.status?.current));
 $("when-form").addEventListener("submit", onWhenSubmit);
 $("when-cancel").addEventListener("click", () => $("when-dialog").close());
 $("when-close").addEventListener("click", () => $("when-dialog").close());

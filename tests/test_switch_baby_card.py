@@ -3,8 +3,8 @@
 #95: after switching baby, the last-night card and the "Woke up / Fell asleep earlier…" link
 kept the previous baby's numbers while the new baby's status loaded, and for good if that
 request failed. ``selectBaby`` now hides and empties both; ``renderStatus`` shows the link
-again for the new baby, and the card is drawn for the new baby whether or not its status
-loads.
+again for the new baby. Since #311 the card is on Trends (drawn when Trends opens) and Today
+has two bars instead, hidden on a switch too and drawn only for the new baby.
 
 #108: hiding the card took its space away too, so the centred big button dropped while the
 new baby's status loaded and came back up when its card was drawn. The emptied card now
@@ -72,7 +72,7 @@ def test_switching_baby_in_node() -> None:
 def test_switch_hides_the_previous_babys_card_and_link() -> None:
     """#95: never one baby's numbers under another baby's name."""
     select = _function("selectBaby")
-    # Emptying the card (holdCardSpace) is run for real in the node test.
+    # Emptying the card (holdCardSpace) and hiding the bars are run for real in the node test.
     assert "hideEarlierLink();" in select
     assert "stopStatusRetry();" in select
     hide = _function("hideEarlierLink")
@@ -97,14 +97,14 @@ def test_card_keeps_its_space_while_it_loads() -> None:
     assert {".dash.pending", ".nudge.pending"} <= _kept_space_selectors()
 
 
-def test_failed_status_draws_the_new_babys_card_and_offers_retry() -> None:
-    """#95 + #96: the error path draws this baby's card and a "Try again" button."""
+def test_failed_status_hides_the_bars_and_offers_retry() -> None:
+    """#95 + #96: the error path offers a "Try again" button; #311: it hides Today's bars (the
+    "Last night" card is on Trends now, drawn when Trends opens)."""
     status = _function("refreshStatus")
     catch = status[status.index("catch (e)") : status.index("// Never keep another baby")]
     assert catch.index("if (stale()) return;") < catch.index("showStatusFailed();")
-    # Today's card, through drawMainCard (a parent's only since #309; it calls renderDashboard).
-    assert "drawMainCard();" in catch
-    assert 'renderDashboard($("dash-main"))' in _function("drawMainCard")
+    assert catch.index("state.todayBars = null;") < catch.index("drawTodayBars();")
+    assert "renderDashboard" not in status
     # One automatic retry, and only while the main screen is shown (review on #107).
     assert 'if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(' in catch
     failed = _function("showStatusFailed")

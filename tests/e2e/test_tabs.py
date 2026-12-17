@@ -11,7 +11,7 @@ from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, days_ago_at, en, he
 
-AWAKE = en("main.awakeSince", time="").strip()  # "Awake since", from GET /sleep/status
+AWAKE = en("main.awake")  # "Awake", from GET /sleep/status
 TABS = {
     "main": "#tab-today",
     "log": "#log-btn",
@@ -142,7 +142,14 @@ def test_consultant_lands_on_a_read_only_today_without_ask(app: App) -> None:
     expect(page.locator("#view-main")).to_be_visible()
     # The state from GET /sleep/status, and nothing that writes.
     expect(page.locator("#status-label")).to_contain_text(AWAKE)
-    for parent_only in ("#big-btn", "#earlier-btn", "#manual-btn", "#invite-card", "#tags-card"):
+    for parent_only in (
+        "#big-btn",
+        "#earlier-btn",
+        "#manual-btn",
+        "#fix-start-btn",
+        "#invite-card",
+        "#tags-card",
+    ):
         expect(page.locator(parent_only)).to_be_hidden()
     expect(page.locator("#chat-btn")).to_be_hidden()
     expect(page.locator("#tabbar button:visible")).to_have_text(
@@ -150,12 +157,12 @@ def test_consultant_lands_on_a_read_only_today_without_ask(app: App) -> None:
     )
     assert _current(page) == ["tab-today"]
 
-    # The log keeps the consultant's last-night card (it moves to Trends in slice 4).
+    # The last-night card is on Trends (#311), not on the log.
     page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
-    expect(page.locator("#dash-log")).to_be_visible()
     page.click("#trends-btn")
     expect(page.locator("#view-trends")).to_be_visible()
+    expect(page.locator("#dash-main")).to_be_visible()
     page.click("#tab-today")
     expect(page.locator("#status-label")).to_contain_text(AWAKE)
     page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')

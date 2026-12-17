@@ -10,6 +10,7 @@ once a minute and whenever it comes back to the front; the tests use the second,
 the page the same event. Synthetic family only.
 """
 
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -163,3 +164,26 @@ def test_the_choice_fits_in_hebrew(app: App, width: int) -> None:
     assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
     box = choice.bounding_box()
     assert box is not None and box["x"] >= 0 and box["x"] + box["width"] <= width
+
+
+def test_today_asleep_with_its_bars_is_red_and_amber_at_night(app: App) -> None:
+    """Today while asleep (#311): the outlined button, its line icon, the darker page, the two
+    bars with a nap, a night and the running sleep, and yesterday's line: red and amber only."""
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, days_ago_at(2, 19, 30), days_ago_at(1, 6))
+    family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
+    family.api.post(f"/api/babies/{family.baby_id}/sleep/start")
+    page = app.open(family.parent, clock=True)
+    _at(page, 22)
+    _is_night(page)
+    expect(page.locator("#big-btn")).to_have_class(re.compile(r"\bsleeping\b"))
+    expect(page.locator("#today-bars")).to_be_visible()
+    expect(page.locator("#bar-yesterday .bar-seg")).not_to_have_count(0)
+    rows = page.evaluate(COLOURS_JS)
+    assert any("bar-seg" in r[0] for r in rows), "the bars are measured"
+    bad = [r for r in rows if not r[2] >= r[3] >= r[4]]
+    assert bad == [], f"Today asleep: not red or amber: {bad[:5]}"
+    # The icon is drawn in the button's own colour (currentColor), so it is the same red.
+    stroke = page.evaluate('() => getComputedStyle(document.querySelector("#big-icon svg")).stroke')
+    m = re.match(r"rgb\((\d+), (\d+), (\d+)\)", stroke)
+    assert m and int(m[1]) >= int(m[2]) >= int(m[3]), stroke

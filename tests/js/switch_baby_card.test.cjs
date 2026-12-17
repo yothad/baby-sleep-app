@@ -1,17 +1,19 @@
 // Switching baby on the main screen (#95, #96), run in node with a fake page and a fake server.
 //
 // The real functions from app.js (selectBaby, refreshStatus, showStatusFailed, renderStatus,
-// onBigButton, renderDashboard, startRequest, loadOlder) run in a small sandbox. The fake
-// server holds every request until the test answers it, so a test can make the new baby's
-// status slow or failing and answer the previous baby's requests late. It checks:
-//   - right after a switch, the last-night card and the "…earlier" link are hidden and empty:
-//     the previous baby's numbers are never shown under the new baby's name (#95); the card
-//     keeps its height until the new baby's card is drawn, so the big button doesn't jump
-//     twice (#108);
-//   - a late answer for the previous baby never puts its card back;
-//   - if the new baby's status fails, the card is drawn for the new baby anyway, the big
-//     button offers "Try again" (not disabled on "Loading…"), a tap only reloads the status
-//     (it never logs a sleep), and one automatic retry runs after 5 s (#96 item 1);
+// onBigButton, renderDashboard, startRequest, loadOlder, and Today's bars: loadTodayBars,
+// drawTodayBars with static/todaybars.js) run in a small sandbox. The fake server holds every
+// request until the test answers it, so a test can make the new baby's status slow or failing
+// and answer the previous baby's requests late. It checks:
+//   - right after a switch, the last-night card (on Trends since #311), Today's bars and the
+//     "…earlier" link are hidden and empty: the previous baby's numbers are never shown under
+//     the new baby's name (#95); the card keeps its height until the new baby's card is drawn
+//     (#108);
+//   - a late answer for the previous baby never puts its card or its bars back;
+//   - if the new baby's status fails, no bars are drawn (#311: offline or failing, they're
+//     hidden), the big button offers "Try again" (not disabled on "Loading…"), a tap only
+//     reloads the status (it never logs a sleep), and one automatic retry runs after 5 s
+//     (#96 item 1);
 //   - a failed refresh with a status already on screen keeps that status usable, also after a
 //     press that failed on a network error; a press that ends after a switch never clears
 //     the new baby's status; no automatic retry once the main screen is left;
@@ -26,6 +28,9 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
+// Today's bars (#311): the module's functions, without `export`, in the same sandbox.
+const BARS_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "todaybars.js"), "utf8")
+  .replace(/^export /gm, "");
 
 /** Source of a top-level `function name` / `async function name` in app.js: from its first
  * line to the first `}` at the start of a line (app.js's layout, as in chat_request_id.test.cjs). */
@@ -43,6 +48,7 @@ function constLine(name) {
 }
 
 const CODE = [
+  BARS_JS,
   // The unread-comments badge (#20) has its own test; here only whether a switch hides it.
   "function hideUnread() { state.unreadHidden = (state.unreadHidden || 0) + 1; }",
   "let logLoading = null;",
@@ -53,7 +59,7 @@ const CODE = [
   constLine("daysBefore"),
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
-    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawMainCard", "loadOlder",
+    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "yesterdayText", "loadOlder",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
@@ -102,7 +108,10 @@ function sandbox() {
     // The card's content is not under test here: it says whose numbers it holds. Like the
     // real one, it ends the hold on the card's space first (#108; pinned in the .py test).
     fillDashboard: (el, data) => { ctx.releaseCardSpace(el); el.hidden = false; el.innerHTML = `card of ${data.baby}`; },
-    fmtTime: (iso) => iso, fmtClock: () => "0:00",
+    // Today's bars (#311) run for real here, on the baby's clock (UTC); their numbers have their
+    // own tests (today_bars.test.cjs).
+    tz: () => "UTC", tn: (k) => k,
+    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`,
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
@@ -130,20 +139,31 @@ function sandbox() {
     }
     await tick(); await tick();
   };
+  /** Answer every open request of Today's bars (#311): the day's sleeps and the week's stats. */
+  const answerBars = async () => {
+    const open = calls.filter((x) => x.url.includes("/sleep?since=") || x.url.includes("/stats?days="));
+    for (const c of open) calls.splice(calls.indexOf(c), 1);
+    for (const c of open) c.resolve(c.url.includes("/sleep?") ? [] : { daily: [] });
+    await tick(); await tick();
+  };
   const liveTimers = () => timers.filter((h) => !h.cleared && !h.fired);
   const fire = async (h) => { h.fired = true; h.fn(); await tick(); };
-  return { ctx, app: ctx.app, $, calls, toasts, take, tick, answerStats, liveTimers, fire };
+  return { ctx, app: ctx.app, $, calls, toasts, take, tick, answerStats, answerBars, liveTimers, fire };
 }
 
 const awake = { is_sleeping: false, current: null, last_woke_at: "2026-12-06T10:30:00Z" };
 const asleep = { is_sleeping: true, current: { start_at: "2026-12-06T19:30:00Z" }, last_woke_at: null };
 
-/** Baby A on the main screen with its status and card loaded. */
+/** Baby A on the main screen with its status and bars loaded, and its card drawn (as Trends
+ *  does, #311). */
 async function onBabyA() {
   const s = sandbox();
   const done = s.app.refreshStatus();
   s.take("baby-a/sleep/status").resolve(asleep);
   await done; await s.tick();
+  await s.answerBars();
+  assert.equal(barsShown(s), "baby-a");
+  s.app.renderDashboard(s.$("dash-main"));
   await s.answerStats();
   assert.equal(s.$("dash-main").innerHTML, "card of baby-a");
   assert.equal(s.$("earlier-btn").textContent, "main.earlierWake");
@@ -160,6 +180,8 @@ const cardShown = (s) => {
   const card = s.$("dash-main");
   return card.hidden || card.classList.contains("pending") ? null : card.innerHTML;
 };
+/** Whose bars Today shows (the baby the last load was for), or null when they are hidden. */
+const barsShown = (s) => (s.$("today-bars").hidden ? null : s.ctx.state.todayBars?.babyId ?? null);
 const linkShown = (s) => (s.$("earlier-btn").classList.contains("pending") ? null : s.$("earlier-btn").textContent);
 
 test("right after a switch, the previous baby's card and link are gone (#95)", async () => {
@@ -167,6 +189,7 @@ test("right after a switch, the previous baby's card and link are gone (#95)", a
   switchToB(s);
   assert.equal(cardShown(s), null);
   assert.equal(s.$("dash-main").innerHTML, "");
+  assert.equal(barsShown(s), null);
   assert.equal(linkShown(s), null);
   assert.equal(s.$("earlier-btn").textContent, "");
   assert.equal(s.$("big-btn").disabled, true);
@@ -184,7 +207,9 @@ test("the card keeps its height while baby B's loads, then takes its own (#108)"
   assert.equal(card.innerHTML, "");
   s.take("baby-b/sleep/status").resolve(awake);
   await done; await s.tick();
+  await s.answerBars();
   assert.equal(card.style.minHeight, "288px", "still held until baby B's card arrives");
+  s.app.renderDashboard(card); // Trends opens (#311)
   await s.answerStats();
   assert.equal(cardShown(s), "card of baby-b");
   assert.equal(card.style.minHeight, "");
@@ -195,8 +220,10 @@ test("a failed card load ends the hold: the card is hidden, not an empty gap (#1
   const done = switchToB(s);
   s.take("baby-b/sleep/status").resolve(awake);
   await done; await s.tick();
+  s.app.renderDashboard(s.$("dash-main")); // Trends opens (#311)
   for (const c of s.calls.splice(0)) c.reject(new Error("Server error"));
   await s.tick(); await s.tick();
+  assert.equal(barsShown(s), null, "failed bars are hidden too");
   const card = s.$("dash-main");
   assert.equal(card.hidden, true);
   assert.equal(card.classList.contains("pending"), false);
@@ -211,23 +238,31 @@ test("a card that was already hidden holds no space on a switch (#108)", async (
   assert.ok(!s.$("dash-main").style.minHeight, "no height held");
 });
 
-test("slow status: nothing of baby A while waiting, then baby B's own card and link", async () => {
+test("slow status: nothing of baby A while waiting, then baby B's own bars, link and card", async () => {
   const s = await onBabyA();
-  // A card refresh for baby A is still running when the switch happens (the minute timer).
+  // A card refresh (the minute timer) and a bars reload for baby A are still running when
+  // the switch happens.
   s.app.renderDashboard(s.$("dash-main"));
+  s.app.refreshStatus();
+  s.take("baby-a/sleep/status").resolve(asleep);
+  await s.tick(); await s.tick();
   const done = switchToB(s);
-  // Baby A's late answer arrives first: it must not bring A's card back.
+  // Baby A's late answers arrive first: they must not bring A's card or bars back.
   await s.answerStats();
   assert.equal(cardShown(s), null);
+  assert.equal(barsShown(s), null);
   s.take("baby-b/sleep/status").resolve(awake);
   await done; await s.tick();
   assert.equal(linkShown(s), "main.earlierSleep");
   assert.equal(s.$("big-text").textContent, "main.sleep");
+  await s.answerBars();
+  assert.equal(barsShown(s), "baby-b");
+  s.app.renderDashboard(s.$("dash-main")); // Trends opens (#311)
   await s.answerStats();
   assert.equal(cardShown(s), "card of baby-b");
 });
 
-test("failed status: baby B's card anyway, and a 'Try again' button (#95, #96)", async () => {
+test("failed status: no bars, and a 'Try again' button (#95, #96, #311)", async () => {
   const s = await onBabyA();
   const done = switchToB(s);
   s.take("baby-b/sleep/status").reject(new Error("Server error"));
@@ -239,10 +274,9 @@ test("failed status: baby B's card anyway, and a 'Try again' button (#95, #96)",
   assert.equal(s.$("big-btn").attrs["aria-label"], "main.retryAria");
   assert.equal(s.$("status-label").textContent, "main.statusFailed");
   assert.equal(s.ctx.state.status, null);
-  // The card is drawn for baby B (it doesn't need the status), never baby A's.
-  assert.ok(s.calls.every((c) => c.url.includes("baby-b")), s.calls.map((c) => c.url).join());
-  await s.answerStats();
-  assert.equal(cardShown(s), "card of baby-b");
+  // Offline or failing: the bars are hidden, and not even asked for (#311); never baby A's.
+  assert.equal(barsShown(s), null);
+  assert.deepEqual(s.calls.map((c) => c.url), []);
 });
 
 test("a tap on 'Try again' only reloads the status: it never logs a sleep", async () => {
@@ -322,6 +356,7 @@ test("a failed refresh with a status on screen keeps it usable (coming back to t
   assert.equal(s.$("big-btn").disabled, false);
   assert.equal(linkShown(s), "main.earlierWake");
   assert.equal(cardShown(s), "card of baby-a");
+  assert.equal(barsShown(s), null, "offline: the bars are hidden (#311), the button still works");
   assert.equal(s.liveTimers().length, 0);
 });
 

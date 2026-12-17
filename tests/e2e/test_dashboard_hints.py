@@ -41,13 +41,18 @@ def _add_consultant(app: App, family: Family) -> Person:
     return app.add_consultant(family)
 
 
+def _open_trends(page: Page) -> None:
+    """Open Trends, where the stats card (#32) is first, for parents and consultants (#311)."""
+    page.click("#trends-btn")
+    expect(page.locator("#view-trends")).to_be_visible()
+
+
 def _open_as_consultant(app: App, consultant: Person, family: Family, lang: str = "en") -> Page:
-    """The consultant's view of the baby: the log, with the stats card above it (#32). They
-    land on Today (#309); the card stays on the log until slice 4."""
+    """The consultant's view of the baby's stats card: they land on Today (#309) and the card
+    is on Trends (#311)."""
     page = app.open(consultant, lang=lang)
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
-    page.click("#log-btn")
-    expect(page.locator("#view-log")).to_be_visible()
+    _open_trends(page)
     return page
 
 
@@ -57,6 +62,7 @@ def test_parent_sees_a_day_that_looks_incomplete(app: App) -> None:
     assert [h["longest_awake_min"] for h in _hints(family)["long_awake"]] == [570]
 
     page = app.open(family.parent)
+    _open_trends(page)
     hints = page.locator("#dash-main .dash-hints")
     expect(hints).to_be_visible()
     expect(hints.locator("h4")).to_have_text(en("hints.title"))
@@ -75,6 +81,7 @@ def test_no_hints_block_for_a_complete_log(app: App) -> None:
     family = app.new_family("Tidy Baby")
     _log_days(family, nap_missing_on=0)
     page = app.open(family.parent)
+    _open_trends(page)
     expect(page.locator("#dash-main .dash-stat").first).to_be_visible()
     expect(page.locator("#dash-main .dash-hints")).to_have_count(0)
 
@@ -89,7 +96,7 @@ def test_consultant_sees_hints_including_a_sleep_past_its_limit(app: App) -> Non
 
     consultant = _add_consultant(app, family)
     page = _open_as_consultant(app, consultant, family)
-    hints = page.locator("#dash-log .dash-hints")
+    hints = page.locator("#dash-main .dash-hints")
     expect(hints).to_be_visible()
     expect(hints.locator("li")).to_have_count(2)
     expect(hints.locator("li").nth(0)).to_contain_text("9h 30m")
@@ -112,16 +119,17 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
     consultant = _add_consultant(app, family)
 
     page = _open_as_consultant(app, consultant, family)
-    note = page.locator("#dash-log .dash-unsaved")
+    note = page.locator("#dash-main .dash-unsaved")
     expect(note).to_have_text(en("card.unsavedNap"))
-    # Under the card's numbers, and the log below agrees that the nap was stopped.
-    expect(page.locator("#dash-log .dash-stat").first).to_be_visible()
-    expect(page.locator("#log-list")).to_contain_text(en("log.autoStopped"))
+    # Under the card's numbers, and the log agrees that the nap was stopped.
+    expect(page.locator("#dash-main .dash-stat").first).to_be_visible()
     width = page.evaluate("document.documentElement.scrollWidth")
     assert width <= 360, width
+    page.click("#log-btn")
+    expect(page.locator("#log-list")).to_contain_text(en("log.autoStopped"))
     # Hebrew too, right to left, still within the phone's width.
     he = _open_as_consultant(app, consultant, family, lang="he")
-    expect(he.locator("#dash-log .dash-unsaved")).to_have_text(_HE["card.unsavedNap"])
+    expect(he.locator("#dash-main .dash-unsaved")).to_have_text(_HE["card.unsavedNap"])
     width = he.evaluate("document.documentElement.scrollWidth")
     assert width <= 360, width
     # Nothing was saved by the consultant's reads: the stop is still only shown. (Asked as
@@ -130,6 +138,12 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
 
     # A parent opens the app: the stop is saved first, so their card never has the note.
     parent = app.open(family.parent)
+    # The parent lands on Today, which asks "Was this right?" about the stopped nap (#30):
+    # answer "Not now" first, or the sheet covers the Trends tab before the click.
+    expect(parent.locator("#when-dialog")).to_be_visible()
+    parent.click("#when-cancel")
+    expect(parent.locator("#when-dialog")).to_be_hidden()
+    _open_trends(parent)
     expect(parent.locator("#dash-main .dash-stat").first).to_be_visible()
     expect(parent.locator("#dash-main .dash-hints")).to_be_visible()
     expect(parent.locator(".dash-unsaved")).to_have_count(0)
@@ -138,9 +152,9 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
     page.reload()
     page.wait_for_selector("#view-loading", state="hidden")
     page.locator(f'.client[data-id="{family.baby_id}"]').click()
-    page.click("#log-btn")
-    expect(page.locator("#dash-log .dash-hints")).to_be_visible()
-    expect(page.locator("#dash-log .dash-unsaved")).to_have_count(0)
+    _open_trends(page)
+    expect(page.locator("#dash-main .dash-hints")).to_be_visible()
+    expect(page.locator("#dash-main .dash-unsaved")).to_have_count(0)
 
 
 def test_parent_never_gets_the_not_counted_note(app: App) -> None:
@@ -170,6 +184,7 @@ def test_parent_never_gets_the_not_counted_note(app: App) -> None:
     page.route("**/stats/hints*", hints_with_a_running_stop)
     page.reload()
     page.wait_for_selector("#view-loading", state="hidden")
+    _open_trends(page)
     hints = page.locator("#dash-main .dash-hints")
     # The running stop reached the card (its hint is drawn), and still no note.
     expect(hints.locator("li")).to_contain_text("3h 30m")

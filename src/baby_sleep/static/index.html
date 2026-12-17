@@ -184,7 +184,7 @@
     </form>
   </section>
 
-  <!-- ===== Main (parents) ===== -->
+  <!-- ===== Today (parents; read-only for a consultant, #309) ===== -->
   <section id="view-main" class="view" hidden>
     <!-- The top line (#310): "‹ Families" (a consultant's way back to "My families", #309;
          shown by show()), the baby's name (filled by fillBabyList; babies are switched on More)
@@ -195,23 +195,49 @@
       <button type="button" class="link notes-link" id="today-notes"><span data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span></button>
     </header>
 
+    <!-- The baby's state (#311): "Awake" / "Asleep", how long in hours and minutes, and since
+         when. Filled by renderStatus(); a consultant sees it too, read-only. -->
     <div class="status">
       <p class="status-label" id="status-label">&nbsp;</p>
       <p class="status-timer" id="status-timer">&nbsp;</p>
+      <p class="status-since" id="status-since" hidden></p>
       <p class="sync-status" id="sync-status" role="status" hidden></p>
     </div>
 
+    <!-- Today's and yesterday's sleep days as two bars, 07:00 to 07:00 (#311), and yesterday's
+         numbers from GET /stats under them. Drawn by drawTodayBars() (static/todaybars.js);
+         hidden while offline or when a request failed. The bars are pictures of the line under
+         them (aria-hidden); the line is the text. -->
+    <div class="today-bars" id="today-bars" hidden>
+      <div class="bar-ticks-row" aria-hidden="true"><span></span><span class="bar-ticks" id="bar-ticks"></span><span></span></div>
+      <div class="bar-row">
+        <span class="bar-name" data-i18n="today.today">Today</span>
+        <span class="bar-track" id="bar-today" aria-hidden="true"></span>
+        <span class="bar-note" id="bar-today-note"></span>
+      </div>
+      <div class="bar-row bar-row-past">
+        <span class="bar-name" data-i18n="today.yesterday">Yesterday</span>
+        <span class="bar-track" id="bar-yesterday" aria-hidden="true"></span>
+        <span class="bar-note"></span><!-- an empty Yesterday says "no naps" in the line below -->
+      </div>
+      <p class="yesterday-line" id="yesterday-line" hidden></p>
+    </div>
+
     <div class="big-wrap">
+      <!-- Filled violet "Start sleep" while awake, outlined "Wake up" (class "sleeping") while
+           asleep (#311). The icon is a line drawing in currentColor (bigIcon), so night mode
+           recolours it. -->
       <button id="big-btn" class="big-btn" aria-live="polite">
         <span class="big-icon" id="big-icon" aria-hidden="true"></span>
         <span class="big-text" id="big-text">…</span>
       </button>
-      <!-- Log a sleep or wake-up that happened a few minutes ago (#17). Text set in renderStatus();
-           "pending" keeps it invisible until the selected baby's status has loaded (#95). -->
+      <!-- Under it, by the state (renderStatus): awake "Fell asleep earlier" and "Add a past
+           sleep"; asleep "Woke up earlier" and "Fix start time" (the running sleep's start, #17).
+           "pending" keeps the first one invisible until the baby's status has loaded (#95). -->
       <div class="big-links">
-        <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier…</button>
-        <!-- Add a past sleep: on Today now that Log and Ask are tabs (#309). -->
-        <button class="link earlier-link" id="manual-btn" data-i18n="main.addManually">＋ Add</button>
+        <button class="link earlier-link pending" id="earlier-btn" data-i18n="main.earlierSleep">Fell asleep earlier</button>
+        <button class="link earlier-link" id="manual-btn" data-i18n="main.addManually">Add a past sleep</button>
+        <button class="link earlier-link" id="fix-start-btn" data-i18n="main.fixStart" hidden>Fix start time</button>
       </div>
     </div>
 
@@ -251,10 +277,6 @@
       <div id="tags-chips"></div>
     </div>
 
-    <!-- "Last night" card and "today so far" (#32). Filled by renderDashboard(); read-only.
-         Below the big button, so it stays on screen without scrolling (#17); scroll down
-         for the card. Parents only: the consultant's card is on the log until slice 4 (#309). -->
-    <section id="dash-main" class="dash dash-below" aria-live="polite" hidden></section>
   </section>
 
   <!-- ===== Chat with the sleep assistant (parents) ===== -->
@@ -291,8 +313,6 @@
     </div>
     <!-- "n new comments" (#20), for the parents and the consultant: filled by refreshUnread(). -->
     <div id="unread-log" class="unread" role="status" aria-live="polite" hidden></div>
-    <!-- Same card for the consultant (#32), who has no card on Today until slice 4 (#309). -->
-    <section id="dash-log" class="dash" aria-live="polite" hidden></section>
     <div id="log-list" class="log-list"></div>
   </section>
 
@@ -304,6 +324,10 @@
       <span class="topbar-title" data-i18n="trends.title">Trends</span>
       <span class="topbar-spacer"></span>
     </header>
+    <!-- "Last night" card and "today so far" (#32), first on Trends for parents and consultants
+         (#311; it was on Today and the consultant's log). Filled by renderDashboard(); read-only;
+         refreshed every 60 s while Trends is shown (openTrends). -->
+    <section id="dash-main" class="dash" aria-live="polite" hidden></section>
     <div class="trends-controls">
       <div class="dash-toggle" id="trends-days" role="group" data-i18n-aria="trends.daysAria" aria-label="Period">
         <button type="button" data-days="7" data-i18n="trends.days7">7 days</button>

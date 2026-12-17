@@ -63,10 +63,9 @@ def test_page_has_the_card_and_the_sheet_chips() -> None:
         assert f'id="{el}"' in html, el
     # The card sits under the big button and Add (not in a modal, not above them): on a short
     # phone they must stay on screen without scrolling (#17, QA on PR #154; Log and Ask are
-    # tabs since #309). It comes before the "last night" card.
+    # tabs since #309). The "last night" card that was under it is on Trends since #311.
     main = html.split('id="view-main"')[1].split('id="view-chat"')[0]
     assert main.index('id="big-btn"') < main.index('id="manual-btn"') < main.index('id="tags-card"')
-    assert main.index('id="tags-card"') < main.index('id="dash-main"')
 
 
 def test_chips_wrap_at_small_widths() -> None:
