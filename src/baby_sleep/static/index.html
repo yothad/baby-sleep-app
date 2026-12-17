@@ -22,10 +22,15 @@
     <button id="install-close" class="nudge-close" data-i18n-aria="common.dismiss" aria-label="Dismiss">✕</button>
   </div>
 
+  <!-- ===== Start screens ("Quiet night", #317) =====
+       A line icon in the action colour, a large light title, 52 px fields with their labels
+       and a full-width button (styles.css "start screens"). The icons are inline SVG in
+       currentColor, so night mode turns them red with the rest; no emoji. -->
+
   <!-- ===== Loading ===== -->
   <!-- After a couple of seconds a line says the server is waking up; after about a minute,
        "Try again" (issue #137). Both start hidden: a normal start shows only the logo. -->
-  <section id="view-loading" class="view center">
+  <section id="view-loading" class="view center start">
     <div class="card-narrow text-center">
       <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
       <!-- Under the logo, out of the flow, so the logo stays put when the line appears. -->
@@ -37,22 +42,22 @@
   </section>
 
   <!-- ===== Can't reach the server (issue #62): shown instead of log in, retries by itself ===== -->
-  <section id="view-offline" class="view center" hidden>
-    <div class="card-narrow text-center">
-      <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
-      <h2 data-i18n="offline.title">Can't reach the server</h2>
-      <p class="muted" data-i18n="offline.text">Your data is safe. Check your connection; we'll keep trying.</p>
+  <section id="view-offline" class="view start" hidden>
+    <div class="card-narrow start-body">
+      <span class="start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M9 6.4A6 6 0 0 1 17.7 10h.3a4 4 0 0 1 2.3 7.3M17 18H7a5 5 0 0 1-1.6-9.7"/></svg></span>
+      <h2 class="start-title" data-i18n="offline.title">Can't reach the server</h2>
+      <p class="start-text" data-i18n="offline.text">Your data is safe. Check your connection; we'll keep trying.</p>
       <button class="btn-primary" id="offline-retry" data-i18n="offline.retry">Try again</button>
-      <p class="muted" id="offline-status" role="status" aria-live="polite"></p>
+      <p class="start-note" id="offline-status" role="status" aria-live="polite"></p>
     </div>
   </section>
 
   <!-- ===== Log in / Sign up ===== -->
-  <section id="view-auth" class="view center" hidden>
-    <div class="card-narrow">
-      <button type="button" class="link small lang-toggle" id="lang-toggle" data-i18n="lang.other">עברית</button>
-      <img class="app-logo" src="/icons/icon-192.png" alt="" width="88" height="88">
-      <h1 data-i18n="app.title">Sleep Log</h1>
+  <section id="view-auth" class="view start" hidden>
+    <div class="card-narrow start-body">
+      <span class="start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></span>
+      <h1 class="start-title" data-i18n="app.title">Sleep Log</h1>
+      <p class="start-text start-tagline" data-i18n="auth.tagline">One button to log your baby's sleep. Share the log with your partner and your sleep consultant.</p>
       <div id="invite-banner" class="banner" hidden></div>
 
       <div class="tabs" role="tablist">
@@ -69,21 +74,23 @@
       </form>
 
       <form id="signup-form" class="stack" autocomplete="on" hidden>
-        <fieldset class="segmented" id="signup-type">
+        <!-- The role as two cards, each with a line under it (SignUp.png). -->
+        <fieldset class="segmented role-cards" id="signup-type">
           <legend data-i18n="auth.iAmA">I'm a</legend>
-          <label><input type="radio" name="account_type" value="parent" checked><span data-i18n="role.parent">Parent</span></label>
-          <label><input type="radio" name="account_type" value="consultant"><span data-i18n="role.consultant">Sleep consultant</span></label>
+          <label><input type="radio" name="account_type" value="parent" checked><span><strong data-i18n="role.parent">Parent</strong><small data-i18n="role.parentHint">I log my baby's sleep</small></span></label>
+          <label><input type="radio" name="account_type" value="consultant"><span><strong data-i18n="role.consultant">Sleep consultant</strong><small data-i18n="role.consultantHint">I follow families' logs</small></span></label>
         </fieldset>
         <label><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" required maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.email">Email</span><input name="email" type="email" required autocomplete="username"></label>
         <label><span data-i18n="field.password">Password</span><input name="password" type="password" required minlength="8" autocomplete="new-password">
           <span class="hint" data-i18n="auth.passwordHint">At least 8 characters</span></label>
         <button type="submit" class="btn-primary" data-i18n="auth.createAccount">Create account</button>
+        <p class="start-note" data-i18n="auth.confirmNote">We send one email to confirm your address.</p>
         <p class="error" id="signup-error" role="alert"></p>
       </form>
 
       <form id="forgot-form" class="stack" hidden>
-        <p class="muted" data-i18n="auth.forgotIntro">Enter your email and we'll send you a link to set a new password.</p>
+        <p class="start-text" data-i18n="auth.forgotIntro">Enter your email and we'll send you a link to set a new password.</p>
         <label><span data-i18n="field.email">Email</span><input name="email" type="email" required autocomplete="username"></label>
         <button type="submit" class="btn-primary" data-i18n="auth.sendReset">Send reset link</button>
         <button type="button" class="link small" id="forgot-back" data-i18n="auth.backToLogin">Back to log in</button>
@@ -91,22 +98,27 @@
       </form>
       <p class="error" id="config-error" role="alert"></p>
     </div>
+    <!-- The language, at the bottom (SignIn.png). One button: it switches to the other one. -->
+    <div class="start-lang">
+      <button type="button" class="lang-toggle" id="lang-toggle" data-i18n="lang.other">עברית</button>
+    </div>
   </section>
 
   <!-- ===== Check your email ===== -->
-  <section id="view-check-email" class="view center" hidden>
-    <div class="card-narrow text-center">
-      <div class="big-emoji" aria-hidden="true">✉️</div>
-      <h2 id="check-email-title" data-i18n="email.checkTitle">Check your email</h2>
-      <p class="muted" id="check-email-text"></p>
+  <section id="view-check-email" class="view start" hidden>
+    <div class="card-narrow start-body">
+      <span class="start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5 12 13l8.5-6.5"/></svg></span>
+      <h2 class="start-title" id="check-email-title" data-i18n="email.checkTitle">Check your email</h2>
+      <p class="start-text" id="check-email-text"></p>
       <button class="btn-ghost" id="check-email-back" data-i18n="auth.backToLogin">Back to log in</button>
     </div>
   </section>
 
   <!-- ===== Set a new password (after reset link) ===== -->
-  <section id="view-reset" class="view center" hidden>
-    <div class="card-narrow">
-      <h2 id="reset-title" data-i18n="reset.title">Set a new password</h2>
+  <section id="view-reset" class="view start" hidden>
+    <div class="card-narrow start-body">
+      <span class="start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+      <h2 class="start-title" id="reset-title" data-i18n="reset.title">Set a new password</h2>
       <form id="reset-form" class="stack">
         <label id="reset-name" hidden><span data-i18n="field.yourName">Your name</span><input name="display_name" dir="auto" maxlength="100" autocomplete="name"></label>
         <label><span data-i18n="field.newPassword">New password</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
@@ -118,11 +130,11 @@
   </section>
 
   <!-- ===== Accept an invitation ===== -->
-  <section id="view-invite" class="view center" hidden>
-    <div class="card-narrow text-center">
-      <div class="big-emoji" aria-hidden="true">💌</div>
-      <h2 id="invite-title"></h2>
-      <p class="muted" id="invite-text"></p>
+  <section id="view-invite" class="view start" hidden>
+    <div class="card-narrow start-body">
+      <span class="start-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5 12 13l8.5-6.5"/></svg></span>
+      <h2 class="start-title" id="invite-title"></h2>
+      <p class="start-text" id="invite-text"></p>
       <div class="stack">
         <button class="btn-primary" id="invite-accept" data-i18n="invite.join">Join</button>
         <button class="btn-ghost" id="invite-decline" data-i18n="invite.notNow">Not now</button>
@@ -132,23 +144,26 @@
   </section>
 
   <!-- ===== Parent onboarding: add your baby ===== -->
-  <section id="view-add-baby" class="view" hidden>
+  <!-- The time zone is still taken from the phone without asking (no picker, as before #317).
+       "Account" stays: it is a new parent's only way to log out or change the language. -->
+  <section id="view-add-baby" class="view start" hidden>
     <header class="topbar">
       <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->
       <button class="link" id="add-baby-back" data-i18n="nav.back" hidden>‹ Back</button>
       <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
       <button class="link account-open" data-i18n="nav.account">Account</button>
     </header>
-    <div class="card-narrow grow-center">
-      <h2 data-i18n="addBaby.title">Add your baby</h2>
-      <p class="muted" data-i18n="addBaby.intro">You can invite your partner and sleep consultant next.</p>
+    <div class="card-narrow start-body">
+      <h2 class="start-title" data-i18n="addBaby.title">Add your baby</h2>
+      <p class="start-text" data-i18n="addBaby.intro">You can invite your partner and sleep consultant next.</p>
       <form id="add-baby-form" class="stack">
         <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
-        <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date"></label>
+        <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date">
+          <span class="hint" data-i18n="addBaby.birthHint">Used to show what is typical at this age.</span></label>
         <button type="submit" class="btn-primary" data-i18n="addBaby.start">Start logging</button>
         <p class="error" id="add-baby-error" role="alert"></p>
       </form>
-      <p class="muted small text-center" id="have-invite-hint" data-i18n="addBaby.inviteHint">Were you invited by your partner? Open the link from the invitation email.</p>
+      <p class="start-note" id="have-invite-hint" data-i18n="addBaby.inviteHint">Were you invited by your partner? Open the link from the invitation email.</p>
     </div>
   </section>
 
@@ -201,6 +216,8 @@
       <p class="status-label" id="status-label">&nbsp;</p>
       <p class="status-timer" id="status-timer">&nbsp;</p>
       <p class="status-since" id="status-since" hidden></p>
+      <!-- The first day (#317): one short line under "No sleep logged yet", for a parent. -->
+      <p class="status-first" id="status-first" data-i18n="main.firstDay" hidden>Tap the button at each sleep and each waking.</p>
       <p class="sync-status" id="sync-status" role="status" hidden></p>
     </div>
 

@@ -1126,6 +1126,8 @@ function renderStatus() {
   $("status-label").textContent = since ? t(asleep ? "main.asleep" : "main.awake") : t("main.noSleepYet");
   $("status-since").textContent = since ? t("main.since", { time: fmtTime(since) }) : "";
   $("status-since").hidden = !since;
+  // The first day (#317): a short line on what to do; a consultant can't tap, so not for them.
+  $("status-first").hidden = Boolean(since) || !isParent();
   // An empty log has no duration: "No sleep logged yet" alone, as in the reference screen.
   $("status-timer").hidden = !since;
   // The timer shows whole minutes, rounded down (12 min 59 s is "12m"), so it changes once a
