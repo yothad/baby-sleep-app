@@ -83,6 +83,7 @@ const isParent = () => true;
 function openLog() { screens.push("log"); }
 const store = { get: () => null };
 function fillBabySelects() {}
+function applyTheme() {} // night mode: not part of these tests
 function openMain() { screens.push("main"); }
 async function refreshStatus() {
   try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
