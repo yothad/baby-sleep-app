@@ -112,16 +112,12 @@ body.has-install-bar .view { min-height: calc(100dvh - 60px); }
 .card-narrow { width: 100%; max-width: 380px; margin: 0 auto; }
 .card-narrow h1 { font-weight: 600; letter-spacing: .02em; margin: 12px 0 20px; text-align: center; }
 .card-narrow h2 { font-weight: 600; margin: 8px 0 6px; }
-.grow-center { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
 .stack { display: grid; gap: 14px; }
 .text-center { text-align: center; }
 .app-logo { display: block; width: 88px; height: 88px; margin: 0 auto; border-radius: 22px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
 .card-narrow.text-center { display: grid; gap: 12px; }
-.card-narrow.text-center h2 { margin: 0; }
-.grow-center .muted { margin-bottom: 14px; }
 #add-family-form { margin-top: 16px; }
 .small { font-size: .85rem; }
-.big-emoji { font-size: 2.6rem; }
 .hint { color: var(--muted); font-size: .8rem; }
 .hint-inline { color: var(--muted); font-size: .8rem; font-weight: 400; }
 fieldset { border: 0; margin: 0; padding: 0; }

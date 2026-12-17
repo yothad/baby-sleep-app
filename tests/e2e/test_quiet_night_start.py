@@ -126,19 +126,16 @@ def test_every_start_screen_fits(app: App, lang: str, width: int) -> None:
     expect(page.locator("#add-baby-back")).to_be_visible()
     _check(page, "add a baby from More")
 
-    # A used or no longer valid invitation: its title and text, "Continue" only.
+    # The same link once someone else has accepted it: "already used", "Continue" only.
+    taker = app.auth.add(new_person("taker"))
+    app.api(taker).post(f"/api/invitations/{token}/accept")
+    page = app.open(family.parent, lang=lang, width=width, path=f"/?invite={token}")
+    expect(page.locator("#view-invite")).to_be_visible()
     words = en if lang == "en" else he
-    _only(page, "view-invite")
-    page.evaluate(
-        """([title, text, more]) => {
-          document.getElementById("invite-title").textContent = title;
-          document.getElementById("invite-text").textContent = text;
-          document.getElementById("invite-accept").hidden = true;
-          document.getElementById("invite-decline").textContent = more;
-        }""",
-        [words("invite.invalidTitle"), words("invite.invalidText"), words("common.continue")],
-    )
-    _check(page, "invalid invitation")
+    expect(page.locator("#invite-title")).to_have_text(words("invite.usedTitle"))
+    expect(page.locator("#invite-accept")).to_be_hidden()
+    expect(page.locator("#invite-decline")).to_have_text(words("common.continue"))
+    _check(page, "used invitation")
 
     page.route("**/api/**", lambda route: route.abort())
     page.reload()
@@ -155,7 +152,17 @@ def test_errors_show_under_their_form_in_the_danger_colour(app: App) -> None:
     page.click("#login-form button[type=submit]")
     error = page.locator("#login-error")
     expect(error).to_have_text(en("auth.err.wrongCredentials"))
-    expect(error).to_have_css("color", "rgb(229, 143, 125)")  # --danger by day: #e58f7d
+    danger = page.evaluate(
+        """() => {
+          const probe = document.createElement("span");
+          probe.style.color = "var(--danger)";
+          document.body.append(probe);
+          const colour = getComputedStyle(probe).color;
+          probe.remove();
+          return colour;
+        }"""
+    )
+    expect(error).to_have_css("color", danger)
     form = page.locator("#login-form").bounding_box()
     box = error.bounding_box()
     assert (
@@ -215,4 +222,15 @@ def test_the_first_day_has_a_welcome_line(app: App, lang: str) -> None:
     expect(page.locator("#status-first")).to_be_visible()
     page.click("#big-btn")
     expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
+    expect(page.locator("#status-first")).to_be_hidden()
+
+
+def test_a_consultant_gets_no_first_day_line(app: App) -> None:
+    """A consultant can't tap the button, so an empty log shows "No sleep logged yet" alone."""
+    family = app.new_family()
+    consultant = app.add_consultant(family)
+    page = app.open(consultant)
+    page.locator(f'.client[data-id="{family.baby_id}"]').click()  # from "My families"
+    expect(page.locator("#view-main")).to_be_visible()
+    expect(page.locator("#status-label")).to_have_text(en("main.noSleepYet"))
     expect(page.locator("#status-first")).to_be_hidden()
