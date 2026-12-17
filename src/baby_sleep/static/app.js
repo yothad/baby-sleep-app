@@ -3511,10 +3511,15 @@ function bulkFlagLongRows(body, sent) {
 function bulkScrollToFirstMarked() {
   $("bulk-rows").querySelector?.(".has-problem, .has-warning")?.scrollIntoView?.({ block: "center", behavior: "smooth" });
 }
-/** Open the screen, keeping unsaved rows of the same baby. */
-function openBulk() {
+/** Note the screen showing (Today or the log) as the one ✕ and Cancel go back to (#314).
+ *  From Add several itself or the upload preview it stays as it was. */
+function noteBulkFrom() {
   if (!$("view-main").hidden) bulkFrom = "main";
   else if (!$("view-log").hidden) bulkFrom = "log";
+}
+/** Open the screen, keeping unsaved rows of the same baby. */
+function openBulk() {
+  noteBulkFrom();
   if (!bulk || bulk.babyId !== state.baby.id || bulk.result) {
     bulk = { babyId: state.baby.id, rows: [bulkEmptyRow(toBabyInput(Date.now()).slice(0, 10))], result: null };
   }
@@ -3552,6 +3557,7 @@ function renderBulk() {
       ${r.warning && !lines.length ? `<p class="bulk-warning">${escapeHtml(r.warning)}</p>` : ""}
     </fieldset>`; }).join("");
   $("bulk-add").hidden = done;
+  $("bulk-cancel").hidden = done; // after a save: Add more and View log (two fit at 320 px)
   $("bulk-add").disabled = bulk.rows.length >= BULK_MAX_ROWS;
   $("bulk-save").hidden = done;
   $("bulk-more").hidden = !done;
@@ -3656,6 +3662,9 @@ function uploadBody(file) {
 function onImportFile(ev) {
   const file = ev.target.files?.[0];
   ev.target.value = ""; // so picking the same file again (after fixing it) is a change too
+  // The log's "Upload a file" (#313) skips Add several: its Back from the preview opens Add
+  // several, whose ✕ should then go back to the log (#314 review).
+  noteBulkFrom();
   if (file) previewUpload(file);
 }
 /** Send the file for a preview and show the import screen with the answer. */

@@ -11,6 +11,7 @@ The page's clock is pinned to 12:00 so these run in the day look, never night mo
 Synthetic family only.
 """
 
+import pytest
 from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import App, Family, days_ago_at, show_log_day
@@ -155,6 +156,24 @@ def test_add_several_goes_back_to_the_log_when_opened_there(app: App) -> None:
         expect(page.locator("#log-week-range")).to_have_text(week)
 
 
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_add_several_fits_a_small_phone_after_a_save(app: App, lang: str) -> None:
+    """After Save all, the bottom row is Add more and View log (Cancel goes): no sideways
+    scroll at 320 px."""
+    family = _family(app)
+    page = app.open(family.parent, width=320, lang=lang)
+    page.click("#manual-btn")
+    page.click("#manual-several")
+    row = page.locator("#bulk-rows .bulk-row").first
+    row.locator("[data-f=date]").fill(days_ago_at(2, 12).strftime("%Y-%m-%d"))
+    row.locator("[data-f=start]").fill("13:00")
+    row.locator("[data-f=end]").fill("14:00")
+    page.click("#bulk-save")
+    expect(page.locator("#bulk-done")).to_be_visible()
+    expect(page.locator("#bulk-cancel")).to_be_hidden()
+    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth")
+
+
 def test_a_consultant_comments_but_cannot_edit(app: App) -> None:
     family = _family(app)
     consultant = app.add_consultant(family)
@@ -166,3 +185,53 @@ def test_a_consultant_comments_but_cannot_edit(app: App) -> None:
     for el in ("#sleep-edit", "#sleep-edit-start", "#sleep-reopen"):
         expect(page.locator(el)).to_be_hidden()
     expect(page.locator("#sleep-kind")).to_have_text("Nap")
+
+
+# Whether an element is wholly inside the screen's width (QA on #341: Send and ✕ half off it).
+INSIDE_JS = """(el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5;
+}"""
+
+
+def _inside(page: Page, sel: str, where: str) -> None:
+    el = page.locator(sel)
+    expect(el).to_be_visible()
+    assert el.evaluate(INSIDE_JS), f"{where}: {sel} {el.bounding_box()}"
+    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), where
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("width", [320, 360])
+@pytest.mark.parametrize("who", ["parent", "consultant"])
+def test_send_close_and_save_stay_inside_a_small_screen(
+    app: App, who: str, width: int, lang: str
+) -> None:
+    """A sleep's sheet with a comment, Notes with a note, and Account's name Save: each
+    button wholly on screen, nothing scrolls sideways (QA on #341)."""
+    family = _family(app)
+    consultant = app.add_consultant(family)
+    person = family.parent if who == "parent" else consultant
+    api = family.api if who == "parent" else app.api(consultant)
+    api.post(f"/api/babies/{family.baby_id}/comments", json={"body": "A general note."})
+    page = app.open(person, width=width, lang=lang)
+    if who == "consultant":
+        page.locator(f'.client[data-id="{family.baby_id}"]').click()
+
+    _open_sleep(page)
+    page.fill("#sleep-comment-form textarea", "Was she fed before this nap?")
+    page.click("#sleep-comment-form button[type=submit]")
+    expect(page.locator("#sleep-comments .bubble")).to_have_count(1)
+    for sel in ("#sleep-comment-form button[type=submit]", "#sleep-close"):
+        _inside(page, sel, "sleep")
+    page.click("#sleep-close")
+
+    page.click("#tab-more")
+    page.click("#more-notes")
+    expect(page.locator("#notes-thread .bubble")).to_have_count(1)
+    for sel in ("#notes-form button[type=submit]", "#notes-close"):
+        _inside(page, sel, "notes")
+    page.click("#notes-close")
+
+    page.click("#more-account")
+    _inside(page, "#name-form button[type=submit]", "account")

@@ -181,7 +181,8 @@ def test_add_several_goes_back_where_it_was_opened() -> None:
     """Back and Cancel return to the log when opened from it (#313's menu), else to Today."""
     assert '$("bulk-back").addEventListener("click", closeBulk);' in APP_JS
     assert '$("bulk-cancel").addEventListener("click", closeBulk);' in APP_JS
-    assert "bulkFrom" in _function("openBulk")
+    assert "noteBulkFrom()" in _function("openBulk")
+    assert "noteBulkFrom()" in _function("onImportFile")  # the log's Upload, then Back
     body = _function("closeBulk")
     assert "openLog(" in body and "openMain(" in body
 

@@ -12,7 +12,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 11 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
-- On `dev`, a rule that isn't released yet is marked **🟡 dev only (#341)**, with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
+- On `dev`, a rule that isn't released yet is marked **🟡 dev only (#PR)**, with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
 - `dev` is ahead of production: the rules marked **🟡 dev only** below are on staging only.
 
@@ -188,7 +188,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Badges** on the main screen and in the log: up to 3 threads, then "and n more"; consultants are tagged "(consultant)"; tapping opens the thread. A sleep's thread opens its sheet over the log at **that sleep's week, with its day chosen** (by the sleep's `sleep_day`; 🟡 dev only (#338); on production until the next release: over the log's last 30 days).
 - **The Notes number** (🟡 dev only (#331); on production until the next release: no number, the notes open from the log's "💬 Notes" only): "Notes" on Today's top line and on More shows the unread comments **in the general notes only** (the threads of `GET …/comments/unread` with no sleep), so it matches what the Notes sheet shows; comments on sleeps are counted in the badges above only. No number at 0; it goes while another baby's answer loads, and updates after the Notes sheet marks them read. Both open the Notes sheet. The log's **Notes** button shows the same number (🟡 dev only (#340); on production until the next release: the log's "💬 Notes", with no number).
 
-**Code:** `routers/comments.py`, `routers/unread_comments.py`, `services/comments.py`, `services/unread_comments.py`, `static/app.js` · **Tests:** `test_comments.py`, `test_unread_comments.py`, `test_unread_comments_js.py`
+**Code:** `routers/comments.py`, `routers/unread_comments.py`, `services/comments.py`, `services/unread_comments.py`, `static/app.js` · **Tests:** `test_comments.py`, `test_unread_comments.py`, `test_unread_comments_js.py`, `test_sheets.py`, `e2e/test_sheets.py`
 
 ## 10. Weekly summary
 
@@ -210,12 +210,12 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **CSV export:** the "Sleep log" sheet only, UTF-8 with a byte-order mark (so Excel shows Hebrew).
 - **Spreadsheet formulas can't run** (#47): in CSV, text starting with `=`, `+`, `-`, `@`, tab or CR gets an apostrophe; in Excel, text starting with `=` is stored as text. The upload removes the apostrophe again.
 - **File names:** `<baby name>-sleep-log-<date>.<ext>`, safe for any script (Hebrew names work, #61).
-- **"Add several"** screen (🟡 dev only (#341); on production until the next release: rows as cards, "⬆ Upload a file" above them, "‹ Back" always to Today): ✕ and the title at the top, the rows divided by hairlines (date, fell asleep, woke up, note; a row with a problem or warning gets a coloured line at its start), "Add row" and "Upload a file (CSV or Excel)" with the template links under the rows, and **Cancel and Save all** at the bottom (sticky). **✕ and Cancel go back to the screen that opened it**: the log (on the week it showed) when opened from the log, otherwise Today; typed rows are kept as before.
+- **"Add several"** screen (🟡 dev only (#341); on production until the next release: rows as cards, "⬆ Upload a file" above them, "‹ Back" always to Today): ✕ and the title at the top, the rows divided by hairlines (date, fell asleep, woke up, note; a row with a problem or warning gets a coloured line at its start), "Add row" and "Upload a file (CSV or Excel)" with the template links under the rows, and **Cancel and Save all** at the bottom (sticky; after a save, Add more and View log). **✕ and Cancel go back to the screen that opened it**: the log (on the week it showed) when opened from the log, also after the log's "Upload a file" and Back from its preview; otherwise Today. Typed rows are kept as before.
 - **"Add several"** (`POST …/sleep/bulk`): 1–200 rows, **all or nothing**: any problem → 422 listing every one by row, nothing saved. A row with the same start and end (to the minute) as a logged sleep is skipped as a duplicate. A row over **16 h** gets an "Is this right?" warning (`BULK_LONG_SLEEP_MIN`).
 - **Uploading a file** (CSV or Excel, #38): first a preview (each line new / duplicate / problem, nothing saved), then the save, all or nothing. Limits: **1 MB** (20 MB unpacked), 2,000 lines, at most **200 new** sleeps (duplicates don't count, so a whole export can be uploaded back), 5,000 rows and 50 columns read. Columns are found by header in any order; only Fell asleep, Woke up, Notes and the two tag columns are read.
 - **Reading times:** on the baby's clock unless the text has its own offset. Excel times are rounded to the second, and a time with 0.5 s or more also tries the cut version (#207). A time that happens twice on the autumn night matches a logged sleep if one fits, so an export uploaded back gives duplicates, not overlaps.
 
-**Code:** `services/export.py`, `services/sleep_import.py`, `services/sleep_bulk.py`, `routers/sleep.py`, `tuning.py` · **Tests:** `test_export.py`, `test_sleep_import.py`, `test_sleep_bulk.py`, `test_import_screen.py`, `test_bulk_screen.py`, `test_download_name_js.py`
+**Code:** `services/export.py`, `services/sleep_import.py`, `services/sleep_bulk.py`, `routers/sleep.py`, `tuning.py` · **Tests:** `test_export.py`, `test_sleep_import.py`, `test_sleep_bulk.py`, `test_import_screen.py`, `test_bulk_screen.py`, `test_download_name_js.py`, `test_sheets.py`, `e2e/test_sheets.py`, `tests/js/bulk_screen.test.cjs`
 
 ## 12. Chatbot
 

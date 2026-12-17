@@ -515,6 +515,10 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
 .btn-option[disabled] { opacity: .35; }
 .section-label { margin: 6px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .inline-form { display: flex !important; gap: 8px; align-items: end; }
+/* The name field (Account) shrinks to leave its Save on screen: the sheets' larger field text
+   (#314) made its default width push Save off a 360 px screen (QA on #341). */
+.inline-form > .grow { min-width: 0; }
+.inline-form input { width: 100%; min-width: 0; }
 .grow { flex: 1; }
 
 /* comment threads: rows divided by hairlines (#314, drawings Sleep and Notes): the name, a
@@ -542,6 +546,10 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
   background: var(--surface-2); border-top: 1px solid var(--line);
   padding: 10px 0 var(--sheet-pad-b); margin-bottom: calc(-1 * var(--sheet-pad-b));
 }
+/* One column that may shrink below the comment box's own width (a textarea is about 20
+   characters wide): without it the box and Send pushed the sheet wider than a 320 px screen,
+   and it scrolled sideways (QA on #341; the same fix as .sheet-body, #49). */
+.sheet-foot { grid-template-columns: minmax(0, 1fr); }
 .sheet-foot .error:empty { display: none; }
 .btn-send { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
 html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }

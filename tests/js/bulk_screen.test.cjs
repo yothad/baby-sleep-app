@@ -57,9 +57,9 @@ const CODE = [
   constDecl("CLOSE_ICON"),
   ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkPayload", "bulkProblemText",
     "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
-    "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
+    "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
   constDecl("BULK_LONG_MIN"),
-  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
+  "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, noteBulkFrom, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
 ].join("\n");
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0); // a fixed, synthetic moment
@@ -410,4 +410,30 @@ test("Back and Cancel go to the screen that opened Add several (#314)", () => {
   l.app.openBulk();
   l.app.closeBulk();
   assert.deepEqual(plain(l.calls.filter((c) => c.opened)), [{ opened: "log", keepRange: true }]);
+});
+
+test("the log's Upload, then Back from the preview: ✕ still goes to the log (#314 review)", () => {
+  const s = sandbox();
+  // Add several was last opened from Today...
+  s.$("view-main").hidden = false; s.$("view-log").hidden = true;
+  s.app.openBulk();
+  // ...then the log's menu "Upload a file" picks a file while the log shows (onImportFile).
+  s.$("view-bulk").hidden = true; s.$("view-log").hidden = false;
+  s.app.noteBulkFrom();
+  // The preview's Back opens Add several from the import screen.
+  s.$("view-log").hidden = true; s.$("view-import").hidden = false;
+  s.app.openBulk();
+  s.app.closeBulk();
+  assert.deepEqual(plain(s.calls.filter((c) => c.opened)).at(-1), { opened: "log", keepRange: true });
+});
+
+test("after a save, Cancel goes: only Add more and View log stay (#314 review)", async () => {
+  const s = sandbox({ answer: () => ({ added: 1, skipped: 0, rows: [{ index: 0, status: "added" }] }) });
+  fill(s, [["2026-12-01", "13:00", "14:00"]]);
+  s.app.renderBulk();
+  assert.equal(s.$("bulk-cancel").hidden, false);
+  await s.app.onSaveBulk();
+  assert.equal(s.$("bulk-cancel").hidden, true);
+  assert.equal(s.$("bulk-more").hidden, false);
+  assert.equal(s.$("bulk-done").hidden, false);
 });
