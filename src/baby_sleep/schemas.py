@@ -170,7 +170,9 @@ class BabyOut(BaseModel):
 
 class MeOut(BaseModel):
     id: uuid.UUID
-    email: EmailStr
+    # Plain ``str``, not ``EmailStr``: output returns the stored email as it is. Re-checking it
+    # here turned a reserved-domain address (e.g. ``.test``) into a 500 (#146).
+    email: str
     display_name: str
     account_type: AccountType
     babies: list[BabyOut]
@@ -178,7 +180,7 @@ class MeOut(BaseModel):
     # has: they sign in with this new email, but ``email`` stays the old one. The old one is
     # what their family and consultant see in the family list, and what the "already a
     # member" check of an invitation compares. The app tells them (#13, #289).
-    email_not_updated: EmailStr | None = None
+    email_not_updated: str | None = None
 
 
 class MeUpdate(BaseModel):
@@ -216,7 +218,7 @@ class MemberOut(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
     display_name: str
-    email: EmailStr
+    email: str  # stored data, not re-checked (see MeOut, #146)
     role: Role
     access_until: datetime | None
     has_access: bool
@@ -241,7 +243,7 @@ class MemberUpdate(BaseModel):
 
 
 class InvitationCreate(BaseModel):
-    email: EmailStr
+    email: EmailStr  # input stays checked: nothing new that the checker refuses (#146)
     role: Role
     access_until: FutureDatetime | None = None  # required for consultant invites
 
@@ -256,7 +258,7 @@ class InvitationCreate(BaseModel):
 
 class InvitationOut(BaseModel):
     id: uuid.UUID
-    email: EmailStr
+    email: str  # stored data, not re-checked (see MeOut, #146)
     role: Role
     access_until: datetime | None
     expires_at: datetime
@@ -271,7 +273,7 @@ class InvitationPublic(BaseModel):
     baby_name: str
     invited_by: str | None
     role: Role
-    email: EmailStr
+    email: str  # stored data, not re-checked (see MeOut, #146)
     access_until: datetime | None
     status: Literal["pending", "accepted", "expired", "revoked"]
 
