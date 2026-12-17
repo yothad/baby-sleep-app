@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import Page, Response, expect
 
-from tests.e2e.harness import PASSWORD, App, Family, en, isolated, new_person
+from tests.e2e.harness import PASSWORD, App, Family, days_ago_at, en, isolated, new_person
 
 
 def open_invite(page: Page, role: str = "parent") -> None:
@@ -246,7 +246,11 @@ def test_a_consultant_adds_a_family_with_two_parents(app: App) -> None:
     consultant = app.auth.add(new_person("consultant", "consultant"))
     parent = app.auth.add(new_person("parent"))
     partner = new_person("partner")
-    page = app.open(consultant)
+    # The phone's clock at noon: the default end date (8 weeks) and the days left are counted
+    # on the same day, even if the test runs over midnight.
+    page = app.open(consultant, clock=True)
+    page.clock.set_system_time(days_ago_at(0, 12))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
     expect(page.locator("#view-clients")).to_be_visible()
     links: dict[str, str] = {}  # each invitation's link, by email (the POST's answer)
 

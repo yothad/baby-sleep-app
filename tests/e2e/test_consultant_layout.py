@@ -27,6 +27,8 @@ from tests.e2e.harness import App, Family, Person, assert_fits, days_ago_at, en,
 
 WIDTHS = [320, 360]
 LANGS = ["en", "he"]
+DAY_DANGER = "rgb(229, 143, 125)"  # --danger by day: #e58f7d
+DAY_VIOLET = "rgb(169, 153, 238)"  # --accent by day: #a999ee
 LONG_NAME = "Supercalifragilistic" * 5  # 100 characters, no space to wrap at
 
 # How many lines an element's text takes: the distinct tops of its text's line boxes.
@@ -37,9 +39,10 @@ LINES_JS = """(el) => {
 }"""
 
 
-def _join(app: App, family: Family, consultant: Person, days: int = 30) -> None:
-    until = (datetime.now(UTC) + timedelta(days=days)).isoformat()
-    app.join(family, consultant, "consultant", until)
+def _join(app: App, family: Family, consultant: Person, until: datetime | None = None) -> None:
+    """``consultant`` joins with access until ``until`` (default: 30 days from now)."""
+    end = until or datetime.now(UTC) + timedelta(days=30)
+    app.join(family, consultant, "consultant", end.isoformat())
 
 
 def _end_access(family: Family, consultant: Person) -> None:
@@ -52,14 +55,17 @@ def _end_access(family: Family, consultant: Person) -> None:
     r.raise_for_status()
 
 
-def _consultant_with_families(app: App) -> tuple[Person, dict[str, str]]:
+def _consultant_with_families(
+    app: App, until: datetime | None = None
+) -> tuple[Person, dict[str, str]]:
     """A new consultant following four families: two active, one with a 100-character name,
-    one whose access has ended. Returns the consultant and the babies' ids by name."""
+    one whose access has ended. The active ones end at ``until`` (default: in 30 days).
+    Returns the consultant and the babies' ids by name."""
     consultant = app.auth.add(new_person("consultant", "consultant"))
     ids = {}
     for name in ("Full Baby", LONG_NAME, "Ended Baby", "Fourth Baby"):
         family = app.new_family(name)
-        _join(app, family, consultant)
+        _join(app, family, consultant, until)
         if name == "Ended Baby":
             _end_access(family, consultant)
         ids[name] = family.baby_id
@@ -153,22 +159,20 @@ def test_short_phone_add_a_family_reaches_its_submit_and_error(app: App, lang: s
 
 
 def test_access_ended_is_in_the_warning_colour_and_add_is_violet(app: App) -> None:
-    """At midday (the day look): "Access ended" is --danger, Add a family is the violet
-    button, and an active row has its days left on the access line."""
-    consultant, ids = _consultant_with_families(app)
+    """At midday (the day look): "Access ended" is the day's --danger, Add a family is the
+    day's violet, and an active row has its days left on the access line. The clock and the
+    end date come from one noon, so the days left are 30 even if the test runs over midnight."""
+    noon = days_ago_at(0, 12)
+    consultant, ids = _consultant_with_families(app, until=noon + timedelta(days=30))
     page = app.open(consultant, clock=True)
-    page.clock.set_system_time(days_ago_at(0, 12))
+    page.clock.set_system_time(noon)
     page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
     expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
     expect(page.locator("#client-list .client")).to_have_count(4)
-    colour = """(name) => { const p = document.createElement("p"); p.style.color = `var(${name})`;
-      document.body.append(p); const c = getComputedStyle(p).color; p.remove(); return c; }"""
     ended = page.locator(f'.client[data-id="{ids["Ended Baby"]}"] .sub')
     expect(ended).to_have_class(re.compile(r"\bended\b"))
-    expect(ended).to_have_css("color", page.evaluate(colour, "--danger"))
-    expect(page.locator("#add-family-btn")).to_have_css(
-        "background-color", page.evaluate(colour, "--accent")
-    )
+    expect(ended).to_have_css("color", DAY_DANGER)
+    expect(page.locator("#add-family-btn")).to_have_css("background-color", DAY_VIOLET)
     expect(page.locator(f'.client[data-id="{ids["Full Baby"]}"] .sub')).to_contain_text(
         en("family.daysLeft", n=30)
     )

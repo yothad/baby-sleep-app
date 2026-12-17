@@ -328,10 +328,6 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .manual-tags .tag-label { font-size: .9rem; }
 .manual-tags .tag-chips { gap: 8px; }
 .manual-tags .tag-chip { min-height: 44px; padding: 0 16px; font-size: .95rem; }
-.btn-small {
-  flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);
-}
 
 /* ---------- tabs (#309) ---------- */
 /* One bar for Today, Log, Trends, Ask and More, fixed at the bottom and above the phone's home bar
