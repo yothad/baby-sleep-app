@@ -14,7 +14,7 @@ Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit ch
 
 - **P1:** #284 review the agent rules as merged in #268 and #278 · #270 Yotam's setup steps and exit checks · #291 analysis: rebuild the full token-usage report and commit it (#190, the first token analysis, stays open, linked to #291 and done through it)
 - **P2, bugs:** #13 three inputs crash the server (items 1–2 fixed in #115; item 3, the email-change clash at sign-in, in PR #289) · #155 two saves of the same sleep at the same moment *(#179 fixed "Add it" only; the other paths in PR #300)* · #118 flaky chat test around 04:08
-- **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at`
+- **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at` *(in PR #329)*
 - **P2, docs and settings** (one PR): #131 · #138
 - **P2, features:** #19 change a baby's timezone · #259 free-tier watch with real Supabase numbers
 - **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #261 Log out with taps waiting · #164 Send button and Add several warning · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 · #92
