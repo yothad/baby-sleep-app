@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.sync_api import Browser, BrowserContext, Page
+from playwright.sync_api import Browser, BrowserContext, Locator, Page
 
 from tests.conftest import make_token
 
@@ -104,6 +104,37 @@ def show_log_day(page: Page, when: datetime) -> None:
         page.locator(f'#log-week .log-day[data-day="{_day_before(first)}"]').wait_for()
     bar.click()
     page.locator(f'#log-list section.day[data-day="{day}"]').wait_for()
+
+
+# Where a control lies: wholly inside the screen's width, inside the box of its sheet (or
+# screen), and its label not cut (no wider than the button). Checking only the page's
+# scrollWidth isn't enough: in Hebrew an overflow goes off the left edge (QA on #341, #347).
+# Limit: "cut" compares scrollWidth with clientWidth, which are 0 for an inline element (a
+# <span>, an <a> without display: block), so it can't spot a cut-off label there; it works
+# for buttons, inputs, selects and block or flex boxes. Measure an inline label's box instead.
+FITS_JS = """(el) => {
+  const r = el.getBoundingClientRect();
+  const home = el.closest("dialog[open], .view") || document.documentElement;
+  const box = home.getBoundingClientRect();
+  return {
+    screen: r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5,
+    sheet: r.left >= box.left - 0.5 && r.right <= box.right + 0.5,
+    cut: el.scrollWidth > el.clientWidth + 1,
+  };
+}"""
+
+
+def assert_fits(page: Page, target: str | Locator, where: str) -> None:
+    """``target`` (a selector or a locator of one element) is visible, wholly inside the screen
+    and its sheet, with its label not cut; and nothing on the page scrolls sideways."""
+    el = page.locator(target) if isinstance(target, str) else target
+    el.wait_for(state="visible")
+    got = el.evaluate(FITS_JS)
+    name = target if isinstance(target, str) else el.evaluate("(e) => e.id || e.textContent")
+    assert got == {"screen": True, "sheet": True, "cut": False}, (
+        f"{where}: {name} {got} {el.bounding_box()}"
+    )
+    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), where
 
 
 def show_log_sleep(page: Page, sleep_id: str) -> None:

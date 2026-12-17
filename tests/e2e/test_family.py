@@ -2,13 +2,36 @@
 
 The invitation flow is the one #9 broke (a JavaScript error on the join screen that only a
 browser shows); the ``app`` fixture fails any test whose page throws one.
+
+Since #318 the Family sheet lists the people, and its **Invite someone** button opens the
+invite sheet (role, email, the consultant's end date, Cancel and Send invitation). The
+invite flow end to end: a partner who signs up and joins, a consultant invited with an end
+date, a pending invitation cancelled, and a partner who already has an account and logs in.
 """
 
+import re
+from datetime import date, timedelta
 from typing import Any
 
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import PASSWORD, App, en, isolated, new_person
+from tests.e2e.harness import PASSWORD, App, Family, en, isolated, new_person
+
+
+def open_invite(page: Page, role: str = "parent") -> None:
+    """From Today: More, Family, Invite someone, and the role's card (#318)."""
+    page.click("#tab-more")
+    page.click("#family-btn")
+    expect(page.locator("#family-dialog")).to_be_visible()
+    page.click("#invite-open")
+    expect(page.locator("#invite-dialog")).to_be_visible()
+    page.locator(f"#invite-role label:has(input[value={role}])").click()
+    expect(page.locator(f"#invite-role input[value={role}]")).to_be_checked()
+
+
+def _members(family: Family) -> dict[str, Any]:
+    got: dict[str, Any] = family.api.get(f"/api/babies/{family.baby_id}/members")
+    return got
 
 
 def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
@@ -18,9 +41,7 @@ def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
     # The parent invites by email from the Family sheet. The test server has no Supabase
     # secret key, so no email goes out and the sheet offers the link to copy (#172).
     page = app.open(family.parent)
-    page.click("#tab-more")
-    page.click("#family-btn")
-    expect(page.locator("#invite-form")).to_be_visible()
+    open_invite(page)
     page.fill("#invite-form input[name=email]", partner.email)
     with page.expect_response(lambda r: r.url.endswith("/invitations") and r.ok) as sent:
         page.click("#invite-form button[type=submit]")
@@ -47,12 +68,142 @@ def test_invite_a_partner_who_signs_up_and_joins(app: App) -> None:
     expect(other.locator("#view-main")).to_be_visible()
     expect(other.locator("#today-baby")).to_have_text("Lior")
 
-    members: list[dict[str, Any]] = family.api.get(f"/api/babies/{family.baby_id}/members")[
-        "members"
-    ]
+    members: list[dict[str, Any]] = _members(family)["members"]
     assert sorted((m["email"], m["role"]) for m in members) == sorted(
         [(family.parent.email, "parent"), (partner.email, "parent")]
     )
+
+
+def test_invite_a_consultant_with_an_end_date(app: App) -> None:
+    """(b) The consultant's card shows the date (8 weeks ahead by default); the result says the
+    email couldn't be sent (no Supabase here) with Copy invite link, inside the invite sheet,
+    and the invitation is pending with its role. Its seat taken, the consultant's card goes."""
+    family = app.new_family("Maya")
+    consultant = new_person("consultant", "consultant")
+    page = app.open(family.parent)
+    open_invite(page, "consultant")
+    until = page.locator("#invite-form input[name=access_until]")
+    expect(until).to_be_visible()
+    expect(until).not_to_have_value("")
+    end = (date.today() + timedelta(days=20)).isoformat()
+    until.fill(end)
+    page.fill("#invite-form input[name=email]", consultant.email)
+    with page.expect_response(lambda r: r.url.endswith("/invitations") and r.ok) as sent:
+        page.click("#invite-form button[type=submit]")
+    assert sent.value.json()["role"] == "consultant"
+    result = page.locator("#invite-dialog #invite-result")
+    expect(result).to_contain_text(consultant.email)
+    expect(result.locator("button[data-copy]")).to_have_text(en("family.copyLink"))
+
+    # The one consultant seat is now taken: that card goes, the partner's stays.
+    expect(page.locator("#invite-role label:has(input[value=consultant])")).to_be_hidden()
+    expect(page.locator("#invite-role input[value=parent]")).to_be_checked()
+    expect(page.locator("#invite-until-label")).to_be_hidden()
+
+    [invitation] = _members(family)["invitations"]
+    assert (invitation["email"], invitation["role"]) == (consultant.email, "consultant")
+    # The Family sheet behind lists it as pending.
+    page.click("#invite-close")
+    expect(page.locator("#invite-dialog")).to_be_hidden()
+    expect(page.locator("#pending-list")).to_contain_text(consultant.email)
+
+
+def test_the_invite_card_opens_the_invite_sheet(app: App) -> None:
+    """Today's invite card: Invite opens the invite sheet alone, the partner's card chosen;
+    sending dismisses the card for this baby."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    expect(page.locator("#invite-card")).to_be_visible()
+    page.click("#invite-card-btn")
+    expect(page.locator("#invite-dialog")).to_be_visible()
+    expect(page.locator("#family-dialog")).to_be_hidden()
+    expect(page.locator("#invite-role input[value=parent]")).to_be_checked()
+    page.fill("#invite-form input[name=email]", new_person("partner").email)
+    page.click("#invite-form button[type=submit]")
+    expect(page.locator("#invite-result button[data-copy]")).to_be_visible()
+    page.click("#invite-cancel")  # now reads Close
+    expect(page.locator("#invite-dialog")).to_be_hidden()
+    expect(page.locator("#invite-card")).to_be_hidden()
+
+
+def test_an_error_from_sending_shows_in_the_invite_sheet(app: App) -> None:
+    """Inviting your own address is refused: the reason is under the form in the invite
+    sheet, not in the Family sheet behind it."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    open_invite(page)
+    page.fill("#invite-form input[name=email]", family.parent.email)
+    page.click("#invite-form button[type=submit]")
+    expect(page.locator("#invite-send-error")).not_to_be_empty()
+    expect(page.locator("#family-error")).to_be_empty()
+    expect(page.locator("#invite-result")).to_be_hidden()
+
+
+def test_cancel_a_pending_invitation(app: App) -> None:
+    """(c) A parent cancels a pending invitation: its row goes, and so does the invitation."""
+    family = app.new_family()
+    grandma = new_person("grandma")
+    family.api.post(
+        f"/api/babies/{family.baby_id}/invitations", json={"email": grandma.email, "role": "parent"}
+    )
+    page = app.open(family.parent)
+    page.click("#tab-more")
+    page.click("#family-btn")
+    row = page.locator("#pending-list li", has_text=grandma.email)
+    expect(row).to_be_visible()
+    with page.expect_response(lambda r: "/invitations/" in r.url and r.ok):
+        row.locator("[data-act=revoke]").click()
+    expect(row).to_have_count(0)
+    expect(page.locator("#pending-wrap")).to_be_hidden()
+    assert _members(family)["invitations"] == []
+
+
+def test_a_partner_with_an_account_logs_in_and_joins(app: App) -> None:
+    """(d) The partner already has an account: they open the link, log in (not sign up), tap
+    Join, land on the baby's Today and are listed as a parent."""
+    family = app.new_family("Omer")
+    partner = app.auth.add(new_person("partner"))
+    app.api(partner).get("/api/me")  # their account exists before the invitation
+    page = app.open(family.parent)
+    open_invite(page)
+    page.fill("#invite-form input[name=email]", partner.email)
+    with page.expect_response(lambda r: r.url.endswith("/invitations") and r.ok) as sent:
+        page.click("#invite-form button[type=submit]")
+    link = sent.value.json()["link"]
+
+    other = app.open(path=link.removeprefix(app.base_url))
+    expect(other.locator("#invite-banner")).to_contain_text("Omer")
+    other.click("#tab-login")
+    expect(other.locator("#login-form input[name=email]")).to_have_value(partner.email)
+    other.fill("#login-form input[name=password]", PASSWORD)
+    other.click("#login-form button[type=submit]")
+    expect(other.locator("#view-invite")).to_be_visible()
+    other.click("#invite-accept")
+    expect(other.locator("#view-main")).to_be_visible()
+    expect(other.locator("#today-baby")).to_have_text("Omer")
+
+    members = _members(family)["members"]
+    assert (partner.email, "parent") in [(m["email"], m["role"]) for m in members]
+
+
+def test_a_failed_members_load_hides_invite_someone(app: App) -> None:
+    """Invite someone is hidden before the members load: if it fails, the sheet shows the
+    error and never the state of the family it showed before (review on #348)."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    page.click("#tab-more")
+    page.click("#family-btn")
+    expect(page.locator("#invite-open")).to_be_visible()
+    page.click("#family-close")
+    page.route(
+        re.compile(r".*/api/babies/[^/]+/members$"),
+        lambda route: route.fulfill(
+            status=500, content_type="application/json", body='{"detail": "Server error"}'
+        ),
+    )
+    page.click("#family-btn")
+    expect(page.locator("#family-error")).not_to_be_empty()
+    expect(page.locator("#invite-open")).to_be_hidden()
 
 
 def test_active_consultant_reads_the_log(app: App, qa_seed: dict[str, Any]) -> None:

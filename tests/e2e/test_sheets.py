@@ -14,7 +14,7 @@ Synthetic family only.
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, Family, days_ago_at, show_log_day
+from tests.e2e.harness import App, Family, assert_fits, days_ago_at, show_log_day
 
 # The sheet's sizes, in px: its top-left corner, and its shortest visible field.
 SHAPE_JS = """(sel) => {
@@ -187,20 +187,6 @@ def test_a_consultant_comments_but_cannot_edit(app: App) -> None:
     expect(page.locator("#sleep-kind")).to_have_text("Nap")
 
 
-# Whether an element is wholly inside the screen's width (QA on #341: Send and ✕ half off it).
-INSIDE_JS = """(el) => {
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5;
-}"""
-
-
-def _inside(page: Page, sel: str, where: str) -> None:
-    el = page.locator(sel)
-    expect(el).to_be_visible()
-    assert el.evaluate(INSIDE_JS), f"{where}: {sel} {el.bounding_box()}"
-    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), where
-
-
 @pytest.mark.parametrize("lang", ["en", "he"])
 @pytest.mark.parametrize("width", [320, 360])
 @pytest.mark.parametrize("who", ["parent", "consultant"])
@@ -223,15 +209,15 @@ def test_send_close_and_save_stay_inside_a_small_screen(
     page.click("#sleep-comment-form button[type=submit]")
     expect(page.locator("#sleep-comments .bubble")).to_have_count(1)
     for sel in ("#sleep-comment-form button[type=submit]", "#sleep-close"):
-        _inside(page, sel, "sleep")
+        assert_fits(page, sel, "sleep")
     page.click("#sleep-close")
 
     page.click("#tab-more")
     page.click("#more-notes")
     expect(page.locator("#notes-thread .bubble")).to_have_count(1)
     for sel in ("#notes-form button[type=submit]", "#notes-close"):
-        _inside(page, sel, "notes")
+        assert_fits(page, sel, "notes")
     page.click("#notes-close")
 
     page.click("#more-account")
-    _inside(page, "#name-form button[type=submit]", "account")
+    assert_fits(page, "#name-form button[type=submit]", "account")

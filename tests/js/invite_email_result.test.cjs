@@ -2,6 +2,8 @@
 // run in node with the real functions from app.js, a fake page and a fake server.
 //
 // It checks:
+//   - the invite sheet (#318): a refused invitation shows its reason under the form there,
+//     not in the Family sheet behind it;
 //   - Family sheet: email_sent=true shows "Invitation sent to …"; email_sent=false (an error or
 //     nothing set up) shows "The email couldn't be sent: copy this link…", never "sent"; the
 //     copy-link button is there in both cases and copies the link from the answer;
@@ -148,6 +150,14 @@ for (const [lang, strings] of [["en", EN], ["he", HE]]) {
     assert.deepEqual(ctx.copied, [LINK]);
   });
 }
+
+test("a refused invitation shows its reason in the invite sheet, not the Family sheet (#318)", async () => {
+  const sb = sandbox(EN, { "dad@example.com": new Error("You can't invite your own email") });
+  await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+  assert.equal(sb.$("invite-send-error").textContent, "You can't invite your own email");
+  assert.equal(sb.$("family-error").textContent, "");
+  assert.equal(sb.$("invite-result").hidden, true);
+});
 
 test("the not-sent text is real Hebrew and different from the sent text", () => {
   assert.match(HE["family.emailNotSent"], /[א-ת]{3}/);

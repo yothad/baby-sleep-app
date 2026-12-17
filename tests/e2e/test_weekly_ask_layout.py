@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import App
+from tests.e2e.harness import App, assert_fits
 
 CONSULTANT = "qa.consultant@example.com"
 MIN_TAP = 44
@@ -84,11 +84,13 @@ def _boxes(page: Page, selector: str) -> list[list[Any]]:
 
 
 def _inside(page: Page, selector: str, width: int) -> None:
-    """Every visible element of ``selector`` lies fully between 0 and ``width``."""
-    boxes = _boxes(page, selector)
-    assert boxes, selector
-    out = [b for b in boxes if b[1] < -0.5 or b[2] > width + 0.5]
-    assert out == [], f"{selector}: off the screen: {out}"
+    """Every visible element of ``selector`` lies fully inside the ``width`` px screen and its
+    screen's box, its text not cut (the shared ``assert_fits``, #318)."""
+    assert page.viewport_size and page.viewport_size["width"] == width
+    items = [el for el in page.locator(selector).all() if el.is_visible()]
+    assert items, selector
+    for el in items:
+        assert_fits(page, el, selector)
 
 
 def _no_sideways_scroll(page: Page, width: int) -> None:
