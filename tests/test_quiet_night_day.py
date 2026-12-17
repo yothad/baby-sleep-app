@@ -144,7 +144,10 @@ def test_buttons_and_selects_are_finger_sized() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    """v71 was the version before this change (styles.css, trends.js, index.html changed)."""
+    """v72 (night mode, #305) was the version before this change.
+
+    styles.css, trends.js and index.html changed.
+    """
     sw = (STATIC / "sw.js").read_text("utf-8")
     found = re.search(r'"sleep-log-v(\d+)"', sw)
-    assert found and int(found.group(1)) >= 72
+    assert found and int(found.group(1)) >= 73

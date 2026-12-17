@@ -14,9 +14,9 @@ export const BEDTIME_CUT_H = 12;
 /** Where the morning circle starts (hours): wake times are counted from midnight (§7). */
 export const MORNING_CUT_H = 0;
 
-// Colours. Night and naps were checked as a pair against the card background (#1f1c2e)
-// for colour-blind separation and contrast; night is the app's --sleep blue. These are the
-// day values; the trends screen passes the page's current ones (styles.css) as opts.colors.
+// Colours: the day values from the "Quiet night" design table (docs/design/quiet-night/README.md):
+// grey night bars, violet nap bars, on the #14131a card. The trends screen passes the page's
+// current ones (styles.css, which night mode changes) as opts.colors.
 export const COLORS = {
   night: "#878491",
   naps: "#a999ee",
