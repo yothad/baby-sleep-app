@@ -1,7 +1,7 @@
 # 0002: "Quiet night" redesign
 
 - **Issue:** #306 · **Milestone:** Milestone 1, our family and a few friends use it ([ROADMAP](../product/ROADMAP.md))
-- **Status:** draft. Yotam asked for the review agents to review this PRD in his place (17 Dec 2026), so that the slices can be built at once.
+- **Status:** approved (17 Dec 2026) by the reviewer and spec agents, whom Yotam asked to review this PRD in his place so that the slices could be built at once. He can still change anything here.
 - **Flagged areas** (DEVELOPMENT.md §2): none. Screens only: no change to the API, the database, access or the sleep rules.
 - **Reference screens:** [docs/design/quiet-night/](../design/quiet-night/README.md)
 
