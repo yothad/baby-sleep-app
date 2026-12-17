@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#14121f">
+  <meta name="theme-color" content="#0b0a0f">
   <title>Sleep Log</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
@@ -588,6 +588,13 @@
         <select id="lang-select">
           <option value="he">עברית</option>
           <option value="en">English</option>
+        </select>
+      </label>
+      <label><span data-i18n="field.nightMode">Night mode (dim red colours)</span>
+        <select id="night-mode-select">
+          <option value="auto"></option>
+          <option value="on" data-i18n="nightMode.on">Always on</option>
+          <option value="off" data-i18n="nightMode.off">Off</option>
         </select>
       </label>
       <form id="name-form" class="inline-form">
