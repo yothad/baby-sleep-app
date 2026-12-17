@@ -50,6 +50,9 @@ def add_comment(db: DB, access: ReadAccess, body: CommentCreate) -> CommentOut:
         # before this commit, so the insert failed on its foreign key (#121). Same answer
         # as when the sleep is missing from the start.
         db.rollback()
+        if body.sleep_session_id is None:
+            # A general note has no sleep that could have vanished: a real error, not a 404.
+            raise
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Sleep entry not found") from e
     return comment_out(c, access.user, access.role, access.user.id)
 

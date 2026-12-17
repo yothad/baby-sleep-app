@@ -4,6 +4,7 @@ import uuid
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from baby_sleep.models import Comment, SleepSession
@@ -131,3 +132,22 @@ def test_comment_on_a_sleep_deleted_mid_request_gets_404(
     with db_session_factory() as db:
         assert db.scalar(select(func.count()).select_from(Comment)) == 0
         assert db.get(SleepSession, uuid.UUID(sid)) is None
+
+
+def test_general_note_database_error_is_not_turned_into_sleep_404(
+    client, world, monkeypatch: pytest.MonkeyPatch
+):
+    """Review on #327: the 404 catch is only for a comment on a sleep. A general note has
+    no sleep to have vanished, so a database error on it is a real error, not "Sleep
+    entry not found"."""
+
+    def failing_commit(self):  # type: ignore[no-untyped-def]
+        raise IntegrityError("INSERT INTO comments", None, Exception("simulated"))
+
+    monkeypatch.setattr(Session, "commit", failing_commit)
+    with pytest.raises(IntegrityError):
+        client.post(
+            f"/api/babies/{world.baby_id}/comments",
+            json={"body": "a general note"},
+            headers=world.mom,
+        )
