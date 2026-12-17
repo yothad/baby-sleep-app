@@ -215,6 +215,7 @@ def test_an_empty_log_says_no_sleep_yet_and_no_naps(app: App) -> None:
 def test_offline_the_bars_hide_and_a_tap_is_queued(app: App) -> None:
     family = app.new_family("Offline Baby")
     family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
     page = app.open(family.parent)
     expect(page.locator("#today-bars")).to_be_visible()
     page.route("**/api/**", lambda route: route.abort())
