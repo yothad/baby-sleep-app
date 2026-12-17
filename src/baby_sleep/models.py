@@ -47,6 +47,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     false,
+    func,
     or_,
     text,
 )
@@ -256,8 +257,11 @@ class BabyMember(TimestampMixin, Base):
     # isn't shown the family's whole history as "new"; moved to now by "Mark all as read".
     # Kept as it is when an ended consultant is let back in, so what the family wrote while
     # they were away shows as new (Yotam, 15 Dec, PR #229). Opening one thread is stored per
-    # thread, in ``comment_reads``.
-    comments_seen_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    # thread, in ``comment_reads``. The database default (now, UTC) is for code that doesn't
+    # know this column, e.g. the previous release after a rollback (#266).
+    comments_seen_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), default=utcnow, server_default=func.now()
+    )
 
     baby: Mapped[Baby] = relationship(back_populates="members")
     user: Mapped[User] = relationship(back_populates="memberships", foreign_keys=[user_id])
