@@ -56,9 +56,9 @@ setInterval(applyTheme, 60_000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") applyTheme(); });
 
 const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
-  "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary"];
-// The screens with the tab bar, and each one's tab (#309). The other screens have none.
-const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn" };
+  "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary", "more"];
+// The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
+const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
@@ -141,7 +141,7 @@ function show(view) {
   if (view !== "main") { stopTimer(); stopStatusRetry(); cancelTap(); clearInterval(state.dashTimer); state.dashTimer = null; }
   window.scrollTo(0, 0);
 }
-/** The tab bar (#309): on Today, Log, Trends and Ask only, with the current tab marked
+/** The tab bar (#309): on Today, Log, Trends, Ask and More only, with the current tab marked
  *  (aria-current, which the CSS underlines). Ask is for parents only: chat needs write access
  *  (APP_LOGIC §12). A consultant account gets "‹ Families" in the top bar, back to its list. */
 function showTabs(view) {
@@ -635,26 +635,51 @@ async function route() {
   if (!usable.length) return openAddBaby();
   const saved = store.get("babyId");
   state.baby = usable.find((b) => b.id === saved) || usable[0];
-  fillBabySelects();
+  fillBabyList();
   applyTheme(); // the baby's night, now that the baby is known
   openMain(); // Today, also for a consultant: read-only there (#309)
 }
 
-function fillBabySelects() {
+/** Show which baby is current (#310): its name on Today's and the Log's top line and above
+ *  More's rows, and More's list of babies (only those with access) to switch, the current one
+ *  marked with aria-current and a tick, each with its age when the birth date is known.
+ *  dir="auto" on each name: a long name is cut with "…" at its own end, also a Latin name in
+ *  Hebrew (#73). Replaces the two baby pickers. */
+function fillBabyList() {
+  for (const id of ["today-baby", "log-baby", "more-baby-name"]) $(id).textContent = state.baby?.name ?? "";
   const babies = state.me.babies.filter((b) => b.has_access);
-  for (const id of ["baby-select", "baby-select-log"]) {
-    const sel = $(id);
-    // dir="auto": a long name is cut with "…" at its own end, also a Latin name in Hebrew (#73).
-    sel.innerHTML = babies.map((b) => `<option value="${b.id}" dir="auto">${escapeHtml(b.name)}</option>`).join("");
-    sel.value = state.baby.id;
-    sel.disabled = babies.length < 2 || isConsultantAccount();
-  }
+  $("baby-list").innerHTML = babies.map((b) => {
+    const current = b.id === state.baby?.id;
+    const age = b.birth_date ? `<span class="baby-age"> · ${babyAge(b.birth_date)}</span>` : "";
+    const tick = current ? `<svg class="baby-tick" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>` : "";
+    return `<button type="button" class="more-row baby-row" data-id="${b.id}"${current ? ' aria-current="true"' : ""}>`
+      + `<span class="more-text"><span class="baby-name" dir="auto">${escapeHtml(b.name)}</span>${age}</span>${tick}</button>`;
+  }).join("");
+}
+/** A baby's age for the baby list (#310): "7 months", or "3 weeks" under a month (at least
+ *  1 week). Whole calendar months since the birth date, counted on this phone's calendar. */
+function babyAge(birthDate, now = new Date()) {
+  const born = new Date(birthDate);
+  let months = (now.getFullYear() - born.getFullYear()) * 12 + now.getMonth() - born.getMonth();
+  if (now.getDate() < born.getDate()) months -= 1;
+  if (months >= 1) return tn("more.ageMonths", months, { n: months });
+  const weeks = Math.max(1, Math.floor((now - born) / (7 * 864e5)));
+  return tn("more.ageWeeks", weeks, { n: weeks });
+}
+/** A tap on a baby in More's list: switch to it (as the old pickers did) and show its Today.
+ *  Today is shown before the switch: selectBaby() keeps the last-night card's height while the
+ *  new baby's numbers load (#108), and it can only measure the card on screen. */
+function onBabyListClick(ev) {
+  const row = ev.target.closest(".baby-row");
+  if (!row) return;
+  if (row.dataset.id !== state.baby?.id) { hideUndo(); show("main"); selectBaby(row.dataset.id); }
+  openMain();
 }
 function selectBaby(id) {
   state.baby = state.me.babies.find((b) => b.id === id);
   store.set("babyId", id);
   applyTheme(); // another baby may be in another timezone
-  fillBabySelects();
+  fillBabyList();
   // Forget the previous baby's status, so its button never shows (or acts) for this baby
   // while this baby's status loads, or if loading it fails (#89).
   state.status = null;
@@ -858,6 +883,8 @@ function onDeclineInvite() { store.del("pendingInvite"); route(); }
 // ---------------- onboarding (parent) ----------------
 function openAddBaby() {
   show("add-baby");
+  // Back to More for a parent adding another baby (#310); the first one has nowhere to go back to.
+  $("add-baby-back").hidden = !state.me?.babies.some((b) => b.has_access);
   $("add-baby-error").textContent = "";
   $("add-baby-form").birth_date.max = toDateInput(new Date());
 }
@@ -3000,11 +3027,33 @@ async function refreshUnread() {
   state.unread = data;
   const html = unreadHtml(data);
   for (const id of UNREAD_BADGES) { $(id).innerHTML = html; $(id).hidden = !html; }
+  drawNotesCount();
 }
 /** Take the badges away (another baby was chosen) until its own answer arrives. */
 function hideUnread() {
   state.unread = null;
   for (const id of UNREAD_BADGES) { $(id).hidden = true; $(id).innerHTML = ""; }
+  drawNotesCount();
+}
+// The buttons that open the general notes with their unread number (#310).
+const NOTES_COUNTS = ["today-notes", "more-notes"];
+/** The unread comments in the general notes (GET /comments/unread's threads with no sleep):
+ *  the number next to "Notes", so it matches what the Notes sheet shows (#310). Comments on
+ *  sleeps are in the "n new comments" box only. */
+function generalUnread(data) {
+  return (data?.threads ?? []).filter((th) => !th.sleep_session_id).reduce((sum, th) => sum + th.count, 0);
+}
+/** Draw the Notes number on Today's top line and on More: hidden at 0, and while another
+ *  baby's answer loads (hideUnread). The button's label says it in words for screen readers. */
+function drawNotesCount() {
+  const n = generalUnread(state.unread);
+  for (const id of NOTES_COUNTS) {
+    const count = $(id).querySelector(".notes-count");
+    count.textContent = n ? String(n) : "";
+    count.hidden = !n;
+    if (n) $(id).setAttribute("aria-label", t("more.notesNew", { n }));
+    else $(id).removeAttribute("aria-label");
+  }
 }
 /** A thread's comments are on screen: read up to the newest one shown (``upTo``, its
  *  created_at as the server sent it), so a comment that arrives meanwhile stays new. Then the
@@ -3728,6 +3777,21 @@ async function onEndNow() {
   } catch (e) { $("until-error").textContent = e.message; }
 }
 
+// ---------------- More (#310) ----------------
+// The fifth tab: Family and consultant, Notes, Weekly summary, the downloads, the babies (to
+// switch) with Add a baby, and Account. A consultant (with access, or they wouldn't be here)
+// gets "My families" in place of the babies and Add a baby; the downloads are read access,
+// so they keep them.
+function openMore() {
+  show("more");
+  const consultant = isConsultantAccount();
+  $("more-babies").hidden = consultant;
+  $("more-families").hidden = !consultant;
+  fillBabyList();
+  drawNotesCount();
+  refreshUnread(); // the Notes number
+}
+
 // ---------------- account ----------------
 function openAccount() {
   $("password-form").reset(); $("account-error").textContent = "";
@@ -3918,7 +3982,14 @@ $("chat-form").addEventListener("submit", onChatSend);
 $("chat-list").addEventListener("click", onChatListClick);
 $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chat-form").requestSubmit(); } });
 $("tab-today").addEventListener("click", openMain); // the tabs (#309)
-$("tab-more").addEventListener("click", openAccount); // until the More screen (slice 3)
+$("tab-more").addEventListener("click", openMore); // the More screen (#310)
+$("baby-list").addEventListener("click", onBabyListClick);
+$("more-add-baby").addEventListener("click", openAddBaby);
+$("add-baby-back").addEventListener("click", openMore);
+$("more-account").addEventListener("click", openAccount);
+$("more-families").addEventListener("click", route);
+$("more-notes").addEventListener("click", openNotes);
+$("today-notes").addEventListener("click", openNotes);
 document.querySelectorAll(".families-open").forEach((b) => b.addEventListener("click", route));
 $("invite-card-btn").addEventListener("click", () => openFamily($("invite-card").dataset.role));
 $("invite-card-close").addEventListener("click", () => { store.set(`inviteCardDismissed:${state.baby.id}`, "1"); $("invite-card").hidden = true; });
@@ -3971,7 +4042,7 @@ $("trends-center").addEventListener("click", (ev) => {
   drawTrends();
 });
 $("weekly-btn").addEventListener("click", openWeekly);
-$("weekly-back").addEventListener("click", () => openLog());
+$("weekly-back").addEventListener("click", openMore); // opened from More (#310)
 $("weekly-retry").addEventListener("click", loadWeekly);
 $("weekly-print").addEventListener("click", () => window.print());
 $("weekly-share").addEventListener("click", () => {
@@ -3996,9 +4067,6 @@ $("logout-btn").addEventListener("click", () => { $("account-dialog").close(); l
 // Enter sends a comment; Shift+Enter makes a new line.
 for (const form of [$("sleep-comment-form"), $("notes-form")]) {
   form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
-}
-for (const id of ["baby-select", "baby-select-log"]) {
-  $(id).addEventListener("change", (ev) => { hideUndo(); selectBaby(ev.target.value); $("view-log").hidden ? openMain() : openLog(); });
 }
 document.addEventListener("visibilitychange", onResume);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncTaps(); }); // #26

@@ -82,7 +82,7 @@ const isConsultantAccount = () => false;
 const isParent = () => true;
 function openLog() { screens.push("log"); }
 const store = { get: () => null };
-function fillBabySelects() {}
+function fillBabyList() {}
 function applyTheme() {} // night mode: not part of these tests
 function openMain() { screens.push("main"); }
 async function refreshStatus() {

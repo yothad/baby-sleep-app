@@ -52,24 +52,28 @@ def test_comment_box_cannot_widen_the_sheet() -> None:
 
 
 def test_top_bar_links_never_wrap_and_middle_item_shrinks() -> None:
-    """320 px log bar (#73): "Families" and "Account" keep one line; the baby name gets "…"."""
+    """320 px top bar (#73): "Families" and "Notes" keep one line; the baby name gets "…"."""
     links = _declarations(".topbar .link")
     assert links.get("white-space") == "nowrap"
     assert links.get("flex") == "none"
-    for selector in (".topbar select", ".topbar-title"):
+    # The title keeps its own width; the baby's name on the top line takes what is left (#310).
+    for selector, flex in ((".topbar-baby", "1 1 auto"), (".topbar-title", "0 1 auto")):
         rules = _declarations(selector)
         assert rules.get("min-width") == "0", selector
         assert rules.get("overflow") == "hidden", selector
         assert rules.get("white-space") == "nowrap", selector
         assert rules.get("text-overflow") == "ellipsis", selector
-        assert rules.get("flex") == "0 1 auto", selector
+        assert rules.get("flex") == flex, selector
 
 
-def test_baby_options_cut_at_the_names_own_end() -> None:
-    """In Hebrew a Latin name must lose its end, not its start, when cut with "…" (#73)."""
+def test_baby_names_cut_at_the_names_own_end() -> None:
+    """In Hebrew a Latin name must lose its end, not its start, when cut with "…" (#73): the
+    top lines' name and each name in More's baby list have dir="auto" (#310)."""
+    html = (STATIC / "index.html").read_text("utf-8")
+    for baby in ("today-baby", "log-baby"):
+        assert re.search(rf'<span\b[^>]*id="{baby}"[^>]*\bdir="auto"', html), baby
     app = (STATIC / "app.js").read_text("utf-8")
-    # Any attribute order or spacing will do; what matters is that the option has dir="auto".
-    assert re.search(r'<option\b[^>]*\bdir="auto"', app)
+    assert re.search(r'class="baby-name"[^>]*\bdir="auto"', app)
 
 
 def test_toast_lets_taps_through_except_its_own_button() -> None:

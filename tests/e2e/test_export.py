@@ -1,5 +1,5 @@
-"""Downloading the log from the Log screen (#42): the CSV and the Excel file, also for a
-baby whose name is in Hebrew (#61)."""
+"""Downloading the log (#42; from the More screen since #310): the CSV and the Excel file,
+also for a baby whose name is in Hebrew (#61)."""
 
 import csv
 import io
@@ -26,6 +26,7 @@ def test_export_csv_and_excel(app: App) -> None:
     page = app.open(family.parent)
     page.click("#log-btn")
     expect(page.locator("#log-list .entry")).to_have_count(2)
+    page.click("#tab-more")  # the downloads are on More (#310)
 
     with page.expect_download() as got:
         page.click("#export-csv-btn")
@@ -62,6 +63,7 @@ def test_export_of_a_hebrew_named_baby(app: App, lang: str) -> None:
     page = app.open(family.parent, lang=lang)
     page.click("#log-btn")
     expect(page.locator("#log-list .entry")).to_have_count(1)
+    page.click("#tab-more")  # the downloads are on More (#310)
     keys = ("log.csvDownloaded", "log.excelDownloaded")
     words = _HE if lang == "he" else {k: en(k) for k in keys}
 

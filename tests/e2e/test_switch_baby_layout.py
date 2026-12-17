@@ -34,14 +34,15 @@ LOGGED_DAYS = (6, 5, 4)
 BUTTON_TOP_JS = 'Math.round(document.getElementById("big-btn").getBoundingClientRect().top)'
 
 # Record the big button's top on every frame into window.__bigTops, until
-# window.__stopTops() is called.
+# window.__stopTops() is called. Only while Today is on screen: babies are switched on More
+# (#310), where the button isn't shown.
 SAMPLE_TOPS_JS = """() => {
   const tops = (window.__bigTops = []);
   let running = true;
   window.__stopTops = () => { running = false; return tops; };
   const frame = () => {
     if (!running) return;
-    tops.push(BUTTON_TOP);
+    if (!document.getElementById("view-main").hidden) tops.push(BUTTON_TOP);
     requestAnimationFrame(frame);
   };
   frame();
@@ -99,8 +100,9 @@ def _switch_and_sample(page: Page, baby_id: str) -> tuple[int, list[int], int]:
     before = _button_top(page)
     release_status = _hold(page, f"**/api/babies/{baby_id}/sleep/status")
     release_members = _hold(page, f"**/api/babies/{baby_id}/members")
+    page.click("#tab-more")  # babies are switched on More (#310), which opens Today after
     page.evaluate(SAMPLE_TOPS_JS)
-    page.select_option("#baby-select", baby_id)
+    page.locator(f'#baby-list [data-id="{baby_id}"]').click()
     # The status is still loading: long enough for many frames.
     expect(page.locator("#big-btn")).to_be_disabled()
     page.wait_for_timeout(600)

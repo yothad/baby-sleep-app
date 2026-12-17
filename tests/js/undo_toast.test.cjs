@@ -342,9 +342,9 @@ test("hideUndo takes an Undo toast away, not a plain one (background, baby switc
   assert.equal(s.$("toast").hidden, false, "a plain message stays");
 });
 
-test("hideUndo is wired to going to the background and to the baby menus", () => {
+test("hideUndo is wired to going to the background and to the baby list on More (#310)", () => {
   assert.match(APP_JS, /visibilitychange", \(\) => \{ if \(document\.visibilityState === "hidden"\) hideUndo\(\); \}\)/);
-  assert.match(APP_JS, /addEventListener\("change", \(ev\) => \{ hideUndo\(\); selectBaby\(ev\.target\.value\)/);
+  assert.match(APP_JS, /\{ hideUndo\(\); show\("main"\); selectBaby\(row\.dataset\.id\); \}/);
 });
 
 // ---------------- delete confirmation (#18) ----------------
