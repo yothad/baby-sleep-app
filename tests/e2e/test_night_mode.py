@@ -123,8 +123,9 @@ def test_the_choice_in_account(app: App) -> None:
 
 
 def test_no_blue_green_or_white_at_night(app: App) -> None:
-    """On the main screen, the log (with a night and a nap), More and the Account sheet, every
-    colour drawn at night has red >= green >= blue."""
+    """On the main screen, the add sheet, the log (with a night and a nap), a sleep's sheet with
+    a comment (#314), More and the Account sheet, every colour drawn at night has red >= green
+    >= blue."""
     family = app.new_family()
     family.api.add_sleep(family.baby_id, days_ago_at(5, 19, 30), days_ago_at(4, 6))
     family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
@@ -139,6 +140,11 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
         assert bad == [], f"{where}: not red or amber: {bad[:5]}"
 
     check("main")
+    page.click("#manual-btn")
+    expect(page.locator("#manual-dialog")).to_be_visible()
+    page.locator("#manual-tags .tag-chip").first.click()  # a pressed (violet) chip too
+    check("add a sleep")
+    page.click("#manual-cancel")
     page.get_by_role("button", name=en("tabs.log")).click()
     expect(page.locator("#view-log")).to_be_visible()
     show_log_day(page, days_ago_at(4, 9))  # the nap's day under the week's bars (#312)
@@ -148,6 +154,13 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
     expect(page.locator("#log-week .bar-seg.nap")).not_to_have_count(0)
     assert any("bar-seg" in r[0] for r in page.evaluate(COLOURS_JS))
     check("log")
+    page.locator("#view-log .entry").first.click()
+    expect(page.locator("#sleep-dialog")).to_be_visible()
+    page.fill("#sleep-comment-form textarea", "Slept well.")
+    page.click("#sleep-comment-form button[type=submit]")
+    expect(page.locator("#sleep-comments .bubble .del")).to_be_visible()
+    check("one sleep, with a comment")
+    page.click("#sleep-close")
     page.click("#tab-more")
     expect(page.locator("#view-more")).to_be_visible()
     check("more")

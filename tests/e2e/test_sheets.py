@@ -1,0 +1,152 @@
+"""The sheets in the browser (#314, slice 7 of the "Quiet night" redesign).
+
+Each sheet has the drawings' shape: 28 px top corners, fields at least 52 px (48 px on Add
+several), one filled violet button. With the keyboard open (a 360 x 480 phone), in Hebrew,
+the sheet's Save or Send is on screen without scrolling. Add several's Back returns to the
+screen it was opened from (Today here; the log's case, opened from #313's "more" menu, is in
+``tests/js/bulk_screen.test.cjs`` until that menu is on ``dev``). A consultant's sleep sheet
+has the comment box and none of the parents' buttons.
+
+The page's clock is pinned to 12:00 so these run in the day look, never night mode.
+Synthetic family only.
+"""
+
+from playwright.sync_api import Page, expect
+
+from tests.e2e.harness import App, Family, days_ago_at, show_log_day
+
+# The sheet's sizes, in px: its top-left corner, and its shortest visible field.
+SHAPE_JS = """(sel) => {
+  const box = document.querySelector(sel);
+  const fields = [...box.querySelectorAll("input, textarea, select")]
+    .filter((el) => el.checkVisibility() && !["checkbox", "radio", "file"].includes(el.type));
+  return {
+    corner: parseFloat(getComputedStyle(box).borderTopLeftRadius),
+    field: Math.min(...fields.map((el) => el.getBoundingClientRect().height)),
+    primaries: [...box.querySelectorAll(".btn-primary")]
+      .filter((el) => el.checkVisibility()).length,
+  };
+}"""
+
+# Whether an element is wholly inside the viewport (the page itself not scrolled).
+IN_VIEW_JS = """(el) => {
+  const r = el.getBoundingClientRect();
+  return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth;
+}"""
+
+
+def _day(page: Page) -> None:
+    page.clock.set_system_time(days_ago_at(0, 12))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
+
+
+def _family(app: App) -> Family:
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, days_ago_at(4, 9), days_ago_at(4, 10))
+    return family
+
+
+def _shape(page: Page, sel: str, field: int = 52, corner: bool = True) -> None:
+    got = page.evaluate(SHAPE_JS, sel)
+    if corner:
+        assert got["corner"] == 28, (sel, got)
+    assert got["field"] >= field - 0.01, (sel, got)
+    assert got["primaries"] == 1, (sel, got)
+
+
+def _open_sleep(page: Page) -> None:
+    page.click("#log-btn")
+    show_log_day(page, days_ago_at(4, 9))
+    page.locator("#view-log .entry").first.click()
+    expect(page.locator("#sleep-dialog")).to_be_visible()
+
+
+def test_each_sheet_has_the_drawings_shape(app: App) -> None:
+    family = _family(app)
+    page = app.open(family.parent, clock=True)
+    _day(page)
+
+    page.click("#earlier-btn")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    _shape(page, "#when-dialog")
+    page.click("#when-cancel")
+
+    page.click("#manual-btn")
+    expect(page.locator("#manual-dialog")).to_be_visible()
+    _shape(page, "#manual-dialog")
+    page.click("#manual-several")
+    expect(page.locator("#view-bulk")).to_be_visible()
+    _shape(page, "#view-bulk", field=48, corner=False)
+    page.click("#bulk-back")
+    expect(page.locator("#view-main")).to_be_visible()
+
+    page.click("#today-notes")
+    expect(page.locator("#notes-dialog")).to_be_visible()
+    _shape(page, "#notes-dialog")
+    page.click("#notes-close")
+
+    _open_sleep(page)
+    _shape(page, "#sleep-dialog")
+    expect(page.locator("#sleep-kind")).to_have_text("Nap")
+    page.click("#sleep-edit")
+    expect(page.locator("#manual-dialog")).to_be_visible()
+    page.click("#manual-delete")
+    expect(page.locator("#delete-dialog")).to_be_visible()
+    got = page.evaluate(SHAPE_JS, "#delete-dialog")
+    assert got["corner"] == 28 and got["primaries"] == 0, got
+
+
+def test_save_and_send_stay_on_screen_with_the_keyboard_open(app: App) -> None:
+    """A 360 x 480 phone (the keyboard takes the rest), in Hebrew: each sheet's action is in
+    the viewport without scrolling anything."""
+    family = _family(app)
+    page = app.open(family.parent, height=480, lang="he", clock=True)
+    _day(page)
+
+    def on_screen(sel: str) -> None:
+        el = page.locator(sel)
+        expect(el).to_be_visible()
+        assert el.evaluate(IN_VIEW_JS), sel
+
+    page.click("#earlier-btn")
+    on_screen("#when-form button[type=submit]")
+    page.click("#when-cancel")
+
+    page.click("#manual-btn")
+    on_screen("#manual-form button[type=submit]")
+    page.click("#manual-several")
+    for _ in range(3):
+        page.click("#bulk-add")
+    on_screen("#bulk-save")
+    page.click("#bulk-back")
+
+    page.click("#today-notes")
+    on_screen("#notes-form button[type=submit]")
+    page.click("#notes-close")
+
+    _open_sleep(page)
+    on_screen("#sleep-comment-form button[type=submit]")
+
+
+def test_add_several_goes_back_to_today_from_the_add_sheet(app: App) -> None:
+    family = _family(app)
+    page = app.open(family.parent)
+    page.click("#manual-btn")
+    page.click("#manual-several")
+    expect(page.locator("#view-bulk")).to_be_visible()
+    page.click("#bulk-cancel")
+    expect(page.locator("#view-main")).to_be_visible()
+
+
+def test_a_consultant_comments_but_cannot_edit(app: App) -> None:
+    family = _family(app)
+    consultant = app.add_consultant(family)
+    page = app.open(consultant, clock=True)
+    _day(page)
+    page.get_by_text(family.baby_name).first.click()
+    _open_sleep(page)
+    expect(page.locator("#sleep-comment-form textarea")).to_be_visible()
+    for el in ("#sleep-edit", "#sleep-edit-start", "#sleep-reopen"):
+        expect(page.locator(el)).to_be_hidden()
+    expect(page.locator("#sleep-kind")).to_have_text("Nap")

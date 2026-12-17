@@ -3115,6 +3115,10 @@ function saveOfferedTags(changes) {
 async function openSleep(entry) {
   state.openSleep = entry;
   const ongoing = !entry.end_at;
+  // "Night" or "Nap" over the times (#314), from the log row's own flag (sleepstats); a row
+  // without it (an older cached log) shows neither.
+  const kind = typeof entry.night === "boolean" ? t(entry.night ? "sleep.night" : "sleep.nap") : "";
+  $("sleep-kind").textContent = kind; $("sleep-kind").hidden = !kind;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
   $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes),
     entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry),
@@ -3390,6 +3394,12 @@ const BULK_LONG_MIN = 16 * 60;
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
+// The screen that opened Add several, where ✕ and Cancel go back to (#314): "main" (Today,
+// through the add sheet's "Add several…") or "log" (the log's menu). Kept when the screen opens
+// itself again ("Add more", Back from the upload preview).
+let bulkFrom = "main";
+// A row's remove button (#314): the sheets' thin ✕ line drawing, in the text colour.
+const CLOSE_ICON = '<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 // Problem codes from the server (SleepBulkProblem.type) -> the text shown under the row. The
 // Add / Edit sheet uses the same words for the same codes (sleepRefusalText, #112).
 const BULK_PROBLEM_KEYS = {
@@ -3503,6 +3513,8 @@ function bulkScrollToFirstMarked() {
 }
 /** Open the screen, keeping unsaved rows of the same baby. */
 function openBulk() {
+  if (!$("view-main").hidden) bulkFrom = "main";
+  else if (!$("view-log").hidden) bulkFrom = "log";
   if (!bulk || bulk.babyId !== state.baby.id || bulk.result) {
     bulk = { babyId: state.baby.id, rows: [bulkEmptyRow(toBabyInput(Date.now()).slice(0, 10))], result: null };
   }
@@ -3510,6 +3522,12 @@ function openBulk() {
   $("bulk-hint").textContent = t("bulk.hint", { baby: isolate(state.baby.name) });
   $("bulk-error").textContent = "";
   renderBulk();
+}
+/** ✕ or Cancel: back to the screen that opened Add several (the log on the week it showed).
+ *  Typed rows are kept, as before (openBulk). */
+function closeBulk() {
+  if (bulkFrom === "log") openLog({ keepRange: true });
+  else openMain();
 }
 /** Draw the rows from `bulk` (the fields, each row's problems or, after saving, its result). */
 function renderBulk() {
@@ -3522,7 +3540,7 @@ function renderBulk() {
       <div class="bulk-row-head">
         <span class="bulk-num">${escapeHtml(t("bulk.row", { n: i + 1 }))}</span>
         ${r.status ? `<span class="bulk-status ${r.status}">${escapeHtml(t(r.status === "added" ? "bulk.status.added" : "bulk.status.duplicate"))}</span>` : ""}
-        ${done || bulk.rows.length < 2 ? "" : `<button type="button" class="link bulk-remove" data-remove="${i}" aria-label="${escapeHtml(t("bulk.removeRow", { n: i + 1 }))}">✕</button>`}
+        ${done || bulk.rows.length < 2 ? "" : `<button type="button" class="link bulk-remove" data-remove="${i}" aria-label="${escapeHtml(t("bulk.removeRow", { n: i + 1 }))}">${CLOSE_ICON}</button>`}
       </div>
       <label><span>${escapeHtml(t("bulk.date"))}</span>${field(i, "date", "date", r.date, `max="${today}"`)}</label>
       <div class="bulk-times">
@@ -4188,7 +4206,8 @@ $("tags-close").addEventListener("click", () => offerSleepTags(null));
 $("manual-cancel").addEventListener("click", () => $("manual-dialog").close());
 $("manual-delete").addEventListener("click", onDeleteManual);
 $("manual-several").addEventListener("click", () => { $("manual-dialog").close(); openBulk(); });
-$("bulk-back").addEventListener("click", openMain);
+$("bulk-back").addEventListener("click", closeBulk);
+$("bulk-cancel").addEventListener("click", closeBulk);
 $("bulk-rows").addEventListener("input", onBulkInput);
 $("bulk-rows").addEventListener("click", onBulkRowsClick);
 $("bulk-add").addEventListener("click", onBulkAddRow);
