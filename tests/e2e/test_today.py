@@ -129,7 +129,11 @@ def _close_cards(page: Page) -> None:
 def test_awake_parent_sees_awake_since_and_the_filled_button(app: App) -> None:
     family = app.new_family("Today Baby")
     family.api.add_sleep(family.baby_id, days_ago_at(4, 13), days_ago_at(4, 14, 30))
-    page = app.open(family.parent)
+    # At midday: from 19:00 night mode turns the button red (#305), and this checks the day look.
+    page = app.open(family.parent, clock=True)
+    page.clock.set_system_time(days_ago_at(0, 12))
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
     expect(page.locator("#status-label")).to_have_text(en("main.awake"))
     expect(page.locator("#status-since")).to_have_text(en("main.since", time="14:30"))
     # Hours and minutes, never seconds: "94h 12m".
