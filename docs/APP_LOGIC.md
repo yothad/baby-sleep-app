@@ -9,7 +9,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.3.0** (15 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 3 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.3.0 + 4 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **🟡 dev only (#PR)**, with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
@@ -233,13 +233,14 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **All text** is in `static/locales/en.json` and `he.json`, which have the same keys (a test checks it). A key missing in Hebrew shows English.
 - **Hebrew is right to left** (`dir="rtl"`); layouts mirror by themselves.
 - **Typed text keeps its own direction** (#44, #254): names, notes and emails inside a translated sentence are isolated (`isolate()`); comments, chat and text boxes use `dir="auto"`.
+- **Day colours, "Quiet night"** (🟡 dev only (#321); on production until the next release: a dark violet-blue background, blue night bars and amber nap bars in the trends charts, and some links and chips shorter than 44 px): by day the app is black (`#0b0a0f`) with one violet (`#a999ee`) for actions and nap bars, and grey (`#878491`) night bars; the values are the table in [docs/design/quiet-night/README.md](design/quiet-night/README.md) (slice 1 of [PRD 0002](prd/0002-306-quiet-night-redesign.md)). Only the day values of the colour variables in `styles.css` changed; the trends charts (`COLORS` in `trends.js`), the page's `theme-color` and the web manifest repeat them, and tests compare all of these with the table. The big button keeps its red (SLEEP) and blue (WAKE UP) until its own slice. **Every button, chip, link used as a button and select is at least 44 px tall**; the one exception is a link inside a sentence ("Try again" in a chat message that wasn't sent).
 - **Night mode** (🟡 dev only (#305); on production until the next release: no night mode, the violet look at all hours): at night the whole app is shown in dim red and amber, with no blue, green or white (the light that wakes people in a dark room). "Night" is **the baby's night: 19:00 to 07:00 in the baby's timezone**, the same window the sleep numbers use (§7; `static/nightmode.js`, a test keeps the two equal). Before a baby is chosen (sign-in, the consultant's "My families") it is the phone's clock. The app checks at start, when a baby is chosen, once a minute, and when it comes back to the front, so an open app changes at 19:00 and 07:00 without a reload. Account has the choice **Automatic / Always on / Off**, kept per phone (`localStorage` `nightMode`; nothing saved = Automatic). Every colour of the app is a CSS variable, and `:root[data-theme="night"]` in `styles.css` replaces them all; the trends charts are drawn with the page's colours. Not changed: emoji in button labels, the app icon, the phone's own date and time pickers, and the printed weekly summary (black on white). Tests: `test_night_mode.py`, `tests/js/night_mode.test.cjs`, `tests/e2e/test_night_mode.py`.
 - **Plurals:** exactly 1 is singular; any non-whole count is plural ("0.5 wakings"), in both languages.
 - **Numbers and times:** at most one decimal; durations "Xh MMm"; sleep times and days on the **baby's** clock.
 - **Small screens (320–360 px):** the main buttons never wrap (labels at most 8 characters, tested); long text wraps; toasts sit under the top bar. Reduced-motion settings stop animations.
 - **The chatbot answers in English** (§12).
 
-**Code:** `static/i18n.js`, `static/locales/`, `static/app.js`, `static/styles.css` · **Tests:** `test_translations.py`, `test_plural_forms.py`, `test_bidi_isolate_js.py`, `test_small_screen_css.py`, `e2e/test_rtl.py`
+**Code:** `static/i18n.js`, `static/locales/`, `static/app.js`, `static/styles.css` · **Tests:** `test_translations.py`, `test_plural_forms.py`, `test_bidi_isolate_js.py`, `test_small_screen_css.py`, `test_quiet_night_day.py`, `e2e/test_rtl.py`, `e2e/test_quiet_night_day.py`
 
 ## 14. Limits, validation and privacy
 

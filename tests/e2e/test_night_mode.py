@@ -19,7 +19,7 @@ from playwright.sync_api import Page, expect
 from tests.e2e.harness import TZ, App, days_ago_at, en, he
 
 NIGHT_BG = "rgb(12, 10, 9)"  # --bg at night
-DAY_BG = "rgb(20, 18, 31)"  # --bg by day
+DAY_BG = "rgb(11, 10, 15)"  # --bg by day
 
 # Every colour an element on screen is drawn with (text, background, borders), for the
 # elements that are visible; fully see-through ones are left out.
@@ -76,7 +76,7 @@ def test_the_look_follows_the_babys_night(app: App) -> None:
     _is_night(page)
     _at(page, 7, 0)
     _is_day(page)
-    expect(bar).to_have_attribute("content", "#14121f")
+    expect(bar).to_have_attribute("content", "#0b0a0f")
 
 
 def test_the_babys_timezone_decides_not_the_phones(app: App) -> None:

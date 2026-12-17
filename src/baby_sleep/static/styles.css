@@ -1,18 +1,20 @@
-/* Dark, low-glare palette: this gets used in a dark nursery at 3am.
+/* Dark, low-glare palette: this gets used in a dark nursery at 3am. The day values are the
+   "Quiet night" design (docs/design/quiet-night/README.md): black, one violet for actions and
+   nap bars, grey night bars (tests/test_quiet_night_day.py compares them with its table).
    Every colour of the app is a variable here, so the night look below can replace them all
    (tests/test_night_mode.py fails on a colour written straight into a rule). The "-rgb"
    ones are the same colour as three numbers, for see-through uses: rgb(var(--x-rgb) / .12). */
 :root {
-  --bg: #14121f;
-  --surface: #1f1c2e;
-  --surface-2: #2a2640;
-  --text: #ece9f5;
-  --muted: #9a94b3;
-  --muted-rgb: 154 148 179;
-  --line: #34304a;
-  --accent: #b9a6ff;
-  --accent-rgb: 185 166 255;
-  --on-accent: #17132b; /* text on an accent-coloured button */
+  --bg: #0b0a0f;
+  --surface: #14131a;
+  --surface-2: #1d1b25;
+  --text: #e9e6ee;
+  --muted: #9d99a8;
+  --muted-rgb: 157 153 168;
+  --line: #26242e;
+  --accent: #a999ee;
+  --accent-rgb: 169 153 238;
+  --on-accent: #140d30; /* text on an accent-coloured button */
   --red: #e5484d;
   --red-hi: #ff6b70;
   --red-deep: #b4232a;
@@ -22,13 +24,13 @@
   --sleep-deep: #3a45c4;
   --sleep-rgb: 91 108 255;
   --on-big: #ffffff; /* text on the big button and on the red emergency message */
-  --danger: #ff8b8f;
+  --danger: #e58f7d;
   --danger-line: #5a2a33;
   --warn: #ffcf8b;
   --warn-deep: #f0b86e;
   --ok: #9be3b0;
-  --chart-night: #5b6cff; /* the trends charts: the same day values as COLORS in trends.js */
-  --chart-naps: #c9923f;
+  --chart-night: #878491; /* the trends charts: the same day values as COLORS in trends.js */
+  --chart-naps: #a999ee;
   --radius: 18px;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color-scheme: dark;
@@ -87,6 +89,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn-ghost { background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
 .btn-ghost.danger { color: var(--danger); border-color: var(--danger-line); }
 .link { background: none; border: 0; color: var(--muted); padding: 8px 4px; }
+/* A finger-sized target for everything tapped (#308): never under 44 px tall. inline-flex
+   centres the text of the two that aren't buttons (the email link, the role chips). */
+button, select, a.btn-primary, .segmented span { min-height: 44px; }
+a.btn-primary, .segmented span { display: inline-flex; align-items: center; justify-content: center; }
 
 /* ---------- install hint ---------- */
 .install-bar {
@@ -178,7 +184,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 
 /* align-content keeps the big button centred now that the "Earlier…" link sits under it. */
 .big-wrap { flex: 1; display: grid; place-items: center; align-content: center; }
-.earlier-link { text-decoration: underline; font-size: .95rem; min-height: 40px; }
+.earlier-link { text-decoration: underline; font-size: .95rem; }
 /* While the selected baby's answers load after a switch: invisible (can't be focused or
    tapped, screen readers skip it) but keeping its space, so the big button and what's below
    don't jump. The "Earlier…" link waits for the status (#95); the last-night card (empty,
@@ -429,7 +435,7 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 /* Undo after a big-button tap (#76): a real button, big enough for a thumb at night. */
 .toast-action {
   background: transparent; border: 0; color: var(--accent); font-weight: 700; font-size: .9rem;
-  padding: 8px 4px; margin: -8px 0; min-height: 40px; white-space: nowrap; pointer-events: auto;
+  padding: 8px 4px; margin: -10px 0; white-space: nowrap; pointer-events: auto;
 }
 /* The detail sheet's actions: "Still asleep: reopen" may wrap onto two lines rather than push
    the row wider than the sheet (Hebrew at 320 px was 7 px too wide, QA on #117). */
@@ -439,8 +445,6 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .delete-warning { color: var(--warn); margin: 8px 0 0; font-size: .95rem; }
 .muted { color: var(--muted); margin: 0; font-size: .9rem; }
 .sheet-actions button { white-space: nowrap; }
-/* A finger-sized tap target: the padding alone gives 43 px with some fonts (CI). */
-#email-clash-ok { min-height: 44px; }
 
 /* Language switch on the sign-in card (top corner, follows the reading direction). */
 .card-narrow { position: relative; }
@@ -457,7 +461,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); ou
 .chat-msg.typing { color: var(--muted); font-style: italic; }
 .chat-msg.user.failed { opacity: .75; border: 1px dashed var(--red); }
 .chat-failed { display: block; margin-top: 4px; font-size: .8rem; white-space: normal; }
-.chat-retry { background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+/* A link inside the "Not sent" sentence, not a button of its own: no 44 px minimum (#308). */
+.chat-retry { min-height: 0; background: none; border: 0; padding: 6px 2px; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 /* Send box and error line stay at the bottom of the screen together (#70). While the parent scrolls
    up, the footer sits at the very bottom, so it keeps clear of the iPhone home indicator itself.
    The view's own bottom padding is then a plain 16px (not the safe area again), so screens without
