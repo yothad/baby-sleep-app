@@ -1,0 +1,317 @@
+"""Tests for scripts/night_usage.py, the nightly token-use report (a dev tool, not app code).
+
+The fixtures are small synthetic transcripts in the shape Claude Code writes them: a main
+session file and subagent files with their .meta.json. No real transcript is read.
+"""
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+
+def _load() -> ModuleType:
+    path = Path(__file__).resolve().parents[1] / "scripts" / "night_usage.py"
+    spec = importlib.util.spec_from_file_location("night_usage", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up here
+    spec.loader.exec_module(module)
+    return module
+
+
+nu = _load()
+
+SID = "11111111-2222-3333-4444-555555555555"
+
+
+def assistant(
+    mid: str,
+    at: str,
+    model: str = "claude-opus-5-5",
+    *,
+    effort: str = "medium",
+    inp: int = 0,
+    read: int = 0,
+    write_5m: int = 0,
+    write_1h: int = 0,
+    out: int = 0,
+    thinking: int = 0,
+) -> dict[str, Any]:
+    return {
+        "type": "assistant",
+        "timestamp": at,
+        "effort": effort,
+        "message": {
+            "id": mid,
+            "model": model,
+            "content": [{"type": "text", "text": "synthetic"}],
+            "usage": {
+                "input_tokens": inp,
+                "cache_creation_input_tokens": write_5m + write_1h,
+                "cache_read_input_tokens": read,
+                "output_tokens": out,
+                "output_tokens_details": {"thinking_tokens": thinking},
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": write_5m,
+                    "ephemeral_1h_input_tokens": write_1h,
+                },
+            },
+        },
+    }
+
+
+def prompt(at: str, kind: str = "human") -> dict[str, Any]:
+    return {
+        "type": "user",
+        "timestamp": at,
+        "origin": {"kind": kind},
+        "message": {"role": "user", "content": "synthetic prompt"},
+    }
+
+
+def write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def add_agent(
+    root: Path, agent_id: str, agent_type: str, label: str, rows: list[dict[str, Any]]
+) -> None:
+    sub = root / "proj" / SID / "subagents"
+    write_jsonl(sub / f"agent-{agent_id}.jsonl", rows)
+    meta = {"agentType": agent_type, "description": label, "model": "claude-opus-5-5"}
+    (sub / f"agent-{agent_id}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+@pytest.fixture
+def projects(tmp_path: Path) -> Path:
+    """One night: an earlier session turn, then a cycle at 23:42 with three agents."""
+    write_jsonl(
+        tmp_path / "proj" / f"{SID}.jsonl",
+        [
+            prompt("2026-12-16T10:00:00Z"),
+            assistant("m-old", "2026-12-16T10:00:05Z", read=999),
+            prompt("2026-12-16T23:42:00Z", kind="scheduled"),
+            assistant("m1", "2026-12-16T23:42:10Z", read=1000, write_1h=100, out=50),
+            # The same message logged again for its second content block: counted once.
+            assistant("m1", "2026-12-16T23:42:10Z", read=1000, write_1h=100, out=50),
+            prompt("2026-12-16T23:50:00Z", kind="task-notification"),
+            prompt("2026-12-16T23:51:00Z", kind="peer"),
+            {
+                "type": "user",
+                "timestamp": "2026-12-16T23:52:00Z",
+                "origin": {"kind": "human"},
+                "message": {"content": [{"type": "tool_result", "content": "x"}]},
+            },
+            assistant("m2", "2026-12-17T00:20:00Z", read=2000, out=100),
+        ],
+    )
+    add_agent(
+        tmp_path,
+        "a1",
+        "developer",
+        "Build #12",
+        [
+            assistant(
+                "d1", "2026-12-16T23:45:00Z", inp=10, read=5000, write_5m=400, out=300, thinking=120
+            )
+        ],
+    )
+    add_agent(
+        tmp_path,
+        "a2",
+        "reviewer",
+        "Review PR #13",
+        [assistant("r1", "2026-12-16T23:55:00Z", effort="high", read=3000, out=200)],
+    )
+    add_agent(
+        tmp_path,
+        "a3",
+        "qa",
+        "QA PR #13",
+        [
+            assistant("q1", "2026-12-17T00:00:00Z", "claude-sonnet-5-5", read=4000, out=100),
+            assistant("q2", "2026-12-17T00:01:00Z", "<synthetic>", out=7),
+        ],
+    )
+    return tmp_path
+
+
+def run(projects: Path, *extra: str, capsys: pytest.CaptureFixture[str]) -> str:
+    assert nu.main(["--projects-dir", str(projects), *extra]) == 0
+    return str(capsys.readouterr().out)
+
+
+def test_cost_uses_list_prices_and_cache_write_kind() -> None:
+    """Opus: 1M read $0.20, 1M 5-min write $5, 1M 1-hour write $8, 1M output $20."""
+    c = nu.counts_from_usage(
+        {
+            "input_tokens": 1_000_000,
+            "cache_read_input_tokens": 1_000_000,
+            "cache_creation_input_tokens": 2_000_000,
+            "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000},
+            "output_tokens": 1_000_000,
+            "output_tokens_details": {"thinking_tokens": 400_000},
+        },
+        "claude-opus-5-5",
+    )
+    assert c.cost == pytest.approx(4 + 0.2 + 5 + 8 + 20)
+    assert c.total == 5_000_000  # thinking is inside output, not added again
+    assert c.thinking == 400_000
+    fable = nu.counts_from_usage({"output_tokens": 1_000_000}, "claude-fable-5-2")
+    assert fable.cost == pytest.approx(40)
+
+
+def test_unknown_model_counts_tokens_but_not_cost() -> None:
+    c = nu.counts_from_usage({"output_tokens": 10}, "some-other-model")
+    assert (c.output, c.cost, c.unpriced) == (10, 0.0, 1)
+
+
+def test_default_window_is_the_latest_cycle(projects: Path) -> None:
+    """From the last cycle-starting prompt (not task notifications, peers or tool results)."""
+    t = nu.read_transcripts(projects)
+    since, until = nu.default_window(t)
+    assert nu.iso(since) == "2026-12-16T23:42:00Z"
+    assert nu.iso(until) == "2026-12-17T00:20:00Z"
+
+
+def test_rows_per_role_and_model(projects: Path) -> None:
+    t = nu.read_transcripts(projects)
+    since, until = nu.default_window(t)
+    rec = nu.summarize(t.messages, since, until, merged=1, prs=2)
+    roles = rec["roles"]
+    assert set(roles) == {"orchestrator", "developer", "reviewer", "qa"}
+    # m1 counted once, m-old outside the window, the <synthetic> message skipped.
+    assert roles["orchestrator"]["messages"] == 2
+    assert roles["orchestrator"]["cache_read"] == 3000
+    assert roles["orchestrator"]["agents"] == 0
+    assert roles["developer"]["labels"] == ["Build #12"]
+    assert roles["developer"]["thinking"] == 120
+    assert roles["reviewer"]["effort"] == ["high"]
+    assert roles["qa"]["models"] == ["claude-sonnet-5-5"]
+    assert roles["qa"]["messages"] == 1
+    assert rec["total"]["messages"] == 5
+    assert rec["total"]["agents"] == 3
+    assert rec["total"]["cost_usd"] == pytest.approx(
+        sum(r["cost_usd"] for r in rec["rows"]), abs=1e-3
+    )
+
+
+def test_explicit_window_and_per_pr_cost(
+    projects: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = run(
+        projects,
+        "--since",
+        "2026-12-16T23:44:00Z",
+        "--until",
+        "2026-12-16T23:59:00Z",
+        "--merged",
+        "1",
+        "--prs",
+        "2",
+        capsys=capsys,
+    )
+    assert "| developer | claude-opus-5-5 | medium | 1 | 1 |" in out
+    assert "| reviewer | claude-opus-5-5 | high |" in out
+    assert "orchestrator" not in out.split("What each role did")[0]
+    assert "per merged PR (1)" in out and "per PR touched (2)" in out
+    assert "No record from last night" in out
+    assert "List price" in out and "not a bill" in out
+    assert "synthetic" not in out  # no transcript text is copied
+
+
+def previous_record(**role_changes: dict[str, Any]) -> dict[str, Any]:
+    """A night record for the night before the fixture's cycle."""
+    roles: dict[str, Any] = {
+        "orchestrator": {"models": ["claude-opus-5-5"], "effort": ["medium"], "cost_usd": 0.0042},
+        "developer": {"models": ["claude-opus-5-5"], "effort": ["medium"], "cost_usd": 0.0046},
+        "reviewer": {"models": ["claude-opus-5-5"], "effort": ["medium"], "cost_usd": 0.0046},
+        "spec": {"models": ["claude-fable-5-2"], "effort": ["medium"], "cost_usd": 0.5},
+    }
+    for role, change in role_changes.items():
+        roles[role].update(change)
+    for r in roles.values():
+        r.setdefault("agents", 1)
+        r.setdefault("labels", [])
+    return {
+        "kind": "night_usage",
+        "version": 1,
+        "since": "2026-12-15T23:42:00Z",
+        "until": "2026-12-16T00:30:00Z",
+        "roles": roles,
+        "total": {"cost_usd": 0.52, "total": 100_000},
+    }
+
+
+def test_comparison_flags_model_effort_and_big_changes(projects: Path) -> None:
+    t = nu.read_transcripts(projects)
+    since, until = nu.default_window(t)
+    rec = nu.summarize(t.messages, since, until)
+    changes = {c.role: c for c in nu.compare(rec, previous_record())}
+    assert changes["reviewer"].notes == ["effort medium → high"]
+    assert changes["qa"].notes == ["not run last night"]
+    assert changes["spec"].notes == ["not run tonight"]
+    dev = changes["developer"]
+    assert dev.notes == []
+    # $0.0046 -> $0.00904 (10 input, 5,000 read, 400 5-min write, 300 output on Opus): +97%.
+    assert dev.cost == pytest.approx(0.00904)
+    assert dev.pct == pytest.approx(96.5, abs=0.1)
+    assert dev.flagged
+    # Orchestrator: $0.0042 -> $0.0044 (+5%): no model or effort change, so not flagged.
+    assert changes["orchestrator"].pct == pytest.approx(4.8, abs=0.1)
+    assert not changes["orchestrator"].flagged
+
+
+def test_model_switch_is_flagged(projects: Path) -> None:
+    t = nu.read_transcripts(projects)
+    since, until = nu.default_window(t)
+    rec = nu.summarize(t.messages, since, until)
+    prev = previous_record(developer={"models": ["claude-fable-5-2"]})
+    dev = {c.role: c for c in nu.compare(rec, prev)}["developer"]
+    assert dev.notes == ["model claude-fable-5-2 → claude-opus-5-5"]
+    assert dev.flagged
+
+
+def test_previous_from_issue_comments_round_trip(
+    projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The comment written tonight is read back from the comment list `gh api --slurp` gives."""
+    older = nu.comment_body("old", previous_record())
+    tonight = tmp_path / "comment.md"
+    run(projects, "--comment", str(tonight), capsys=capsys)
+    comments = [
+        [
+            {"created_at": "2026-12-16T01:00:00Z", "body": older},
+            {"created_at": "2026-12-16T09:00:00Z", "body": "a person's note, no record"},
+        ],
+        [{"created_at": "2026-12-17T01:00:00Z", "body": tonight.read_text(encoding="utf-8")}],
+    ]
+    prev_file = tmp_path / "comments.json"
+    prev_file.write_text(json.dumps(comments), encoding="utf-8")
+    # Tonight's own comment ends after tonight's start, so last night's is used.
+    out = run(projects, "--previous", str(prev_file), capsys=capsys)
+    assert "Compared with the night of 2026-12-15T23:42:00Z" in out
+    assert "| reviewer | claude-opus-5-5 | high |" in out
+    assert "⚑ effort medium → high" in out
+    assert "Flagged roles:" in out
+    # The next night reads tonight's comment.
+    later = nu.parse_time("2026-12-17T23:42:00Z")
+    rec = nu.load_previous(prev_file.read_text(encoding="utf-8"), later)
+    assert rec is not None and rec["since"] == "2026-12-16T23:42:00Z"
+
+
+def test_previous_as_plain_json_record(
+    projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "prev.json"
+    path.write_text(json.dumps(previous_record()), encoding="utf-8")
+    out = run(projects, "--previous", str(path), "--json", str(tmp_path / "t.json"), capsys=capsys)
+    assert "| **Total** | | | **$" in out
+    saved = json.loads((tmp_path / "t.json").read_text(encoding="utf-8"))
+    assert saved["kind"] == "night_usage" and saved["since"] == "2026-12-16T23:42:00Z"
