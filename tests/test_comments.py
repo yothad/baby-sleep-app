@@ -2,7 +2,11 @@
 
 import uuid
 
-from baby_sleep.models import Comment
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from baby_sleep.models import Comment, SleepSession
 
 
 def _sleep(client, world) -> str:
@@ -91,3 +95,39 @@ def test_author_whose_account_is_gone_shows_as_former_member(client, world, db_s
         None,
         False,
     )
+
+
+def test_comment_on_a_sleep_deleted_mid_request_gets_404(
+    client, world, db_session_factory, monkeypatch: pytest.MonkeyPatch
+):
+    """#121: the sleep is deleted (by the other parent, or an Undo) after ``add_comment``
+    has checked it exists but before the comment is saved. The insert then fails on the
+    foreign key; the writer gets 404 "Sleep entry not found", not a 500, and no comment
+    row is left. Deterministic: the delete runs from a second session right after the
+    router's ``db.get`` of the sleep."""
+    sid = _sleep(client, world)
+    real_get = Session.get
+
+    def get_then_delete(self, entity, ident, **kw):  # type: ignore[no-untyped-def]
+        found = real_get(self, entity, ident, **kw)
+        if entity is SleepSession:
+            with db_session_factory() as other:  # the other parent's request
+                row = real_get(other, SleepSession, ident)
+                assert row is not None
+                other.delete(row)
+                other.commit()
+        return found
+
+    monkeypatch.setattr(Session, "get", get_then_delete)
+    r = client.post(
+        f"/api/babies/{world.baby_id}/comments",
+        json={"body": "lovely nap", "sleep_session_id": sid},
+        headers=world.mom,
+    )
+    monkeypatch.undo()
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "Sleep entry not found"
+    with db_session_factory() as db:
+        assert db.scalar(select(func.count()).select_from(Comment)) == 0
+        assert db.get(SleepSession, uuid.UUID(sid)) is None
