@@ -48,6 +48,7 @@ from baby_sleep.services.sleep import (
     START_IN_FUTURE,
     WAKE_BEFORE_START,
     SleepRefusalCode,
+    lock_baby_sleeps,
 )
 from baby_sleep.sleepstats.store import refresh_for_change
 
@@ -329,7 +330,11 @@ def add_bulk(
 
     Returns what happened to each row ("added" or "duplicate"). Raises ``BulkRowsInvalid``
     with every problem when any row has one; the database is then unchanged.
+
+    The baby's sleep lock is taken before the rows are checked against the log, so the
+    same rows sent twice at the same moment are saved once (#155).
     """
+    lock_baby_sleeps(db, baby.id)
     check = check_rows(db, baby.id, rows, now or datetime.now(UTC))
     if check.problems:
         raise BulkRowsInvalid(check.problems)

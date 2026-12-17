@@ -1,0 +1,320 @@
+"""Saves of the same baby's sleeps at the same moment, in real concurrent transactions (#155).
+
+Every path that checks for an overlap reads the log, then writes. Two requests that both
+read before either one saved would both pass the check and save overlapping copies (QA on
+PR #153: 6 identical adds at once left up to 6 copies). The fix locks the baby's row
+(``sleep.lock_baby_sleeps``) before the check, so the checks of one baby run one at a time
+and each sees what the one before it saved.
+
+How the race is made: every request starts at once, and each one, after reading the log
+for its check, waits for the others to have read it too (``checks_meet``). Without the lock
+they all read the log before any of them saves, and the bug shows every time. With the
+lock, the next request waits for the one before to commit, and then sees its sleep.
+
+Postgres only: SQLite ignores row locks and runs one writer at a time, and the race needs
+two real transactions at once (as ``test_prompts.py``'s "Add it" race, #179). Synthetic
+data only; every test runs at 14:00 Israel time (``clock_at``, #202).
+"""
+
+import contextlib
+import os
+import threading
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from baby_sleep.models import SleepSession
+from baby_sleep.services import sleep as sleep_service
+from baby_sleep.services import sleep_bulk
+from tests.conftest import ClockAt, World, assert_stats_match_recompute, today_at
+from tests.test_sleep_import import _csv
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("TEST_DATABASE_URL"), reason="a real concurrent race needs Postgres"
+)
+
+NOW = today_at(14)
+M = timedelta(minutes=1)
+# How long a request that has read the log waits for the others to read it too (seconds).
+_MEET_WAIT = 1.0
+FMT = "%Y-%m-%d %H:%M"
+
+
+@pytest.fixture(autouse=True)
+def _fixed_time_of_day(clock_at: ClockAt) -> None:
+    clock_at(NOW)
+
+
+def _span(start_h: float, end_h: float) -> dict[str, str]:
+    """A finished sleep today, ``start_h`` to ``end_h`` o'clock Israel time, for the API."""
+    start = today_at(0) + timedelta(hours=start_h)
+    end = today_at(0) + timedelta(hours=end_h)
+    return {"start_at": start.isoformat(), "end_at": end.isoformat()}
+
+
+@pytest.fixture
+def checks_meet(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
+    """``checks_meet(n)``: every overlap check (the single add, edit and SLEEP through
+    ``_check_overlap``; "Add several" and the upload through ``match_rows``) waits, after
+    reading the log, until ``n`` requests have read it, or ``_MEET_WAIT`` has passed.
+
+    Without the lock, all ``n`` requests read the log before any of them saves: the race,
+    every time. With it, only one request at a time is past the lock, so the first waits
+    ``_MEET_WAIT`` alone and goes on; the wait is then broken, and the others don't wait."""
+
+    def install(n: int) -> None:
+        meet = threading.Barrier(n, timeout=_MEET_WAIT)
+        for module, name in ((sleep_service, "_check_overlap"), (sleep_bulk, "match_rows")):
+            real = getattr(module, name)
+
+            def read_then_meet(*args: Any, _real: Any = real, **kwargs: Any) -> Any:
+                out = _real(*args, **kwargs)
+                # Broken: serialised, the others are waiting for the lock.
+                with contextlib.suppress(threading.BrokenBarrierError):
+                    meet.wait()
+                return out
+
+            monkeypatch.setattr(module, name, read_then_meet)
+
+    return install
+
+
+def _at_once(calls: list[Callable[[], Any]]) -> list[Any]:
+    """Run every call in its own thread, all starting together; their results in order.
+
+    An error inside a thread (e.g. the server's ``IntegrityError``, re-raised by the
+    TestClient) is caught and stored, then the test fails with it, so the real cause shows
+    instead of a ``None`` result."""
+    start = threading.Barrier(len(calls), timeout=10)
+    results: list[Any] = [None] * len(calls)
+
+    def run(i: int) -> None:
+        try:
+            start.wait()
+            results[i] = calls[i]()
+        except BaseException as exc:  # stored and shown below, never swallowed
+            results[i] = exc
+
+    threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert not any(t.is_alive() for t in threads), "a request never finished (deadlock?)"
+    errors = [r for r in results if isinstance(r, BaseException)]
+    assert not errors, f"a request raised: {errors!r}"
+    return results
+
+
+def _count(factory: sessionmaker[Session], baby_id: str) -> int:
+    with factory() as db:
+        n = db.scalar(
+            select(func.count()).select_from(SleepSession).where(SleepSession.baby_id == baby_id)
+        )
+        return int(n or 0)
+
+
+def _base(baby_id: str) -> str:
+    return f"/api/babies/{baby_id}/sleep"
+
+
+@pytest.fixture
+def post(client: TestClient, world: World) -> Iterator[Callable[..., Callable[[], Any]]]:
+    """``post(path, json=..., headers=...)``: a call for ``_at_once`` that sends it."""
+
+    def make(path: str, **kw: Any) -> Callable[[], Any]:
+        kw.setdefault("headers", world.mom)
+        return lambda: client.post(path, **kw)
+
+    yield make
+
+
+# ---------- Done when, point by point ----------
+
+
+def test_six_identical_adds_at_once_save_one_sleep(
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+) -> None:
+    """The QA case: the same sleep sent 6 times at the same moment. One 201, five 409
+    ``overlaps_existing``, no 500, one sleep in the log, and the stats as a recompute makes
+    them."""
+    checks_meet(6)
+    rs = _at_once([post(_base(world.baby_id), json=_span(9, 10)) for _ in range(6)])
+    assert sorted(r.status_code for r in rs) == [201] + [409] * 5, [r.text for r in rs]
+    assert {r.json()["code"] for r in rs if r.status_code == 409} == {"overlaps_existing"}
+    assert _count(db_session_factory, world.baby_id) == 1
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_two_overlapping_different_adds_at_once(
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+) -> None:
+    """09:00-10:00 and 09:30-10:30 at the same moment: one 201, one 409."""
+    checks_meet(2)
+    rs = _at_once(
+        [
+            post(_base(world.baby_id), json=_span(9, 10)),
+            post(_base(world.baby_id), json=_span(9.5, 10.5)),
+        ]
+    )
+    assert sorted(r.status_code for r in rs) == [201, 409], [r.text for r in rs]
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
+def test_two_touching_adds_on_the_same_day_both_save(
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+) -> None:
+    """09:00-10:00 and 10:00-11:00 at once: both are allowed (they only touch), and both
+    rebuild the same day's stats row. One after the other, so no 500 from the one-row-a-day
+    rule (``uq_sleep_daily_stats_baby_date``) and the row counts both sleeps."""
+    checks_meet(2)
+    rs = _at_once(
+        [
+            post(_base(world.baby_id), json=_span(9, 10)),
+            post(_base(world.baby_id), json=_span(10, 11)),
+        ]
+    )
+    assert [r.status_code for r in rs] == [201, 201], [r.text for r in rs]
+    assert _count(db_session_factory, world.baby_id) == 2
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_the_same_bulk_row_sent_at_once_is_saved_once(
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+) -> None:
+    """ "Add several" with the same one row, 4 times at once: one call adds it, the others
+    find it in the log (``duplicate``, or 422 if it was told as an overlap). Never two copies."""
+    checks_meet(4)
+    body = {"rows": [_span(9, 10)]}
+    rs = _at_once([post(f"{_base(world.baby_id)}/bulk", json=body) for _ in range(4)])
+    assert all(r.status_code in (201, 422) for r in rs), [r.text for r in rs]
+    statuses = [r.json()["rows"][0]["status"] for r in rs if r.status_code == 201]
+    assert statuses.count("added") == 1, [r.text for r in rs]
+    assert _count(db_session_factory, world.baby_id) == 1
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_an_upload_and_an_add_of_the_same_sleep_at_once(
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+) -> None:
+    """A file with the 09:00-10:00 sleep is uploaded while the other parent adds it by hand:
+    one copy. Whichever saves second either finds it a duplicate (the upload) or gets 409."""
+    checks_meet(2)
+    sleep = _span(9, 10)
+    il = today_at(0).astimezone(
+        ZoneInfo("Asia/Jerusalem")
+    )  # the baby's clock, as the file writes it
+    line = [(il + timedelta(hours=h)).strftime(FMT) for h in (9, 10)] + [""]
+    data = _csv([line])
+    upload = post(
+        f"{_base(world.baby_id)}/import",
+        files={"file": ("sleeps.csv", data, "application/octet-stream")},
+    )
+    add = post(_base(world.baby_id), json=sleep, headers=world.dad)
+    r_upload, r_add = _at_once([upload, add])
+    assert r_upload.status_code == 201, r_upload.text
+    assert r_add.status_code in (201, 409), r_add.text
+    status = r_upload.json()["rows"][0]["status"]
+    assert (status, r_add.status_code) in (("added", 409), ("duplicate", 201))
+    assert _count(db_session_factory, world.baby_id) == 1
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_two_edits_moving_different_sleeps_onto_the_same_time(
+    client: TestClient,
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Mom moves one sleep and dad another onto 09:00-10:00 at the same moment. Each edit
+    locks only its own sleep, so before #155 both passed: one 200, one 409 now."""
+    ids = []
+    for span in (_span(6, 6.5), _span(7, 7.5)):
+        r = client.post(_base(world.baby_id), json=span, headers=world.mom)
+        assert r.status_code == 201, r.text
+        ids.append(r.json()["id"])
+    checks_meet(2)  # after the two adds above, which have nothing to meet
+    target = _span(9, 10)
+    rs = _at_once(
+        [
+            lambda: client.patch(
+                f"{_base(world.baby_id)}/{ids[0]}", json=target, headers=world.mom
+            ),
+            lambda: client.patch(
+                f"{_base(world.baby_id)}/{ids[1]}", json=target, headers=world.dad
+            ),
+        ]
+    )
+    assert sorted(r.status_code for r in rs) == [200, 409], [r.text for r in rs]
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
+
+
+def test_sleep_with_a_past_start_and_an_add_over_that_time(
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+) -> None:
+    """ "Fell asleep earlier" at 09:30 while the other parent adds 09:00-10:00: only an open
+    sleep against an open one had a database guard, so both used to save. One wins now."""
+    checks_meet(2)
+    start = today_at(9, 30).isoformat()
+    rs = _at_once(
+        [
+            post(f"{_base(world.baby_id)}/start", json={"at": start}),
+            post(_base(world.baby_id), json=_span(9, 10), headers=world.dad),
+        ]
+    )
+    assert sorted(r.status_code for r in rs) == [201, 409], [r.text for r in rs]
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
+def test_adds_for_two_babies_at_once_do_not_wait_for_each_other(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock is per baby. Each add waits after its check (holding its own baby's lock)
+    until the other add has checked too: if one baby's add blocked the other's, they would
+    never meet and the barrier would break (a 500)."""
+    met = threading.Barrier(2, timeout=5)
+    real = sleep_service._check_overlap
+
+    def check_then_meet(*args: Any, **kwargs: Any) -> None:
+        real(*args, **kwargs)
+        met.wait()
+
+    monkeypatch.setattr(sleep_service, "_check_overlap", check_then_meet)
+    rs = _at_once(
+        [
+            lambda: client.post(_base(world.baby_id), json=_span(9, 10), headers=world.mom),
+            lambda: client.post(
+                _base(world.other_baby_id), json=_span(9, 10), headers=world.stranger
+            ),
+        ]
+    )
+    assert [r.status_code for r in rs] == [201, 201], [r.text for r in rs]
+    assert _count(db_session_factory, world.baby_id) == 1
+    assert _count(db_session_factory, world.other_baby_id) == 1
