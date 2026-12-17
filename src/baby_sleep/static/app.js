@@ -920,6 +920,18 @@ async function onAddBaby(ev) {
 }
 
 // ---------------- consultant: clients ----------------
+// "Quiet night" (#319, drawing Consultant): each family a row divided by hairlines, a line
+// chevron at its end (mirrored in Hebrew by CSS). Restyle only: who sees what is as before.
+const CHEVRON_ICON = '<svg class="chev" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+/** The line under a family's name on "My families": "Your baby"; "Access ended {date}" (from
+ *  the server's has_access, never a date worked out here); "Access until {date} · {n} days
+ *  left" (#318's daysLeftText, display only, on the same line); or "No end date". */
+function clientSub(b) {
+  if (b.role === "parent") return `<span class="sub">${t("clients.yourBaby")}</span>`;
+  if (!b.has_access) return `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
+  if (!b.access_until) return `<span class="sub">${t("clients.noEndDate")}</span>`;
+  return `<span class="sub">${t("clients.accessUntil", { date: fmtDate(b.access_until) })} · ${daysLeftText(b.access_until)}</span>`;
+}
 function openClients() {
   show("clients");
   $("add-family-result").hidden = true;
@@ -929,15 +941,10 @@ function openClients() {
     list.innerHTML = `<p class="empty">${t("clients.empty")}</p>`;
     return;
   }
-  list.innerHTML = fams.map((b) => {
-    let sub;
-    if (b.role === "parent") sub = t("clients.yourBaby");
-    else if (!b.has_access) sub = `<span class="sub ended">${t("clients.accessEnded")}${b.access_until ? " " + fmtDate(b.access_until) : ""}</span>`;
-    else sub = b.access_until ? t("clients.accessUntil", { date: fmtDate(b.access_until) }) : t("clients.noEndDate");
-    // isolate(), not dir="auto": the name keeps its own order but stays on the list's side,
-    // in line with the "access until" line under it (dir="auto" moved English names left in Hebrew, #44).
-    return `<button class="client" data-id="${b.id}"><span class="who"><span class="name">${isolate(escapeHtml(b.name))}</span><span class="sub">${sub}</span></span><span class="chev">›</span></button>`;
-  }).join("");
+  // isolate(), not dir="auto": the name keeps its own order but stays on the list's side,
+  // in line with the "access until" line under it (dir="auto" moved English names left in Hebrew, #44).
+  list.innerHTML = fams.map((b) => `<button type="button" class="client" data-id="${b.id}"><span class="who">`
+    + `<span class="name">${isolate(escapeHtml(b.name))}</span>${clientSub(b)}</span>${CHEVRON_ICON}</button>`).join("");
   list.querySelectorAll(".client").forEach((el) => el.addEventListener("click", () => {
     const b = state.me.babies.find((x) => x.id === el.dataset.id);
     selectBaby(b.id);

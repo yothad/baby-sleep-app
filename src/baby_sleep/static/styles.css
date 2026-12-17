@@ -116,7 +116,6 @@ body.has-install-bar .view { min-height: calc(100dvh - 60px); }
 .text-center { text-align: center; }
 .app-logo { display: block; width: 88px; height: 88px; margin: 0 auto; border-radius: 22px; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
 .card-narrow.text-center { display: grid; gap: 12px; }
-#add-family-form { margin-top: 16px; }
 .small { font-size: .85rem; }
 .hint { color: var(--muted); font-size: .8rem; }
 .hint-inline { color: var(--muted); font-size: .8rem; font-weight: 400; }
@@ -329,13 +328,6 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .manual-tags .tag-label { font-size: .9rem; }
 .manual-tags .tag-chips { gap: 8px; }
 .manual-tags .tag-chip { min-height: 44px; padding: 0 16px; font-size: .95rem; }
-.btn-small {
-  flex: 1; max-width: 170px; background: var(--surface); border: 1px solid var(--line);
-  border-radius: 999px; padding: 12px 14px; font-size: .95rem; color: var(--text);
-}
-/* The consultant's "＋ Add family" (the parents' row of buttons became the tab bar, #309): one
-   line, cut with "…" rather than wrapping (#49). min-width: 0 lets flex shrink it. */
-.bottom-actions .btn-small { min-width: 0; padding-inline: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- tabs (#309) ---------- */
 /* One bar for Today, Log, Trends, Ask and More, fixed at the bottom and above the phone's home bar
@@ -651,17 +643,50 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 .account-logout { width: 100%; min-height: 48px; border-radius: 16px; color: var(--text); font-size: 1rem; margin-top: 2px; }
 /* ---------- end of people sheets (#318) ---------- */
 
-/* consultant client list */
-.list-wrap { flex: 1; padding-top: 12px; }
+/* ---------- consultant screens (#319) ---------- */
+/* "My families" and "Add a family" (docs/design/quiet-night/ Consultant, AddFamily), and the
+   consultant's "Families" link. Colours are variables only (night mode turns them red and
+   amber). Class selectors only, so a test can check this block has no colour written in. */
+.clients-title { font-size: 2rem; font-weight: 300; }
+.list-wrap { flex: 1; padding-top: 8px; }
+/* A family: a row on a hairline, the name over one line ("Access until … · n days left" on the
+   same line, so a row stays two lines on a 360 px phone), a line chevron at the end. A long
+   name wraps rather than widening the screen. */
 .client {
-  display: flex; align-items: center; gap: 12px; width: 100%; text-align: start; background: var(--surface);
-  border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-bottom: 10px;
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; padding: 12px 0;
+  text-align: start; background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  color: var(--text);
 }
-.client .name { font-weight: 600; }
-.client .sub { color: var(--muted); font-size: .85rem; }
+.client:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.client .who { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.client .name { font-size: 1.15rem; line-height: 1.3; overflow-wrap: anywhere; }
+.client .sub { color: var(--muted); font-size: .85rem; line-height: 1.35; overflow-wrap: anywhere; }
 .client .sub.ended { color: var(--danger); }
-.client .who { flex: 1; display: grid; gap: 2px; }
-.client .chev { color: var(--muted); font-size: 1.3rem; }
+.client .chev { flex: none; color: var(--muted); }
+html[dir="rtl"] .client .chev { transform: scaleX(-1); } /* points to the end side */
+/* Add a family: the one violet button, full width, kept at the bottom of the screen while the
+   list scrolls (on the page's background, so the rows pass under it). */
+.clients .bottom-actions { position: sticky; bottom: 0; padding: 12px 0 0; background: var(--bg); }
+.clients-add {
+  flex: 1 1 auto; min-width: 0; max-width: 480px; min-height: 56px; border-radius: 16px; font-size: 1.05rem;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.clients-add svg { flex: none; }
+/* One line, cut with "…" if a translation is ever too long (#49). */
+.clients-add span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* "Families" on Today, Log and Trends: a line chevron and the word, mirrored in Hebrew. */
+.families-open { display: inline-flex; align-items: center; gap: 2px; }
+.families-open svg { flex: none; }
+html[dir="rtl"] .families-open svg { transform: scaleX(-1); }
+/* Add a family: ✕ and the title, the fields under their labels, the submit at the bottom of
+   the screen when there is room (margin-top: auto), else after the fields. */
+.add-family .topbar { justify-content: flex-start; } /* the title next to ✕, as drawn */
+.add-family-form { flex: 1; display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+.add-family label { gap: 6px; min-width: 0; }
+.add-family input { min-height: 48px; height: 48px; width: 100%; min-width: 0; padding: 0 14px; border-radius: 14px; }
+.add-family-submit { margin-top: auto; width: 100%; min-height: 56px; border-radius: 16px; font-size: 1.05rem; }
+.add-family .error:empty { min-height: 0; }
+/* ---------- end of consultant screens (#319) ---------- */
 .sheet-actions { display: flex; gap: 8px; align-items: center; }
 .spacer { flex: 1; }
 

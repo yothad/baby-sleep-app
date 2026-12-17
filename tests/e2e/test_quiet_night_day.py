@@ -162,6 +162,32 @@ def test_every_control_is_finger_sized(app: App, lang: str, width: int) -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("width", [320, 360])
+def test_the_consultants_controls_are_finger_sized(app: App, lang: str, width: int) -> None:
+    """A consultant (#319): My families (the rows, Account, Add a family), Add a family (✕,
+    the fields' neighbours, the submit), the result banner (Copy invite link, Dismiss), and
+    "Families" link on Today."""
+    family = app.new_family()
+    consultant = app.add_consultant(family)
+    page = app.open(consultant, width=width, lang=lang)
+    expect(page.locator("#client-list .client")).to_have_count(1)
+    _check(page, "my families")
+    page.click("#add-family-btn")
+    expect(page.locator("#view-add-family")).to_be_visible()
+    _check(page, "add a family")
+    page.fill("#add-family-form [name=name]", "Second Baby")
+    page.fill("#add-family-form [name=parent1]", new_person("parent").email)
+    page.click("#add-family-form button[type=submit]")
+    expect(page.locator("#add-family-result [data-act=dismiss]")).to_be_visible()
+    expect(page.locator("#add-family-result button[data-copy]")).to_have_count(1)
+    _check(page, "my families, with the result")
+    page.click("#add-family-result [data-act=dismiss]")
+    page.locator(f'.client[data-id="{family.baby_id}"]').click()
+    expect(page.locator("#view-main .families-open")).to_be_visible()
+    _check(page, "today, a consultant")
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
 def test_sign_in_controls_are_finger_sized(app: App, lang: str) -> None:
     """Signed out: log in, forgot password, and sign up with its parent / consultant chips."""
     page = app.open(lang=lang)

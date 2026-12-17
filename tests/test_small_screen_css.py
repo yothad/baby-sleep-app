@@ -29,9 +29,10 @@ def _declarations(selector: str) -> dict[str, str]:
 
 
 def test_add_family_button_never_wraps() -> None:
-    """The consultant's "+ Add family" stays one line (cut with "…" if a label is ever too long).
-    The parents' row of three buttons became the tab bar (#309): tests/test_tab_bar.py."""
-    rules = _declarations(".bottom-actions .btn-small")
+    """The consultant's "Add a family" stays one line (cut with "…" if a label is ever too long).
+    The parents' row of three buttons became the tab bar (#309): tests/test_tab_bar.py. Since
+    #319 it is a full-width violet button whose label is a span beside a line icon."""
+    rules = _declarations(".clients-add span")
     assert rules.get("white-space") == "nowrap"
     assert rules.get("text-overflow") == "ellipsis"
     assert rules.get("overflow") == "hidden"
