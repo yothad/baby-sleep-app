@@ -5,7 +5,7 @@
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
-import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays } from "/todaybars.js";
+import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings } from "/todaybars.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -2359,11 +2359,21 @@ function drawTrends() {
 // "Send by email" is a mailto: link: the phone's own mail app opens with the summary filled
 // in and the baby's current members as recipients. Our server sends nothing (#172: Render
 // blocks SMTP; #177: invitations go through Supabase only).
-const weekly = { data: null, members: null, figures: null, share: null };
+const weekly = { data: null, members: null, figures: null, share: null, from: "more" };
 
-function openWeekly() {
+/** Open the weekly summary. ``from``: "log" from the log's Weekly summary (#313), anything
+ *  else (More's row passes its click event) is More; its Back returns there. */
+function openWeekly(from) {
+  weekly.from = from === "log" ? "log" : "more";
   show("summary");
   loadWeekly();
+}
+/** "‹ Back" on the weekly summary: to the screen it was opened from. The log comes back on
+ *  the week and day it showed. */
+function onWeeklyBack() {
+  if (weekly.from !== "log") return openMore();
+  const log = state.log?.babyId === state.baby?.id ? state.log : null;
+  return openLog({ week: log?.last ?? null, day: log?.day ?? null, sameStats: true });
 }
 
 /** Fetch the summary (and the members, for the email's recipients), load summary.js, draw. */
@@ -2782,14 +2792,22 @@ function onChatListClick(ev) {
 // single sleep just before it (`limit=1`) says whether there is anything older. The days, their
 // totals and the row groups all come from each row's own `sleep_day` (#14), never from clock
 // dates; a day's total adds its rows' `whole_minutes`, the /stats rounding (#92).
+// Rows and header (#313, slice 6): one row per sleep divided by hairlines (time range, "nap" or
+// "night", the comment count, the duration); each shown day's header has the day's total (the
+// same number as its bar, never the app's own rounding) and its night's wakings from one
+// GET /stats?days=30 per log opening (left out for older days, PRD 0002). At the top: "+",
+// a "more" menu (add several, import, downloads), Weekly summary and Notes.
 const LOG_PAGE_LIMIT = 1000; // the API's maximum per request
+const LOG_STATS_DAYS = 30; // the days of GET /stats whose wakings the log's headers show
 
 /** Open the log. ``keepRange``: reload the week and the day on screen (after an edit, a
  *  comment, the other parent's change or coming back to the app) and keep the scroll position,
  *  instead of starting again at this week. ``week`` (its last sleep day, "YYYY-MM-DD") and
  *  ``day``: open that week with that day chosen (an unread comment's sleep). */
-async function openLog({ keepRange = false, week = null, day = null } = {}) {
+async function openLog({ keepRange = false, week = null, day = null, sameStats = false } = {}) {
   const keep = keepRange && !$("view-log").hidden && state.log?.babyId === state.baby?.id;
+  setLogMenu(false);
+  renderLogHead();
   if (!keep) {
     show("log");
     $("log-week-box").hidden = true; // until the week is loaded: never the previous baby's bars
@@ -2799,13 +2817,39 @@ async function openLog({ keepRange = false, week = null, day = null } = {}) {
   const now = Date.now();
   // This week follows the clock: after 07:00 it is the week that ends with the new day.
   const last = keep ? (state.log.current ? null : state.log.last) : week;
-  await loadLogWeek(last ? weekEnd(last, now, tz()) : sleepDayOf(now, tz()), keep ? state.log.day : day, keep);
+  await loadLogWeek(last ? weekEnd(last, now, tz()) : sleepDayOf(now, tz()), keep ? state.log.day : day, keep, sameStats);
+}
+/** The log's top controls for who is looking: a consultant reads only, so no "+", no add
+ *  several and no import; the downloads stay (as on More, APP_LOGIC §11). */
+function renderLogHead() {
+  $("log-add").hidden = !isParent();
+  $("log-bulk").hidden = !isParent();
+  $("log-import").hidden = !isParent();
+}
+/** Open or close the log's "more" menu; ``aria-expanded`` on its button says which. */
+function setLogMenu(open) {
+  $("log-menu").hidden = !open;
+  $("log-more").setAttribute("aria-expanded", String(open));
+}
+/** A tap in the menu: close it and do what the item does (the downloads have their own
+ *  listeners, onExport / onExportCsv, the same as More's rows). */
+function onLogMenuClick(ev) {
+  const item = ev.target.closest(".log-menu-item");
+  if (!item) return;
+  setLogMenu(false);
+  if (item.id === "log-bulk") openBulk();
+  else if (item.id === "log-import") $("import-file").click(); // the Add several screen's picker
+}
+/** A tap anywhere else, or Escape, closes the menu. */
+function onLogMenuOutside(ev) {
+  if ($("log-menu").hidden) return;
+  if (ev.type === "keydown" ? ev.key === "Escape" : !ev.target.closest?.(".log-menu-wrap")) setLogMenu(false);
 }
 
 /** Previous (-1) or next (+1) week. */
 function stepWeek(n) {
   if (!state.log || state.log.babyId !== state.baby?.id) return;
-  openLog({ week: addDays(state.log.last, 7 * n) });
+  openLog({ week: addDays(state.log.last, 7 * n), sameStats: true });
 }
 
 /** Every sleep in the range (newest first): those that end after ``since`` and start before
@@ -2824,15 +2868,20 @@ async function fetchLogRange(since, until) {
 
 /** Load the week that ends with sleep day ``last`` and the sleep just before it, then show it
  *  with ``day`` chosen (null: the two newest days). ``reload``: the week is on screen already,
- *  so a failure keeps it there (and says why in a toast). */
-async function loadLogWeek(last, day, reload = false) {
+ *  so a failure keeps it there (and says why in a toast). The headers' wakings come from
+ *  GET /stats?days=30, asked again unless ``sameStats`` (another week of the same opening) and
+ *  already loaded; if it fails, the wakings are left out and the log shows as usual. */
+async function loadLogWeek(last, day, reload = false, sameStats = false) {
   const stale = startRequest("log");
   const babyId = state.baby.id;
   const week = logWeek(last, Date.now(), tz());
-  let rows, before;
+  const kept = sameStats && state.log?.babyId === babyId ? state.log.daily : null;
+  const stats = kept ? null : api(babyPath(`/stats?days=${LOG_STATS_DAYS}`)).catch(() => null);
+  let rows, before, daily = kept;
   try {
     rows = await fetchLogRange(week.since, week.until);
     [before] = await api(babyPath(`/sleep?${new URLSearchParams({ until: week.since, limit: "1" })}`));
+    if (stats) daily = (await stats)?.daily ?? null;
   } catch (e) {
     if (stale()) return;
     if (reload) { toast(e.message); return; } // keep what is shown
@@ -2850,14 +2899,14 @@ async function loadLogWeek(last, day, reload = false) {
   state.log = {
     babyId, last, current: week.current, day: week.days.includes(day) ? day : null,
     drawn: rows, rows: rows.filter((r) => week.days.includes(r.sleep_day)),
-    older: Boolean(before) || rows.some((r) => r.sleep_day < first),
+    older: Boolean(before) || rows.some((r) => r.sleep_day < first), daily,
   };
   renderLog();
 }
 
 /** The week's header, bars and the chosen day's sleeps. */
 function renderLog() {
-  const { rows, drawn, last, older, current } = state.log;
+  const { rows, drawn, last, older, current, daily } = state.log;
   const now = Date.now();
   const week = weekBars(drawn, last, now, tz());
   const shownDays = state.log.day ? [state.log.day] : week.days.slice(0, 2);
@@ -2884,17 +2933,18 @@ function renderLog() {
   // Group by sleep day (#14): the API labels each sleep with its sleep_day and night/nap
   // (from sleepstats, SLEEP_METRICS §1), so a 02:30 sleep sits under the evening before,
   // exactly as on the dashboard. Rows come newest first, so the days do too.
-  const minutes = (r) => r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4;
-  const sum = (items) => items.reduce((acc, r) => acc + minutes(r), 0);
+  // The header's total is the day's bar total: its rows' whole_minutes added up (#92), so it
+  // equals /stats total_sleep_min on a complete day. The wakings: that day's /stats row.
+  const totals = new Map(week.bars.map((b) => [b.date, b.total]));
   list.innerHTML = shownDays.map((day) => {
     const items = rows.filter((r) => r.sleep_day === day);
-    const naps = items.filter((r) => !r.night), night = items.filter((r) => r.night);
-    const totals = [
-      naps.length ? t("log.dayNaps", { dur: fmtDur(sum(naps)) }) : null,
-      night.length ? t("log.dayNight", { dur: fmtDur(sum(night)) }) : null,
+    const total = totals.get(day), wakings = nightWakings(daily, day);
+    const sub = [
+      total == null ? null : `<span class="day-total">${fmtDur(total)}</span>`,
+      wakings == null ? null : `<span class="day-wakings">${tn("today.wakings", wakings, { n: wakings })}</span>`,
     ].filter(Boolean).join(" · ");
     // data-day: the sleep day, for the browser checks that compare each group with /stats.
-    return `<section class="day" data-day="${day}"><h4><span>${fmtSleepDay(day)}</span><span>${totals}</span></h4>
+    return `<section class="day" data-day="${day}"><h4><span class="day-name">${fmtSleepDay(day)}</span><span class="day-sub">${sub}</span></h4>
       ${items.length ? `<ul>${items.map((r) => entryHtml(r, now)).join("")}</ul>` : `<p class="empty day-empty">${t("log.dayEmpty")}</p>`}</section>`;
   }).join("");
   list.querySelectorAll(".entry").forEach((li) =>
@@ -2915,10 +2965,13 @@ function entryHtml(r, now) {
     ? `<span class="part-of">${t("log.partOfNight", { day: fmtWeekday(r.sleep_day) })}</span>` : null;
   // Ended by the app at the age limit (#29), not by WAKE UP: the time is a guess.
   const auto = r.end_reason === "auto_limit" ? `<span class="auto-stopped">${t("log.autoStopped")}</span>` : null;
-  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.source === "manual" ? t("log.addedManually") : null, r.notes ? isolate(escapeHtml(r.notes)) : null].filter(Boolean).join(" · ");
-  const comments = r.comment_count ? `<span class="comments">💬 ${r.comment_count}</span>` : "";
+  // "added manually" is in the sleep's own sheet (#313, PRD 0002 question 4), not on every row.
+  const meta = [partOf, auto, escapeHtml(sleepTagsText(r)), r.notes ? isolate(escapeHtml(r.notes)) : null].filter(Boolean).join(" · ");
+  // The comment count with a line icon (a speech bubble, inline SVG in the text colour).
+  const comments = r.comment_count ? `<span class="comments" role="img" aria-label="${escapeHtml(tn("log.comments", r.comment_count, { n: r.comment_count }))}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-5 4v-4H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></svg>${r.comment_count}</span>` : "";
   return `<li class="entry ${ongoing ? "ongoing" : ""}" data-id="${r.id}">
-    <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}${comments}</span>
+    <span class="range">${fmtTime(r.start_at)} – ${ongoing ? t("common.now") : fmtTime(r.end_at)}</span>
+    <span class="kind">${r.night ? t("log.night") : t("log.nap")}</span>${comments}
     <span class="dur">${fmtDur(dur)}${ongoing ? " …" : ""}</span>
     ${meta ? `<span class="meta">${meta}</span>` : ""}</li>`;
 }
@@ -3064,7 +3117,8 @@ async function openSleep(entry) {
   const ongoing = !entry.end_at;
   $("sleep-title").textContent = `${fmtTime(entry.start_at)} – ${ongoing ? t("common.now") : fmtTime(entry.end_at)}`;
   $("sleep-sub").textContent = [fmtDay(entry.start_at), ongoing ? t("log.stillAsleep") : fmtDur(entry.duration_minutes),
-    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry), isolate(entry.notes)].filter(Boolean).join(" · ");
+    entry.end_reason === "auto_limit" ? t("log.autoStopped") : null, sleepTagsText(entry),
+    entry.source === "manual" ? t("log.addedManually") : null, isolate(entry.notes)].filter(Boolean).join(" · ");
   $("sleep-edit").hidden = !isParent() || ongoing;
   // An ongoing sleep has no end to edit yet, but its start can be fixed (#17).
   $("sleep-edit-start").hidden = !isParent() || !ongoing;
@@ -3160,15 +3214,15 @@ function hideUnread() {
   for (const id of UNREAD_BADGES) { $(id).hidden = true; $(id).innerHTML = ""; }
   drawNotesCount();
 }
-// The buttons that open the general notes with their unread number (#310).
-const NOTES_COUNTS = ["today-notes", "more-notes"];
+// The buttons that open the general notes with their unread number (#310; the log's, #313).
+const NOTES_COUNTS = ["today-notes", "more-notes", "notes-btn"];
 /** The unread comments in the general notes (GET /comments/unread's threads with no sleep):
  *  the number next to "Notes", so it matches what the Notes sheet shows (#310). Comments on
  *  sleeps are in the "n new comments" box only. */
 function generalUnread(data) {
   return (data?.threads ?? []).filter((th) => !th.sleep_session_id).reduce((sum, th) => sum + th.count, 0);
 }
-/** Draw the Notes number on Today's top line and on More: hidden at 0, and while another
+/** Draw the Notes number on Today's top line, on More and on the log: hidden at 0, and while another
  *  baby's answer loads (hideUnread). The button's label says it in words for screen readers. */
 function drawNotesCount() {
   const n = generalUnread(state.unread);
@@ -3976,11 +4030,13 @@ async function downloadFile(btn, path, fallbackName, doneText) {
   } catch (e) { toast(e.status === 404 ? t("log.notAvailable") : e.message); }
   finally { busy(btn, false); }
 }
-function onExport() {
-  return downloadFile($("export-btn"), "/sleep/export.xlsx", "sleep-log.xlsx", t("log.excelDownloaded"));
+/** Download the log as Excel, from More's row or the log's menu (#313): ``ev`` is the tap,
+ *  so the button tapped shows it is busy. */
+function onExport(ev) {
+  return downloadFile(ev?.currentTarget ?? $("export-btn"), "/sleep/export.xlsx", "sleep-log.xlsx", t("log.excelDownloaded"));
 }
-function onExportCsv() {
-  return downloadFile($("export-csv-btn"), "/sleep/export.csv", "sleep-log.csv", t("log.csvDownloaded"));
+function onExportCsv(ev) {
+  return downloadFile(ev?.currentTarget ?? $("export-csv-btn"), "/sleep/export.csv", "sleep-log.csv", t("log.csvDownloaded"));
 }
 function onTemplate(ext) {
   return downloadFile($(`template-${ext}`), `/sleep/import-template.${ext}`, `sleep-log-template.${ext}`, t("import.templateDownloaded"));
@@ -4175,7 +4231,7 @@ $("trends-center").addEventListener("click", (ev) => {
   drawTrends();
 });
 $("weekly-btn").addEventListener("click", openWeekly);
-$("weekly-back").addEventListener("click", openMore); // opened from More (#310)
+$("weekly-back").addEventListener("click", onWeeklyBack); // to the Log or More (#313)
 $("weekly-retry").addEventListener("click", loadWeekly);
 $("weekly-print").addEventListener("click", () => window.print());
 $("weekly-share").addEventListener("click", () => {
@@ -4184,6 +4240,15 @@ $("weekly-share").addEventListener("click", () => {
 });
 $("export-btn").addEventListener("click", onExport);
 $("export-csv-btn").addEventListener("click", onExportCsv);
+// The log's top (#313): "+", the "more" menu, Weekly summary (Notes is notes-btn).
+$("log-add").addEventListener("click", () => openManual());
+$("log-more").addEventListener("click", () => setLogMenu($("log-menu").hidden));
+$("log-menu").addEventListener("click", onLogMenuClick);
+$("log-excel").addEventListener("click", onExport);
+$("log-csv").addEventListener("click", onExportCsv);
+$("log-weekly").addEventListener("click", () => openWeekly("log"));
+document.addEventListener("click", onLogMenuOutside);
+document.addEventListener("keydown", onLogMenuOutside);
 $("family-close").addEventListener("click", () => { $("family-dialog").close(); if (!$("view-main").hidden) refreshInviteCard(); });
 $("invite-form").addEventListener("submit", onInvite);
 $("invite-role").addEventListener("change", syncInviteRole);

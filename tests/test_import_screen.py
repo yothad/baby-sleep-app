@@ -107,6 +107,13 @@ def test_buttons_are_on_their_screens() -> None:
         )
     ]
     assert 'id="export-btn"' in more and 'id="export-csv-btn"' in more
+    # The log's "more" menu also opens the upload, through the same picker (#313).
+    log = HTML[
+        HTML.index('<section id="view-log"') : HTML.index(
+            "</section>", HTML.index('<section id="view-log"')
+        )
+    ]
+    assert 'id="log-import"' in log and 'id="import-file"' not in log
     assert '<section id="view-import"' in HTML
     views = re.search(r"^const VIEWS = \[[^\]]*\];", APP_JS, re.M | re.S)
     assert views and '"import"' in views.group(0)

@@ -120,8 +120,8 @@ def test_the_rows_open_what_the_old_buttons_opened() -> None:
         '$("add-baby-back").addEventListener("click", openMore)',
     ):
         assert wiring in APP_JS, wiring
-    # The weekly summary was opened from the log; its Back now returns to More.
-    assert '$("weekly-back").addEventListener("click", openMore)' in APP_JS
+    # The weekly summary's Back returns to where it was opened: More, or the log (#313).
+    assert '$("weekly-back").addEventListener("click", onWeeklyBack)' in APP_JS
 
 
 def test_the_log_lost_the_moved_chips_and_keeps_notes() -> None:
