@@ -129,6 +129,29 @@ def get_open_session(db: Session, baby_id: uuid.UUID, *, lock: bool = False) -> 
     return db.scalar(q)
 
 
+def lock_baby_sleeps(db: Session, baby_id: uuid.UUID) -> None:
+    """Take the baby's sleep lock until this transaction ends: every save that checks for an
+    overlap calls it first, so those checks run one at a time per baby (#155).
+
+    Without it, two saves at the same moment (both parents, or a request resent by a proxy)
+    could both read the log before either saved, both pass the overlap check, and both save:
+    overlapping copies that count twice in the stats. Now the second one waits here until
+    the first has committed, then reads the log with the first one's sleep in it (Postgres
+    runs each statement on what is saved at that moment, "read committed").
+
+    The lock is the baby's own row, ``SELECT ... FOR NO KEY UPDATE`` on Postgres
+    (``key_share=True``): it makes only other sleep saves of the same baby wait. Other babies
+    are never blocked, and neither are inserts that merely point at the baby (a comment, a
+    prompt answer, a sleep saved by a path that takes no lock), which a plain FOR UPDATE
+    would also hold up. Calling it twice in one transaction is harmless.
+
+    SQLite (local only) ignores row locks; it already writes one transaction at a time, so
+    there the race stays possible but only within the few milliseconds between check and
+    write, as before.
+    """
+    db.execute(select(Baby.id).where(Baby.id == baby_id).with_for_update(key_share=True))
+
+
 def get_last_finished(db: Session, baby_id: uuid.UUID) -> SleepSession | None:
     return db.scalar(
         select(SleepSession)
@@ -145,7 +168,12 @@ def _check_overlap(
     end: datetime | None,
     exclude_id: uuid.UUID | None = None,
 ) -> None:
-    """Reject a sleep that overlaps another one for the same baby."""
+    """Reject a sleep that overlaps another one for the same baby.
+
+    Takes the baby's sleep lock first (``lock_baby_sleeps``), so a save at the same moment
+    can't slip in between this check and the caller's write (#155).
+    """
+    lock_baby_sleeps(db, baby_id)
     far_future = datetime(9999, 1, 1, tzinfo=UTC)
     end = end or far_future
     q = select(SleepSession).where(
@@ -163,6 +191,10 @@ def _check_overlap(
 def start_sleep(
     db: Session, baby: Baby, user: User, at: datetime | None = None, notes: str | None = None
 ) -> SleepSession:
+    # The lock before the "already sleeping" check, not only before the overlap check: a
+    # SLEEP that waited for the other parent's SLEEP must still say "already sleeping" (the
+    # app matches those words), not "overlaps" (#155).
+    lock_baby_sleeps(db, baby.id)
     if get_open_session(db, baby.id) is not None:
         raise SleepError(ALREADY_SLEEPING)
     _reject_future(at, START_IN_FUTURE, "start_in_future")

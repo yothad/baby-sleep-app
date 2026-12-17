@@ -53,7 +53,7 @@ from baby_sleep.schemas import (
 )
 from baby_sleep.services import sleep_bulk
 from baby_sleep.services.export import FORMULA_START, STILL_ASLEEP
-from baby_sleep.services.sleep import get_open_session
+from baby_sleep.services.sleep import get_open_session, lock_baby_sleeps
 
 # The columns read, by their header in lower case → the field they fill.
 COLUMNS = {
@@ -500,9 +500,15 @@ def import_file(
     one transaction if no line has a problem; otherwise ``sleep_bulk.BulkRowsInvalid`` lists
     every problem and nothing is saved. Raises ``ImportFileError`` for a file that can't be
     used at all.
+
+    When saving, the baby's sleep lock is taken before the log is read, after the file has
+    been read (so a slow file doesn't hold up the other parent): the lines are checked and
+    saved against a log no one else can change meanwhile (#155). A preview takes no lock.
     """
     now = now or datetime.now(UTC)
     lines = _read_lines(_table(data), ZoneInfo(baby.timezone))
+    if save:
+        lock_baby_sleeps(db, baby.id)
 
     problems: dict[int, list[SleepBulkProblem]] = {i: [] for i in range(len(lines))}
     running_match: dict[int, uuid.UUID] = {}

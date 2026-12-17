@@ -13,7 +13,7 @@ Nothing.
 Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
 
 - **P1:** #284 review the agent rules as merged in #268 and #278 · #270 Yotam's setup steps and exit checks · #291 analysis: rebuild the full token-usage report and commit it (#190, the first token analysis, stays open, linked to #291 and done through it)
-- **P2, bugs:** #13 three inputs crash the server (items 1–2 fixed in #115; item 3, the email-change clash at sign-in, in PR #289) · #155 two saves of the same sleep at the same moment *(the old list said done in #179; check and close)* · #118 flaky chat test around 04:08
+- **P2, bugs:** #13 three inputs crash the server (items 1–2 fixed in #115; item 3, the email-change clash at sign-in, in PR #289) · #155 two saves of the same sleep at the same moment *(#179 fixed "Add it" only; the other paths in PR #PRNUM)* · #118 flaky chat test around 04:08
 - **P2, follow-ups:** #158 the `end_reason` database check · #266 server default for `comments_seen_at`
 - **P2, docs and settings** (one PR): #131 · #138
 - **P2, features:** #19 change a baby's timezone · #259 free-tier watch with real Supabase numbers
