@@ -487,11 +487,8 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
 /* The sheet's (or Add several's) top line: ✕ at the start, the title, links at the end. */
 .sheet-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sheet-top h3 { flex: 1; min-width: 0; }
-.icon-btn {
-  flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 44px; height: 44px; margin-inline-start: -10px; padding: 0;
-  background: none; border: 0; border-radius: 12px; color: var(--text);
-}
+/* The ✕ (the log's .icon-btn, #313) lines its drawing up with the sheet's text edge. */
+.sheet-top > .icon-btn:first-child { margin-inline-start: -10px; }
 .icon-btn:focus-visible, .text-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .top-link { color: var(--text); padding: 0 6px; font-size: 1rem; white-space: nowrap; }
 /* Fields: 52 px, rounder corners. Not the hidden radio of a segmented switch. */

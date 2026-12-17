@@ -3,8 +3,8 @@
 Each sheet has the drawings' shape: 28 px top corners, fields at least 52 px (48 px on Add
 several), one filled violet button. With the keyboard open (a 360 x 480 phone), in Hebrew,
 the sheet's Save or Send is on screen without scrolling. Add several's Back returns to the
-screen it was opened from (Today here; the log's case, opened from #313's "more" menu, is in
-``tests/js/bulk_screen.test.cjs`` until that menu is on ``dev``). A consultant's sleep sheet
+screen it was opened from: Today from the add sheet, the log from the log's "more" menu
+(#313). A consultant's sleep sheet
 has the comment box and none of the parents' buttons.
 
 The page's clock is pinned to 12:00 so these run in the day look, never night mode.
@@ -137,6 +137,22 @@ def test_add_several_goes_back_to_today_from_the_add_sheet(app: App) -> None:
     expect(page.locator("#view-bulk")).to_be_visible()
     page.click("#bulk-cancel")
     expect(page.locator("#view-main")).to_be_visible()
+
+
+def test_add_several_goes_back_to_the_log_when_opened_there(app: App) -> None:
+    """From the log's "more" menu (#313): ✕ and Cancel return to the log, on the same week."""
+    family = _family(app)
+    page = app.open(family.parent)
+    page.click("#log-btn")
+    show_log_day(page, days_ago_at(4, 9))
+    week = page.locator("#log-week-range").inner_text()
+    for close in ("#bulk-back", "#bulk-cancel"):
+        page.click("#log-more")
+        page.click("#log-bulk")
+        expect(page.locator("#view-bulk")).to_be_visible()
+        page.click(close)
+        expect(page.locator("#view-log")).to_be_visible()
+        expect(page.locator("#log-week-range")).to_have_text(week)
 
 
 def test_a_consultant_comments_but_cannot_edit(app: App) -> None:
