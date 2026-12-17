@@ -442,7 +442,7 @@ With the repo on your PC, in **Git Bash** (2 minutes). First:
 cd /c/repos/baby-sleep-app
 git status --short
 ```
-It must print **nothing**. If it lists files (for example your chatbot work), commit or stash them first (`git stash`; later `git stash pop`): otherwise your edits, even edits to the sleep rules, would come along onto `main` and into production's numbers. Then paste this as one block:
+It must print **nothing**. If it lists files (for example your chatbot work), commit or stash them first (`git stash -u`, which also takes new files; later `git stash pop`): otherwise your edits, even edits to the sleep rules, would come along onto `main` and into production's numbers. Then paste this as one block:
 ```bash
 git switch main && git pull && uv sync && (
   read -rsp "Production DATABASE_URL (hidden): " DATABASE_URL; echo
