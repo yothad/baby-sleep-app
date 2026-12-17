@@ -2,6 +2,20 @@
 
 For #190 (its **Done when** of 17 Dec 2026). Run on 17 Dec 2026. Follows [the token comparison of the two nights](2026-12-17-token-usage-new-vs-old-rules.md) (#302) and uses its data.
 
+## Decision (Yotam, 17 Dec 2026)
+
+Recorded on [#190](https://github.com/yothad/baby-sleep-app/issues/190#issuecomment-7818351828) and applied in PR #343. Yotam departed from the recommendations below in three places:
+
+- **Spec and analyst run on Fable 5.2**, not Sonnet or Opus. Fable is included in Yotam's plan, so it brings no extra charge. Spec is a small share of a night, and both produce documents he reads directly.
+- **Release runs on Opus 5.5**, not Sonnet, because Sonnet would save only about 1% of a week.
+- **Reviewer and security-privacy try `effort: high`** for about three nights, to be compared with the nights before.
+
+The rest follows this analysis:
+- developer on Opus 5.5;
+- QA on Sonnet 5.5 at medium effort;
+- the orchestrator unchanged until the test in §9;
+- no role for Haiku.
+
 ## Question
 
 None of the seven agent files in `.claude/agents/` sets `model:` or `effort:`, so every agent runs on whatever model the session that launches it happens to use. Yotam asked (#190, 17 Dec) for a recommended model and reasoning effort per agent, based on the measured token use and not a guess:
