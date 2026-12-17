@@ -86,13 +86,20 @@ def checks_meet(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
 
 
 def _at_once(calls: list[Callable[[], Any]]) -> list[Any]:
-    """Run every call in its own thread, all starting together; their results in order."""
+    """Run every call in its own thread, all starting together; their results in order.
+
+    An error inside a thread (e.g. the server's ``IntegrityError``, re-raised by the
+    TestClient) is caught and stored, then the test fails with it, so the real cause shows
+    instead of a ``None`` result."""
     start = threading.Barrier(len(calls), timeout=10)
     results: list[Any] = [None] * len(calls)
 
     def run(i: int) -> None:
-        start.wait()
-        results[i] = calls[i]()
+        try:
+            start.wait()
+            results[i] = calls[i]()
+        except BaseException as exc:  # stored and shown below, never swallowed
+            results[i] = exc
 
     threads = [threading.Thread(target=run, args=(i,)) for i in range(len(calls))]
     for t in threads:
@@ -100,6 +107,8 @@ def _at_once(calls: list[Callable[[], Any]]) -> list[Any]:
     for t in threads:
         t.join(timeout=30)
     assert not any(t.is_alive() for t in threads), "a request never finished (deadlock?)"
+    errors = [r for r in results if isinstance(r, BaseException)]
+    assert not errors, f"a request raised: {errors!r}"
     return results
 
 

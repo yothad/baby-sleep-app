@@ -145,6 +145,9 @@ def lock_baby_sleeps(db: Session, baby_id: uuid.UUID) -> None:
     prompt answer, a sleep saved by a path that takes no lock), which a plain FOR UPDATE
     would also hold up. Calling it twice in one transaction is harmless.
 
+    Lock order: a writer that also locks a sleep row (an edit) locks that row first, then
+    the baby. Every writer keeps this order, so two of them can never wait for each other.
+
     SQLite (local only) ignores row locks; it already writes one transaction at a time, so
     there the race stays possible but only within the few milliseconds between check and
     write, as before.
