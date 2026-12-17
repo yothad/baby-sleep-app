@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, App, days_ago_at, en, he
+from tests.e2e.harness import TZ, App, days_ago_at, en, he, show_log_day
 
 NIGHT_BG = "rgb(12, 10, 9)"  # --bg at night
 DAY_BG = "rgb(11, 10, 15)"  # --bg by day
@@ -141,7 +141,12 @@ def test_no_blue_green_or_white_at_night(app: App) -> None:
     check("main")
     page.get_by_role("button", name=en("tabs.log")).click()
     expect(page.locator("#view-log")).to_be_visible()
+    show_log_day(page, days_ago_at(4, 9))  # the nap's day under the week's bars (#312)
     expect(page.locator("#view-log .entry").first).to_be_visible()
+    # The week's bars (#312) are measured too: a night and a nap.
+    expect(page.locator("#log-week .bar-seg.night")).not_to_have_count(0)
+    expect(page.locator("#log-week .bar-seg.nap")).not_to_have_count(0)
+    assert any("bar-seg" in r[0] for r in page.evaluate(COLOURS_JS))
     check("log")
     page.click("#tab-more")
     expect(page.locator("#view-more")).to_be_visible()

@@ -83,6 +83,48 @@ def days_ago_at(days: int, hh: int, mm: int = 0) -> datetime:
     return datetime(day.year, day.month, day.day, hh, mm, tzinfo=TZ)
 
 
+def _day_before(iso_day: str | None) -> str:
+    assert iso_day
+    return (datetime.fromisoformat(iso_day) - timedelta(days=1)).date().isoformat()
+
+
+def show_log_day(page: Page, when: datetime) -> None:
+    """On the log, open the week of the sleep day ``when`` (a time after 07:00 on the baby's
+    clock: its own date) and tap that day's bar, so its sleeps show below (#312). The log
+    opens on this week with its two newest days; an older day needs this first."""
+    day = when.astimezone(TZ).date().isoformat()
+    bar = page.locator(f'#log-week .log-day[data-day="{day}"]')
+    page.locator("#log-week .log-day").first.wait_for()
+    for _ in range(60):  # weeks back; the log never goes further in a test
+        if bar.count():
+            break
+        first = page.locator("#log-week .log-day").last.get_attribute("data-day")
+        page.click("#log-prev-week")
+        # The week before is on screen once its last day is the day before this one's first.
+        page.locator(f'#log-week .log-day[data-day="{_day_before(first)}"]').wait_for()
+    bar.click()
+    page.locator(f'#log-list section.day[data-day="{day}"]').wait_for()
+
+
+def show_log_sleep(page: Page, sleep_id: str) -> None:
+    """On the log, show the row of sleep ``sleep_id`` (#312): the log opens on this week with
+    its two newest days, so tap the week's days one by one, then go back a week, until the row
+    is in the list. For tests that know the sleep's id but not its sleep day."""
+    entry = page.locator(f'#log-list .entry[data-id="{sleep_id}"]')
+    page.locator("#log-week .log-day").first.wait_for()
+    for _ in range(60):  # weeks back; the log never goes further in a test
+        if entry.count():
+            return
+        for bar in page.locator("#log-week .log-day").all():
+            bar.click()
+            if entry.count():
+                return
+        first = page.locator("#log-week .log-day").last.get_attribute("data-day")
+        page.click("#log-prev-week")
+        page.locator(f'#log-week .log-day[data-day="{_day_before(first)}"]').wait_for()
+    raise AssertionError(f"sleep {sleep_id} is not in the log")
+
+
 @dataclass
 class Person:
     """A synthetic account. ``auth_id`` is the Supabase id in their tokens."""

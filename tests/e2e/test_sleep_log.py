@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from playwright.sync_api import expect
 
-from tests.e2e.harness import App, days_ago_at, en, local_input
+from tests.e2e.harness import App, days_ago_at, en, local_input, show_log_day
 
 
 def _when(iso: str) -> datetime:
@@ -118,6 +118,7 @@ def test_edit_a_sleep_from_the_log(app: App) -> None:
 
     page.click("#log-btn")
     expect(page.locator("#view-log")).to_be_visible()
+    show_log_day(page, start)  # three days back: tap its day (#312); it stays after the edit
     page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
     expect(page.locator("#sleep-dialog")).to_be_visible()
     expect(page.locator("#sleep-edit-start")).to_be_hidden()  # only for a running sleep (#17)

@@ -13,7 +13,7 @@ from typing import Any
 
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import STATIC, Api, App, Family, Person, days_ago_at, en
+from tests.e2e.harness import STATIC, Api, App, Family, Person, days_ago_at, en, show_log_day
 
 _HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 
@@ -126,6 +126,7 @@ def test_consultant_card_says_a_sleep_past_its_limit_is_not_counted_yet(app: App
     width = page.evaluate("document.documentElement.scrollWidth")
     assert width <= 360, width
     page.click("#log-btn")
+    show_log_day(page, days_ago_at(4, 10))  # the nap's day (#312)
     expect(page.locator("#log-list")).to_contain_text(en("log.autoStopped"))
     # Hebrew too, right to left, still within the phone's width.
     he = _open_as_consultant(app, consultant, family, lang="he")

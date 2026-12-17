@@ -5,7 +5,7 @@
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
-import { todayBars, yesterdayLine } from "/todaybars.js";
+import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays } from "/todaybars.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -189,6 +189,17 @@ const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(
 /** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
 const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 /** "2026-12-04" (a sleep day) -> "Fri". */
+/** "Wed 16" / "ד׳ 16": a day's name on the log's week bars (#312). Hebrew's own short form
+ *  ("יום ד׳ ה-16") is too long for the bar's label at 320 px, so it takes the narrow weekday. */
+function fmtWeekdayDay(d) {
+  const date = new Date(`${d}T12:00:00Z`);
+  if (lang() !== "he") return date.toLocaleDateString(locale(), { weekday: "short", day: "numeric", timeZone: "UTC" });
+  return `${date.toLocaleDateString(locale(), { weekday: "narrow", timeZone: "UTC" })} ${date.getUTCDate()}`;
+}
+/** "Dec 10 – 16" / "10–16 בדצמ׳": the log's week, from its first to its last sleep day, in
+ *  the language's own range format (#312). */
+const fmtWeekRange = (a, b) => new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short", timeZone: "UTC" })
+  .formatRange(new Date(`${a}T12:00:00Z`), new Date(`${b}T12:00:00Z`));
 const fmtWeekday = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
 const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
@@ -1186,8 +1197,12 @@ function drawTodayBars() {
  *  mark at now. Positions are percentages from the bar's left end: time runs left to right in
  *  Hebrew too, like the Trends charts' time axis (the rows themselves are mirrored). */
 function drawBarTrack(el, segments, marker) {
-  el.innerHTML = segments.map((x) => `<span class="bar-seg ${x.night ? "night" : "nap"}${x.running ? " running" : ""}" style="left:${x.left}%;width:${x.width}%"></span>`).join("")
-    + (marker == null ? "" : `<span class="bar-now" style="left:${marker}%"></span>`);
+  el.innerHTML = barSegmentsHtml(segments) + (marker == null ? "" : `<span class="bar-now" style="left:${marker}%"></span>`);
+}
+/** A bar's pieces (todaybars.js segments) as HTML: Today's bars and the log's week (#312).
+ *  Coloured by CSS only (--chart-naps, --chart-night), so night mode turns them red and amber. */
+function barSegmentsHtml(segments) {
+  return segments.map((x) => `<span class="bar-seg ${x.night ? "night" : "nap"}${x.running ? " running" : ""}" style="left:${x.left}%;width:${x.width}%"></span>`).join("");
 }
 /** "3 naps 3h 03m · night 11h 10m · 1 waking", or "no naps", from yesterdayLine's numbers;
  *  null for no line. While that night is still running (no night numbers yet): naps only. */
@@ -2758,57 +2773,39 @@ function onChatListClick(ev) {
 }
 
 // ---------------- log ----------------
-// The log loads 30 days at a time; "Show older" adds the 30 days before (#50), with the
-// API's own `since` / `until`. A page holds every sleep that started after the oldest one
-// it returned (sleeps never overlap), so only its oldest sleep day can be cut, with its
-// earlier sleeps still to come. One extra request for the single sleep just before
-// (`limit=1`) tells whether it is: if that sleep has the same sleep day, the day is held
-// back until the next page brings the rest, so a day's group and totals are never shown
-// half-loaded. The same request decides whether "Show older" is shown at all.
-// A range with more sleeps than one request may return (e.g. reloading 200 days after an
-// edit) is fetched in several requests, each continuing below the oldest sleep so far.
-const LOG_PAGE_DAYS = 30;
+// The log shows one week at a time (#312, slice 5 of PRD 0002 "Quiet night"): seven sleep days
+// ending with today's, newest first, one bar each on a 07:00-to-07:00 track (static/todaybars.js,
+// the same tracks as Today's bars) with the day's total, and under the bars the sleeps of the
+// chosen day (by default the week's two newest days, today and yesterday on this week).
+// Previous / next step by seven days. A week is one request with the API's own `since` /
+// `until` (todaybars.js logWeek), so it is never shown half-loaded; one more request for the
+// single sleep just before it (`limit=1`) says whether there is anything older. The days, their
+// totals and the row groups all come from each row's own `sleep_day` (#14), never from clock
+// dates; a day's total adds its rows' `whole_minutes`, the /stats rounding (#92).
 const LOG_PAGE_LIMIT = 1000; // the API's maximum per request
-// The running load of the log (first page, or a reload after an edit), so "Show older"
-// tapped meanwhile waits for it instead of cancelling it: an edit is never lost.
-let logLoading = null;
-const daysBefore = (ms, days) => new Date(ms - days * 864e5).toISOString();
 
-/** Open the log. ``keepRange``: reload what is already shown (after an edit, a comment or
- *  coming back to the app) instead of starting again from the last 30 days, and keep the
- *  scroll position. */
-async function openLog({ keepRange = false } = {}) {
+/** Open the log. ``keepRange``: reload the week and the day on screen (after an edit, a
+ *  comment, the other parent's change or coming back to the app) and keep the scroll position,
+ *  instead of starting again at this week. ``week`` (its last sleep day, "YYYY-MM-DD") and
+ *  ``day``: open that week with that day chosen (an unread comment's sleep). */
+async function openLog({ keepRange = false, week = null, day = null } = {}) {
   const keep = keepRange && !$("view-log").hidden && state.log?.babyId === state.baby?.id;
   if (!keep) {
     show("log");
+    $("log-week-box").hidden = true; // until the week is loaded: never the previous baby's bars
     $("log-list").innerHTML = `<p class="empty">${t("common.loading")}</p>`;
   }
   refreshUnread(); // "n new comments" in the header (#20)
-  // A reload goes back to the oldest point already asked for, however many sleeps that is.
-  const load = loadLogPage({ since: keep ? state.log.since : daysBefore(Date.now(), LOG_PAGE_DAYS), fresh: true, reload: keep });
-  logLoading = load;
-  try { await load; } finally { if (logLoading === load) logLoading = null; }
+  const now = Date.now();
+  // This week follows the clock: after 07:00 it is the week that ends with the new day.
+  const last = keep ? (state.log.current ? null : state.log.last) : week;
+  await loadLogWeek(last ? weekEnd(last, now, tz()) : sleepDayOf(now, tz()), keep ? state.log.day : day, keep);
 }
 
-/** "Show older": the 30 days before the oldest sleep shown, counted back from the next
- *  older sleep (so a gap of more than 30 days without sleeps still brings something). */
-async function loadOlder() {
-  const btn = $("log-older");
-  if (btn) { btn.disabled = true; btn.textContent = t("common.loading"); }
-  const babyId = state.baby.id;
-  // A reload after an edit is still running: let it finish first, then continue below
-  // what it brought (otherwise one of the two answers would be dropped). Wait again only
-  // if a *different* load started meanwhile: openLog clears logLoading when its load ends,
-  // but if a finished promise were ever left there, a plain `while (logLoading)` would
-  // spin forever and freeze the page (#96).
-  for (let seen = null; logLoading && logLoading !== seen;) { seen = logLoading; await seen.catch(() => {}); }
-  if (state.baby.id !== babyId || state.log?.babyId !== babyId || !state.log.older) return;
-  const { rows, older, since } = state.log;
-  await loadLogPage({
-    until: rows.length ? rows[rows.length - 1].start_at : since,
-    since: daysBefore(new Date(older.start_at).getTime(), LOG_PAGE_DAYS),
-    fresh: false,
-  });
+/** Previous (-1) or next (+1) week. */
+function stepWeek(n) {
+  if (!state.log || state.log.babyId !== state.baby?.id) return;
+  openLog({ week: addDays(state.log.last, 7 * n) });
 }
 
 /** Every sleep in the range (newest first): those that end after ``since`` and start before
@@ -2825,62 +2822,72 @@ async function fetchLogRange(since, until) {
   }
 }
 
-/** Fetch one page of the log (newest first) and the sleep just before it, then show it.
- *  ``fresh``: replace what is loaded; otherwise add the page below it. ``reload``: a fresh
- *  load of what is already shown, which keeps the list on screen if it fails. */
-async function loadLogPage({ since, until = null, fresh, reload = false }) {
+/** Load the week that ends with sleep day ``last`` and the sleep just before it, then show it
+ *  with ``day`` chosen (null: the two newest days). ``reload``: the week is on screen already,
+ *  so a failure keeps it there (and says why in a toast). */
+async function loadLogWeek(last, day, reload = false) {
   const stale = startRequest("log");
   const babyId = state.baby.id;
-  let rows, older;
+  const week = logWeek(last, Date.now(), tz());
+  let rows, before;
   try {
-    rows = await fetchLogRange(since, until);
-    // Nothing in the page started before `since` without ending inside it, so with an
-    // empty page the next older sleep is the newest one before `since`.
-    const below = rows.length ? rows[rows.length - 1].start_at : (until ?? since);
-    [older] = await api(babyPath(`/sleep?${new URLSearchParams({ until: below, limit: "1" })}`));
+    rows = await fetchLogRange(week.since, week.until);
+    [before] = await api(babyPath(`/sleep?${new URLSearchParams({ until: week.since, limit: "1" })}`));
   } catch (e) {
     if (stale()) return;
-    const btn = $("log-older");
     if (reload) { toast(e.message); return; } // keep what is shown
-    if (fresh || !btn) { $("log-list").innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>`; return; }
-    toast(e.message); // keep what is shown; the button can be tried again
-    btn.disabled = false; btn.textContent = t("log.showOlder");
+    $("log-week-box").hidden = true;
+    $("log-list").innerHTML = `<p class="empty">${escapeHtml(e.message)}</p>
+      <button class="btn-ghost log-retry" id="log-retry" type="button">${t("log.retry")}</button>`;
+    $("log-retry").addEventListener("click", () => openLog({ week: last, day }));
     return;
   }
   if (stale()) return;
-  const loaded = new Set(fresh ? [] : state.log.rows.map((r) => r.id));
-  const merged = fresh ? rows : [...state.log.rows, ...rows.filter((r) => !loaded.has(r.id))];
-  // `since`: the oldest point asked for so far, which a reload after an edit goes back to.
-  state.log = { babyId, rows: merged, since, older: older ?? null };
+  // The request starts at 07:00 the day before the week, so it may bring that day's sleeps:
+  // drawn where they fall on the first day's track (a night ending at 07:40), but not the
+  // week's. They, or a sleep before `since`, mean there is an older week.
+  const first = week.days[week.days.length - 1];
+  state.log = {
+    babyId, last, current: week.current, day: week.days.includes(day) ? day : null,
+    drawn: rows, rows: rows.filter((r) => week.days.includes(r.sleep_day)),
+    older: Boolean(before) || rows.some((r) => r.sleep_day < first),
+  };
   renderLog();
 }
 
-/** Show the loaded sleeps grouped by sleep day, without a day that may still be cut. */
+/** The week's header, bars and the chosen day's sleeps. */
 function renderLog() {
+  const { rows, drawn, last, older, current } = state.log;
+  const now = Date.now();
+  const week = weekBars(drawn, last, now, tz());
+  const shownDays = state.log.day ? [state.log.day] : week.days.slice(0, 2);
+  $("log-week-range").textContent = fmtWeekRange(week.days[week.days.length - 1], week.days[0]);
+  $("log-week-note").textContent = current ? t("log.thisWeek") : "";
+  $("log-prev-week").disabled = !older;
+  $("log-next-week").disabled = current;
+  const ticks = week.ticks.map((x) => `<span style="left:${x.at}%">${x.label}</span>`).join("");
+  if ($("log-ticks").innerHTML !== ticks) $("log-ticks").innerHTML = ticks;
+  // One button per sleep day: a tap shows that day's sleeps below. Today: "Today", in bold
+  // (aria-current="date"). Pressed: the days shown below.
+  $("log-week").innerHTML = week.bars.map((b) => `<button type="button" class="log-day" data-day="${b.date}"
+    aria-pressed="${shownDays.includes(b.date)}"${b.today ? ' aria-current="date"' : ""}>
+    <span class="lw-name">${b.today ? t("today.today") : fmtWeekdayDay(b.date)}</span>
+    <span class="bar-track" aria-hidden="true">${barSegmentsHtml(b.segments)}</span>
+    <span class="lw-total">${b.total == null ? "" : fmtDur(b.total)}</span></button>`).join("");
+  $("log-week-box").hidden = false;
   const list = $("log-list");
-  const { rows, older } = state.log;
   if (!rows.length) {
-    list.innerHTML = `<p class="empty">${t("log.empty")}</p>${older ? showOlderHtml() : ""}`;
-    wireShowOlder(list);
+    // An empty log, or only an empty week (the previous week button still works then).
+    list.innerHTML = `<p class="empty">${t(older ? "log.emptyWeek" : "log.empty")}</p>`;
     return;
   }
-  // Sleeps come newest first, and the sleep day only grows with the start time, so a day
-  // that may be cut is the last one; it waits for the next page (see the top of this part).
-  const cut = older && older.sleep_day === rows[rows.length - 1].sleep_day ? older.sleep_day : null;
-  const shown = cut ? rows.filter((r) => r.sleep_day !== cut) : rows;
-  // Only a cut day loaded (e.g. the 30 days began in the middle of the only day logged):
-  // fetch the rest of it rather than show nothing. Each page brings at least the sleep
-  // just before, so this ends.
-  if (!shown.length) { loadOlder(); return; }
   // Group by sleep day (#14): the API labels each sleep with its sleep_day and night/nap
   // (from sleepstats, SLEEP_METRICS §1), so a 02:30 sleep sits under the evening before,
   // exactly as on the dashboard. Rows come newest first, so the days do too.
-  const byDay = new Map();
-  for (const r of shown) { if (!byDay.has(r.sleep_day)) byDay.set(r.sleep_day, []); byDay.get(r.sleep_day).push(r); }
-  const now = Date.now();
   const minutes = (r) => r.duration_minutes ?? (now - new Date(r.start_at)) / 6e4;
   const sum = (items) => items.reduce((acc, r) => acc + minutes(r), 0);
-  list.innerHTML = [...byDay.entries()].map(([day, items]) => {
+  list.innerHTML = shownDays.map((day) => {
+    const items = rows.filter((r) => r.sleep_day === day);
     const naps = items.filter((r) => !r.night), night = items.filter((r) => r.night);
     const totals = [
       naps.length ? t("log.dayNaps", { dur: fmtDur(sum(naps)) }) : null,
@@ -2888,16 +2895,17 @@ function renderLog() {
     ].filter(Boolean).join(" · ");
     // data-day: the sleep day, for the browser checks that compare each group with /stats.
     return `<section class="day" data-day="${day}"><h4><span>${fmtSleepDay(day)}</span><span>${totals}</span></h4>
-      <ul>${items.map((r) => entryHtml(r, now)).join("")}</ul></section>`;
-  }).join("") + (older ? showOlderHtml() : "");
+      ${items.length ? `<ul>${items.map((r) => entryHtml(r, now)).join("")}</ul>` : `<p class="empty day-empty">${t("log.dayEmpty")}</p>`}</section>`;
+  }).join("");
   list.querySelectorAll(".entry").forEach((li) =>
     li.addEventListener("click", () => openSleep(rows.find((r) => r.id === li.dataset.id))));
-  wireShowOlder(list);
 }
-const showOlderHtml = () => `<button class="btn-ghost log-older" id="log-older" type="button">${t("log.showOlder")}</button>`;
-function wireShowOlder(list) {
-  const btn = list.querySelector("#log-older");
-  if (btn) btn.addEventListener("click", loadOlder);
+/** A tap on a day's bar: show only that day's sleeps below. */
+function onLogDayClick(ev) {
+  const btn = ev.target.closest(".log-day");
+  if (!btn || !state.log) return;
+  state.log.day = btn.dataset.day;
+  renderLog();
 }
 function entryHtml(r, now) {
   const ongoing = !r.end_at;
@@ -3194,12 +3202,15 @@ async function onUnreadClick(ev) {
  *  log, as when its row is tapped (so Edit and "Still asleep" work as usual there). */
 async function openUnreadThread(sleepId, startAt) {
   if (!sleepId) return openNotes();
-  if ($("view-log").hidden) await openLog();
-  let row = state.log?.rows?.find((r) => r.id === sleepId);
+  const onLog = !$("view-log").hidden && state.log?.babyId === state.baby?.id;
+  let row = onLog ? state.log.rows.find((r) => r.id === sleepId) : null;
   if (!row) {
     try { row = await findSleep(sleepId, startAt); } catch (e) { toast(e.message); return; }
+    if (!row) { toast(t("unread.sleepGone")); return refreshUnread(); } // deleted meanwhile
+    // The log opens at the sleep's week with its day chosen (#312), the sheet over it.
+    await openLog({ week: weekEnd(row.sleep_day, Date.now(), tz()), day: row.sleep_day });
+    row = state.log?.rows?.find((r) => r.id === sleepId) ?? row;
   }
-  if (!row) { toast(t("unread.sleepGone")); return refreshUnread(); } // deleted meanwhile
   openSleep(row);
 }
 /** One sleep as the log shows it, older than the log's loaded days: the log's own request for
@@ -3296,9 +3307,9 @@ async function onSaveManual(ev) {
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
     err.textContent = sleepRefusalText(e); return;
   }
-  // "Same as last time" follows the newest finished sleep (the log is newest first, and a
+  // "Same as last time" follows the newest finished sleep (this week's log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
-  if (!editing || state.log?.rows?.find((r) => r.end_at)?.id === editing.id) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
+  if (!editing || (state.log?.current && state.log.rows.find((r) => r.end_at)?.id === editing.id)) rememberSleepTags(state.baby.id, readTagChips($("manual-tags")));
   $("manual-dialog").close();
   toast(t(editing ? "manual.updated" : "manual.added"));
   $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
@@ -4096,6 +4107,9 @@ $("prompt-later").addEventListener("click", () => $("prompt-dialog").close());
 $("email-clash-ok").addEventListener("click", () => $("email-clash-dialog").close());
 $("manual-btn").addEventListener("click", () => openManual());
 $("log-btn").addEventListener("click", () => openLog());
+$("log-prev-week").addEventListener("click", () => stepWeek(-1));
+$("log-next-week").addEventListener("click", () => stepWeek(1));
+$("log-week").addEventListener("click", onLogDayClick);
 $("chat-btn").addEventListener("click", openChat);
 $("chat-form").addEventListener("submit", onChatSend);
 $("chat-list").addEventListener("click", onChatListClick);

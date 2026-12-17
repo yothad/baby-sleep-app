@@ -1,7 +1,7 @@
 // Switching baby on the main screen (#95, #96), run in node with a fake page and a fake server.
 //
 // The real functions from app.js (selectBaby, refreshStatus, showStatusFailed, renderStatus,
-// onBigButton, renderDashboard, startRequest, loadOlder, and Today's bars: loadTodayBars,
+// onBigButton, renderDashboard, startRequest, and Today's bars: loadTodayBars,
 // drawTodayBars with static/todaybars.js) run in a small sandbox. The fake server holds every
 // request until the test answers it, so a test can make the new baby's status slow or failing
 // and answer the previous baby's requests late. It checks:
@@ -16,8 +16,8 @@
 //     (#96 item 1);
 //   - a failed refresh with a status already on screen keeps that status usable, also after a
 //     press that failed on a network error; a press that ends after a switch never clears
-//     the new baby's status; no automatic retry once the main screen is left;
-//   - "Show older" waiting for a running reload never spins on a finished promise (#96 item 2).
+//     the new baby's status; no automatic retry once the main screen is left.
+// ("Show older" and its wait for a running reload, #96 item 2, went with the log's weeks, #312.)
 // Run by tests/test_switch_baby_card.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -51,21 +51,17 @@ const CODE = [
   BARS_JS,
   // The unread-comments badge (#20) has its own test; here only whether a switch hides it.
   "function hideUnread() { state.unreadHidden = (state.unreadHidden || 0) + 1; }",
-  "let logLoading = null;",
   constLine("latestRequest"),
   constLine("STATUS_RETRY_MS"),
   constLine("DASH_DAYS"),
-  constLine("LOG_PAGE_DAYS"),
-  constLine("daysBefore"),
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
-    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "yesterdayText", "loadOlder",
+    "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "barSegmentsHtml", "yesterdayText",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   constLine("MISTAP_MINUTES"),
-  "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard, loadOlder,",
-  "  setLogLoading: (p) => { logLoading = p; } };",
+  "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard };",
 ].join("\n");
 
 /** A page element with just what these functions touch. */
@@ -419,20 +415,6 @@ test("a press failing on a network error keeps the old status usable (the server
   assert.equal(s.$("big-text").textContent, "main.wakeUp");
   assert.equal(s.$("big-btn").disabled, false);
   assert.equal(s.liveTimers().length, 0);
-});
-
-test("Show older never spins on a finished load left in logLoading (#96 item 2)", async () => {
-  const s = sandbox();
-  s.ctx.state.log = { babyId: "baby-a", older: null, rows: [], since: "2026-11-01T00:00:00Z" };
-  // A finished load that (by a future mistake) was never cleared. With the old
-  // `while (logLoading)` loop this never returns (it starves the event loop, so the race
-  // below can't fire either): the pytest wrapper's 60 s timeout then fails the test.
-  s.app.setLogLoading(Promise.resolve());
-  const result = await Promise.race([
-    s.app.loadOlder().then(() => "returned"),
-    new Promise((r) => setTimeout(() => r("stuck"), 1000)),
-  ]);
-  assert.equal(result, "returned");
 });
 
 test("a switch hides the previous baby's unread-comments badge (#20)", async () => {
