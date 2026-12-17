@@ -38,8 +38,8 @@ Review suggestions left out of a release (and why) are kept in [NOT_APPLIED.md](
 
 | # | Task | Status |
 |---|---|---|
-| S0.6 | Production stats backfill (`recompute-stats` on production) | when real families start (Milestone 1) |
-| S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password and app password, Groq key, production database password) | todo, postponed by Yotam; a Milestone 1 exit criterion |
+| S0.6 | Production stats backfill (`recompute-stats` on production; steps: [SETUP.md](SETUP.md#recomputing-the-sleep-stats-on-production-s06)) | when real families start (Milestone 1) |
+| S0.16 | Replace the secrets pasted in chat on 3 Dec (Gmail password and app password, Groq key, production database password; steps: [SETUP.md](SETUP.md#replace-the-secrets-pasted-on-3-dec-s016)) | todo, postponed by Yotam; a Milestone 1 exit criterion |
 | S0.18 | Invitation emails through Supabase, for staging and production: `SUPABASE_SECRET_KEY` on each Render service, the "Invite user" and "Magic Link" email templates, Redirect URLs, the email rate limit ([SETUP.md](SETUP.md#invitation-emails-through-supabase-172)). After the release: one test invite on production, then empty `SMTP_USERNAME` and `SMTP_PASSWORD` on both Render services (keep the Gmail app password: Supabase uses it) | todo |
 | S0.19 | MCP servers for the agents: scoped read-only Supabase (staging) and Render keys as network secrets on the cloud environment `baby-sleep-app`, plus the staging project ID and both Render service IDs ([MCP.md](MCP.md#setting-it-up-yotam-once-about-15-minutes)) | todo |
 
