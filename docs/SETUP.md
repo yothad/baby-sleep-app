@@ -133,7 +133,7 @@ You can delete the old `JWT_SECRET` variable; it's no longer used. Click **Save 
 
 Four secrets were pasted into a chat on 3 Dec, so treat them as known to others: the **Gmail password**, the **Gmail app password**, the **Groq key** and the **production database password**. Replace each one, put the new one everywhere it's used, then make sure the old one no longer works. About 30 minutes. The other secrets in [Where secrets live](#where-secrets-live-checklist) weren't pasted: nothing to do for them.
 
-Do them in this order: the Groq key first (no downtime at all), then the two Gmail ones back to back, then the database password at a quiet time. Never paste a new value into a chat, an issue, a PR or a screenshot; only into the places listed here.
+Do them in this order: the Groq key first (no downtime at all), then the two Gmail ones back to back, then the database password at a quiet time, then a short look for misuse. Never paste a new value into a chat, an issue, a PR or a screenshot; only into the places listed here.
 
 ### 1. Groq key (5 min, no downtime)
 1. https://console.groq.com/keys → **Create API Key**, a new name (e.g. `baby-sleep-2026-12`) → copy it (`gsk_…`) into the password manager.
@@ -156,15 +156,21 @@ Google **cancels every app password when the account password changes**. Supabas
 
 ### 3. Production database password (10 min, a few minutes of errors)
 Changing it breaks the live app's database connection until Render has the new one, so pick a quiet time (not bedtime or the night) and have both dashboards open before you start.
-1. Supabase → `baby-sleep` (production) → **Project Settings → Database** → **Reset database password** → **Generate a password**. Copy it into the password manager **before** confirming. If it has any of `@ # / ?`, generate again: they break the URL.
+1. Supabase → `baby-sleep` (production) → **Project Settings → Database** → **Reset database password** → **Generate a password**. Copy it into the password manager **before** confirming. Letters and digits only: if it has any other character, generate again (symbols such as `@ # / ? % :` break the URL).
 2. Build the new `DATABASE_URL` in the password manager: the same Session pooler URI as before (**Connect → Session pooler**), with the new password in it and `?sslmode=require` at the end ([§2](#2-supabase-database) step 3).
 3. Confirm the reset in Supabase. From now on the live app can't open new database connections.
 4. Right away: Render → `baby-sleep` → **Environment** → `DATABASE_URL` → paste the new URL → **Save, rebuild and deploy** (3–5 minutes).
-5. **Check:** when the deploy is live, open `https://baby-sleep-slmp.onrender.com/api/health`: `"database":"ok"`. (If it says error, wait 2 minutes and reload: Supabase's pooler can take a moment to pick up the new password.) Open the live app and see your log. Render → `baby-sleep` → **Logs**: no new `password authentication failed`.
+5. **Check:** when the deploy is live, open `https://baby-sleep-slmp.onrender.com/api/health`: `"database":"ok"`. (If it says `"database":"unreachable"`, wait 2 minutes and reload: Supabase's pooler can take a moment to pick up the new password.) If the deploy shows **Failed** (Render only switches to a new deploy once this health check passes, so a slow pooler can fail it and leave the old, broken one running): **Manual Deploy → Deploy latest commit**. Open the live app and see your log. Render → `baby-sleep` → **Logs**: no new `password authentication failed`.
 
 Nothing else holds this password: staging has its own database, the GitHub secrets are staging's only, and the backup (§4) asks for `DATABASE_URL` each time, so the next backup simply uses the new one. The old password stops working at step 3.
 
-When all three are done, tick **S0.16** in issue #270.
+### 4. Look for misuse (5 min)
+The old secrets were usable by anyone who saw the chat until you replaced them. A quick look for signs that someone did:
+- **Groq:** https://console.groq.com → **Usage**, since 3 Dec: the requests should match your own chatbot use (a few a day). A spike or requests at hours nobody used the chatbot: note the dates in #270.
+- **Supabase** (`baby-sleep`, production): **Database → Roles**: only Supabase's own roles (`postgres`, `authenticator`, `anon`, `authenticated`, `service_role`, `supabase_*`, …), nothing you didn't make. **Logs → Postgres** (the free plan keeps about a day): no connections from tools you don't use. **Authentication → Users**: no accounts you don't recognise.
+- Anything odd: don't delete it yet; write what you saw (no family names, no secret values) in #270 and ask.
+
+When all four are done, tick **S0.16** in issue #270.
 
 ---
 
@@ -204,7 +210,7 @@ Then:
    - Replace `[YOUR-PASSWORD]` with the password from step 2, and add `?sslmode=require` at the end.
    - Save the result as **`DATABASE_URL`** in your password manager. You'll paste it three times.
 
-   If the password has characters like `@ # / ?`, they break the URI. Click *Reset database password* and generate one without symbols, or URL-encode them.
+   Use letters and digits only: characters like `@ # / ? % :` break the URI. If the generated password has any, click *Reset database password* and generate again.
 
 You don't need to create any tables. The app does that on its first deploy.
 
@@ -429,20 +435,27 @@ The dashboards read their numbers from the `sleep_daily_stats` table, which the 
 - **once when the first real families start** (S0.6), so every baby's numbers come from today's rules;
 - **after a release that says so**: a PR that changes the sleep rules (`sleepstats/`) says "`recompute-stats` is needed after merging"; the release PR lists them. Run it once the release is live on production.
 
-With the repo on your PC, in **Git Bash** (2 minutes):
+Run it at a quiet time (not bedtime or the night): a sleep saved by a parent while it runs may leave that one day's numbers out of date until the next save (#299).
+
+With the repo on your PC, in **Git Bash** (2 minutes). First:
 ```bash
 cd /c/repos/baby-sleep-app
-git switch main && git pull     # production's code, so production's rules
-uv sync
-read -rsp "Production DATABASE_URL (hidden): " DATABASE_URL; echo; export DATABASE_URL
-uv run baby-sleep recompute-stats
-unset DATABASE_URL
+git status --short
 ```
-- `DATABASE_URL`: the one on Render's `baby-sleep` service (the Session pooler string), as for the backup (§4). `read -rs` keeps it off the screen and out of `~/.bash_history`; `unset` forgets it afterwards. While it's set it takes the place of any `DATABASE_URL` in your `.env`.
+It must print **nothing**. If it lists files (for example your chatbot work), commit or stash them first (`git stash`; later `git stash pop`): otherwise your edits, even edits to the sleep rules, would come along onto `main` and into production's numbers. Then paste this as one block:
+```bash
+git switch main && git pull && uv sync && (
+  read -rsp "Production DATABASE_URL (hidden): " DATABASE_URL; echo
+  export DATABASE_URL
+  uv run baby-sleep recompute-stats
+)
+```
+- **The `&&`s:** each step runs only if the one before worked. If `git switch`, `git pull` or `uv sync` prints an error, nothing else runs and it never asks for the URL; fix the error (or ask) and paste the block again.
+- `DATABASE_URL`: the one on Render's `baby-sleep` service (the Session pooler string), as for the backup (§4). `read -rs` keeps it off the screen and out of `~/.bash_history`. The `( … )` runs those lines in a sub-shell, so the URL is forgotten as soon as it ends, even if a line fails. While it's set it takes the place of any `DATABASE_URL` in your `.env`.
 - **Why `main`:** the rules come from the code you run. `dev` may hold rule changes that aren't released yet; running it would give the dashboards numbers the live app doesn't compute. Afterwards, `git switch dev` to go back.
 - **What it prints:** one line per baby, its name and the number of days rebuilt (`<name>: 23 days`). Those are family names: they stay in your terminal; don't paste them into a chat, an issue or a screenshot.
 - **Safe to run again:** it only rebuilds `sleep_daily_stats`; it never changes the sleep log. Running it twice gives the same numbers (tested on a local Postgres); only each row's computed time changes. It saves everything at the end, so if it stops halfway (a dropped connection), nothing changed: run it again.
-- `--baby-id <id>` rebuilds one baby only (ids from `uv run baby-sleep list`).
+- `--baby-id <id>` (added to the `recompute-stats` line) rebuilds one baby only (ids from `uv run baby-sleep list`).
 
 ### People
 Most of this happens in the app. **View log → 👪 Family** is where parents:
