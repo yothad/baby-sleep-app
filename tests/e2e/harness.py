@@ -27,7 +27,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.sync_api import Browser, BrowserContext, Page
+from playwright.sync_api import Browser, BrowserContext, Locator, Page
 
 from tests.conftest import make_token
 
@@ -76,11 +76,85 @@ def local_input(dt: datetime) -> str:
 
 
 def days_ago_at(days: int, hh: int, mm: int = 0) -> datetime:
-    """A time ``days`` days ago at hh:mm on the baby's clock. A sleep more than a day ago
-    keeps the main screen's "Did you forget to log a sleep?" question away (it only asks
-    about the last 24 hours, services/prompts.py)."""
+    """A time ``days`` days ago at hh:mm on the baby's clock. Note: a sleep ``days=1`` ago can
+    be less than 24 hours old (from midnight on), and the server, by the real clock, may then
+    ask "Did you forget to log a sleep?" (services/prompts.py). Tests whose subject isn't that
+    question call ``Family.skip_log_questions()`` after logging their sleeps."""
     day = datetime.now(TZ).date() - timedelta(days=days)
     return datetime(day.year, day.month, day.day, hh, mm, tzinfo=TZ)
+
+
+def _day_before(iso_day: str | None) -> str:
+    assert iso_day
+    return (datetime.fromisoformat(iso_day) - timedelta(days=1)).date().isoformat()
+
+
+def show_log_day(page: Page, when: datetime) -> None:
+    """On the log, open the week of the sleep day ``when`` (a time after 07:00 on the baby's
+    clock: its own date) and tap that day's bar, so its sleeps show below (#312). The log
+    opens on this week with its two newest days; an older day needs this first."""
+    day = when.astimezone(TZ).date().isoformat()
+    bar = page.locator(f'#log-week .log-day[data-day="{day}"]')
+    page.locator("#log-week .log-day").first.wait_for()
+    for _ in range(60):  # weeks back; the log never goes further in a test
+        if bar.count():
+            break
+        first = page.locator("#log-week .log-day").last.get_attribute("data-day")
+        page.click("#log-prev-week")
+        # The week before is on screen once its last day is the day before this one's first.
+        page.locator(f'#log-week .log-day[data-day="{_day_before(first)}"]').wait_for()
+    bar.click()
+    page.locator(f'#log-list section.day[data-day="{day}"]').wait_for()
+
+
+# Where a control lies: wholly inside the screen's width, inside the box of its sheet (or
+# screen), and its label not cut (no wider than the button). Checking only the page's
+# scrollWidth isn't enough: in Hebrew an overflow goes off the left edge (QA on #341, #347).
+# Limit: "cut" compares scrollWidth with clientWidth, which are 0 for an inline element (a
+# <span>, an <a> without display: block), so it can't spot a cut-off label there; it works
+# for buttons, inputs, selects and block or flex boxes. Measure an inline label's box instead.
+FITS_JS = """(el) => {
+  const r = el.getBoundingClientRect();
+  const home = el.closest("dialog[open], .view") || document.documentElement;
+  const box = home.getBoundingClientRect();
+  return {
+    screen: r.width > 0 && r.left >= -0.5 && r.right <= innerWidth + 0.5,
+    sheet: r.left >= box.left - 0.5 && r.right <= box.right + 0.5,
+    cut: el.scrollWidth > el.clientWidth + 1,
+  };
+}"""
+
+
+def assert_fits(page: Page, target: str | Locator, where: str) -> None:
+    """``target`` (a selector or a locator of one element) is visible, wholly inside the screen
+    and its sheet, with its label not cut; and nothing on the page scrolls sideways."""
+    el = page.locator(target) if isinstance(target, str) else target
+    el.wait_for(state="visible")
+    got = el.evaluate(FITS_JS)
+    name = target if isinstance(target, str) else el.evaluate("(e) => e.id || e.textContent")
+    assert got == {"screen": True, "sheet": True, "cut": False}, (
+        f"{where}: {name} {got} {el.bounding_box()}"
+    )
+    assert page.evaluate("() => document.documentElement.scrollWidth <= innerWidth"), where
+
+
+def show_log_sleep(page: Page, sleep_id: str) -> None:
+    """On the log, show the row of sleep ``sleep_id`` (#312): the log opens on this week with
+    its two newest days, so tap the week's days one by one, then go back a week, until the row
+    is in the list. For tests that know the sleep's id but not its sleep day."""
+    entry = page.locator(f'#log-list .entry[data-id="{sleep_id}"]')
+    page.locator("#log-week .log-day").first.wait_for()
+    for _ in range(60):  # weeks back; the log never goes further in a test
+        if entry.count():
+            return
+        for bar in page.locator("#log-week .log-day").all():
+            bar.click()
+            if entry.count():
+                return
+        first = page.locator("#log-week .log-day").last.get_attribute("data-day")
+        page.click("#log-prev-week")
+        page.locator(f'#log-week .log-day[data-day="{_day_before(first)}"]').wait_for()
+    raise AssertionError(f"sleep {sleep_id} is not in the log")
 
 
 @dataclass
@@ -218,6 +292,32 @@ class Family:
     baby_id: str
     baby_name: str
     api: Api
+
+    def skip_log_questions(self) -> None:
+        """Answer "No" now, through the API, to the main screen's two questions about gaps in
+        the log (#30), so neither opens over the page later in the test. Call it after logging
+        the test's sleeps and before opening the app, in a test whose subject isn't them.
+
+        Why: the server asks them by its own clock, the real time, whatever the browser's
+        clock is pinned to. A sleep logged yesterday (``days_ago_at(1, …)``) is less than 24
+        hours old from midnight on, so "Did you forget to log a sleep?" opens; and from 07:00
+        to 12:00 "No night sleep logged for last night" opens when nights were logged the days
+        before. Both are answered here whatever the time is (their answers don't check the
+        clock), so the test runs the same at any hour. The answers are kept on the server:
+        "No" about the time awake since the newest sleep, and about last night's sleep day.
+        409 means that question doesn't apply to this log (or is answered): nothing to skip.
+        """
+        base = f"/api/babies/{self.baby_id}/sleep/prompt"
+        yesterday = (datetime.now(TZ).date() - timedelta(days=1)).isoformat()
+        ended = [s for s in self.api.sleeps(self.baby_id) if s["end_at"]]
+        newest = (
+            max(ended, key=lambda s: datetime.fromisoformat(s["end_at"]))["id"] if ended else None
+        )
+        for path, gap_key in (("missing-night", yesterday), ("forgot-sleep", newest)):
+            if gap_key is None:
+                continue
+            r = self.api.client.post(f"{base}/{path}", json={"gap_key": gap_key, "answer": "no"})
+            assert r.status_code in (204, 409), (path, r.status_code, r.text)
 
 
 class App:

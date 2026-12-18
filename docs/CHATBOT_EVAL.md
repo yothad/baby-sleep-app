@@ -2,11 +2,12 @@
 
 How we measure chatbot v1. This version covers **layer 1** (automatic metrics),
 **layer 2** (questions with a known answer) and **layer 4** (conversations, safety,
-attacks). **Layer 3, the LLM judge** for advice quality, comes next; it will reuse
+attacks). **Layer 3, the LLM judge** for advice quality, is not built yet; it will reuse
 `labeling/` and be calibrated against ~30 answers labelled by hand.
 
 ```
-uv run python scripts/chat_eval.py run                  # all suites below (LLM from .env)
+uv run python scripts/chat_eval.py run                  # all suites below except advice (LLM from .env)
+uv run python scripts/chat_eval.py run --fake           # dry run: a fixed fake answer, no API calls
 uv run python scripts/chat_eval.py run -s safety        # free: no LLM calls
 uv run python scripts/chat_eval.py run -s facts --limit 8
 uv run python scripts/chat_eval.py run --repeats 3      # how noisy is a run?
@@ -72,7 +73,8 @@ cost.
 * **Comparing two runs** (prompt versions, models): items are paired; the report gives
   the difference with a bootstrap CI and an exact McNemar test on items that flipped.
 * **Free-tier budget:** a full run is ~73 answers (~80K tokens), within Groq's daily
-  free limit. Use `--sleep` if you hit per-minute limits.
+  free limit. The default pause is 2 s between LLM calls; use `--sleep 8` or more if you
+  hit per-minute limits (see CHATBOT_NOTES.md).
 
 ## Known weak spots of the scorers
 

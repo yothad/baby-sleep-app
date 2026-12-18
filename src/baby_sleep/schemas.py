@@ -170,10 +170,17 @@ class BabyOut(BaseModel):
 
 class MeOut(BaseModel):
     id: uuid.UUID
-    email: EmailStr
+    # Plain ``str``, not ``EmailStr``: output returns the stored email as it is. Re-checking it
+    # here turned a reserved-domain address (e.g. ``.test``) into a 500 (#146).
+    email: str
     display_name: str
     account_type: AccountType
     babies: list[BabyOut]
+    # Set when the person changed their email in Supabase to one another user here already
+    # has: they sign in with this new email, but ``email`` stays the old one. The old one is
+    # what their family and consultant see in the family list, and what the "already a
+    # member" check of an invitation compares. The app tells them (#13, #289).
+    email_not_updated: str | None = None
 
 
 class MeUpdate(BaseModel):
@@ -211,7 +218,7 @@ class MemberOut(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
     display_name: str
-    email: EmailStr
+    email: str  # stored data, not re-checked (see MeOut, #146)
     role: Role
     access_until: datetime | None
     has_access: bool
@@ -236,7 +243,7 @@ class MemberUpdate(BaseModel):
 
 
 class InvitationCreate(BaseModel):
-    email: EmailStr
+    email: EmailStr  # input stays checked: nothing new that the checker refuses (#146)
     role: Role
     access_until: FutureDatetime | None = None  # required for consultant invites
 
@@ -251,7 +258,7 @@ class InvitationCreate(BaseModel):
 
 class InvitationOut(BaseModel):
     id: uuid.UUID
-    email: EmailStr
+    email: str  # stored data, not re-checked (see MeOut, #146)
     role: Role
     access_until: datetime | None
     expires_at: datetime
@@ -266,7 +273,7 @@ class InvitationPublic(BaseModel):
     baby_name: str
     invited_by: str | None
     role: Role
-    email: EmailStr
+    email: str  # stored data, not re-checked (see MeOut, #146)
     access_until: datetime | None
     status: Literal["pending", "accepted", "expired", "revoked"]
 
@@ -411,12 +418,17 @@ class SleepUpdate(SleepTags):
     notes: Text | None = Field(default=None, max_length=2000)
 
 
-class SleepRefusalOut(BaseModel):
-    """Body of a refused sleep change (409): the English ``detail`` as before, and the fixed
-    ``code`` the app translates (#112). A refusal with no code yet leaves ``code`` out."""
+# The 409 for a new Supabase account whose email is on a row linked to another one (#289).
+AccountRefusalCode = Literal["email_linked_elsewhere"]
+
+
+class RefusalOut(BaseModel):
+    """Body of a refused request (409): the English ``detail`` as before, and the fixed
+    ``code`` the app translates: a sleep change (#112) or a sign-in (#289). A refusal with
+    no code yet leaves ``code`` out."""
 
     detail: str
-    code: AnyRefusalCode | None = None
+    code: AnyRefusalCode | AccountRefusalCode | None = None
 
 
 class SleepOut(ORMModel):
@@ -450,6 +462,9 @@ class SleepLogOut(SleepOut):
     # endpoint's own rule (``services.sleep.reopen_refusal``), so the app never copies it.
     # True on at most one row, the newest, and only for a parent.
     can_reopen: bool = False
+    # The sleep's length in whole minutes, rounded per sleep like the daily stats (#92), so
+    # a sleep day's rows add up to its /stats totals. None while the sleep is open.
+    whole_minutes: int | None = None
 
 
 # ---------- add several sleeps at once (#38) ----------

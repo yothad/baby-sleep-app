@@ -140,4 +140,5 @@ Groq `openai/gpt-oss-120b`, each compared with the baseline `20261202-2246`:
 - **What it means:** the eval needs `--sleep 8` or more, plus a pause or retry between conversation
   turns, for the scores to mean anything. For real users, a few parents chatting at the same
   minute could hit the limit; they'd get "Sorry, I can't answer right now… try again in a few
-  minutes". The free-tier usage report (#43) should count 429s.
+  minutes". The free-tier usage report (#43) should count 429s. (Update: it now does, from
+  `chat_traces.error`: `uv run baby-sleep usage`.)

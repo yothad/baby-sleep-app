@@ -38,8 +38,8 @@ router = APIRouter(prefix="/api/babies/{baby_id}/sleep", tags=["sleep"])
 
 
 class SleepConflict(HTTPException):
-    """A refused sleep change as a 409. ``main.sleep_refused`` answers it with a
-    ``SleepRefusalOut``: the English ``detail`` as before, plus the error's ``code`` (#112)."""
+    """A refused sleep change as a 409. ``main.refused_with_code`` answers it with a
+    ``RefusalOut``: the English ``detail`` as before, plus the error's ``code`` (#112)."""
 
     def __init__(self, error: svc.SleepError) -> None:
         super().__init__(status_code=status.HTTP_409_CONFLICT, detail=str(error))
@@ -200,6 +200,7 @@ def list_log(
                 "sleep_day": labels[r.id].sleep_day,
                 "night": labels[r.id].night,
                 "can_reopen": r.id == reopenable,
+                "whole_minutes": svc.whole_minutes(r),
             }
         )
         for r in rows

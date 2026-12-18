@@ -1,0 +1,3 @@
+night,start_utc,end_utc,input_tokens,output_tokens,thinking_tokens,cache_read_tokens,cache_write_tokens,list_cost_usd
+old_15-16_dec,2026-12-15T20:43:30,2026-12-16T00:48:08,4243,231712,62908,19822926,1251580,16.25
+new_16-17_dec,2026-12-16T14:22:03,2026-12-17T00:20:30,681,211489,57814,20721724,969587,13.94

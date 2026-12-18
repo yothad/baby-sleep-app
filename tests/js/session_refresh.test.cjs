@@ -82,7 +82,9 @@ const isConsultantAccount = () => false;
 const isParent = () => true;
 function openLog() { screens.push("log"); }
 const store = { get: () => null };
-function fillBabySelects() {}
+function fillBabyList() {}
+function applyTheme() {} // night mode: not part of these tests
+function forgetCard() {} // the "Last night" card on Trends (#315): not part of these tests
 function openMain() { screens.push("main"); }
 async function refreshStatus() {
   try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
@@ -110,6 +112,7 @@ const CODE = [
   topLevel("function", "isTemporary"),
   topLevel("function", "onAuthChange"),
   topLevel("function", "route"),
+  topLevel("function", "noticeEmailClash"), // called by route(); returns at once without a clash
   topLevel("function", "onResume"),
   topLevel("function", "logOut"),
   topLevel("function", "retryOffline"),

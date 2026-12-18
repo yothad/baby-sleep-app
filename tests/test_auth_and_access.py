@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
+from sqlalchemy import select
 
 from baby_sleep import security
 from baby_sleep.config import Settings
@@ -243,6 +244,224 @@ def test_existing_account_is_linked_by_email(client, db_session_factory):
     with db_session_factory() as db:
         assert db.query(User).filter_by(email="old@x.com").one().auth_id == auth_id
         assert db.query(User).count() == 1
+
+
+def test_email_change_in_supabase_updates_our_row(client, db_session_factory):
+    """A user who changes their email in Supabase gets the new email here too."""
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "before@x.com"))
+    me = client.get("/api/me", headers=auth_headers(auth_id, "after@x.com")).json()
+    assert me["email"] == "after@x.com"
+    with db_session_factory() as db:
+        assert db.query(User).count() == 1
+
+
+@pytest.mark.parametrize("taken_as", ["dad@x.com", "Dad@X.com"])
+def test_email_change_to_an_address_another_user_has_keeps_the_old_email(
+    client, db_session_factory, caplog, taken_as
+):
+    """#13 item 3: user A changes their Supabase email to an address another ``users`` row
+    already has (pre-created by the CLI, or a former account). A keeps signing in with
+    the old email in our row, instead of a 500 on every request; the other row is
+    untouched."""
+    with db_session_factory() as db:
+        other = User(email=taken_as, display_name="Pre-made")
+        db.add(other)
+        db.commit()
+        other_id = other.id
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    changed = auth_headers(auth_id, "dad@x.com")
+    with caplog.at_level("WARNING", logger="baby_sleep.auth"):
+        r = client.get("/api/me", headers=changed)
+    assert r.status_code == 200
+    assert r.json()["email"] == "new@x.com"
+    [record] = [r for r in caplog.records if r.name == "baby_sleep.auth"]
+    assert client.get("/api/me", headers=changed).status_code == 200  # not just once
+
+    with db_session_factory() as db:
+        mine = db.query(User).filter_by(auth_id=auth_id).one()
+        assert mine.email == "new@x.com"
+        theirs = db.get(User, other_id)
+        assert theirs is not None
+        assert (theirs.email, theirs.auth_id) == (taken_as, None)
+        assert db.query(User).count() == 2
+
+    message = record.getMessage()
+    assert str(mine.id) in message and str(other_id) in message
+    assert "@" not in message  # user ids only, never an email (#133)
+
+
+def test_email_clash_found_only_at_commit_is_handled(
+    client, db_session_factory, monkeypatch, caplog
+):
+    """The other row can appear between the check and the save (two requests at once).
+    The database's unique email then refuses the save; after the rollback the check runs
+    again, finds the other row, and the clash is handled the same way."""
+    from baby_sleep import deps
+
+    with db_session_factory() as db:
+        other = User(email="dad@x.com", display_name="Pre-made")
+        db.add(other)
+        db.commit()
+        other_id = other.id
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    # The first check misses the other row (as if it were saved a moment later); the
+    # re-check after the rollback is the real one.
+    real_check = deps._email_used_by_another_user
+    calls = []
+
+    def misses_once(db, user, email):
+        calls.append(email)
+        return None if len(calls) == 1 else real_check(db, user, email)
+
+    monkeypatch.setattr(deps, "_email_used_by_another_user", misses_once)
+    with caplog.at_level("WARNING", logger="baby_sleep.auth"):
+        r = client.get("/api/me", headers=auth_headers(auth_id, "dad@x.com"))
+    assert r.status_code == 200
+    assert r.json()["email"] == "new@x.com"
+    assert len(calls) == 2  # the re-check after the rollback ran
+
+    [record] = [r for r in caplog.records if r.name == "baby_sleep.auth"]
+    with db_session_factory() as db:
+        mine = db.query(User).filter_by(auth_id=auth_id).one()
+        assert mine.email == "new@x.com"
+    assert str(mine.id) in record.getMessage() and str(other_id) in record.getMessage()
+
+
+def test_unexplained_refusal_of_an_email_change_is_not_hidden(db_session_factory, monkeypatch):
+    """If the database refuses the new email but no other row has it, the refusal has
+    another cause: it is raised (a 500), not logged as a clash with "user None"."""
+    from sqlalchemy.exc import IntegrityError
+
+    from baby_sleep import deps
+    from baby_sleep.security import AuthClaims
+
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+        claims = AuthClaims(
+            auth_id=uuid.uuid4(), email="new@x.com", display_name=None, account_type=None
+        )
+        user = deps._find_or_create_user(db, claims)
+        # Both checks miss, so nothing explains the refusal.
+        monkeypatch.setattr(deps, "_email_used_by_another_user", lambda db, user, email: None)
+        with pytest.raises(IntegrityError):
+            deps._follow_email_change(db, user, "dad@x.com")
+
+
+def test_old_email_left_by_a_clash_cannot_take_over_the_account(client, db_session_factory):
+    """Must-fix from the #289 review. After a clash, A's row keeps the old email
+    (``new@x.com``), which A's Supabase account no longer has. Whoever signs up in
+    Supabase with that address next (a new Supabase id) must not get A's row and babies:
+    a row already linked to one Supabase account is never moved to another one."""
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    a_id = uuid.uuid4()
+    a_old = auth_headers(a_id, "new@x.com")
+    assert client.get("/api/me", headers=a_old).status_code == 200
+    r = client.post("/api/babies", json={"name": "Zed", "birth_date": "2026-02-18"}, headers=a_old)
+    assert r.status_code == 201, r.text
+    a_now = auth_headers(a_id, "dad@x.com")  # A changes their email: a clash
+    assert client.get("/api/me", headers=a_now).status_code == 200
+
+    stranger = auth_headers(uuid.uuid4(), "new@x.com")  # a new account for the old inbox
+    r = client.get("/api/me", headers=stranger)
+    assert r.status_code == 409
+    assert "Zed" not in r.text
+
+    me = client.get("/api/me", headers=a_now).json()  # A still has their baby
+    assert [b["name"] for b in me["babies"]] == ["Zed"]
+    with db_session_factory() as db:
+        assert db.query(User).filter_by(auth_id=a_id).one().email == "new@x.com"
+        assert db.query(User).count() == 2  # no row for the stranger
+
+
+def test_me_tells_the_person_when_their_new_email_clashed(client, db_session_factory):
+    """Yotam on #289: the person whose email change clashed is told in the app. /api/me
+    carries ``email_not_updated`` = the new (Supabase) email; ``email`` stays the old one."""
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    auth_id = uuid.uuid4()
+    client.get("/api/me", headers=auth_headers(auth_id, "new@x.com"))
+
+    changed = auth_headers(auth_id, "dad@x.com")
+    for _ in range(2):  # on every request while the clash lasts, not just the first
+        me = client.get("/api/me", headers=changed).json()
+        assert (me["email"], me["email_not_updated"]) == ("new@x.com", "dad@x.com")
+    # The PATCH answer is the same profile, so it says it too.
+    r = client.patch("/api/me", json={"display_name": "A"}, headers=changed)
+    assert r.json()["email_not_updated"] == "dad@x.com"
+
+
+def test_family_member_of_a_clashing_user_gets_no_email_notice(client, db_session_factory):
+    """Security review on #289: the notice is only ever about the caller. B shares a baby
+    with A while A's email change clashes; B's /api/me has ``email_not_updated`` null."""
+    from baby_sleep.models import BabyMember, Role
+
+    with db_session_factory() as db:
+        db.add(User(email="dad@x.com", display_name="Pre-made"))
+        db.commit()
+    a_id = uuid.uuid4()
+    a_old = auth_headers(a_id, "new@x.com")
+    r = client.post("/api/babies", json={"name": "Zed", "birth_date": "2026-02-18"}, headers=a_old)
+    assert r.status_code == 201, r.text
+    baby_id = uuid.UUID(r.json()["id"])
+    b = auth_headers(uuid.uuid4(), "mom@x.com")
+    b_me = client.get("/api/me", headers=b).json()
+    with db_session_factory() as db:
+        db.add(BabyMember(baby_id=baby_id, user_id=uuid.UUID(b_me["id"]), role=Role.PARENT))
+        db.commit()
+
+    a_now = auth_headers(a_id, "dad@x.com")  # A changes their email: a clash
+    assert client.get("/api/me", headers=a_now).json()["email_not_updated"] == "dad@x.com"
+    b_me = client.get("/api/me", headers=b).json()
+    assert [x["name"] for x in b_me["babies"]] == ["Zed"]
+    assert b_me["email_not_updated"] is None
+    assert "dad@x.com" not in str(b_me)
+
+
+def test_refused_relink_has_a_code_and_leaves_the_row_as_it_was(client, db_session_factory):
+    """The 409 for a new Supabase account with a linked row's email carries the fixed
+    ``code`` the app translates (QA on #289), and changes nothing on the existing row:
+    not its Supabase id, email or name (security review on #289)."""
+    first = uuid.uuid4()
+    h = auth_headers(first, "p@x.com", name="Parent")
+    assert client.get("/api/me", headers=h).status_code == 200
+
+    r = client.get("/api/me", headers=auth_headers(uuid.uuid4(), "P@x.com", name="Someone"))
+    assert r.status_code == 409
+    assert r.json()["code"] == "email_linked_elsewhere"
+    assert "another account" in r.json()["detail"]
+    with db_session_factory() as db:
+        [user] = db.scalars(select(User)).all()
+        assert (user.auth_id, user.email, user.display_name) == (first, "p@x.com", "Parent")
+
+
+def test_me_has_no_email_notice_after_a_normal_change_or_none(client):
+    """No clash, no notice: a plain email change is copied over, and an unchanged email
+    (also when our row has it in another letter case) is just the email."""
+    auth_id = uuid.uuid4()
+    me = client.get("/api/me", headers=auth_headers(auth_id, "before@x.com")).json()
+    assert me["email_not_updated"] is None  # no change
+    me = client.get("/api/me", headers=auth_headers(auth_id, "after@x.com")).json()
+    assert (me["email"], me["email_not_updated"]) == ("after@x.com", None)  # a normal change
+
+
+def test_me_has_no_email_notice_for_a_letter_case_difference(client, db_session_factory):
+    """Our row has ``Mom@X.com`` (made by the CLI), the token ``mom@x.com``: the same
+    address, so no notice."""
+    auth_id = uuid.uuid4()
+    with db_session_factory() as db:
+        db.add(User(email="Mom@X.com", display_name="Mom", auth_id=auth_id))
+        db.commit()
+    me = client.get("/api/me", headers=auth_headers(auth_id, "mom@x.com")).json()
+    assert me["email_not_updated"] is None
 
 
 def test_update_me(client, signup):

@@ -7,15 +7,18 @@ consultant, each on their own 360 px phone.
   and the badge is gone, also on the main screen.
 * The parent's reply is new for the consultant (in the log header), never for the parent.
 * "Mark all as read" clears it at once; the Hebrew screen shows the badge in Hebrew.
+* A comment on a sleep two weeks back opens its sheet over the log at that sleep's week,
+  with its day chosen (#312).
 
 The sleep is 4 days back, so none of the main screen's questions (#30) opens over it.
 """
 
 import json
+from datetime import datetime, timedelta
 
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import STATIC, App, Family, Person, days_ago_at, en
+from tests.e2e.harness import STATIC, TZ, App, Family, Person, days_ago_at, en, show_log_day
 
 _HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 
@@ -45,7 +48,7 @@ def test_parent_sees_the_consultants_comments_until_opened(app: App) -> None:
     page = app.open(family.parent)
     badge = page.locator("#unread-main")
     expect(badge).to_be_visible()
-    expect(badge.locator(".unread-head strong")).to_have_text(f"💬 {en('unread.count', n=2)}")
+    expect(badge.locator(".unread-head strong")).to_have_text(en("unread.count", n=2))
     expect(badge.locator(".unread-item")).to_have_count(2)
     expect(badge.locator(".unread-item").first).to_contain_text(consultant.name)
     expect(badge.locator(".unread-item").first).to_contain_text(en("role.badge.consultant"))
@@ -58,7 +61,7 @@ def test_parent_sees_the_consultants_comments_until_opened(app: App) -> None:
     expect(page.locator("#sleep-comments")).to_contain_text("Was she fed before this nap?")
     log_badge = page.locator("#unread-log")
     # Opening the thread marked it read: only the note is left.
-    expect(log_badge.locator(".unread-head strong")).to_have_text(f"💬 {en('unread.count.one')}")
+    expect(log_badge.locator(".unread-head strong")).to_have_text(en("unread.count.one"))
     page.click("#sleep-close")
     expect(log_badge.locator(".unread-item")).to_contain_text(en("unread.inNotes"))
     _fits(page)
@@ -68,7 +71,7 @@ def test_parent_sees_the_consultants_comments_until_opened(app: App) -> None:
     expect(page.locator("#notes-thread")).to_contain_text("bedtime 19:00")
     expect(log_badge).to_be_hidden()
     page.click("#notes-close")
-    page.click("#log-back")
+    page.click("#tab-today")
     expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#unread-main")).to_be_hidden()
 
@@ -80,6 +83,7 @@ def test_the_consultant_sees_the_parents_reply_and_nobody_their_own(app: App) ->
     # The parent replies from the sleep's sheet.
     parent = app.open(family.parent)
     parent.click("#log-btn")
+    show_log_day(parent, days_ago_at(4, 13))
     parent.locator("#log-list .entry").first.click()
     parent.fill("#sleep-comment-form textarea", "Yes, at 12:40")
     parent.click("#sleep-comment-form button[type=submit]")
@@ -89,9 +93,10 @@ def test_the_consultant_sees_the_parents_reply_and_nobody_their_own(app: App) ->
 
     cons = app.open(consultant)
     cons.locator(f'.client[data-id="{family.baby_id}"]').click()
+    cons.click("#log-btn")  # a consultant lands on Today (#309)
     expect(cons.locator("#view-log")).to_be_visible()
     badge = cons.locator("#unread-log")
-    expect(badge.locator(".unread-head strong")).to_have_text(f"💬 {en('unread.count.one')}")
+    expect(badge.locator(".unread-head strong")).to_have_text(en("unread.count.one"))
     expect(badge.locator(".unread-item")).to_contain_text(family.parent.name)
     expect(badge.locator(".unread-item")).not_to_contain_text(en("role.badge.consultant"))
     _fits(cons)
@@ -105,7 +110,32 @@ def test_the_badge_in_hebrew(app: App) -> None:
     _comment(app, consultant, family, "Was she fed?", sleep_id)
     page = app.open(family.parent, lang="he")
     badge = page.locator("#unread-main")
-    expect(badge.locator(".unread-head strong")).to_have_text(f"💬 {_HE['unread.count.one']}")
+    expect(badge.locator(".unread-head strong")).to_have_text(_HE["unread.count.one"])
     expect(badge.locator(".unread-all")).to_have_text(_HE["unread.markAll"])
     expect(page.locator("html")).to_have_attribute("dir", "rtl")
     _fits(page)
+
+
+def test_a_comment_two_weeks_back_opens_the_log_at_that_week(app: App) -> None:
+    family = app.new_family("Noa")
+    consultant = app.add_consultant(family)
+    family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
+    old = family.api.add_sleep(family.baby_id, days_ago_at(16, 13), days_ago_at(16, 14))
+    _comment(app, consultant, family, "How was this nap?", str(old["id"]))
+    family.skip_log_questions()  # at any hour: no question (#30) over the page
+    page = app.open(family.parent)
+    page.locator(f'#unread-main .unread-item[data-sleep="{old["id"]}"]').click()
+    expect(page.locator("#sleep-dialog")).to_be_visible()
+    expect(page.locator("#sleep-comments")).to_contain_text("How was this nap?")
+    # Under the sheet: the log at that week (ending 14 sleep days before today), its day chosen.
+    today = (datetime.now(TZ) - timedelta(hours=7)).date()
+    day = days_ago_at(16, 13).date().isoformat()
+    expect(page.locator("#log-week .log-day").first).to_have_attribute(
+        "data-day", (today - timedelta(days=14)).isoformat()
+    )
+    expect(page.locator(f'#log-week .log-day[data-day="{day}"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    page.click("#sleep-close")
+    expect(page.locator(f'#log-list .entry[data-id="{old["id"]}"]')).to_be_visible()
+    expect(page.locator("#log-list section.day")).to_have_count(1)
