@@ -4026,9 +4026,31 @@ function syncInviteRole() {
   if (consultant && !f.access_until.value) f.access_until.value = inWeeks(8);
   f.access_until.min = toDateInput(new Date(Date.now() + 864e5));
 }
+/** The translation key for what's wrong with the invite form as typed, or null when it can be
+ *  sent (#326). The form is novalidate, like the Add / Edit sheet: the browser's own bubbles
+ *  speak the browser's language, not the app's. The input's validity is still the browser's
+ *  (type=email, required, the date's min), so the rules stay the ones the page declares. */
+function inviteFormProblem(f) {
+  if (f.email.validity.valueMissing) return "family.err.enterEmail";
+  if (!f.email.validity.valid) return "family.err.checkEmail";
+  if (f.role.value === "consultant" && !f.access_until.validity.valid) return "family.err.pickUntil";
+  return null;
+}
+/** A refused invitation in the app's words where the server refused a field (#326): its 422
+ *  text is the checker's English ("value is not a valid email address: The part after the
+ *  @-sign is a special-use or reserved name…"), so the field it points at picks the words.
+ *  Other refusals (your own email, a full family) keep the server's text. */
+function inviteRefusalText(e) {
+  const fields = e.status === 422 && Array.isArray(e.detail) ? e.detail.map((p) => p.loc?.at(-1)) : [];
+  if (fields.includes("email")) return t("family.err.checkEmail");
+  if (fields.includes("access_until")) return t("family.err.pickUntil");
+  return e.message;
+}
 async function onInvite(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]");
+  const problem = inviteFormProblem(f);
+  if (problem) { $("invite-send-error").textContent = t(problem); return; }
   const body = { email: f.email.value.trim(), role: f.role.value };
   if (body.role === "consultant") body.access_until = endOfDayIso(f.access_until.value);
   busy(btn, true); $("invite-send-error").textContent = "";
@@ -4042,7 +4064,7 @@ async function onInvite(ev) {
     $("invite-cancel").textContent = t("common.close"); // it was sent: nothing to cancel
     store.set(`inviteCardDismissed:${state.baby.id}`, "1");
     await renderFamily(); // the Family sheet (behind, or for later) and the seats left
-  } catch (e) { $("invite-send-error").textContent = e.message; }
+  } catch (e) { $("invite-send-error").textContent = inviteRefusalText(e); }
   finally { busy(btn, false); }
 }
 /** What happened to one invitation's email, with a button that copies its link. email_sent is

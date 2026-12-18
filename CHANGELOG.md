@@ -15,6 +15,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - Two saves at the same moment no longer leave overlapping sleeps (#300)
 - The log's day totals match the dashboard to the minute (#333, closes #92 with #340)
 - A family member or invitation with a reserved email domain no longer breaks the family list (500) (#325); a comment on a sleep deleted at the same moment gets 404, not 500 (#327)
+- The invite sheet words a refused, empty or malformed email (e.g. a reserved domain like `x@family.test`) and a missing end date in the app's language, not the server's English text (#359)
 - `baby_members.comments_seen_at` has a database default, so a rollback to an older version can still add members (#329, a migration that runs on deploy)
 
 **Chatbot:** no chatbot logic changed (a clock fix in its tests, #288).

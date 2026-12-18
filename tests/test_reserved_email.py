@@ -75,6 +75,21 @@ def test_inviting_a_reserved_domain_email_is_still_refused(client, world):
         headers=world.mom,
     )
     assert r.status_code == 422
+    # The app words this refusal itself by the field it points at (#326): never by its text.
+    assert [p["loc"] for p in r.json()["detail"]] == [["body", "email"]]
+
+
+def test_a_malformed_invite_email_points_at_the_email_field(client, world):
+    """The invite sheet checks the form itself first; should a malformed email reach the server
+    anyway (an old cached app), the 422 still points at ``email`` for the app's own words."""
+    for bad in ("not-an-email", "", "a@b@c.com"):
+        r = client.post(
+            f"/api/babies/{world.baby_id}/invitations",
+            json={"email": bad, "role": "parent"},
+            headers=world.mom,
+        )
+        assert r.status_code == 422, bad
+        assert [p["loc"] for p in r.json()["detail"]] == [["body", "email"]], bad
 
 
 def test_outsider_still_gets_404_on_members(client, world, db_session_factory):
