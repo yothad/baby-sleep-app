@@ -254,12 +254,16 @@ def stop_sleep(
     end = at or _now()
     if end <= session.start_at:
         raise SleepError(WAKE_BEFORE_START, "end_before_start")
-    session.end_at = end
-    session.end_reason = (
+    # The reason is worked out before the end is set: _at_auto_stop reads the database, and
+    # that read flushes pending changes first. A flushed end without its reason is refused
+    # by the check "finished <=> has a reason" (#158).
+    reason = (
         EndReason.AUTO_LIMIT
         if at_limit and _at_auto_stop(db, baby, session, at)
         else EndReason.BUTTON
     )
+    session.end_at = end
+    session.end_reason = reason
     session.ended_by_id = user.id
     session.reviewed_at = None  # a "Still asleep" time (#30) means nothing once it has ended
     _apply_tags(session, tags)

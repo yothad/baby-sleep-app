@@ -89,8 +89,9 @@ ENDED_TEXT: dict[EndReason, str] = {
 
 def _ended_text(s: SleepSession) -> str | None:
     """The "Ended" cell (#174): empty only while the sleep is running (no end time). A
-    finished sleep saved without a reason (written straight to the database: every path of
-    the app sets one) shows "typed", as the database's own default for such a row does
+    finished sleep always has a reason (every path of the app sets one, and since #158 the
+    database refuses a finished row without one); the column's type still allows None, so
+    that case shows "typed", as the database's own default for a finished row does
     (``models._end_reason_on_insert``), never a blank that reads as "still running"."""
     if s.end_at is None:
         return None
