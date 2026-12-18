@@ -4,7 +4,7 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
-## 0.4.0 — 17 Dec 2026 (#TBD)
+## 0.4.0 — 17 Dec 2026 (#353)
 
 **Features**
 - The "Quiet night" redesign ([PRD 0002](docs/prd/0002-306-quiet-night-redesign.md), #306): five tabs (Today, Log, Trends, Ask, More) (#328), day colours and 44 px controls (#321), a More screen with the baby's name and an add-baby row (#331), a new Today with the day's bars (#335), the log as one week of bars (#338) with new rows and day headers (#340), new sheets and Add several (#341), Trends with a this-week headline (#342), start screens (#346), weekly summary and Ask (#347), family, invite and account (#348), the consultant's screens with "days left" (#349), and line icons in place of emoji (#350)
@@ -15,6 +15,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - Two saves at the same moment no longer leave overlapping sleeps (#300)
 - The log's day totals match the dashboard to the minute (#333, closes #92 with #340)
 - A family member or invitation with a reserved email domain no longer breaks the family list (500) (#325); a comment on a sleep deleted at the same moment gets 404, not 500 (#327)
+- The invite sheet words a refused, empty or malformed email (e.g. a reserved domain like `x@family.test`) and a missing end date in the app's language, not the server's English text (#359)
 - `baby_members.comments_seen_at` has a database default, so a rollback to an older version can still add members (#329, a migration that runs on deploy)
 
 **Chatbot:** no chatbot logic changed (a clock fix in its tests, #288).
