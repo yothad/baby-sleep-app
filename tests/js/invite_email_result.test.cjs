@@ -4,6 +4,10 @@
 // It checks:
 //   - the invite sheet (#318): a refused invitation shows its reason under the form there,
 //     not in the Family sheet behind it;
+//   - a problem with what was typed (#326) shows the app's own words, in English and Hebrew,
+//     never the server's English text: no email, a malformed one (both caught before sending),
+//     an email the server's checker refuses (a reserved domain like x@family.test: its 422
+//     points at the email field), a consultant's end date missing, past or refused;
 //   - Family sheet: email_sent=true shows "Invitation sent to …"; email_sent=false (an error or
 //     nothing set up) shows "The email couldn't be sent: copy this link…", never "sent"; the
 //     copy-link button is there in both cases and copies the link from the answer;
@@ -39,7 +43,7 @@ function topLevel(name) {
 }
 
 const CODE = [
-  ...["onInvite", "inviteResultHtml", "wireCopyButtons", "copyInviteLink", "onAddFamily",
+  ...["onInvite", "inviteFormProblem", "inviteRefusalText", "inviteResultHtml", "wireCopyButtons", "copyInviteLink", "onAddFamily",
     "showAddFamilyResult", "emailHtml", "openedFromInviteEmail", "askForFirstPassword", "setResetMode", "onReset"].map(topLevel),
   "globalThis.app = { onInvite, onAddFamily, openedFromInviteEmail, askForFirstPassword, onReset };",
 ].join("\n");
@@ -75,8 +79,11 @@ function sandbox(strings, answers = {}) {
   const copied = [], toasts = [], posts = [], updates = [], calls = [];
   let open = 0, maxOpen = 0;
   const form = {
-    email: { value: " dad@example.com " }, role: { value: "parent" },
-    access_until: { value: "" }, querySelector: () => $("submit"),
+    // `validity` as the browser works it out for a type=email input (the form is novalidate,
+    // so the app checks it itself and words the problem, #326).
+    email: { value: " dad@example.com ", validity: { valid: true, valueMissing: false, typeMismatch: false } },
+    role: { value: "parent" },
+    access_until: { value: "", validity: { valid: true } }, querySelector: () => $("submit"),
   };
   const ctx = {
     $, state: { baby: { id: "baby-1" }, recovering: false, firstPassword: false, me: null },
@@ -157,6 +164,63 @@ test("a refused invitation shows its reason in the invite sheet, not the Family 
   assert.equal(sb.$("invite-send-error").textContent, "You can't invite your own email");
   assert.equal(sb.$("family-error").textContent, "");
   assert.equal(sb.$("invite-result").hidden, true);
+});
+
+/** The server's 422 for a body field it refused (FastAPI's list of problems, #145). */
+function refused422(field, msg) {
+  const e = new Error(msg);
+  e.status = 422;
+  e.detail = [{ type: "value_error", loc: ["body", field], msg }];
+  return e;
+}
+const RESERVED_MSG = "value is not a valid email address: The part after the @-sign is a special-use or reserved name that cannot be used with email.";
+
+for (const [lang, strings] of [["en", EN], ["he", HE]]) {
+  test(`${lang}: an email the server's checker refuses shows "Check the email address" (#326)`, async () => {
+    const sb = sandbox(strings, { "x@family.test": refused422("email", RESERVED_MSG) });
+    sb.form.email.value = "x@family.test";
+    await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+    assert.equal(sb.$("invite-send-error").textContent, strings["family.err.checkEmail"]);
+    assert.ok(!sb.$("invite-send-error").textContent.includes("value is not"));
+    assert.equal(sb.$("invite-result").hidden, true);
+  });
+
+  test(`${lang}: no email or a malformed one is caught before sending, in the app's words (#326)`, async () => {
+    for (const [validity, key] of [
+      [{ valid: false, valueMissing: true, typeMismatch: false }, "family.err.enterEmail"],
+      [{ valid: false, valueMissing: false, typeMismatch: true }, "family.err.checkEmail"],
+    ]) {
+      const sb = sandbox(strings);
+      sb.form.email.validity = validity;
+      await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+      assert.equal(sb.$("invite-send-error").textContent, strings[key], key);
+      assert.deepEqual(sb.ctx.posts, [], "nothing sent");
+    }
+  });
+
+  test(`${lang}: a consultant's end date missing, past or refused: "Pick an end date after today" (#326)`, async () => {
+    const sb = sandbox(strings);
+    sb.form.role.value = "consultant";
+    sb.form.access_until.validity = { valid: false };
+    await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+    assert.equal(sb.$("invite-send-error").textContent, strings["family.err.pickUntil"]);
+    assert.deepEqual(sb.ctx.posts, []);
+
+    const later = sandbox(strings, { "dad@example.com": refused422("access_until", "Value error, must be in the future") });
+    later.form.role.value = "consultant";
+    later.form.access_until.value = "2030-01-01";
+    await later.app.onInvite({ preventDefault() {}, target: later.form });
+    assert.equal(later.$("invite-send-error").textContent, strings["family.err.pickUntil"]);
+  });
+}
+
+test("the invite form's problems are real Hebrew, each different from the English (#326)", () => {
+  for (const k of ["family.err.enterEmail", "family.err.checkEmail", "family.err.pickUntil"]) {
+    assert.ok(EN[k], k);
+    assert.match(HE[k], /[א-ת]{3}/, k);
+    assert.notEqual(HE[k], EN[k], k);
+  }
+  assert.equal(EN["family.err.checkEmail"], "Check the email address.");
 });
 
 test("the not-sent text is real Hebrew and different from the sent text", () => {
