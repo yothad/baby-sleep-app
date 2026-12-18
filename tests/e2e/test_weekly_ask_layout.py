@@ -227,3 +227,25 @@ def test_ask_fits_with_a_long_question(app: App, width: int, lang: str) -> None:
     _send_row_fits(page, width)
     _finger_sized(page, "view-chat")
     assert not app.page_errors, app.page_errors
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_send_looks_disabled_while_the_history_loads(app: App, lang: str) -> None:
+    """#164: while the chat's history loads Send is disabled and shown at opacity .6, like the
+    big button; once it has loaded it looks as before."""
+    family = app.new_family()
+    page = app.open(family.parent, width=360, lang=lang)
+    held: list[Route] = []
+
+    def hold(route: Route) -> None:
+        held.append(route)  # answered below, once the slow history has been looked at
+
+    page.route(re.compile(r".*/api/babies/[^/]+/chat$"), hold)
+    page.click("#chat-btn")
+    send = page.locator("#chat-form button[type=submit]")
+    expect(send).to_be_disabled()
+    assert send.evaluate("(el) => getComputedStyle(el).opacity") == "0.6"
+    held[0].fulfill(status=200, content_type="application/json", body="[]")
+    expect(send).to_be_enabled()
+    assert send.evaluate("(el) => getComputedStyle(el).opacity") == "1"
+    assert not app.page_errors, app.page_errors

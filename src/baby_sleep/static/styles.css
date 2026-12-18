@@ -545,6 +545,9 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
 .sheet-foot { grid-template-columns: minmax(0, 1fr); }
 .sheet-foot .error:empty { display: none; }
 .btn-send { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+/* Disabled while the chat's history loads or an answer is on its way, or while a comment is
+   sent: shown like the big button, so a tap that does nothing doesn't look active (#164). */
+.btn-send[disabled] { opacity: .6; }
 html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
 html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow points to the start side */
 /* "n new comments" on the main screen and in the log header (#20). */
@@ -841,6 +844,9 @@ body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-
 .bulk-row.has-problem, .bulk-row.has-warning { border-inline-start: 3px solid var(--danger); padding-inline-start: 10px; }
 .bulk-row.has-warning { border-inline-start-color: var(--warn); }
 .bulk-warning { margin: 0; color: var(--warn); font-size: .9rem; }
+/* "Nothing was saved yet. A sleep looks very long…" under the buttons is a question, not an
+   error: amber like the row it points at (#164). A real problem stays red. */
+#bulk-error.is-warning { color: var(--warn); }
 .bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .bulk-num { font-weight: 600; flex: 1; }
 .bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }

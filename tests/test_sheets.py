@@ -192,6 +192,15 @@ def test_import_is_under_the_rows() -> None:
     assert bulk.index('id="bulk-rows"') < bulk.index('id="import-pick"')
 
 
+def test_send_looks_disabled_when_it_is() -> None:
+    """#164: the round Send (Ask, a sleep's comments, Notes) is disabled while the history loads
+    or an answer is on its way, and shows it like the big button (opacity .6)."""
+    rule = re.search(r"^\.btn-send\[disabled\]\s*\{([^}]*)\}", CSS, re.M)
+    assert rule, "no disabled look for .btn-send"
+    assert "opacity: .6" in rule.group(1)
+    assert re.search(r"^\.big-btn\[disabled\] \{ opacity: \.6; \}", CSS, re.M)
+
+
 def test_the_cache_is_bumped() -> None:
     version = re.search(r'const CACHE = "sleep-log-v(\d+)";', SW_JS)
     assert version and int(version.group(1)) >= 79  # v78 is #313 (slice 6); this is v79
