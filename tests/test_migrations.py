@@ -15,6 +15,7 @@ Runs on SQLite by default, and on Postgres with TEST_DATABASE_URL (CI does both;
 database's public schema is wiped, so only a local database is accepted).
 """
 
+import logging
 import os
 import uuid
 from collections.abc import Iterator
@@ -620,5 +621,142 @@ def test_comments_seen_at_has_a_database_default(db_url: str) -> None:
         command.upgrade(cfg, SEEN_DEFAULT_REV)
         add_member_like_v021()
         assert _counts(engine)["baby_members"] == count + 1
+    finally:
+        engine.dispose()
+
+
+CHECK_REV, BEFORE_CHECK = "8a1ea4885878", "9608866f05a9"
+END_REASON_CHECK = "ck_sleep_sessions_end_reason_iff_ended"
+
+
+def test_end_reason_check_backfill_and_round_trip(
+    db_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """8a1ea4885878 (#158) first fills the rows the check would refuse (left by code older
+    than the end_reason column, during a deploy or after a rollback): a finished sleep
+    without a reason gets 3cbada8c26ac's rule (WAKE UP -> button, else manual), an open
+    sleep with a reason loses it; other rows don't change, and the counts are logged. Then
+    the CHECK refuses a finished row without a reason and an open row with one. Down and
+    up keep every row, the other named CHECKs and the one-open-sleep partial index.
+
+    Rows are written through explicit columns, never the ORM model, so a later migration
+    adding columns doesn't break this test."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        command.downgrade(cfg, BEFORE_CHECK)  # the schema old code could still write to
+        sleeps = table(
+            "sleep_sessions",
+            *(column(n, Uuid()) for n in ("id", "baby_id", "ended_by_id")),
+            *(column(n, UTCDateTime()) for n in ("start_at", "end_at", "created_at", "updated_at")),
+            column("source", SAEnum("button", "manual", name="sleep_source")),
+            column("end_reason", SAEnum("button", "manual", "auto_limit", name="sleep_end_reason")),
+        )
+        with engine.connect() as c:
+            fill_reasons = dict(c.execute(select(sleeps.c.id, sleeps.c.end_reason)).all())
+            # A baby with no open sleep, so the open row below doesn't hit the
+            # one-open-sleep index.
+            baby_id, user_id = c.execute(
+                text(
+                    "SELECT m.baby_id, m.user_id FROM baby_members m WHERE NOT EXISTS ("
+                    "SELECT 1 FROM sleep_sessions s WHERE s.baby_id = m.baby_id"
+                    " AND s.end_at IS NULL) LIMIT 1"
+                )
+            ).one()
+        start = datetime(2026, 11, 1, 10, tzinfo=UTC)
+        hour = timedelta(hours=1)
+        # key: (source, start, end, ended_by set?, reason before)
+        rows = {
+            "wake_up": ("button", start, start + hour, True, None),
+            "edited_end": ("button", start - 3 * hour, start - 2 * hour, False, None),
+            "typed": ("manual", start - 5 * hour, start - 4 * hour, True, None),
+            "auto": ("button", start - 7 * hour, start - 6 * hour, False, "auto_limit"),
+            "reopened": ("button", start + 2 * hour, None, False, "button"),
+        }
+        ids = {k: uuid.uuid4() for k in rows}
+        with engine.begin() as c:
+            c.execute(
+                sleeps.insert(),
+                [
+                    {
+                        "id": ids[k],
+                        "baby_id": uuid.UUID(str(baby_id)),
+                        "ended_by_id": uuid.UUID(str(user_id)) if ender else None,
+                        "start_at": s,
+                        "end_at": e,
+                        "created_at": s,
+                        "updated_at": s,
+                        "source": source,
+                        "end_reason": reason,
+                    }
+                    for k, (source, s, e, ender, reason) in rows.items()
+                ],
+            )
+
+        def reasons() -> dict[uuid.UUID, str | None]:
+            with engine.connect() as c:
+                return dict(c.execute(select(sleeps.c.id, sleeps.c.end_reason)).all())
+
+        def checks() -> set[str]:
+            found = inspect(engine).get_check_constraints("sleep_sessions")
+            return {str(ck["name"]) for ck in found}
+
+        def one_open_index_is_partial() -> bool:
+            sql = (
+                "SELECT indexdef FROM pg_indexes WHERE indexname = :n"
+                if engine.dialect.name == "postgresql"
+                else "SELECT sql FROM sqlite_master WHERE name = :n"
+            )
+            with engine.connect() as c:
+                found = c.execute(text(sql), {"n": "uq_sleep_sessions_one_open_per_baby"})
+                normal = " ".join(str(found.scalar_one()).replace('"', "").split()).upper()
+            # Postgres writes the predicate in brackets: "WHERE (end_at IS NULL)".
+            partial = "WHERE" in normal and "END_AT IS NULL" in normal
+            return normal.startswith("CREATE UNIQUE INDEX") and partial
+
+        other_checks = {
+            "ck_sleep_sessions_end_after_start",
+            "ck_sleep_sessions_fell_asleep_where",
+            "ck_sleep_sessions_fell_asleep_how",
+        }
+        expected = {
+            ids["wake_up"]: "button",
+            ids["edited_end"]: "manual",
+            ids["typed"]: "manual",
+            ids["auto"]: "auto_limit",
+            ids["reopened"]: None,
+            **fill_reasons,  # the app's own rows already keep the rule: untouched
+        }
+        count = _counts(engine)["sleep_sessions"]
+
+        with caplog.at_level(logging.INFO, logger="alembic.runtime.migration"):
+            command.upgrade(cfg, CHECK_REV)
+        logged = [r.getMessage() for r in caplog.records if "end_reason backfill" in r.message]
+        assert any(m.endswith("'button': 1") for m in logged), logged
+        assert any(m.endswith("'manual': 2") for m in logged), logged
+        assert any(m.endswith("cleared: 1") for m in logged), logged
+        assert reasons() == expected
+
+        for _ in range(2):  # at the new revision, then after down and up again
+            assert _counts(engine)["sleep_sessions"] == count
+            assert {END_REASON_CHECK, *other_checks} <= checks()
+            assert one_open_index_is_partial()
+            for broken in (
+                update(sleeps).where(sleeps.c.id == ids["typed"]).values(end_reason=None),
+                update(sleeps).where(sleeps.c.id == ids["reopened"]).values(end_reason="button"),
+            ):
+                with pytest.raises(IntegrityError), engine.begin() as c:
+                    c.execute(broken)
+            assert reasons() == expected
+
+            command.downgrade(cfg, BEFORE_CHECK)
+            assert _counts(engine)["sleep_sessions"] == count
+            assert END_REASON_CHECK not in checks()
+            assert other_checks <= checks()
+            assert one_open_index_is_partial()
+            assert reasons() == expected  # the backfilled reasons stay
+            command.upgrade(cfg, CHECK_REV)
     finally:
         engine.dispose()

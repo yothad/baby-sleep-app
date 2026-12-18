@@ -4,13 +4,13 @@ import csv
 import io
 import re
 import uuid
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from openpyxl import load_workbook
 
 from baby_sleep.models import Baby, EndReason, SleepSession
-from baby_sleep.services.export import ENDED_TEXT
+from baby_sleep.services.export import ENDED_TEXT, _ended_text
 from tests.test_auto_stop import DAY, at, born_months_before
 
 
@@ -172,21 +172,15 @@ def test_every_end_reason_has_a_word_in_the_ended_column():
     assert set(ENDED_TEXT) == set(EndReason)
 
 
-def test_a_finished_sleep_without_a_reason_is_not_shown_as_running(
-    client, world, db_session_factory
-):
-    """Every path of the app saves a reason with the end time, but a row written straight to
-    the database might not: its "Ended" says "typed" (the database's own default for a
-    finished row), never the empty cell of a running sleep."""
-    sid = _add(client, world, "2026-11-01T08:00:00+00:00", "2026-11-01T09:00:00+00:00")
-    with db_session_factory() as s:
-        row = s.get(SleepSession, uuid.UUID(sid))
-        assert row is not None
-        row.end_reason = None
-        s.commit()
-    wb = load_workbook(io.BytesIO(_export(client, world, world.mom).content))
-    assert list(wb["Sleep log"].iter_rows(values_only=True))[1][-1] == "typed"
-    assert _csv_rows(client, world, world.mom)[1][-1] == "typed"
+def test_a_finished_sleep_without_a_reason_is_not_shown_as_running():
+    """Every path of the app saves a reason with the end time, and since #158 the database
+    refuses a finished row without one, so this row can't be read back. Its "Ended" would
+    still say "typed" (the database's own default for a finished row), never the empty cell
+    of a running sleep: an unsaved row checks the fallback."""
+    start = datetime(2026, 11, 1, 8, tzinfo=UTC)
+    row = SleepSession(start_at=start, end_at=start + timedelta(hours=1), end_reason=None)
+    assert _ended_text(row) == "typed"
+    assert _ended_text(SleepSession(start_at=start, end_at=None, end_reason=None)) is None
 
 
 def test_a_consultants_export_of_an_overdue_open_sleep_says_automatic(

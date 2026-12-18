@@ -30,6 +30,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import (
@@ -1253,6 +1254,35 @@ def test_rows_written_directly_get_a_reason_from_the_default(db: Session) -> Non
     db.commit()
     rows = {r.id: r.end_reason for r in db.scalars(select(SleepSession))}
     assert rows == {done.id: EndReason.MANUAL, still.id: None}
+
+
+@pytest.mark.parametrize("broken", ["finished_without_reason", "open_with_reason"])
+def test_database_refuses_an_end_without_a_reason_and_a_reason_without_an_end(
+    db: Session, broken: str
+) -> None:
+    """#158: the CHECK ``ck_sleep_sessions_end_reason_iff_ended`` holds the rule every
+    writer already keeps (finished <=> has a reason), even if the app's code is bypassed."""
+    baby = _baby(db, None)
+    if broken == "finished_without_reason":
+        s = _sleep(db, baby, at(DAY, 10), at(DAY, 11))
+        s.end_reason = None
+    else:
+        s = _sleep(db, baby, at(DAY, 13))
+        s.end_reason = EndReason.BUTTON
+    with pytest.raises(IntegrityError, match="end_reason_iff_ended"):
+        db.flush()
+
+
+def test_database_accepts_every_kind_of_end_and_an_open_sleep(db: Session) -> None:
+    """The check's allowed side: an open sleep with no reason, and a finished one with each
+    reason (auto_limit included)."""
+    baby = _baby(db, None)
+    _sleep(db, baby, at(DAY, 20))  # open, no reason
+    for i, reason in enumerate(EndReason):
+        s = _sleep(db, baby, at(DAY, 1 + 2 * i), at(DAY, 2 + 2 * i))
+        s.end_reason = reason
+    db.commit()
+    assert {r.end_reason for r in db.scalars(select(SleepSession))} == {None, *EndReason}
 
 
 # ---------- reopen past the automatic stop time (QA and review, round 1) ----------

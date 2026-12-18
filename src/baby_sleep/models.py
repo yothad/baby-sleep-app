@@ -175,8 +175,8 @@ def _end_reason_on_insert(context: Any) -> EndReason | None:
 
     The app sets the reason itself on every path (services/sleep.py, sleep_bulk.py); this
     covers rows written directly, such as the synthetic data of devtools and the chatbot
-    scenarios. (A database check "finished <=> has a reason" comes in a later PR, once no
-    code that predates this column can still be running: see PR #157.)
+    scenarios. The database check ``ck_sleep_sessions_end_reason_iff_ended`` (#158)
+    refuses a row that breaks the rule "finished <=> has a reason".
     """
     end_at = context.get_current_parameters().get("end_at")
     return EndReason.MANUAL if end_at is not None else None
@@ -290,6 +290,10 @@ class SleepSession(TimestampMixin, Base):
     __tablename__ = "sleep_sessions"
     __table_args__ = (
         CheckConstraint("end_at IS NULL OR end_at > start_at", name="end_after_start"),
+        # Finished <=> has a reason (#158): every writer already keeps this rule (#29);
+        # the database holds it too. Added only once no code older than the column (PR
+        # #157) could still run, since that code ends sleeps without a reason.
+        CheckConstraint("(end_at IS NULL) = (end_reason IS NULL)", name="end_reason_iff_ended"),
         Index("ix_sleep_sessions_baby_start", "baby_id", "start_at"),
         # At most ONE open (ongoing) sleep per baby — protects against both parents
         # pressing "start" at the same time.

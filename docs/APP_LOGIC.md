@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 0 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 1 PR |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- `dev` and production are the same: no rule below is marked dev only.
+- Since v0.4.0, `dev` has 1 behaviour-changing PR (#357); its rule is marked dev only below.
 
 ## Contents
 
@@ -107,7 +107,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - Nap or night is decided by the sleep-day rules (§7). **A night also stops at 09:00 local at the latest** (`AUTO_STOP_NIGHT_CLOCK_CAP`) on the morning that ends its sleep day. Values in `tuning.AUTO_STOP_LIMITS`.
 - Two parents reading at once can't both stop it, and an edit made meanwhile isn't lost.
 - **A WAKE UP after the limit** asks: "End it now, or at the automatic stop time?" ("at the limit" is saved as `auto_limit` if within 1 s of it). If the sleep was already stopped, the app asks "When did {baby} wake up?" instead, and the typed end makes it `manual`.
-- **How a sleep ended** (`end_reason`): `button` (WAKE UP), `manual` (added or end typed), `auto_limit` (stopped by the app), empty while open.
+- **How a sleep ended** (`end_reason`): `button` (WAKE UP), `manual` (added or end typed), `auto_limit` (stopped by the app), empty while open. The database enforces "finished ⇔ has a reason" (check `ck_sleep_sessions_end_reason_iff_ended`, migration `8a1ea4885878`, #158), so a row written outside the app's code can't break it either (🟡 dev only (#357); on production until the next release: only the app's code keeps the rule).
 - **Consultants:** past the limit, the status, log, totals and exports show the sleep ended at its automatic stop, marked "stopped automatically", but nothing is saved; their stats card says that sleep isn't counted yet. Consultants get no questions.
 
 **The questions** (`GET …/sleep/prompt`, parents only): at most one at a time, in this order; asked when the main screen opens or the app returns to the front, never over another sheet; once per app run ("Not now" closes it). The first parent to answer answers for both; a late answer → **409**, "Already answered on another phone".
