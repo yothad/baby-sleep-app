@@ -47,6 +47,11 @@ KEYS = (
     "sync.why.future",
     "sync.why.refused",
     "sync.why.otherSleep",
+    # Log out with taps waiting (#261).
+    "logout.title",
+    "logout.waiting",
+    "logout.waiting.one",
+    "logout.anyway",
 )
 
 
@@ -123,6 +128,7 @@ def test_strings_in_english_and_hebrew() -> None:
             assert strings.get(key), (lang, key)
         assert "{n}" in strings["sync.waiting"], lang
         assert "{n}" in strings["sync.notSaved"], lang
+        assert "{n}" in strings["logout.waiting"], lang
         # Each not-saved tap: its kind, time and why, in the order this language reads them.
         assert all(f"{{{v}}}" in strings["sync.notSavedItem"] for v in ("kind", "when", "why"))
     he = json.loads((STATIC / "locales" / "he.json").read_text("utf-8"))
@@ -135,7 +141,8 @@ def test_status_line_and_service_worker() -> None:
     assert 'id="dropped-taps"' in html and 'id="dropped-dismiss"' in html
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 67
+    assert version >= 87, "bumped for the Log out question (#261)"
+    assert 'id="logout-dialog"' in html and 'id="logout-anyway"' in html
     assert '"/tapqueue.js"' in sw, "the queue module works offline too"
     assert 'from "/tapqueue.js"' in APP_JS
 
