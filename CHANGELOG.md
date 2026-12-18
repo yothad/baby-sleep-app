@@ -4,7 +4,7 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
-## 0.4.0 — 17 Dec 2026 (#TBD)
+## 0.4.0 — 17 Dec 2026 (#353)
 
 **Features**
 - The "Quiet night" redesign ([PRD 0002](docs/prd/0002-306-quiet-night-redesign.md), #306): five tabs (Today, Log, Trends, Ask, More) (#328), day colours and 44 px controls (#321), a More screen with the baby's name and an add-baby row (#331), a new Today with the day's bars (#335), the log as one week of bars (#338) with new rows and day headers (#340), new sheets and Add several (#341), Trends with a this-week headline (#342), start screens (#346), weekly summary and Ask (#347), family, invite and account (#348), the consultant's screens with "days left" (#349), and line icons in place of emoji (#350)
