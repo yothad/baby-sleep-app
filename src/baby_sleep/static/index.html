@@ -583,6 +583,23 @@
     </div>
   </dialog>
 
+  <!-- ===== Log out with taps still waiting on this phone (#261) ===== -->
+  <!-- Opened by onLogOutButton() only when this person has taps waiting; Log out anyway deletes
+       them (and their not-saved list) from the phone. Cancel, the ✕ and Esc change nothing. -->
+  <dialog id="logout-dialog" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <h3 data-i18n="logout.title">Log out?</h3>
+        <button type="button" class="icon-btn" id="logout-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <p class="delete-warning" id="logout-waiting"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="logout-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn-ghost danger grow" id="logout-anyway" data-i18n="logout.anyway">Log out anyway</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ===== "Earlier…": fell asleep / woke up X minutes ago, or fix the start of an ongoing sleep (#17) ===== -->
   <dialog id="when-dialog" class="sheet">
     <form id="when-form" method="dialog" novalidate>

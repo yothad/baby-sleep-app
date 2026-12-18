@@ -42,6 +42,15 @@ function writeList(store, key, list) {
   if (list.length) store.set(key, JSON.stringify(list));
   else store.del?.(key);
 }
+/** Remove every entry of ``userId`` from the list at ``key`` (Log out anyway, #261). Works on
+ *  the raw list, not the valid items: an entry of theirs this version can't read goes too (the
+ *  phone keeps nothing of theirs), and everyone else's entries are written back exactly as
+ *  they were. */
+function forgetUserIn(store, key, userId) {
+  const list = readList(store, key);
+  const rest = list.filter((x) => x?.userId !== userId);
+  if (rest.length !== list.length) writeList(store, key, rest);
+}
 /** A new item id: random where the browser can, else time + random (old phones). */
 function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -82,6 +91,8 @@ export class TapQueue {
     this.save(list);
   }
   save(list) { writeList(this.store, this.key, list); }
+  /** Log out anyway (#261): delete this person's waiting taps, for all their babies. */
+  forgetUser(userId) { forgetUserIn(this.store, this.key, userId); }
 }
 
 export const DROPPED_TAPS_KEY = "droppedTaps";
@@ -121,6 +132,8 @@ export class DroppedTaps {
   dismiss(userId, babyId) {
     writeList(this.store, this.key, this.all().filter((x) => !(x.userId === userId && x.babyId === babyId)));
   }
+  /** Log out (#261): forget this person's lists, for all their babies. */
+  forgetUser(userId) { forgetUserIn(this.store, this.key, userId); }
 }
 
 /** The status the main screen shows for a baby with taps still waiting: the last waiting tap

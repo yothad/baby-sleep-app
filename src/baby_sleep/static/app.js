@@ -1614,7 +1614,8 @@ const tapQueue = new TapQueue(store);
 const droppedTaps = new DroppedTaps(store);
 // After a sync that left taps waiting, try again this long after, doubling each time up to the max.
 const SYNC_RETRY_MS = 5000, SYNC_RETRY_MAX_MS = 60_000;
-const sync = { running: false, timer: null, delayMs: 0 };
+// forgets: how many times Log out deleted someone's taps (#261); a sync compares it before and after.
+const sync = { running: false, timer: null, delayMs: 0, forgets: 0 };
 
 /** The signed-in person's waiting taps, oldest first; only ``babyId``'s if given. */
 function queuedTaps(babyId = null) {
@@ -1695,13 +1696,14 @@ function ownTap(item) { return state.me?.id === item.userId; }
 async function syncTaps() {
   clearTimeout(sync.timer); sync.timer = null;
   if (sync.running || !state.me?.id) return;
-  const userId = state.me.id;
+  const userId = state.me.id, forgets = sync.forgets;
   sync.running = true;
   let result;
   try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS, ownTap); }
   finally { sync.running = false; }
-  // Listed on the phone for the person who tapped, also if they signed out meanwhile.
-  for (const { item, kind } of result.dropped) droppedTaps.add(item, kind);
+  // Listed on the phone for the person who tapped, also if they were signed out meanwhile
+  // (a forced sign-out keeps their taps); not once Log out deleted their taps (#261).
+  if (sync.forgets === forgets) for (const { item, kind } of result.dropped) droppedTaps.add(item, kind);
   // Signed out meanwhile: nothing of theirs to show. Someone else signed in: their own
   // waiting taps couldn't start while this sync ran, so plan a try for them (QA on #231).
   if (state.me?.id !== userId) { if (state.me) scheduleSync(); return; }
@@ -4272,10 +4274,37 @@ $("install-btn").addEventListener("click", async () => {
 $("install-close").addEventListener("click", () => { store.set("installHintDismissed", "1"); showInstallHint(); });
 showInstallHint();
 
-/** The Log out button: ends the session on Supabase and on this phone. */
+/** The Log out button (Account). With taps of this person still waiting on the phone (for any
+ *  of their babies), asks first: Log out would delete them (#261). Otherwise logs out at once. */
+function onLogOutButton() {
+  $("account-dialog").close();
+  const n = queuedTaps().length;
+  if (!n) return logOut();
+  $("logout-waiting").textContent = tn("logout.waiting", n, { n });
+  $("logout-dialog").showModal();
+}
+/** "Log out anyway" in that question. Signed out meanwhile (an expired session): that was a
+ *  forced sign-out, which keeps the taps, so nothing more to do. */
+function onLogOutAnyway() {
+  $("logout-dialog").close();
+  if (state.me) logOut();
+}
+/** Delete ``userId``'s waiting taps and their not-saved list from this phone (Log out, #261):
+ *  the phone keeps nothing of a person who logged out on purpose. Everyone else's stay. */
+function forgetPhoneTaps(userId) {
+  tapQueue.forgetUser(userId);
+  droppedTaps.forgetUser(userId);
+  sync.forgets += 1; // a sync running now adds none of its refused taps back (syncTaps)
+}
+/** The Log out button, once confirmed: deletes this person's waiting taps and not-saved list
+ *  from the phone (#261), then ends the session on Supabase and on this phone. Only a
+ *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps the
+ *  taps, so they sync after signing in again. */
 async function logOut() {
   // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
   state.loggingOut = true;
+  // Before signing out: the SIGNED_OUT handler forgets who was signed in.
+  if (state.me?.id) forgetPhoneTaps(state.me.id);
   try {
     const { error } = await state.sb.auth.signOut();
     // Offline with an expired access token, signOut() first tries to refresh it, fails, and
@@ -4457,7 +4486,11 @@ document.querySelectorAll("dialog").forEach((d) => d.addEventListener("close", o
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
-$("logout-btn").addEventListener("click", () => { $("account-dialog").close(); logOut(); });
+$("logout-btn").addEventListener("click", onLogOutButton);
+// The question before Log out deletes waiting taps (#261): Cancel, ✕ and Esc change nothing.
+$("logout-anyway").addEventListener("click", onLogOutAnyway);
+$("logout-cancel").addEventListener("click", () => $("logout-dialog").close());
+$("logout-close").addEventListener("click", () => $("logout-dialog").close());
 // Enter sends a comment; Shift+Enter makes a new line.
 for (const form of [$("sleep-comment-form"), $("notes-form")]) {
   form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
