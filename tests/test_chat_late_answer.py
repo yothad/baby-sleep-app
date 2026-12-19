@@ -18,22 +18,14 @@ code-shape test stays: the node test covers the 500 resend and the 504 check aft
 and this one keeps any later request in askChat / savedChatTurn from using the baby selected now.
 """
 
-import re
 from pathlib import Path
 
 import pytest
 
-from tests.helpers import NODE, run_node_test, static_text
+from tests.helpers import NODE, run_node_test
+from tests.helpers import app_function_block as _function
 
 TEST = Path(__file__).resolve().parent / "js" / "chat_late_answer.test.cjs"
-
-
-def _function(name: str) -> str:
-    """The source of one top-level function in app.js (up to its closing brace)."""
-    js = static_text("app.js")
-    m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", js, flags=re.S)
-    assert m, name
-    return m.group(0)
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

@@ -19,22 +19,11 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 const PHONE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const { topLevel, constLine } = require("./helpers.cjs");
-/** The whole "helpers" block of app.js (the formatters and the picker conversions), whatever
- *  the helpers are called, so this file also runs, and fails, against the code before #12. */
-function helpers() {
-  const start = APP_JS.indexOf("// ---------------- helpers");
-  const end = APP_JS.indexOf("// ---------------- sign-in session");
-  assert.ok(start >= 0 && end > start, "helpers block not found in app.js");
-  return APP_JS.slice(start, end);
-}
+const { topLevel, constLine, helpers } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),

@@ -6,7 +6,6 @@ checks below keep the screen, the server, ``tuning.py`` and the locale files in 
 browser runs (EN + HE, 360 px) are in the PR.
 """
 
-import json
 import re
 import typing
 from pathlib import Path
@@ -17,7 +16,8 @@ from baby_sleep import tuning
 from baby_sleep.schemas import SleepImportFileProblem
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
 from baby_sleep.services.sleep_import import COLUMNS
-from tests.helpers import NODE, STATIC, run_node_test, static_text
+from tests.helpers import NODE, run_node_test, static_text
+from tests.helpers import locale_strings as _strings
 
 APP_JS = static_text("app.js")
 HTML = static_text("index.html")
@@ -28,11 +28,6 @@ TEST = Path(__file__).resolve().parent / "js" / "import_screen.test.cjs"
 def test_import_screen_in_node() -> None:
     assert NODE is not None
     run_node_test(TEST)
-
-
-def _strings(lang: str) -> dict[str, str]:
-    data: dict[str, str] = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
-    return data
 
 
 def _js_object(name: str) -> dict[str, str]:

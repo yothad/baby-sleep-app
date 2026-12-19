@@ -31,7 +31,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import World
-from tests.helpers import NODE, ROOT, run_node_test, static_text
+from tests.helpers import NODE, STATIC, run_node_test, static_text
 
 APP_JS = static_text("app.js")
 TEST = Path(__file__).resolve().parent / "js" / "tap_time_retry.test.cjs"
@@ -166,11 +166,11 @@ def test_app_messages_match_the_service_constants() -> None:
 def test_page_has_the_overdue_question() -> None:
     """The sheet WAKE UP opens on a sleep past its automatic-stop limit (#29), with its strings
     in English and Hebrew."""
-    html = (ROOT / "src" / "baby_sleep" / "static" / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     assert '<dialog id="overdue-dialog"' in html
     for el in ("overdue-question", "overdue-now", "overdue-limit", "overdue-cancel"):
         assert f'id="{el}"' in html, el
-    locales = ROOT / "src" / "baby_sleep" / "static" / "locales"
+    locales = STATIC / "locales"
     for lang in ("en", "he"):
         strings = json.loads((locales / f"{lang}.json").read_text("utf-8"))
         assert "{dur}" in strings["overdue.question"] and "{time}" in strings["overdue.question"]

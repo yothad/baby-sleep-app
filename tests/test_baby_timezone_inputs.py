@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import NODE, ROOT, run_node_test, static_text
+from tests.helpers import NODE, run_node_test, static_text
 
 TEST = Path(__file__).resolve().parent / "js" / "baby_timezone_inputs.test.cjs"
 
@@ -42,6 +42,6 @@ def test_no_picker_uses_the_phone_timezone_any_more() -> None:
 
 def test_service_worker_cache_bumped() -> None:
     """Phones with the old app.js cached pick up the fix (v28 is #76/#18; this PR is v29)."""
-    sw = (ROOT / "src" / "baby_sleep" / "static" / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 29

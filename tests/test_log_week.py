@@ -31,6 +31,7 @@ import pytest
 
 from baby_sleep.sleepstats.fake import Profile, generate
 from tests.helpers import STATIC, static_text
+from tests.helpers import app_function_block as _function
 
 IL = ZoneInfo("Asia/Jerusalem")  # the test baby's zone (the model's default)
 HTML = static_text("index.html")
@@ -38,13 +39,6 @@ HTML = static_text("index.html")
 
 def _js() -> str:
     return static_text("app.js")
-
-
-def _function(name: str) -> str:
-    """The source of one top-level function in app.js (up to its closing brace)."""
-    m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", _js(), flags=re.S)
-    assert m, name
-    return m.group(0)
 
 
 # ---------- the API asked the way the app asks ----------

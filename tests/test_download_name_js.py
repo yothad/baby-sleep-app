@@ -10,10 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import NODE, STATIC, run_node_test
+from tests.helpers import NODE, run_node_test, static_text
 
 TEST = Path(__file__).resolve().parent / "js" / "download_name.test.cjs"
-APP_JS = STATIC / "app.js"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -24,7 +23,7 @@ def test_download_name_in_node() -> None:
 
 def test_downloads_use_download_name() -> None:
     """downloadFile() (Excel, CSV and the templates) takes its name from downloadName()."""
-    js = APP_JS.read_text("utf-8")
+    js = static_text("app.js")
     start = js.index("async function downloadFile(")
     body = js[start : js.index("\n}\n", start)]
     assert "downloadName(" in body
@@ -33,6 +32,6 @@ def test_downloads_use_download_name() -> None:
 
 def test_service_worker_cache_was_bumped() -> None:
     """app.js changed, so phones must fetch a fresh copy (v51 was the version before #61)."""
-    sw = (APP_JS.parent / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 52

@@ -14,6 +14,8 @@ import re
 import pytest
 
 from tests.helpers import STATIC, static_text
+from tests.helpers import app_function as _function
+from tests.helpers import page_sheet as _sheet
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
 HTML = static_text("index.html")
@@ -78,21 +80,9 @@ NEW_KEYS = ["sleep.night", "sleep.nap", "comments.title"]
 CHANGED_KEYS = ["bulk.addRow", "import.pick"]
 
 
-def _sheet(dialog_id: str) -> str:
-    """The markup of ``<dialog id=...>`` up to its end."""
-    rest = HTML.split(f'<dialog id="{dialog_id}"')[1]
-    return rest.split("</dialog>")[0]
-
-
 def _bulk() -> str:
     rest = HTML.split('<section id="view-bulk"')[1]
     return rest.split("</section>")[0]
-
-
-def _function(name: str) -> str:
-    match = re.search(rf"^(?:async )?function {name}\(.*?(?=^\S)", APP_JS, re.S | re.M)
-    assert match, f"{name} not found in app.js"
-    return match.group(0)
 
 
 @pytest.mark.parametrize("el", KEPT_IDS + NEW_IDS)

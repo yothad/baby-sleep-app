@@ -21,10 +21,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import NODE, STATIC, run_node_test
+from tests.helpers import NODE, run_node_test, static_text
 
 TEST = Path(__file__).resolve().parent / "js" / "session_refresh.test.cjs"
-APP_JS = STATIC / "app.js"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -35,5 +34,5 @@ def test_session_refresh_in_app_js() -> None:
 
 def test_online_event_runs_on_online() -> None:
     """#114: the `online` listener is onOnline(), the function the node test checks."""
-    app_js = APP_JS.read_text("utf-8")
+    app_js = static_text("app.js")
     assert re.search(r'window\.addEventListener\("online", onOnline\);', app_js)

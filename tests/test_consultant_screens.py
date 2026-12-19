@@ -17,10 +17,10 @@ import re
 import pytest
 
 from tests.helpers import STATIC, static_text
+from tests.helpers import app_function as _function
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
 HTML = static_text("index.html")
-APP_JS = static_text("app.js")
 CSS = static_text("styles.css")
 SW_JS = static_text("sw.js")
 LOCALES = {
@@ -44,12 +44,6 @@ def _section(view_id: str) -> str:
     """The markup of ``<section id=...>`` up to its end."""
     rest = HTML.split(f'<section id="{view_id}"')[1]
     return rest.split("</section>")[0]
-
-
-def _function(name: str) -> str:
-    match = re.search(rf"^(?:async )?function {name}\(.*?(?=^\S)", APP_JS, re.S | re.M)
-    assert match, f"{name} not found in app.js"
-    return match.group(0)
 
 
 def _shown(markup: str) -> str:

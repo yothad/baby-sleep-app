@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import NODE, STATIC, run_node_test, static_text
+from tests.helpers import app_function as _function
+from tests.helpers import page_section as _section
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
 HTML = static_text("index.html")
@@ -52,22 +54,9 @@ NEW_KEYS = [
 NODE_TEST = Path(__file__).resolve().parent / "js" / "more_screen.test.cjs"
 
 
-def _section(view: str) -> str:
-    """The HTML of ``<section id="view">``, up to the next screen, sheet or the tab bar."""
-    rest = HTML.split(f'<section id="{view}"')[1]
-    return re.split(r'<section id="view-|<dialog |<nav id="tabbar"', rest)[0]
-
-
 def _header(view: str) -> str:
     """The top bar of a screen."""
     return _section(view).split("<header")[1].split("</header>")[0]
-
-
-def _function(name: str) -> str:
-    """The source of a top-level function in app.js, up to the next top-level line."""
-    match = re.search(rf"^(?:async )?function {name}\(.*?(?=^\S)", APP_JS, re.S | re.M)
-    assert match, f"{name} not found in app.js"
-    return match.group(0)
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")

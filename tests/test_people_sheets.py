@@ -17,10 +17,11 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import NODE, STATIC, run_node_test, static_text
+from tests.helpers import app_function as _function
+from tests.helpers import page_sheet as _sheet
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
 HTML = static_text("index.html")
-APP_JS = static_text("app.js")
 CSS = static_text("styles.css")
 SW_JS = static_text("sw.js")
 LOCALES = {
@@ -50,18 +51,6 @@ NEW_KEYS = [
     *["family.daysLeft.one", "role.partnerHint", "role.consultantInviteHint"],
     "field.theirEmail",
 ]
-
-
-def _sheet(dialog_id: str) -> str:
-    """The markup of ``<dialog id=...>`` up to its end."""
-    rest = HTML.split(f'<dialog id="{dialog_id}"')[1]
-    return rest.split("</dialog>")[0]
-
-
-def _function(name: str) -> str:
-    match = re.search(rf"^(?:async )?function {name}\(.*?(?=^\S)", APP_JS, re.S | re.M)
-    assert match, f"{name} not found in app.js"
-    return match.group(0)
 
 
 @pytest.mark.parametrize("el", KEPT_IDS + NEW_IDS)

@@ -51,6 +51,8 @@ from baby_sleep.tuning import (
     STILL_ASLEEP_WINDOW_MIN,
 )
 from tests.conftest import World, assert_stats_match_recompute
+from tests.helpers import born_months_before
+from tests.helpers import sleep_row as _row
 
 TZ = ZoneInfo("Asia/Jerusalem")
 H = timedelta(hours=1)
@@ -63,12 +65,6 @@ D = datetime.now(TZ).date() - timedelta(days=4)
 def at(d: date, hh: int, mm: int = 0) -> datetime:
     """``hh:mm`` on day ``d`` in Israel, as UTC."""
     return datetime.combine(d, time(hh, mm), tzinfo=TZ).astimezone(UTC)
-
-
-def born_months_before(d: date, months: int) -> datetime:
-    """A birth date that makes a baby exactly ``months`` (completed) old on ``d``."""
-    y, m = divmod(d.year * 12 + d.month - 1 - months, 12)
-    return datetime(y, m + 1, min(d.day, 28), tzinfo=UTC)
 
 
 # ---------- the service, with the clock pinned ----------
@@ -473,13 +469,6 @@ def _review(client: TestClient, world: World, who: dict[str, str]) -> dict[str, 
     about the review only)."""
     p = _prompt(client, world, who)
     return p if p is not None and p["kind"] == "review_auto_stop" else None
-
-
-def _row(factory: sessionmaker[Session], sid: str) -> SleepSession:
-    with factory() as s:
-        row = s.get(SleepSession, uuid.UUID(sid))
-        assert row is not None
-        return row
 
 
 Clock = Callable[[datetime], None]

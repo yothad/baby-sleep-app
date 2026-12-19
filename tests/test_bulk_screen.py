@@ -7,7 +7,6 @@ under the right row, and each row's result after a save. The checks below keep t
 the server and the locale files in step. The browser runs (EN + HE, 360 px) are in the PR.
 """
 
-import json
 import re
 import typing
 from pathlib import Path
@@ -15,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from baby_sleep.schemas import BULK_MAX_ROWS, SleepBulkProblem
-from tests.helpers import NODE, STATIC, run_node_test, static_text
+from tests.helpers import NODE, run_node_test, static_text
+from tests.helpers import locale_strings as _strings
 
 APP_JS = static_text("app.js")
 TEST = Path(__file__).resolve().parent / "js" / "bulk_screen.test.cjs"
@@ -37,11 +37,6 @@ def _problem_keys() -> dict[str, str]:
     m = re.search(r"^const BULK_PROBLEM_KEYS = \{(.*?)^\};", APP_JS, re.M | re.S)
     assert m, "BULK_PROBLEM_KEYS not found in app.js"
     return dict(re.findall(r'(\w+): "([\w.]+)"', m.group(1)))
-
-
-def _strings(lang: str) -> dict[str, str]:
-    data: dict[str, str] = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
-    return data
 
 
 def test_every_problem_the_server_sends_has_a_translated_text() -> None:

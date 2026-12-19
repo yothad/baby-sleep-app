@@ -7,7 +7,6 @@ tag out of an edit keeps it, sending ``null`` clears it. Parents only; a consult
 reads them. Synthetic babies only.
 """
 
-import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -16,8 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from baby_sleep.models import BabyMember
 from tests.conftest import World, assert_stats_match_recompute
+from tests.helpers import set_access_until as _set_access_until
 
 
 def _base(world: World) -> str:
@@ -169,16 +168,6 @@ def test_database_refuses_an_unknown_value(
 
 
 # ---------- access ----------
-
-
-def _set_access_until(
-    factory: sessionmaker[Session], member_id: str, until: datetime | None
-) -> None:
-    with factory() as db:
-        m = db.get(BabyMember, uuid.UUID(member_id))
-        assert m is not None
-        m.access_until = until
-        db.commit()
 
 
 def test_consultant_reads_the_tags_but_cannot_change_them(client: TestClient, world: World) -> None:
