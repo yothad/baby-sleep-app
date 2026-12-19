@@ -24,22 +24,19 @@ code-shape tests below pin the pieces that neither the node nor the browser test
 
 import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "baby_sleep" / "static"
-NODE = shutil.which("node")
+from tests.helpers import NODE, STATIC, run_node_test, static_text
+
 TEST = Path(__file__).resolve().parent / "js" / "switch_baby_card.test.cjs"
 
 
 def _kept_space_selectors() -> set[str]:
     """Every selector in styles.css whose rule says ``visibility: hidden``, whitespace and
     comments ignored, so reformatting the stylesheet doesn't break the tests."""
-    css = re.sub(r"/\*.*?\*/", "", (STATIC / "styles.css").read_text("utf-8"), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", static_text("styles.css"), flags=re.S)
     selectors: set[str] = set()
     for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if re.search(r"visibility\s*:\s*hidden", body):
@@ -49,7 +46,7 @@ def _kept_space_selectors() -> set[str]:
 
 def _function(name: str) -> str:
     """The source of one top-level function in app.js (up to its closing brace)."""
-    js = (STATIC / "app.js").read_text("utf-8")
+    js = static_text("app.js")
     m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", js, flags=re.S)
     assert m, name
     return m.group(0)
@@ -58,15 +55,7 @@ def _function(name: str) -> str:
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_switching_baby_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_switch_hides_the_previous_babys_card_and_link() -> None:
@@ -85,7 +74,7 @@ def test_switch_hides_the_previous_babys_card_and_link() -> None:
 def test_earlier_link_keeps_its_space_while_hidden() -> None:
     """Hidden with visibility, so the buttons below don't jump; hidden from the first load."""
     assert ".earlier-link.pending" in _kept_space_selectors()
-    html = (STATIC / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     assert 'class="link earlier-link pending" id="earlier-btn"' in html
 
 
@@ -128,6 +117,6 @@ def test_retry_strings_in_both_languages() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 66  # #108

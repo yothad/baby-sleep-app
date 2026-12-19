@@ -11,37 +11,26 @@ pieces it relies on.
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "baby_sleep" / "static"
-NODE = shutil.which("node")
+from tests.helpers import NODE, run_node_test, static_text
+
 TEST = Path(__file__).resolve().parent / "js" / "toast_over_sheet.test.cjs"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_toast_over_sheet_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_one_toast_and_sheets_are_modal() -> None:
     """The fix moves the one ``#toast`` into an open sheet; there is no second toast."""
-    html = (STATIC / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     assert html.count('id="toast"') == 1
-    js = (STATIC / "app.js").read_text("utf-8")
+    js = static_text("app.js")
     # Sheets open with showModal() (top layer), never show(): toastHome() looks for dialog[open].
     assert ".show()" not in js
 
@@ -105,4 +94,4 @@ def test_trap_finder_sees_the_cases_it_is_for() -> None:
 def test_sheet_does_not_trap_the_fixed_toast() -> None:
     """Inside a sheet the toast keeps its place under the top bar only while no sheet rule has a
     transform, filter, contain or the like (a rough guard until the browser tests, #42)."""
-    assert _sheet_traps((STATIC / "styles.css").read_text("utf-8")) == []
+    assert _sheet_traps(static_text("styles.css")) == []

@@ -17,30 +17,20 @@ Skipped where node isn't installed (CI has it on the default runner image).
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-NODE = shutil.which("node")
+from tests.helpers import NODE, STATIC, run_node_test
+
 TEST = Path(__file__).resolve().parent / "js" / "session_refresh.test.cjs"
-APP_JS = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static" / "app.js"
+APP_JS = STATIC / "app.js"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_session_refresh_in_app_js() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        # TAP output whatever node's default reporter is (CI's node defaults to "spec").
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_online_event_runs_on_online() -> None:

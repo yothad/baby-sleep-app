@@ -9,12 +9,11 @@ structure and the strings; the browser tests are ``tests/e2e/test_weekly_ask_lay
 
 import json
 import re
-from pathlib import Path
 
+from tests.helpers import STATIC, static_text
 from tests.test_small_screen_css import _declarations
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
+HTML = static_text("index.html")
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
@@ -123,6 +122,6 @@ def test_the_emergency_reply_keeps_its_own_look() -> None:
 
 def test_service_worker_cache_bumped() -> None:
     """Phones fetch the new screens: v81 is #346 (start screens); this PR is v82 (#347)."""
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     found = re.search(r'"sleep-log-v(\d+)"', sw)
     assert found and int(found.group(1)) >= 82

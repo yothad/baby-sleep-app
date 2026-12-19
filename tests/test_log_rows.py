@@ -18,13 +18,12 @@ wakings helper ``tests/js/today_bars.test.cjs``.
 
 import json
 import re
-from pathlib import Path
 
+from tests.helpers import STATIC, static_text
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
+HTML = static_text("index.html")
+APP_JS = static_text("app.js")
 NEW_IDS = ("log-weekly", "log-add", "log-more", "log-menu", "log-bulk", "log-import")
 NEW_IDS += ("log-excel", "log-csv")
 NEW_KEYS = ("log.menu", "log.import", "log.nap", "log.night")
@@ -130,6 +129,6 @@ def test_the_new_strings_are_in_both_languages_without_emoji() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 78  # v77 is #312 (the week); this PR is v78 (#313)

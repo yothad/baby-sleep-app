@@ -13,11 +13,11 @@ The browser checks (sizes, Hebrew mirroring, night colours) are in
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
+from tests.helpers import STATIC, static_text
+
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
@@ -45,7 +45,7 @@ def _blank(match: re.Match[str]) -> str:
 def _without_comments(name: str) -> str:
     """The file's text with its comments blanked: ``<!-- -->`` in HTML, ``/* */`` and ``//``
     in JS (a ``//`` after ``:`` or a quote is a URL or a string, not a comment)."""
-    text = (STATIC / name).read_text("utf-8")
+    text = static_text(name)
     if name.endswith(".html"):
         return re.sub(r"<!--.*?-->", _blank, text, flags=re.S)
     text = re.sub(r"/\*.*?\*/", _blank, text, flags=re.S)
@@ -175,13 +175,13 @@ def test_more_rows_end_in_a_drawn_chevron() -> None:
 def test_direction_icons_turn_round_in_hebrew() -> None:
     """One rule mirrors every icon that points somewhere (an SVG isn't turned by the text's
     direction, as the angle-quote glyph was)."""
-    css = (STATIC / "styles.css").read_text("utf-8")
+    css = static_text("styles.css")
     assert re.search(r'html\[dir="rtl"\] \.icon-dir \{[^}]*transform: scaleX\(-1\)', css)
 
 
 def test_one_comment_icon_for_the_log_rows_and_the_unread_card() -> None:
     """The unread card's speech-bubble emoji is the log rows' comment drawing: one constant."""
-    app_js = (STATIC / "app.js").read_text("utf-8")
+    app_js = static_text("app.js")
     assert re.search(r"^const COMMENT_ICON = '<svg", app_js, flags=re.M)
     assert app_js.count('<path d="M5 5h14a1 1 0 0 1 1 1v9') == 1
     unread = app_js.split("function unreadHtml")[1].split("\n}\n")[0]

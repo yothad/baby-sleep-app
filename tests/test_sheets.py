@@ -10,17 +10,16 @@ browser checks (sizes, one violet button, the keyboard open, Add several's Back)
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
+from tests.helpers import STATIC, static_text
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-CSS = (STATIC / "styles.css").read_text("utf-8")
-SW_JS = (STATIC / "sw.js").read_text("utf-8")
+HTML = static_text("index.html")
+APP_JS = static_text("app.js")
+CSS = static_text("styles.css")
+SW_JS = static_text("sw.js")
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")

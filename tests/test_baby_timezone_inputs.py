@@ -16,14 +16,12 @@ is the phone's zone. Skipped where node isn't installed (CI has it). The Playwri
 
 import os
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-NODE = shutil.which("node")
+from tests.helpers import NODE, ROOT, run_node_test, static_text
+
 TEST = Path(__file__).resolve().parent / "js" / "baby_timezone_inputs.test.cjs"
 
 
@@ -32,21 +30,12 @@ TEST = Path(__file__).resolve().parent / "js" / "baby_timezone_inputs.test.cjs"
 def test_pickers_use_the_baby_timezone_in_node(phone_tz: str) -> None:
     """Babies in Jerusalem and New York, the phone in London or New York, DST edges included."""
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-        env={**os.environ, "TZ": phone_tz},
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST, env={**os.environ, "TZ": phone_tz})
 
 
 def test_no_picker_uses_the_phone_timezone_any_more() -> None:
     """The old phone-timezone helpers are gone, so no sheet can drift back to them."""
-    js = (ROOT / "src" / "baby_sleep" / "static" / "app.js").read_text("utf-8")
+    js = static_text("app.js")
     assert "getTimezoneOffset" not in js
     assert not re.search(r"\b(toLocalInput|fromLocalInput)\b", js)
 

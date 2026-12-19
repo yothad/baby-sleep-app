@@ -9,23 +9,20 @@ consultants. These tests pin the page structure, the strings and the wiring; the
 
 import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.helpers import NODE, STATIC, run_node_test, static_text
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-SW_JS = (STATIC / "sw.js").read_text("utf-8")
+HTML = static_text("index.html")
+APP_JS = static_text("app.js")
+SW_JS = static_text("sw.js")
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
 }
-NODE = shutil.which("node")
 NODE_TEST = Path(__file__).resolve().parent / "js" / "today_bars.test.cjs"
 
 # On Today, top to bottom: the state, the bars, the button and the two links under it.
@@ -87,15 +84,7 @@ def _function(name: str) -> str:
 def test_today_bars_in_node() -> None:
     """The bars' segments, hour marks and yesterday's line, with the real todaybars.js."""
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(NODE_TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(NODE_TEST)
 
 
 def test_today_has_the_state_the_bars_and_the_button_in_order() -> None:

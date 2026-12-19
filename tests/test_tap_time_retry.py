@@ -24,8 +24,6 @@ The tests below pin what the app relies on:
 
 import json
 import re
-import shutil
-import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,25 +31,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import World
+from tests.helpers import NODE, ROOT, run_node_test, static_text
 
-ROOT = Path(__file__).resolve().parents[1]
-APP_JS = (ROOT / "src" / "baby_sleep" / "static" / "app.js").read_text("utf-8")
-NODE = shutil.which("node")
+APP_JS = static_text("app.js")
 TEST = Path(__file__).resolve().parent / "js" / "tap_time_retry.test.cjs"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_tap_time_and_retry_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def _js_strings(name: str) -> list[str]:

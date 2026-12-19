@@ -12,24 +12,21 @@ in node by ``tests/js/days_left.test.cjs``. The browser checks are in
 
 import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.helpers import NODE, STATIC, run_node_test, static_text
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-CSS = (STATIC / "styles.css").read_text("utf-8")
-SW_JS = (STATIC / "sw.js").read_text("utf-8")
+HTML = static_text("index.html")
+APP_JS = static_text("app.js")
+CSS = static_text("styles.css")
+SW_JS = static_text("sw.js")
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
 }
-NODE = shutil.which("node")
 DAYS_LEFT_TEST = Path(__file__).resolve().parent / "js" / "days_left.test.cjs"
 
 SHEETS = ["family-dialog", "invite-dialog", "until-dialog", "account-dialog"]
@@ -158,12 +155,4 @@ def test_service_worker_cache_was_bumped() -> None:
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_days_left_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(DAYS_LEFT_TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(DAYS_LEFT_TEST)

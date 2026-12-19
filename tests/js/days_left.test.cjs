@@ -21,13 +21,7 @@ const LOCALES = {
   he: JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "he.json"), "utf8")),
 };
 
-/** Source of a top-level `function name` in app.js (to the first `}` at a line's start). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
+const { topLevel } = require("./helpers.cjs");
 
 /** daysLeft and daysLeftText, with t() / tn() as i18n.js has them for `lang`. */
 function load(lang) {
