@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 2 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 3 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.4.0, `dev` has 2 behaviour-changing PRs (#357, #362); their rules are marked dev only below.
+- Since v0.4.0, `dev` has 3 behaviour-changing PRs (#357, #362, #361); their rules are marked dev only below.
 
 ## Contents
 
@@ -126,7 +126,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 ## 6. Offline use
 
-- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v69`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
+- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v89`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
 - **Sleep data is never cached:** anything under `/api/` always goes to the server. Offline, the app opens but can't show the log or stats.
 - **Slow server** (Render's free plan waking up): opening the app waits up to **3 s** for the server, then uses the saved copy (`SHELL_WAIT_MS`). Good answers refresh the saved copy; error answers never replace it.
 - **The chart library** (about 1 MB) is saved the first time Trends opens, in its own cache, and kept across app updates.
@@ -135,12 +135,13 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **Refused taps** (no access, another sleep open, a future time, any other refusal) are dropped and listed on the phone: "1 tap not saved: see the log", at most **5** per person and baby, until dismissed.
 - **Today's bars hide** when the status or the bars' requests fail, and when a tap is kept on the phone (they would miss it); they come back with the next status that loads. The big button keeps working: it queues the tap as above.
 - **What the parent sees:** the button follows the last waiting tap; "N changes waiting to sync"; "No connection. Saved on this phone…"; "All changes synced".
-- **Another person on the same phone** never sends or sees someone else's taps. Signing out keeps the queue.
+- **Another person on the same phone** never sends or sees someone else's taps.
+- **Log out** (Account → Log out, also offline) 🟡 dev only (#361): with taps of this person still waiting (for any of their babies), it asks first: "N taps haven't synced yet and will be deleted from this phone", **Log out anyway** or **Cancel** (Cancel, ✕ and Esc keep everything, still signed in). Log out anyway deletes that person's waiting taps, then signs out. Every Log out (with or without the question) also deletes that person's "not saved" list. Another person's taps and list on the phone are never touched. A sync running at that moment adds nothing back, and a tap failing while Log out runs isn't kept. A **forced sign-out** (the session refused: an expired refresh token, a 401, "Please log in again") never asks and keeps the queue and the list, so they sync after signing in again; if the question was open, it closes. Not covered: **a second open tab** of the app on the same phone; its own sync, running at that moment, can add a refused tap back to that person's "not saved" list. On production until the next release: signing out, on purpose or not, keeps the queue and the list, with no question.
 - **Opening without a connection** shows "Can't reach the server – Your data is safe…", retrying after 3, 6, 12, 24 and 30 s, and on "Try again".
 - **Slow first load:** after **2.5 s** "Waking up the server…"; after **60 s** "This is taking longer than usual…" with Try again.
 - **Installing:** a hint bar explains how to install (Chrome, Samsung Internet, iPhone Safari) until it's dismissed or the app is installed. On staging the name gets "(staging)" and the icons an orange band.
 
-**Code:** `static/sw.js`, `static/tapqueue.js`, `static/app.js`, `static/manifest.webmanifest`, `main.py` · **Tests:** `test_offline_queue.py`, `test_offline_boot.py`, `test_loading_notice.py`, `test_session_refresh_js.py`, `test_staging_icons.py`, `tests/js/tap_queue.test.cjs`, `tests/js/sw_slow_server.test.cjs`, `e2e/test_offline_queue.py`
+**Code:** `static/sw.js`, `static/tapqueue.js`, `static/app.js`, `static/manifest.webmanifest`, `main.py` · **Tests:** `test_offline_queue.py`, `test_offline_boot.py`, `test_loading_notice.py`, `test_session_refresh_js.py`, `test_staging_icons.py`, `tests/js/tap_queue.test.cjs`, `tests/js/tap_time_retry.test.cjs`, `tests/js/session_refresh.test.cjs`, `tests/js/sw_slow_server.test.cjs`, `e2e/test_offline_queue.py`, `e2e/test_logout_waiting_taps.py`
 
 ## 7. The sleep day and sleep numbers
 

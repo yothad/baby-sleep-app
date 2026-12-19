@@ -39,6 +39,10 @@
 //     the limit as the tap's time; both retry and match a lost answer like any tap, also when the
 //     server had already stopped the sleep at the limit; Cancel or a cancel (baby switch,
 //     another screen) sends nothing; a sleep within its limit asks nothing.
+//   - #261: Log out with this person's taps waiting asks first ("N taps ... will be deleted");
+//     Log out anyway deletes only their waiting taps and not-saved list, then signs out; Cancel
+//     and ✕ change nothing; with nothing waiting it logs out at once (and still forgets their
+//     not-saved list); a sync running meanwhile adds nothing back.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -77,7 +81,11 @@ const CODE = [
     "onWhenSubmit", "saveWhen", "endedMeanwhile",
     // The offline queue (#26).
     "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap",
-    "renderDroppedTaps", "dismissDroppedTaps"].map((n) => topLevel(n)),
+    "renderDroppedTaps", "dismissDroppedTaps",
+    // Log out with taps waiting (#261).
+    "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "logOut"].map((n) => topLevel(n)),
+  // Log out and its question's buttons, wired as at the bottom of app.js (#261).
+  ...APP_JS.split("\n").filter((line) => line.startsWith('$("logout-')),
   // The "not saved" notice's Dismiss button, wired as at the bottom of app.js (#231).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("dropped-')),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
@@ -1829,4 +1837,123 @@ test("queue (a): another person signed in on the phone doesn't see the first one
   s.ctx.state.me = { id: "u2", babies: BABIES };
   await s.app.refreshStatus(); await s.tick();
   assert.equal(s.$("dropped-taps").hidden, true);
+});
+
+// ---------------- Log out with taps waiting (#261) ----------------
+
+/** u1 on the main screen with a SLEEP waiting for baby A and a WAKE UP for baby B, one
+ *  not-saved tap; u2 (the other parent, signed out) with a waiting tap and a not-saved tap of
+ *  their own on the same phone. ``s.signOuts`` counts what Log out asked Supabase for; like the
+ *  real SIGNED_OUT handler, a sign-out forgets who was signed in. */
+async function logOutWorld() {
+  const s = await queueOnMain();
+  const q = s.app.tapQueue;
+  q.add({ userId: "u2", babyId: "baby-a", isSleeping: false, at: iso(T0 - 9 * 6e4) });
+  q.add({ userId: "u1", babyId: "baby-a", isSleeping: false, at: iso(T0 - 5 * 6e4) });
+  q.add({ userId: "u1", babyId: "baby-b", isSleeping: true, at: iso(T0 - 4 * 6e4) });
+  s.app.droppedTaps.add({ userId: "u1", babyId: "baby-a", isSleeping: true, at: iso(T0 - 60 * 6e4) }, "refused");
+  s.app.droppedTaps.add({ userId: "u2", babyId: "baby-a", isSleeping: true, at: iso(T0 - 70 * 6e4) }, "access");
+  s.signOuts = 0;
+  s.ctx.state.sb = { auth: { signOut: async () => { s.signOuts += 1; s.ctx.state.me = null; return { error: null }; } } };
+  s.$("account-dialog").open = true;
+  const u2 = (key) => JSON.stringify(JSON.parse(s.store.data[key]).filter((x) => x.userId === "u2"));
+  s.u2Before = { queue: u2("tapQueue"), dropped: u2("droppedTaps") };
+  s.u2 = () => ({ queue: s.store.data.tapQueue, dropped: s.store.data.droppedTaps });
+  return s;
+}
+
+test("Log out with taps waiting asks first, counting this person's taps for all their babies", async () => {
+  const s = await logOutWorld();
+  s.$("logout-btn").click(); await s.tick();
+  assert.equal(s.$("account-dialog").open, false, "Account closes");
+  assert.equal(s.$("logout-dialog").open, true, "the question");
+  assert.equal(s.$("logout-waiting").textContent, "logout.waiting 2", "u1's 2 taps, babies A and B; not u2's");
+  assert.equal(s.signOuts, 0, "not signed out yet");
+  assert.equal(s.app.tapQueue.forUser("u1").length, 2, "nothing cleared yet");
+});
+
+for (const button of ["logout-cancel", "logout-close"]) {
+  test(`Log out with taps waiting, then ${button === "logout-cancel" ? "Cancel" : "the ✕"}: still signed in, nothing cleared`, async () => {
+    const s = await logOutWorld();
+    const before = { ...s.store.data };
+    s.$("logout-btn").click(); await s.tick();
+    s.$(button).click(); await s.tick();
+    assert.equal(s.$("logout-dialog").open, false);
+    assert.equal(s.signOuts, 0);
+    assert.equal(s.ctx.state.me?.id, "u1");
+    assert.deepEqual(s.store.data, before, "the phone's storage as it was");
+  });
+}
+
+test("Log out anyway: only this person's waiting taps and not-saved list go, then signed out", async () => {
+  const s = await logOutWorld();
+  s.$("logout-btn").click(); await s.tick();
+  s.$("logout-anyway").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false);
+  assert.equal(s.signOuts, 1);
+  assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), [], "u1's waiting taps, every baby");
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "u1's not-saved list");
+  assert.deepEqual(s.u2(), s.u2Before, "the other parent's items, byte for byte");
+  assert.equal(s.ctx.state.loggingOut, false);
+});
+
+test("Log out with nothing waiting: no question, signed out, and the not-saved list goes too", async () => {
+  const s = await logOutWorld();
+  s.app.tapQueue.forgetUser("u1"); // the taps synced; the not-saved notice is still there
+  s.$("logout-btn").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false, "no question");
+  assert.equal(s.signOuts, 1);
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), []);
+  assert.deepEqual(s.u2(), s.u2Before);
+});
+
+test("Log out anyway after a forced sign-out meanwhile: nothing cleared (a forced sign-out keeps the taps)", async () => {
+  const s = await logOutWorld();
+  s.$("logout-btn").click(); await s.tick();
+  s.ctx.state.me = null; // SIGNED_OUT: Supabase refused the session while the question was open
+  const before = { ...s.store.data };
+  s.$("logout-anyway").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false);
+  assert.equal(s.signOuts, 0);
+  assert.deepEqual(s.store.data, before);
+});
+
+test("Log out anyway while a sync is running: the sync adds nothing back", async () => {
+  const s = await logOutWorld();
+  // The sync sends u1's baby-A SLEEP (refused for real: it would join the not-saved list) and
+  // waits for the answer to the baby-B WAKE UP while the parent logs out.
+  s.faults.push({ match: "/sleep/start", kind: { status: 404, message: "Baby not found" } },
+    { match: "/sleep/stop", kind: "hold" });
+  const syncing = s.app.syncTaps(); await s.tick();
+  assert.equal(s.held.length, 1, "the WAKE UP is out");
+  s.$("logout-btn").click(); await s.tick();
+  assert.equal(s.$("logout-waiting").textContent, "logout.waiting 1");
+  s.$("logout-anyway").click(); await s.tick();
+  s.held.shift().release();
+  await syncing; await s.tick();
+  assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), []);
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "the refused SLEEP isn't listed after Log out");
+  assert.deepEqual(s.u2(), s.u2Before);
+});
+
+test("a tap that fails while Log out is running isn't kept under the person logging out", async () => {
+  // Today the Account sheet is only reached through another screen, which cancels the tap
+  // first (show() → cancelTap); this pins keepTap's own guard (review on #361), for the day
+  // Log out is reachable over Today.
+  const s = await queueOnMain();
+  let signedOut;
+  s.ctx.state.sb = { auth: { signOut: () => new Promise((r) => { signedOut = () => { s.ctx.state.me = null; r({ error: null }); }; }) } };
+  s.faults.push({ match: "/sleep/st", kind: "network" }, { match: "/sleep/st", kind: "network" },
+    { match: "/sleep?limit=2", kind: "network" }, { match: "/sleep/status", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  s.$("logout-btn").click(); await s.tick(); // nothing waiting yet: no question, signOut() pending
+  assert.equal(s.$("logout-dialog").open, false);
+  await s.fireCheck(); // the tap's last look fails too, while Log out is running
+  await press; await s.tick();
+  assert.deepEqual(s.queued(), [], "not kept");
+  signedOut(); await s.tick();
+  assert.ok(!("tapQueue" in s.store.data), "nothing of u1's on the phone");
+  assert.equal(s.ctx.state.loggingOut, false);
 });
