@@ -339,7 +339,7 @@ A separate **question issue** (label `needs-decision`, template `.github/ISSUE_T
 
 **No duplicated code.**
 - Before writing a helper, search for an existing one.
-- Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or `src/baby_sleep/utils/` for generic helpers (dates and timezones, formatting). Front-end helpers go in one shared JS module, not copied between screens. Test helpers too: `tests/helpers.py` (`static_text`, `run_node_test`) and `tests/js/helpers.cjs` (`topLevel`, `constLine`) for the node tests.
+- Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or `src/baby_sleep/utils/` for generic helpers (dates and timezones, formatting). Front-end helpers go in one shared JS module, not copied between screens. Test helpers too: `tests/helpers.py` (`static_text`, `run_node_test`) and `tests/js/helpers.cjs` (`topLevel`, `constLine`) for the node tests, and more: see the list at the top of each file.
 - Tests share setup through `conftest.py` fixtures and factories, not copy-paste.
 - Removing duplication in existing code is its own `refactor/` issue, not done on the side.
 

@@ -65,6 +65,11 @@ def test_app_function_stops_before_the_closing_brace() -> None:
     assert source in static_text("app.js")
 
 
+def test_app_function_finds_async_functions() -> None:
+    """``app_function`` also finds ``async function name(``."""
+    assert app_function("token").startswith("async function token(")
+
+
 def test_app_function_block_ends_with_the_closing_brace() -> None:
     source = app_function_block("escapeHtml")
     assert source.startswith("function escapeHtml(s) {\n")
@@ -89,6 +94,8 @@ def test_page_section_cuts_one_screen() -> None:
     more = page_section("view-more")
     assert f'<section id="view-more"{more}' in static_text("index.html")
     assert '<section id="view-' not in more and "<dialog " not in more
+    # view-more is the last screen, so this checks the cut at the tab bar.
+    assert '<nav id="tabbar"' not in more
 
 
 def test_page_sheet_cuts_one_sheet_up_to_its_end() -> None:

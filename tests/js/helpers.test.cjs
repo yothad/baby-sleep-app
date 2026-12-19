@@ -91,6 +91,9 @@ test("t fills placeholders from en.json, tn picks the singular for 1", () => {
   assert.equal(t("more.notesNew", { n: 3 }), EN["more.notesNew"].replace("{n}", "3"));
   assert.equal(t("more.notesNew"), EN["more.notesNew"]); // a missing value stays as {n}
   assert.equal(t("no.such.key"), "no.such.key");
-  assert.equal(tn("more.notesNew", 1, { n: 1 }), EN["more.notesNew.one"]);
   assert.equal(tn("more.notesNew", 2, { n: 2 }), EN["more.notesNew"].replace("{n}", "2"));
+  // log.comments has a singular that differs from the plural with n = 1, so this can fail.
+  assert.notEqual(EN["log.comments.one"], EN["log.comments"].replace("{n}", "1"));
+  assert.equal(tn("log.comments", 1, { n: 1 }), EN["log.comments.one"]);
+  assert.equal(tn("log.comments", 3, { n: 3 }), "3 comments");
 });
