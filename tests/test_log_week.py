@@ -25,27 +25,20 @@ import re
 import shutil
 import subprocess
 from datetime import UTC, date, datetime, time, timedelta
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from baby_sleep.sleepstats.fake import Profile, generate
+from tests.helpers import STATIC, static_text
+from tests.helpers import app_function_block as _function
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 IL = ZoneInfo("Asia/Jerusalem")  # the test baby's zone (the model's default)
-HTML = (STATIC / "index.html").read_text("utf-8")
+HTML = static_text("index.html")
 
 
 def _js() -> str:
-    return (STATIC / "app.js").read_text("utf-8")
-
-
-def _function(name: str) -> str:
-    """The source of one top-level function in app.js (up to its closing brace)."""
-    m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", _js(), flags=re.S)
-    assert m, name
-    return m.group(0)
+    return static_text("app.js")
 
 
 # ---------- the API asked the way the app asks ----------
@@ -267,7 +260,7 @@ def test_the_bars_are_buttons_with_data_day_and_today_marked() -> None:
     # The sleep list keeps its day groups (section.day[data-day]) until slice 6 (#313).
     assert '<section class="day" data-day="${day}">' in render
     # The bars' colours come from CSS variables only, so night mode turns them red and amber.
-    css = (STATIC / "styles.css").read_text("utf-8")
+    css = static_text("styles.css")
     assert ".bar-seg { position: absolute;" in css and "var(--chart-naps)" in css
     assert "barSegmentsHtml(b.segments)" in render
     assert "style=" not in _function("barSegmentsHtml").replace('style="left:', "")
@@ -319,7 +312,7 @@ def test_late_answers_are_dropped_in_status_and_log() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 77  # v76 is #311 (Today); this PR is v77 (#312)
 

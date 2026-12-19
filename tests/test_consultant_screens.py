@@ -13,17 +13,16 @@ helper. The browser checks are in ``tests/e2e/test_consultant_layout.py``,
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
+from tests.helpers import STATIC, static_text
+from tests.helpers import app_function as _function
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-CSS = (STATIC / "styles.css").read_text("utf-8")
-SW_JS = (STATIC / "sw.js").read_text("utf-8")
+HTML = static_text("index.html")
+CSS = static_text("styles.css")
+SW_JS = static_text("sw.js")
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
@@ -45,12 +44,6 @@ def _section(view_id: str) -> str:
     """The markup of ``<section id=...>`` up to its end."""
     rest = HTML.split(f'<section id="{view_id}"')[1]
     return rest.split("</section>")[0]
-
-
-def _function(name: str) -> str:
-    match = re.search(rf"^(?:async )?function {name}\(.*?(?=^\S)", APP_JS, re.S | re.M)
-    assert match, f"{name} not found in app.js"
-    return match.group(0)
 
 
 def _shown(markup: str) -> str:

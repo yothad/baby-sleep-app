@@ -28,14 +28,7 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-/** Source of a top-level `function name` in app.js: from its first line to the first `}` at
- *  the start of a line (as in undo_toast.test.cjs). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
+const { topLevel } = require("./helpers.cjs");
 
 /** The start-up line that gives every sheet the close listener. */
 const WIRING = APP_JS.split("\n").filter((line) => line.includes('addEventListener("close", onSheetClose)'));

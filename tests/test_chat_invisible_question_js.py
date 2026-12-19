@@ -13,7 +13,6 @@ Skipped where node isn't installed (CI has it on the default runner image).
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import unicodedata
@@ -23,8 +22,8 @@ import pytest
 from pydantic import ValidationError
 
 from baby_sleep.schemas import ChatAsk
+from tests.helpers import NODE
 
-NODE = shutil.which("node")
 TEST = Path(__file__).resolve().parent / "js" / "chat_invisible_question.test.cjs"
 
 

@@ -9,18 +9,15 @@ real timer code in node (tests/js/loading_notice.test.cjs); the screenshots are 
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.helpers import NODE, run_node_test, static_text
 from tests.test_translations import _function_span, _load
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-JS = (STATIC / "app.js").read_text("utf-8")
-HTML = (STATIC / "index.html").read_text("utf-8")
-NODE = shutil.which("node")
+JS = static_text("app.js")
+HTML = static_text("index.html")
 NODE_TEST = Path(__file__).resolve().parent / "js" / "loading_notice.test.cjs"
 SW_NODE_TEST = Path(__file__).resolve().parent / "js" / "sw_slow_server.test.cjs"
 
@@ -34,15 +31,7 @@ def _body(name: str) -> str:
 def _run_node(test_file: Path) -> None:
     """Runs one node test file and fails with its output unless every test in it passed."""
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(test_file)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(test_file)
 
 
 def _loading_section() -> str:
@@ -92,7 +81,7 @@ def test_loading_notice_in_node() -> None:
 
 def test_service_worker_cache_was_bumped() -> None:
     """#137 changed index.html, app.js, styles.css and the locales: phones must fetch them again."""
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 45
 

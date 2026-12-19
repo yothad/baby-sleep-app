@@ -23,33 +23,9 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
-
-/** Source of a top-level `function name` / `async function name` in app.js. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A top-level `const name = ...;` from app.js (one line, or an object literal up to `};`). */
-function constDecl(name) {
-  const m = new RegExp(`^const ${name} = (?:\\{[\\s\\S]*?^\\};|.*;)$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
-/** The "helpers" block of app.js: formatters, escapeHtml, the baby-clock picker conversions. */
-function helpers() {
-  const start = APP_JS.indexOf("// ---------------- helpers");
-  const end = APP_JS.indexOf("// ---------------- sign-in session");
-  assert.ok(start >= 0 && end > start, "helpers block not found in app.js");
-  return APP_JS.slice(start, end);
-}
+const { APP_JS, topLevel, constDecl, helpers } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),

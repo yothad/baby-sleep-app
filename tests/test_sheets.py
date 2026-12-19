@@ -10,17 +10,18 @@ browser checks (sizes, one violet button, the keyboard open, Add several's Back)
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
+from tests.helpers import STATIC, static_text
+from tests.helpers import app_function as _function
+from tests.helpers import page_sheet as _sheet
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-CSS = (STATIC / "styles.css").read_text("utf-8")
-SW_JS = (STATIC / "sw.js").read_text("utf-8")
+HTML = static_text("index.html")
+APP_JS = static_text("app.js")
+CSS = static_text("styles.css")
+SW_JS = static_text("sw.js")
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
     for lang in ("en", "he")
@@ -79,21 +80,9 @@ NEW_KEYS = ["sleep.night", "sleep.nap", "comments.title"]
 CHANGED_KEYS = ["bulk.addRow", "import.pick"]
 
 
-def _sheet(dialog_id: str) -> str:
-    """The markup of ``<dialog id=...>`` up to its end."""
-    rest = HTML.split(f'<dialog id="{dialog_id}"')[1]
-    return rest.split("</dialog>")[0]
-
-
 def _bulk() -> str:
     rest = HTML.split('<section id="view-bulk"')[1]
     return rest.split("</section>")[0]
-
-
-def _function(name: str) -> str:
-    match = re.search(rf"^(?:async )?function {name}\(.*?(?=^\S)", APP_JS, re.S | re.M)
-    assert match, f"{name} not found in app.js"
-    return match.group(0)
 
 
 @pytest.mark.parametrize("el", KEPT_IDS + NEW_IDS)
