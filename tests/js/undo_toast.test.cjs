@@ -3,7 +3,7 @@
 // the real one does.
 //
 // The real functions from app.js (toast, logStartOrStop, isMistap, undoMistap, onBigButton,
-// refreshStatus, renderStatus, openDeleteConfirm, deleteWarning) run in a small sandbox. It checks:
+// refreshStatus, renderStatus, openDeleteConfirm, deleteWarning, onAuthChange) run in a small sandbox. It checks:
 //   - SLEEP then WAKE UP a second later, then Undo: the seconds-long sleep is removed in one
 //     tap (POST /discard), no sleep is left and the button says SLEEP again (#76);
 //   - no Undo after SLEEP, none after a real WAKE UP, none for a short sleep with a note or
@@ -15,8 +15,11 @@
 //     it was for and leaves the new baby's screen alone;
 //   - the Undo toast goes when the app goes to the background or another baby is chosen
 //     (hideUndo), a plain toast doesn't;
+//   - signing out (onAuthChange's SIGNED_OUT) hides the toast, so an Undo can't be sent after
+//     it (review on #117);
 //   - the delete confirmation: Delete is disabled until the fresh note and comment count are
-//     read, and the warning uses those, not the log's older values (#18);
+//     read, and the warning uses those, not the log's older values (#18); a fresh read that
+//     returns another sleep, or nothing, leaves the log's own values (#130);
 //   - "Still asleep: reopen" (#18) is offered only where the server's `can_reopen` says yes (#175:
 //     not on a sleep stopped automatically or past its automatic stop time), and a reopen the
 //     server refuses (a stale screen) shows a translated message, hides the button and keeps the
@@ -32,20 +35,7 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-/** Source of a top-level `function name` / `async function name` in app.js (as in
- * switch_baby_card.test.cjs): from its first line to the first `}` at the start of a line. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { topLevel, constLine } = require("./helpers.cjs");
 
 const CODE = [
   constLine("latestRequest"),
@@ -55,11 +45,11 @@ const CODE = [
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
-    "openSleep", "onReopenSleep", "askOverdue", "answerOverdue", "mayHaveLanded"].map(topLevel),
+    "openSleep", "onReopenSleep", "askOverdue", "answerOverdue", "mayHaveLanded", "onAuthChange"].map(topLevel),
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   "let deleting = null;",
-  "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning, openDeleteConfirm, hideUndo, openSleep, onReopenSleep };",
+  "globalThis.app = { toast, logStartOrStop, onBigButton, deleteWarning, openDeleteConfirm, hideUndo, openSleep, onReopenSleep, onAuthChange };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast's
@@ -182,6 +172,10 @@ function sandbox() {
     fmtDay: (iso) => iso, fmtDur: (m) => `${m}m`, isParent: () => true, loadThread: async () => {},
     sleepTagsText: () => null, // the where/how text (#21) has its own test
     busy: (btn, on) => { if (btn) btn.disabled = on; },
+    // What onAuthChange's SIGNED_OUT calls besides the toast; their own effects are tested elsewhere
+    // (session_refresh.test.cjs). cancelTap is the real one: it reads the "when" sheet's mode.
+    when: { mode: null }, hideTapRetrying() {}, stopSync() {}, forgetCard() {}, applyTheme() {},
+    showAuth: (msg) => { ctx.authShown = msg; }, show() {}, retryOffline() {},
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },
@@ -349,6 +343,15 @@ test("hideUndo is wired to going to the background and to the baby list on More 
   assert.match(APP_JS, /\{ hideUndo\(\); show\("main"\); selectBaby\(row\.dataset\.id\); \}/);
 });
 
+test("signing out hides the Undo toast (review on #117)", async () => {
+  const s = await afterDoubleTap();
+  s.app.onAuthChange("SIGNED_OUT");
+  assert.equal(s.$("toast").hidden, true, "no toast over the log-in screen");
+  assert.equal(s.undoButton(), null, "no Undo to tap after signing out");
+  assert.equal(s.ctx.authShown, "auth.err.loginAgain", "the log-in screen is shown");
+  assert.equal(s.ctx.state.baby, null);
+});
+
 // ---------------- delete confirmation (#18) ----------------
 const LOGGED = { id: "s9", baby_id: "baby-a", start_at: "2026-12-06T11:30:00.123456+00:00", end_at: "2026-12-06T12:30:00+00:00", notes: null, comment_count: 0 };
 
@@ -392,6 +395,28 @@ test("if the fresh read fails, the log's values still give the warning", async (
   await open;
   assert.equal(s.$("delete-confirm").disabled, false);
   assert.equal(s.$("delete-warning").textContent, "deleteSleep.note");
+});
+
+test("a fresh read that returns another sleep leaves the log's values (#130)", async () => {
+  // The sleep was deleted meanwhile (or its start changed): the newest row before it is another
+  // sleep, with 2 comments. Those aren't this sleep's: the log said none, so no warning.
+  const s = sandbox();
+  s.ctx.hold = (url) => url.includes("/sleep?");
+  const open = s.app.openDeleteConfirm(LOGGED);
+  s.ctx.held.shift().resolve([{ ...LOGGED, id: "s8", start_at: "2026-12-06T09:00:00+00:00", notes: "other note", comment_count: 2 }]);
+  await open;
+  assert.equal(s.$("delete-confirm").disabled, false);
+  assert.equal(s.$("delete-warning").hidden, true, "the other sleep's note and comments are not this one's");
+});
+
+test("a fresh read that returns no sleep leaves the log's values (#130)", async () => {
+  const s = sandbox();
+  s.ctx.hold = (url) => url.includes("/sleep?");
+  const open = s.app.openDeleteConfirm({ ...LOGGED, notes: "logged note", comment_count: 1 });
+  s.ctx.held.shift().resolve([]);
+  await open;
+  assert.equal(s.$("delete-confirm").disabled, false);
+  assert.equal(s.$("delete-warning").textContent, "deleteSleep.noteAndComments.one", "the log's note and comment");
 });
 
 test("the delete confirmation's warning texts (#18)", () => {

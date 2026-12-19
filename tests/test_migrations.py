@@ -44,8 +44,8 @@ from baby_sleep.models import (
     UTCDateTime,
 )
 from baby_sleep.sleepstats.fake import Profile
+from tests.helpers import ROOT
 
-ROOT = Path(__file__).resolve().parents[1]
 # Tables the synthetic data must fill at head, so the test really moves rows around.
 FILLED = ("users", "babies", "baby_members", "sleep_sessions", "sleep_daily_stats")
 

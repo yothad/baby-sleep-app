@@ -32,12 +32,7 @@ function topLevel(kind, name) {
   const end = /^\}/m.exec(APP_JS.slice(start.index));
   return APP_JS.slice(start.index, start.index + end.index + 1);
 }
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { constLine } = require("./helpers.cjs");
 
 const CODE = [
   topLevel("class", "ApiError"),

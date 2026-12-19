@@ -12,22 +12,20 @@ guards on the files the rule relies on. The browser test is ``tests/e2e/test_nig
 
 import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-NODE = shutil.which("node")
+from tests.helpers import NODE, STATIC, run_node_test, static_text
+
 HERE = Path(__file__).resolve().parent
-STATIC = HERE.parent / "src" / "baby_sleep" / "static"
 HEX = re.compile(r"#([0-9a-fA-F]{6})\b")
 TRIPLET = re.compile(r"^(\d{1,3}) (\d{1,3}) (\d{1,3})$")
 
 
 def _css() -> str:
     """styles.css without its comments."""
-    return re.sub(r"/\*.*?\*/", "", (STATIC / "styles.css").read_text("utf-8"), flags=re.S)
+    return re.sub(r"/\*.*?\*/", "", static_text("styles.css"), flags=re.S)
 
 
 def _variables(selector: str) -> dict[str, str]:
@@ -55,15 +53,7 @@ def _rgb(value: str) -> tuple[int, int, int] | None:
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_night_mode_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(HERE / "js" / "night_mode.test.cjs")],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(HERE / "js" / "night_mode.test.cjs")
 
 
 def test_night_theme_replaces_every_colour() -> None:
@@ -105,7 +95,7 @@ def test_no_colour_is_left_outside_the_variables() -> None:
 def test_charts_take_their_colours_from_the_page() -> None:
     """The trends charts' day colours in trends.js and in styles.css are the same ones, and
     the trends screen hands the page's colours to buildTrends (so the charts turn red too)."""
-    trends = (STATIC / "trends.js").read_text("utf-8")
+    trends = static_text("trends.js")
     day = _variables(":root")
     for key, var in (
         ("night", "--chart-night"),
@@ -115,7 +105,7 @@ def test_charts_take_their_colours_from_the_page() -> None:
     ):
         found = re.search(rf'\b{key}: "(#[0-9a-f]{{6}})"', trends)
         assert found and found.group(1) == day[var], (key, var)
-    app = (STATIC / "app.js").read_text("utf-8")
+    app = static_text("app.js")
     start = app.index("function drawTrends(")
     assert "colors: chartColors()" in app[start : app.index("\n}\n", start)]
 
@@ -131,7 +121,7 @@ def test_the_choice_has_its_words(lang: str) -> None:
 def test_service_worker_saves_the_new_file() -> None:
     """nightmode.js is part of the app shell (it must open offline), and the cache was bumped
     (v71 was the version before the baby's night hours)."""
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     assert '"/nightmode.js"' in sw
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 72
@@ -142,7 +132,7 @@ def test_night_hours_are_the_babys_night_window() -> None:
     app turns red exactly when the log starts counting a sleep as night."""
     from baby_sleep.sleepstats.rules import DayNightRules
 
-    js = (STATIC / "nightmode.js").read_text("utf-8")
+    js = static_text("nightmode.js")
     start = re.search(r"NIGHT_START_H = (\d+);", js)
     end = re.search(r"NIGHT_END_H = (\d+);", js)
     assert start and end

@@ -2,11 +2,10 @@
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
+from tests.helpers import STATIC, static_text
 
 
 def _load(lang: str) -> dict[str, str]:
@@ -16,8 +15,8 @@ def _load(lang: str) -> dict[str, str]:
 
 def _keys_used() -> set[str]:
     # trends.js gets t() from app.js as an argument, so its keys count too (#44).
-    js = "\n".join((STATIC / f).read_text("utf-8") for f in ("app.js", "trends.js"))
-    html = (STATIC / "index.html").read_text("utf-8")
+    js = "\n".join(static_text(f) for f in ("app.js", "trends.js"))
+    html = static_text("index.html")
     used = set(re.findall(r'data-i18n(?:-placeholder|-aria|-title)?="([^"]+)"', html))
     # t("key"), t(cond ? "a" : "b") and t(`role.badge.${...}`)
     for call in re.findall(r"\bt\(([^()]*?)(?:,|\))", js):
@@ -95,7 +94,7 @@ def test_app_js_never_hides_the_translate_function() -> None:
     reads the source. One rule, "`t` is only ever called", covers every way of
     hiding it (const, parameters, catch, destructuring) without listing them.
     """
-    found = _bare_t_lines((STATIC / "app.js").read_text("utf-8"))
+    found = _bare_t_lines(static_text("app.js"))
     assert not found, f"Rename these so they don't hide t(): {found}"
 
 
@@ -169,7 +168,7 @@ def test_only_the_shared_api_helper_calls_fetch() -> None:
     The one other fetch is supabaseFetch(), the fetch supabase-js uses for sign-in (#28): it
     never reaches a screen, supabase-js turns its failures into its own errors.
     """
-    js = (STATIC / "app.js").read_text("utf-8")
+    js = static_text("app.js")
     supabase_fetch = _function_span(js, "supabaseFetch")
     calls = [at for at in _fetch_calls(js) if at not in supabase_fetch]
     lines = [js.count("\n", 0, at) + 1 for at in calls]

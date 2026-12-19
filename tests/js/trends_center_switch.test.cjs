@@ -17,13 +17,7 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-/** Source of a top-level `function name` / `async function name` in app.js. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
+const { topLevel } = require("./helpers.cjs");
 function constLine(name) {
   const m = new RegExp(`^const ${name} = .*;(?: //.*)?$`, "m").exec(APP_JS);
   assert.ok(m, `const ${name} not found in app.js`);

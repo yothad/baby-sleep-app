@@ -262,6 +262,20 @@ function fromBabyInput(value) {
 }
 /** A picker value for instant `d` (Date, ms or ISO), on the baby's clock. */
 const toBabyInput = (d) => zonedInput(d, tz());
+/** Whether picker value `value` is a time that doesn't exist on the baby's clock (the hour
+ *  skipped when the clocks go forward): fromBabyInput moves it forward, so it reads back as
+ *  another time. False for an empty or half-typed value. */
+function isClockGap(value) {
+  const ms = fromBabyInput(value);
+  return !Number.isNaN(ms) && toBabyInput(ms) !== value.slice(0, 16);
+}
+/** The words for a sleep refused because its wake-up isn't after its start, given the two
+ *  picker values typed. When one of them is in the spring-forward gap, that is the real
+ *  reason (02:30 → 03:15 becomes 03:30 → 03:15), so say the time doesn't exist, as the file
+ *  upload does (#164). Used by the Add / Edit sheet and by "Add several". */
+function wakeBeforeStartKey(startValue, endValue) {
+  return isClockGap(startValue) || isClockGap(endValue) ? "import.err.clockGap" : BULK_PROBLEM_KEYS.end_before_start;
+}
 /** A date-only value ("2026-12-07") on the phone's own clock: birth dates and access end
  *  dates are days the person picks, not baby clock times (and endOfDayIso is the phone's too). */
 const toDateInput = (d) => zonedInput(d, undefined).slice(0, 10);
@@ -1762,9 +1776,9 @@ async function openWhen(sleepToEdit = null) {
   when.sleep = sleepToEdit || st.current;
   when.busy = false;
   // Bounds, so we can grey out options and explain the problem before asking the server.
-  // The server still checks overlaps and refuses a future *start*, but it doesn't yet refuse
-  // a future stop or edited start (#11). Our own future check uses the phone's clock, so a
-  // phone whose clock runs fast can still send one until #11 is fixed on the server.
+  // The server checks them too: it refuses an overlap and a future start, stop or edited
+  // start (#11, _reject_future in services/sleep.py). Our own future check uses the phone's
+  // clock, so a phone whose clock runs fast can still send one; the server then refuses it.
   if (when.mode === "stop") {
     when.earliest = new Date(st.current.start_at).getTime(); when.strict = true;
   } else {
@@ -3429,7 +3443,7 @@ async function onSaveManual(ev) {
   };
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
-  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(BULK_PROBLEM_KEYS.end_before_start); return; }
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(wakeBeforeStartKey(f.start_at.value, f.end_at.value)); return; }
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
@@ -3524,9 +3538,14 @@ function bulkRowIsBlank(row) {
  *  (20:00 → 06:00 is a night), so one date per row is enough. The same time for both is
  *  left on the same day: the server then says the wake-up must be after the start. */
 function bulkRowTimes(row) {
-  const startMs = fromBabyInput(`${row.date}T${row.start}`);
+  const { startValue, endValue } = bulkRowValues(row);
+  return { startMs: fromBabyInput(startValue), endMs: fromBabyInput(endValue) };
+}
+/** A row's two times as picker values ("2026-03-27T02:30"), the wake-up on the next date when
+ *  it is earlier on the clock than the fell-asleep time (see bulkRowTimes). */
+function bulkRowValues(row) {
   const endDate = row.end && row.start && row.end < row.start ? bulkNextDate(row.date) : row.date;
-  return { startMs, endMs: fromBabyInput(`${endDate}T${row.end}`) };
+  return { startValue: `${row.date}T${row.start}`, endValue: `${endDate}T${row.end}` };
 }
 /** The request body for the rows that aren't blank, which row of the screen each one is
  *  (`sent[i]` = screen row of request row i), and the rows that can't be sent (a missing or
@@ -3547,6 +3566,11 @@ function bulkPayload(rows) {
  *  row points at that row of the screen. An unknown problem (e.g. the server's own check of a
  *  too-long note) shows the server's text. */
 function bulkProblemText(problem, sent, rows) {
+  if (problem.type === "end_before_start") {
+    // A typed time in the spring gap is the real reason, when there is one (#164).
+    const { startValue, endValue } = bulkRowValues(rows[sent[problem.loc[2]]]);
+    return { text: t(wakeBeforeStartKey(startValue, endValue)) };
+  }
   const key = BULK_PROBLEM_KEYS[problem.type];
   if (!key) return { text: String(problem.msg || "").replace(/^Value error, /, "") };
   const other = problem.ctx?.other_row;
@@ -3640,8 +3664,10 @@ function renderBulk() {
   summary.hidden = !done;
   summary.textContent = done ? bulkSummary(bulk.result) : "";
 }
-/** "Added 3 sleeps." and, when there were any, "1 duplicate skipped." */
+/** "Added 3 sleeps." and, when there were any, "1 duplicate skipped." Nothing added (every
+ *  row a duplicate): "Nothing new to add: 1 duplicate skipped.", not "Added 0 sleeps." (#164). */
 function bulkSummary({ added, skipped }) {
+  if (!added && skipped) return tn("bulk.nothingNew", skipped, { n: skipped });
   const parts = [tn("bulk.added", added, { n: added })];
   if (skipped) parts.push(tn("bulk.skipped", skipped, { n: skipped }));
   return parts.join(" ");
@@ -3670,13 +3696,16 @@ async function onSaveBulk() {
   const err = $("bulk-error"), btn = $("bulk-save");
   if (btn.disabled) return; // a second tap while the first save is still running
   err.textContent = "";
+  err.classList.toggle("is-warning", false); // red again, unless it is only the question below
   for (const r of bulk.rows) { r.problems = []; r.warning = null; }
   const { body, sent, local } = bulkPayload(bulk.rows);
   for (const [i, text] of local) bulk.rows[i].problems.push({ text });
   if (local.size) { err.textContent = t("bulk.err.fixRows"); renderBulk(); bulkScrollToFirstMarked(); return; }
   if (!body.rows.length) { err.textContent = t("bulk.err.empty"); renderBulk(); return; }
   if (bulkFlagLongRows(body, sent)) {
-    err.textContent = t("bulk.err.checkLong"); renderBulk(); bulkScrollToFirstMarked(); return;
+    // "Is this right?" is a question, not an error: amber, like the row (#164).
+    err.textContent = t("bulk.err.checkLong"); err.classList.toggle("is-warning", true);
+    renderBulk(); bulkScrollToFirstMarked(); return;
   }
   const forBaby = bulk;
   busy(btn, true);

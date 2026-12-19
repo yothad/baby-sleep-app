@@ -61,6 +61,8 @@ from baby_sleep.services.sleep import (
 )
 from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NO_AGE
 from tests.conftest import World, assert_stats_match_recompute
+from tests.helpers import born_months_before
+from tests.helpers import sleep_row as _row
 
 TZ = ZoneInfo("Asia/Jerusalem")
 H = timedelta(hours=1)
@@ -76,12 +78,6 @@ def at(d: date, hh: int, mm: int = 0) -> datetime:
 
 def limits(nap_h: float, night_h: float) -> SleepLimits:
     return SleepLimits(nap=timedelta(hours=nap_h), night=timedelta(hours=night_h))
-
-
-def born_months_before(d: date, months: int) -> datetime:
-    """A birth date that makes a baby exactly ``months`` (completed) old on ``d``."""
-    y, m = divmod(d.year * 12 + d.month - 1 - months, 12)
-    return datetime(y, m + 1, min(d.day, 28), tzinfo=UTC)
 
 
 # ---------- the age band ----------
@@ -326,13 +322,6 @@ def _start(client: TestClient, world: World, start: datetime) -> str:
     r = client.post(f"{_base(world)}/start", json={"at": start.isoformat()}, headers=world.mom)
     assert r.status_code == 201, r.text
     return str(r.json()["id"])
-
-
-def _row(factory: sessionmaker[Session], sid: str) -> SleepSession:
-    with factory() as s:
-        row = s.get(SleepSession, uuid.UUID(sid))
-        assert row is not None
-        return row
 
 
 @pytest.fixture

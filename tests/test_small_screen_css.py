@@ -6,9 +6,8 @@ fix relies on, so a later edit that drops one of them fails here first.
 """
 
 import re
-from pathlib import Path
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
+from tests.helpers import static_text
 
 
 def _declarations(selector: str) -> dict[str, str]:
@@ -16,7 +15,7 @@ def _declarations(selector: str) -> dict[str, str]:
 
     Only exact, top-level selectors are matched (no media queries), which is all these tests need.
     """
-    css = re.sub(r"/\*.*?\*/", "", (STATIC / "styles.css").read_text("utf-8"), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", static_text("styles.css"), flags=re.S)
     found: dict[str, str] = {}
     for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if sel.strip() != selector:
@@ -70,10 +69,10 @@ def test_top_bar_links_never_wrap_and_middle_item_shrinks() -> None:
 def test_baby_names_cut_at_the_names_own_end() -> None:
     """In Hebrew a Latin name must lose its end, not its start, when cut with "…" (#73): the
     top lines' name and each name in More's baby list have dir="auto" (#310)."""
-    html = (STATIC / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     for baby in ("today-baby", "log-baby"):
         assert re.search(rf'<span\b[^>]*id="{baby}"[^>]*\bdir="auto"', html), baby
-    app = (STATIC / "app.js").read_text("utf-8")
+    app = static_text("app.js")
     assert re.search(r'class="baby-name"[^>]*\bdir="auto"', app)
 
 

@@ -17,8 +17,8 @@ Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit ch
 - **P2, follow-ups:** #158 the `end_reason` database check *(in PR #357)* · #266 server default for `comments_seen_at` *(in PR #329)*
 - **P2, docs and settings** (one PR): #131 · #138
 - **P2, features:** #19 change a baby's timezone · #259 free-tier watch with real Supabase numbers
-- **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #261 Log out with taps waiting *(in PR #361)* · #164 Send button and Add several warning · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 · #92
-- **P3, tidy-up (the release agent, or the loop's chore turn, whichever gets there first):** #129 · #130 · #152
+- **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #261 Log out with taps waiting *(in PR #361)* · #164 Send button and Add several warning *(in PR #362)* · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 · #92
+- **P3, tidy-up (the release agent, or the loop's chore turn, whichever gets there first):** #129 · #130 *(in PR #364)* · #152
 - **To triage:** #269 privacy research · #271 note can't be cleared · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #194 · #220 · #222 · #232 · #234 · #236 · #237 · #244 · #245 · #246 · #247 · #253 · #257 · #263 · #242 · #243 · #248 · #249 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md)) · #286 tap targets under 44 px (no milestone yet)
 
 ### Later milestones (not worked on until the one before is closed)

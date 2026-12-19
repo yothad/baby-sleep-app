@@ -29,24 +29,10 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
 // The log's weeks (#312): todaybars.js's functions, without `export`, in the same sandbox.
 const BARS_JS = fs.readFileSync(path.join(STATIC, "todaybars.js"), "utf8").replace(/^export /gm, "");
-const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 
-/** Source of a top-level `function name` / `async function name` in app.js (as in the other node tests). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { EN, topLevel, constLine, t, tn } = require("./helpers.cjs");
 
 const CODE = [
   BARS_JS,
@@ -58,13 +44,6 @@ const CODE = [
     "onUnreadClick", "openUnreadThread", "findSleep"].map(topLevel),
   "globalThis.app = { unreadHtml, refreshUnread, hideUnread, generalUnread, loadThread, onUnreadClick, openUnreadThread };",
 ].join("\n");
-
-/** English strings with {placeholders}, and tn() picking "<key>.one" for 1, as i18n.js does. */
-function t(key, vars = {}) {
-  const s = EN[key] ?? key;
-  return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
-}
-function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
 
 /** i18n.js isolate(): FSI ... PDI around typed text (#44). */
 const FSI = "\u2068";
