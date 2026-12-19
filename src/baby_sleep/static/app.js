@@ -1763,7 +1763,9 @@ async function sendQueued(item) {
 const EARLIER_MINUTES = [5, 10, 15, 30];
 // earliest: the first allowed time (ms) or null if unknown; strict: the time must be *after* it.
 // pressedAt: for "fixEnd", when WAKE UP was tapped (that minute may be picked, though it is now).
-const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null };
+// prefill: the real instant (ISO) the picker was filled with; Save with the picker still showing
+// it uses this instant, not a re-read of the picker (#120, see onWhenSubmit).
+const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null, prefill: null };
 
 /** Open the sheet. Pass the ongoing sleep to edit its start; nothing to log a start/stop. */
 async function openWhen(sleepToEdit = null) {
@@ -1813,7 +1815,8 @@ async function openWhen(sleepToEdit = null) {
   // button, and anything later is the future. So the picker starts one minute ago.
   const f = $("when-form");
   const lastPickable = new Date(Date.now() - 6e4);
-  f.at.value = toBabyInput(when.mode === "editStart" ? sleepToEdit.start_at : lastPickable);
+  when.prefill = when.mode === "editStart" ? sleepToEdit.start_at : lastPickable.toISOString();
+  f.at.value = toBabyInput(when.prefill);
   f.at.max = toBabyInput(lastPickable);
   f.at.min = when.earliest !== null ? toBabyInput(when.earliest) : "";
   $("when-dialog").showModal();
@@ -1836,7 +1839,8 @@ function fixAutoStop(sleep, pressedAt) {
   // behind the sheet, though nothing more is tried (#159).
   hideTapRetrying();
   const f = $("when-form");
-  f.at.value = toBabyInput(pressedAt);
+  when.prefill = new Date(pressedAt).toISOString();
+  f.at.value = toBabyInput(when.prefill);
   f.at.max = toBabyInput(Math.max(pressedAt, Date.now()));
   f.at.min = toBabyInput(when.earliest);
   $("when-dialog").showModal();
@@ -1869,15 +1873,22 @@ function onWhenQuick(minutesAgo) {
 function onWhenSubmit(ev) {
   ev.preventDefault();
   const value = $("when-form").at.value;
+  // Still showing its prefill: the prefill's own instant (#120), as the Add/Edit sheet's kept()
+  // does. The picker drops seconds and reads a time that happens twice on the night the clocks
+  // go back as the first one, so re-reading it would move an untouched time (an hour, in the
+  // second pass). A time picked or typed by hand is read from the picker (the first pass).
+  const untouched = when.prefill !== null && value === toBabyInput(when.prefill);
+  let ms = untouched ? Date.parse(when.prefill) : fromBabyInput(value);
   // The form has `novalidate`, so these messages (from the locale files) show instead of
   // the browser's own tooltips, which aren't translated and can't explain an overlap.
-  let ms = fromBabyInput(value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
   if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
   if (when.mode === "review" && Math.floor(ms / 6e4) === Math.floor(Date.parse(when.sleep.end_at) / 6e4)) {
     return answerReview("right"); // the time left as the app stopped it: nothing to change (#30)
   }
-  if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
+  if (untouched) {
+    // A real instant from the past (or the WAKE UP tap's): whenProblem below still checks it.
+  } else if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
     // The tap's own minute (the prefill): the exact tap time, which is never in the future.
     ms = when.pressedAt;
   } else if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) {
@@ -1885,14 +1896,20 @@ function onWhenSubmit(ev) {
     $("when-error").textContent = t("when.err.pickPast"); return;
   }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
-  // minute means "right when the baby woke", so use the exact wake-up time.
-  if (when.earliest !== null && !when.strict && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {
-    ms = Math.max(ms, when.earliest);
+  // minute means "right when the baby woke", so use the exact wake-up time. That goes for an
+  // untouched "Fell asleep earlier…" too (no gap of a few seconds after the wake-up), but not
+  // for an untouched Edit start time: the stored start stays as it is.
+  const keepStart = untouched && when.mode === "editStart";
+  if (when.earliest !== null && !when.strict && !keepStart && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {
+    ms = when.earliest;
   }
   const problem = whenProblem(ms);
   if (problem) { $("when-error").textContent = problem; return; }
-  if (when.mode === "review") return answerReview("woke_at", new Date(ms).toISOString());
-  saveWhen(new Date(ms).toISOString());
+  // Untouched and not moved up to the wake-up: the stored text itself, so an edited start
+  // keeps its seconds exactly.
+  const at = untouched && ms === Date.parse(when.prefill) ? when.prefill : new Date(ms).toISOString();
+  if (when.mode === "review") return answerReview("woke_at", at);
+  saveWhen(at);
 }
 
 /** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
@@ -1998,7 +2015,8 @@ function openReview(p) {
   $("when-options").innerHTML = answers.map(([a, key]) => `<button type="button" class="btn-option" data-answer="${a}">${t(key)}</button>`).join("");
   $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => answerReview(b.dataset.answer)));
   const f = $("when-form");
-  f.at.value = toBabyInput(sleep.end_at);
+  when.prefill = sleep.end_at;
+  f.at.value = toBabyInput(when.prefill);
   f.at.max = toBabyInput(Date.now() - 6e4);
   f.at.min = toBabyInput(when.earliest);
   $("when-dialog").showModal();

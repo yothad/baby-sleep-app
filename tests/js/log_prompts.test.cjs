@@ -23,7 +23,7 @@ const CODE = [
   constLine("fmtSleepDay"),
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput", "fmtDur"].map(topLevel),
   constLine("toBabyInput"),
-  "const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null };",
+  constLine("when"),
   constLine("ALREADY_ANSWERED"),
   constLine("promptKey"),
   constLine("promptPath"),

@@ -33,7 +33,9 @@ const CODE = [
   "let editing = null;",
   constLine("EARLIER_MINUTES"),
   constLine("when"),
-  ...["openManual", "onSaveManual", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen"].map(topLevel),
+  constLine("ALREADY_ANSWERED"),
+  ...["openManual", "onSaveManual", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen",
+    "openReview", "answerReview"].map(topLevel),
 ].join("\n");
 
 function input(name) {
@@ -337,4 +339,115 @@ tzTest('an engine that prints midnight as "24" still fills the picker with 00:xx
   } }); zonedInput.formats = new Map();`);
   assert.equal(s.run("toBabyInput")("2026-12-02T22:15:00Z"), "2026-12-03T00:15"); // 00:15 in Jerusalem
   assert.equal(s.run("fromBabyInput")("2026-12-03T00:15"), Date.parse("2026-12-02T22:15:00Z"));
+});
+
+// ---------- the "when" sheet saved untouched keeps its prefill's real instant (#120) ----------
+// The night the clocks go back, 01:00-01:59 happens twice. Re-reading an untouched picker
+// gives the first pass, so in the second pass Save moved an untouched start an hour back, and
+// "Earlier…" refused its own prefill as "before the last wake-up". An untouched picker now
+// means the instant it was filled with; a time typed by hand is still read as the first pass.
+// Jerusalem, 25 Oct 2026: 01:xx is 22:xxZ (first pass, +03:00) and again 23:xxZ (+02:00).
+// New York, 1 Nov 2026: 01:xx is 05:xxZ (first pass, -04:00) and again 06:xxZ (-05:00).
+
+for (const [babyTz, startIso, nowIso, shown] of [
+  [JLM, "2026-10-24T23:30:00Z", "2026-10-24T23:50:00Z", "2026-10-25T01:30"],
+  [NYC, "2026-11-01T06:30:00Z", "2026-11-01T06:50:00Z", "2026-11-01T01:30"],
+]) {
+  tzTest(`Edit start time saved untouched in the second pass keeps the start (${babyTz}, #120)`, async () => {
+    const s = sandbox(babyTz, Date.parse(nowIso));
+    const sleep = { id: "s1", start_at: startIso, end_at: null };
+    s.status.is_sleeping = true; s.status.current = sleep;
+    await s.run("openWhen")(sleep);
+    assert.equal(s.whenForm.at.value, shown);
+    await s.submitWhen();
+    assert.equal(s.$("when-error").textContent, "");
+    assert.equal(s.calls.at(-1).method, "PATCH");
+    assert.equal(s.calls.at(-1).body.start_at, startIso); // the stored text, never an hour earlier
+  });
+}
+
+tzTest("Edit start time typed by hand in the repeated hour is still read as the first pass (#120)", async () => {
+  const s = sandbox(JLM, Date.parse("2026-10-24T23:50:00Z"));
+  const sleep = { id: "s1", start_at: "2026-10-24T23:30:00Z", end_at: null };
+  s.status.is_sleeping = true; s.status.current = sleep;
+  await s.run("openWhen")(sleep);
+  s.whenForm.at.value = "2026-10-25T01:20";
+  await s.submitWhen();
+  assert.equal(s.calls.at(-1).body.start_at, "2026-10-24T22:20:00.000Z"); // documented choice
+});
+
+tzTest("Edit start time saved untouched on an ordinary night keeps the stored seconds (#120)", async () => {
+  const s = sandbox(NYC, Date.parse("2026-12-03T20:00:00Z"));
+  const sleep = { id: "s9", start_at: "2026-12-03T19:12:42Z", end_at: null };
+  s.status.is_sleeping = true; s.status.current = sleep;
+  await s.run("openWhen")(sleep);
+  await s.submitWhen();
+  assert.equal(s.calls.at(-1).body.start_at, sleep.start_at);
+});
+
+tzTest('"Fell asleep earlier…" saved untouched in the second pass sends one minute before it opened (#120)', async () => {
+  const s = sandbox(JLM, Date.parse("2026-10-24T23:40:30Z")); // 01:40, second pass
+  s.status.last_woke_at = "2026-10-24T23:20:00Z"; // "Awake since 01:20", second pass
+  await s.run("openWhen")();
+  assert.equal(s.whenForm.at.value, "2026-10-25T01:39");
+  await s.submitWhen();
+  assert.equal(s.$("when-error").textContent, "");
+  assert.deepEqual(s.calls.at(-1), { url: "logStartOrStop", method: "POST", body: { at: "2026-10-24T23:39:30.000Z" } });
+});
+
+tzTest('"Fell asleep earlier…" untouched, last wake-up in the first pass, now in the second (#120)', async () => {
+  const s = sandbox(JLM, Date.parse("2026-10-24T23:10:00Z")); // 01:10, second pass
+  s.status.last_woke_at = "2026-10-24T22:50:00Z"; // 01:50, first pass
+  await s.run("openWhen")();
+  await s.submitWhen();
+  assert.equal(s.$("when-error").textContent, "");
+  assert.equal(s.calls.at(-1).body.at, "2026-10-24T23:09:00.000Z");
+});
+
+tzTest('"Woke up earlier…" saved untouched in the second pass is accepted (#120)', async () => {
+  const s = sandbox(JLM, Date.parse("2026-10-24T23:40:00Z")); // 01:40, second pass
+  s.status.is_sleeping = true; s.status.current = { id: "s1", start_at: "2026-10-24T23:20:00Z", end_at: null };
+  await s.run("openWhen")();
+  await s.submitWhen();
+  assert.equal(s.$("when-error").textContent, "");
+  assert.equal(s.calls.at(-1).body.at, "2026-10-24T23:39:00.000Z");
+});
+
+tzTest('"Was this right?" saved untouched in the second pass answers "right" (#120)', async () => {
+  const s = sandbox(JLM, Date.parse("2026-10-24T23:50:00Z"));
+  const sleep = { id: "s1", baby_id: "baby-a", start_at: "2026-10-24T20:00:00Z", end_at: "2026-10-24T23:30:00Z", duration_minutes: 210 };
+  s.run("openReview")({ kind: "review_auto_stop", gap_key: "s1", night: true, can_still_asleep: false, sleep });
+  assert.equal(s.whenForm.at.value, "2026-10-25T01:30");
+  await s.submitWhen();
+  assert.equal(s.$("when-error").textContent, "");
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls.at(-1).body)), { sleep_id: "s1", answer: "right" });
+});
+
+tzTest('"Fell asleep earlier…" untouched, woken up within the prefill\'s minute: the exact wake-up (#120)', async () => {
+  // Opened at 12:00:30 the prefill is 11:59:30, before a wake-up at 11:59:50 in the same
+  // minute: as for a picked 11:59, that minute means "right when the baby woke".
+  const s = sandbox(JLM, Date.parse("2026-12-03T12:00:30Z"));
+  s.status.last_woke_at = "2026-12-03T11:59:50Z";
+  await s.run("openWhen")();
+  await s.submitWhen();
+  assert.equal(s.$("when-error").textContent, "");
+  assert.equal(s.calls.at(-1).body.at, "2026-12-03T11:59:50.000Z");
+});
+
+tzTest('"Fell asleep earlier…" untouched, prefill after a wake-up in its own minute: the exact wake-up', async () => {
+  // Like picking the wake-up's minute (e2e check 23): no gap of a few seconds after it.
+  const s = sandbox(JLM, Date.parse("2026-12-03T12:01:17.300Z")); // prefill 12:00:17.300
+  s.status.last_woke_at = "2026-12-03T12:00:17.200Z";
+  await s.run("openWhen")();
+  await s.submitWhen();
+  assert.equal(s.calls.at(-1).body.at, "2026-12-03T12:00:17.200Z");
+});
+
+tzTest("Edit start time untouched, start in the last wake-up's minute: the start isn't moved", async () => {
+  const s = sandbox(JLM, Date.parse("2026-12-03T12:30:00Z"));
+  const sleep = { id: "s5", start_at: "2026-12-03T12:00:40Z", end_at: null };
+  s.status.is_sleeping = true; s.status.current = sleep; s.status.last_woke_at = "2026-12-03T12:00:10Z";
+  await s.run("openWhen")(sleep);
+  await s.submitWhen();
+  assert.equal(s.calls.at(-1).body.start_at, sleep.start_at);
 });
