@@ -86,3 +86,24 @@ def test_service_worker_cache_was_bumped() -> None:
     sw = (STATIC / "sw.js").read_text("utf-8")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 36
+
+
+def test_duplicates_only_has_its_own_summary_in_both_languages() -> None:
+    """#164: 0 added and n skipped reads "Nothing new to add: …", not "Added 0 sleeps"."""
+    for lang in ("en", "he"):
+        strings = _strings(lang)
+        assert "{n}" in strings["bulk.nothingNew"], lang
+        assert strings.get("bulk.nothingNew.one"), lang
+    assert _strings("en")["bulk.nothingNew.one"] == "Nothing new to add: 1 duplicate skipped."
+    assert _strings("en")["bulk.nothingNew"] == "Nothing new to add: {n} duplicates skipped."
+
+
+def test_the_long_sleep_question_under_the_buttons_is_amber() -> None:
+    """#164: "Is this right?" is a question, not an error: the footer line is amber (--warn)
+    when it says so, and stays a red `.error` line with role="alert" for a real problem."""
+    css = (STATIC / "styles.css").read_text("utf-8")
+    rule = re.search(r"#bulk-error\.is-warning\s*\{([^}]*)\}", css)
+    assert rule, "no amber rule for the Add several footer"
+    assert "color: var(--warn)" in rule.group(1)
+    html = (STATIC / "index.html").read_text("utf-8")
+    assert '<p class="error" id="bulk-error" role="alert">' in html

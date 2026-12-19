@@ -221,3 +221,59 @@ def test_send_close_and_save_stay_inside_a_small_screen(
 
     page.click("#more-account")
     assert_fits(page, "#name-form button[type=submit]", "account")
+
+
+def _color(page: Page, sel: str) -> str:
+    return str(page.locator(sel).evaluate("(el) => getComputedStyle(el).color"))
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_add_several_long_sleep_question_is_amber_and_duplicates_say_nothing_new(
+    app: App, lang: str
+) -> None:
+    """#164: "Is this right?" under the buttons is amber like the row, not red; a batch of
+    duplicates only says "Nothing new to add", never "Added 0 sleeps"."""
+    family = _family(app)
+    page = app.open(family.parent, width=360, lang=lang)
+    _day(page)
+    page.click("#manual-btn")
+    page.click("#manual-several")
+    row = page.locator("#bulk-rows .bulk-row").first
+    row.locator("[data-f=date]").fill(days_ago_at(2, 12).strftime("%Y-%m-%d"))
+    row.locator("[data-f=start]").fill("14:30")
+    row.locator("[data-f=end]").fill("14:15")
+    page.click("#bulk-save")
+    expect(page.locator(".bulk-warning")).to_be_visible()
+    expect(page.locator("#bulk-error")).not_to_be_empty()
+    expect(page.locator("#bulk-error")).to_have_attribute("role", "alert")
+    assert _color(page, "#bulk-error") == _color(page, ".bulk-warning")
+
+    # The same nap as the one already logged: a duplicate only.
+    row.locator("[data-f=date]").fill(days_ago_at(4, 12).strftime("%Y-%m-%d"))
+    row.locator("[data-f=start]").fill("09:00")
+    row.locator("[data-f=end]").fill("10:00")
+    page.click("#bulk-save")
+    summary = page.locator("#bulk-summary")
+    expect(summary).to_be_visible()
+    if lang == "en":
+        expect(summary).to_have_text("Nothing new to add: 1 duplicate skipped.")
+    expect(summary).not_to_contain_text("0")
+    assert not app.page_errors, app.page_errors
+
+
+def test_add_several_spring_gap_time_says_it_does_not_exist(app: App) -> None:
+    """#164: 02:30 -> 03:15 on Jerusalem's spring-forward night (27 Mar 2026): 02:30 doesn't
+    exist, so the row says so instead of "The wake-up must be after the sleep started"."""
+    family = _family(app)
+    page = app.open(family.parent, width=360)
+    page.click("#manual-btn")
+    page.click("#manual-several")
+    row = page.locator("#bulk-rows .bulk-row").first
+    row.locator("[data-f=date]").fill("2026-03-27")
+    row.locator("[data-f=start]").fill("02:30")
+    row.locator("[data-f=end]").fill("03:15")
+    page.click("#bulk-save")
+    expect(row.locator(".bulk-problem")).to_have_text(
+        "This time doesn't exist on the baby's clock (the clocks moved forward)."
+    )
+    assert not app.page_errors, app.page_errors

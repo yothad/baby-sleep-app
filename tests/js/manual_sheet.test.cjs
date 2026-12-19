@@ -17,7 +17,9 @@
 //   - a wake-up before the start is refused before sending, translated (#112), but an untouched
 //     sleep shorter than a minute can still be edited;
 //   - a server refusal with a code (a 409's `code`, a 422 problem's `type`) shows the app's own
-//     translated words, never the server's English (#112); one without a code shows as before.
+//     translated words, never the server's English (#112); one without a code shows as before;
+//   - a wake-up "before the start" only because a typed time is in the spring-forward gap says
+//     the time doesn't exist on the baby's clock (#164).
 // Run by tests/test_manual_sheet.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -57,7 +59,7 @@ const CODE = [
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),
   constBlock("BULK_PROBLEM_KEYS"),
-  ...["sleepRefusalText", "openManual", "onSaveManual"].map(topLevel),
+  ...["isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "openManual", "onSaveManual"].map(topLevel),
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
 
@@ -285,4 +287,26 @@ test("a refusal with a code the app doesn't know, or none, shows its own message
     await s.save();
     assert.equal(s.$("manual-error").textContent, error.message);
   }
+});
+
+test("a typed time in the spring gap: 'doesn't exist on the baby's clock', not 'after the start' (#164)", async () => {
+  const s = sandbox(OPENED);
+  s.ctx.state.baby.timezone = "Asia/Jerusalem"; // 27 Mar 2026: 02:00 -> 03:00
+  s.app.openManual();
+  s.form.start_at.value = "2026-03-27T02:30"; // doesn't exist: moves forward to 03:30
+  s.form.end_at.value = "2026-03-27T03:15";
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "import.err.clockGap");
+  assert.equal(s.calls.length, 0);
+  // The wake-up in the gap, before a real start: the same words.
+  s.form.start_at.value = "2026-03-27T03:45";
+  s.form.end_at.value = "2026-03-27T02:30";
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "import.err.clockGap");
+  // Real times the wrong way round keep the usual words.
+  s.form.start_at.value = "2026-03-27T04:00";
+  s.form.end_at.value = "2026-03-27T03:15";
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "bulk.err.endBeforeStart");
+  assert.equal(s.calls.length, 0);
 });
