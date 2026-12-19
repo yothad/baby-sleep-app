@@ -1774,9 +1774,9 @@ async function openWhen(sleepToEdit = null) {
   when.sleep = sleepToEdit || st.current;
   when.busy = false;
   // Bounds, so we can grey out options and explain the problem before asking the server.
-  // The server still checks overlaps and refuses a future *start*, but it doesn't yet refuse
-  // a future stop or edited start (#11). Our own future check uses the phone's clock, so a
-  // phone whose clock runs fast can still send one until #11 is fixed on the server.
+  // The server checks them too: it refuses an overlap and a future start, stop or edited
+  // start (#11, _reject_future in services/sleep.py). Our own future check uses the phone's
+  // clock, so a phone whose clock runs fast can still send one; the server then refuses it.
   if (when.mode === "stop") {
     when.earliest = new Date(st.current.start_at).getTime(); when.strict = true;
   } else {
