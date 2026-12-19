@@ -1935,3 +1935,25 @@ test("Log out anyway while a sync is running: the sync adds nothing back", async
   assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "the refused SLEEP isn't listed after Log out");
   assert.deepEqual(s.u2(), s.u2Before);
 });
+
+test("a tap that fails while Log out is running isn't kept under the person logging out", async () => {
+  // Today the Account sheet is only reached through another screen, which cancels the tap
+  // first (show() → cancelTap); this pins keepTap's own guard (review on #361), for the day
+  // Log out is reachable over Today.
+  const s = await queueOnMain();
+  let signedOut;
+  s.ctx.state.sb = { auth: { signOut: () => new Promise((r) => { signedOut = () => { s.ctx.state.me = null; r({ error: null }); }; }) } };
+  s.faults.push({ match: "/sleep/st", kind: "network" }, { match: "/sleep/st", kind: "network" },
+    { match: "/sleep?limit=2", kind: "network" }, { match: "/sleep/status", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  s.$("logout-btn").click(); await s.tick(); // nothing waiting yet: no question, signOut() pending
+  assert.equal(s.$("logout-dialog").open, false);
+  await s.fireCheck(); // the tap's last look fails too, while Log out is running
+  await press; await s.tick();
+  assert.deepEqual(s.queued(), [], "not kept");
+  signedOut(); await s.tick();
+  assert.ok(!("tapQueue" in s.store.data), "nothing of u1's on the phone");
+  assert.equal(s.ctx.state.loggingOut, false);
+});

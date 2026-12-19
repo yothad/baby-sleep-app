@@ -617,7 +617,8 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // So does the "Log out?" question (#261): it was for the person no longer signed in.
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -1642,10 +1643,13 @@ function withQueued(status) {
   return state.baby ? projectStatus(status, queuedTaps(state.baby.id)) : status;
 }
 /** Keep a big-button tap on the phone. False when it can't be kept (no tap time after the
- *  fast-clock fallback, nobody signed in, or a phone that stores nothing): the caller then
- *  says what it said before the queue existed. */
+ *  fast-clock fallback, nobody signed in, Log out running, or a phone that stores nothing):
+ *  the caller then says what it said before the queue existed. */
 function keepTap(tap) {
-  if (!state.me?.id || !tap.at) return false;
+  // Log out running: it has just deleted this person's taps (#261), so a tap failing meanwhile
+  // isn't kept either. Today the Account sheet is only reached through another screen, which
+  // cancels the tap first; this keeps it so if Log out is ever reachable over Today.
+  if (!state.me?.id || state.loggingOut || !tap.at) return false;
   // sleepId: the sleep on screen when WAKE UP was tapped (null when that sleep was itself
   // waiting on the phone: the sync names it once its SLEEP is sent).
   const item = tapQueue.add({ userId: state.me.id, babyId: tap.babyId, isSleeping: tap.isSleeping, at: tap.at,

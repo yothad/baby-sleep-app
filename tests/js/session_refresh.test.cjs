@@ -18,7 +18,8 @@
 //     nothing saved; this person's waiting taps and not-saved list are deleted from the phone,
 //     another person's stay (#261);
 //   - a forced sign-out (refresh token refused, a 401 for the new token) keeps the waiting taps
-//     and the not-saved list, so they sync after signing in again (#261);
+//     and the not-saved list, so they sync after signing in again, and closes the "Log out?"
+//     question if it was open (#261);
 //   - back to the app after hours: the session is refreshed before the API is called;
 //   - after a refresh failed for a temporary reason, supabase-js answers every refresh of that
 //     refresh token from a cached failure for 60 s, without sending anything (#114): "Try again"
@@ -67,7 +68,9 @@ const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: f
 const t = (key) => key;
 const screens = [];
 const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }, "view-log": { hidden: true },
-  "sleep-dialog": { open: false }, toast: { hidden: false }, "offline-retry": { disabled: false }, "offline-status": { textContent: "" } };
+  "sleep-dialog": { open: false }, toast: { hidden: false }, "offline-retry": { disabled: false }, "offline-status": { textContent: "" },
+  // The "Log out?" question (#261): a forced sign-out closes it.
+  "logout-dialog": { open: false, close() { this.open = false; } } };
 const $ = (id) => views[id];
 function show(view) { screens.push(view); }
 function cancelTap() {}
@@ -383,9 +386,11 @@ test("a forced sign-out (a 401 even for the new token) keeps the waiting taps an
   await w.connect();
   tapsOnThePhone(w);
   const before = { q: w.storage.get("tapQueue"), d: w.storage.get("droppedTaps") };
+  w.app.views["logout-dialog"].open = true; // the "Log out?" question was open meanwhile
   w.deactivated = true;
   await assert.rejects(w.app.api("/api/babies/b1/sleep/status"), (e) => e.status === 401);
   assert.equal(w.app.screens.at(-1), "auth: auth.err.loginAgain");
+  assert.equal(w.app.views["logout-dialog"].open, false, "the question doesn't stay over the log-in screen (QA on #361)");
   assert.equal(w.storage.get("tapQueue"), before.q, "kept, to sync after signing in again");
   assert.equal(w.storage.get("droppedTaps"), before.d);
 });
