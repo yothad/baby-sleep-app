@@ -12,6 +12,12 @@
 --   * never an id, an email, a name, any other date or free text.
 -- A later slice adds its tables below, with `CREATE TABLE IF NOT EXISTS`, and raises the
 -- schema version.
+--
+-- Changing a column of a table that is already on staging: `CREATE TABLE IF NOT EXISTS`
+-- skips a table that exists, so editing its definition here changes nothing there. Such a
+-- change needs its own statement below the table, safe to run any number of times
+-- (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS ...`, or an `ALTER` inside a `DO` block that
+-- first looks whether it is still needed), and a new schema version.
 
 -- The schema is created only when it is missing. Not `CREATE SCHEMA IF NOT EXISTS`:
 -- Postgres checks the right to create a schema before it looks whether one exists, and

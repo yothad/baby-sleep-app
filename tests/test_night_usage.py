@@ -596,6 +596,21 @@ def test_a_previous_record_that_does_not_fit_is_not_used(changes: dict[str, Any]
     assert nu.load_previous(listed, nu.parse_time("2026-12-17T00:00:00Z")) is None
 
 
+def test_a_comment_with_extreme_json_is_skipped_when_last_night_is_read() -> None:
+    """A huge number or very deep nesting in a comment's block is not a record, and never
+    stops the nightly report."""
+    good = comment("2026-12-16T01:00:00Z", nu.comment_body("old", previous_record()))
+    huge = "```json\n" + '{"kind": "night_usage", "n": ' + "9" * 5000 + "}\n```"
+    deep = "```json\n" + "[" * 100_000 + "]" * 100_000 + "\n```"
+    assert nu.record_from_text(huge) is None and nu.record_from_text(deep) is None
+    listed = [[good, comment("2026-12-16T02:00:00Z", huge), comment("2026-12-16T03:00:00Z", deep)]]
+    before = nu.parse_time("2026-12-17T00:00:00Z")
+    assert nu.load_previous(json.dumps(listed), before) == nu.load_previous(
+        json.dumps([[good]]), before
+    )
+    assert nu.load_previous("[" * 100_000 + "]" * 100_000, before) is None
+
+
 def test_the_scripts_label_rule_agrees_with_the_tables() -> None:
     """The script can't import the app, so it has its own copy of the rule: both must give
     the same label for a role and for a model, and every label the script lets through

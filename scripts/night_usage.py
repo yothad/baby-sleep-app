@@ -489,7 +489,7 @@ def record_from_text(text: str) -> dict[str, Any] | None:
     for block in reversed(_FENCED_JSON.findall(text)):
         try:
             obj = json.loads(block)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # broken JSON, a huge number, deep nesting
             continue
         if isinstance(obj, dict) and obj.get("kind") == RECORD_KIND:
             return obj
@@ -513,7 +513,7 @@ def load_previous(text: str, before: datetime) -> dict[str, Any] | None:
     """
     try:
         obj: Any = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         obj = None
     found: list[dict[str, Any] | None]
     if isinstance(obj, dict) and obj.get("kind") == RECORD_KIND:

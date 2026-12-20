@@ -25,6 +25,7 @@ from baby_sleep.project_metrics.agent_tokens import (
     RECORDS_ISSUE,
     AgentTokensRow,
     AgentTokensSource,
+    UsageRecord,
     counted_records,
     label,
     model_label,
@@ -205,6 +206,43 @@ def test_a_session_that_ran_a_cycle_is_not_counted_again_as_interactive(
     own = session_comment(tmp_path / "night" / "proj" / f"{NIGHT_SESSION}.jsonl")
     assert rows_of(night, own) == rows_of(night)
     assert {r.session_kind for r in rows_of(own)} == {"interactive"}  # alone, it counts
+
+
+def records(*comments: str) -> list[UsageRecord]:
+    found = [record_from_comment(c) for c in comments]
+    return [r for r in found if r is not None]
+
+
+def test_a_cycle_counted_twice_over_different_windows_is_one(tmp_path: Path) -> None:
+    """Step 7 run twice with a different ``--since``: two start times, the same session,
+    windows that overlap. The record that ends last is the one counted. Two nights of the
+    same session that don't overlap are two cycles."""
+    session_files(tmp_path, NIGHT_SESSION, "2026-12-17T23:42:10Z", {})
+    first = night_comment(tmp_path, "2026-12-17T23:42:00Z", "2026-12-18T01:00:00Z")
+    again = night_comment(tmp_path, "2026-12-17T23:30:00Z", "2026-12-18T01:30:00Z")
+    for order in ((first, again), (again, first)):
+        (row,) = rows_of(*order)
+        assert (row.messages, row.total_tokens) == (1, 1100)
+        assert counted_records(records(*order)) == records(again)
+    next_night = night_comment(tmp_path, "2026-12-18T23:42:00Z", "2026-12-19T01:00:00Z")
+    assert len(counted_records(records(first, next_night))) == 2
+    # an overlap without a shared session (two machines) is two cycles
+    session_files(tmp_path / "b", DAY_SESSION, "2026-12-17T23:50:00Z", {})
+    other = night_comment(tmp_path / "b", "2026-12-17T23:45:00Z", "2026-12-18T01:10:00Z")
+    assert rows_of(first, other)[0].messages == 2
+
+
+def test_counts_are_summed_as_whole_numbers() -> None:
+    """A day's sum above 2^53, where a float would round the last digit away."""
+    top = 10**12  # the most one row may hold
+    blocks = [
+        record_block(rows=one_row(input=top, output=0) * 200, session=f"{n:016x}")
+        for n in range(50)
+    ]
+    odd = record_block(rows=one_row(input=1, output=0), session="f" * 16)
+    (row,) = rows_of(*blocks, odd)
+    assert row.input_tokens == row.total_tokens == 10_000 * top + 1 > 2**53
+    assert float(row.input_tokens) != row.input_tokens  # a float can't hold it
 
 
 def test_a_session_that_starts_before_midnight_is_counted_on_its_start_day(

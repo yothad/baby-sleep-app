@@ -161,8 +161,13 @@ def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
     - The same session or cycle posted more than once (a session that was resumed and
       ended again, a script run twice) is counted once: the record that ends last wins,
       and of two that end together, the one posted last.
+    - A cycle is told by its start time. Two nightly records with different start times
+      that overlap in time and share a session are the same cycle counted over two
+      windows (step 7 run twice with a different ``--since``): the one that ends last
+      wins.
     - A session that ran a nightly cycle is already in the cycle's record, so that
-      session's own record is left out (the cycle's record names its sessions).
+      session's own record is left out whole (the cycle's record names its sessions).
+      What that session did outside the cycle's window is therefore not counted.
     """
     latest: dict[tuple[SessionKind, str], UsageRecord] = {}
     for record in records:  # oldest comment first
@@ -171,10 +176,24 @@ def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
             continue
         if key not in latest or record.until >= latest[key].until:
             latest[key] = record
-    in_a_cycle = {s for r in latest.values() if r.kind == "night_usage" for s in r.sessions}
-    return [
-        r for r in latest.values() if not (r.kind == "session_usage" and r.session in in_a_cycle)
+    nights: list[UsageRecord] = []
+    for record in sorted(
+        (r for r in latest.values() if r.kind == "night_usage"),
+        key=lambda r: r.until,
+        reverse=True,  # the record that ends last is looked at first, so it is the one kept
+    ):
+        if not any(_same_cycle(record, kept) for kept in nights):
+            nights.append(record)
+    in_a_cycle = {s for r in nights for s in r.sessions}
+    sessions = [
+        r for r in latest.values() if r.kind == "session_usage" and r.session not in in_a_cycle
     ]
+    return sorted(nights + sessions, key=lambda r: r.since)
+
+
+def _same_cycle(a: UsageRecord, b: UsageRecord) -> bool:
+    """Two nightly records that overlap in time and ran in a same session."""
+    return a.since <= b.until and b.since <= a.until and bool(set(a.sessions) & set(b.sessions))
 
 
 def label(value: str) -> str:
@@ -223,32 +242,33 @@ _SUMMED = ("messages", "input", "cache_read", "cache_write", "output", "thinking
 
 def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
     """Sum the records into rows per (day, session kind, role, model), in that order."""
-    sums: dict[tuple[date, SessionKind, str, str], dict[str, float]] = defaultdict(
-        lambda: defaultdict(float)
+    # Counts are summed as whole numbers (a float would round above 2^53); only the cost
+    # is a float.
+    sums: dict[tuple[date, SessionKind, str, str], dict[str, int]] = defaultdict(
+        lambda: defaultdict(int)
     )
+    costs: dict[tuple[date, SessionKind, str, str], float] = defaultdict(float)
     for record in records:
         for row in record.rows:
-            totals = sums[
-                (record.day, record.session_kind, label(row.role), model_label(row.model))
-            ]
+            key = (record.day, record.session_kind, label(row.role), model_label(row.model))
             for field in _SUMMED:
-                totals[field] += getattr(row, field)
-            totals["cost"] += row.cost_usd
+                sums[key][field] += getattr(row, field)
+            costs[key] += row.cost_usd
     return [
         AgentTokensRow(
             day=day,
             session_kind=kind,
             role=role,
             model=model,
-            messages=int(t["messages"]),
-            input_tokens=int(t["input"]),
-            cache_read_tokens=int(t["cache_read"]),
-            cache_write_tokens=int(t["cache_write"]),
-            output_tokens=int(t["output"]),
-            thinking_tokens=int(t["thinking"]),
+            messages=t["messages"],
+            input_tokens=t["input"],
+            cache_read_tokens=t["cache_read"],
+            cache_write_tokens=t["cache_write"],
+            output_tokens=t["output"],
+            thinking_tokens=t["thinking"],
             # Counted here, from its parts, so the definition is in one place.
-            total_tokens=int(t["input"] + t["cache_read"] + t["cache_write"] + t["output"]),
-            list_cost_usd=round(t["cost"], 6),
+            total_tokens=t["input"] + t["cache_read"] + t["cache_write"] + t["output"],
+            list_cost_usd=round(costs[(day, kind, role, model)], 6),
         )
         for (day, kind, role, model), t in sorted(sums.items())
     ]
