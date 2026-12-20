@@ -1,8 +1,8 @@
 """A fake Render API for the project-metrics tests (#382). No network.
 
-``FakeRender`` is an ``httpx.MockTransport`` handler that answers the three read-only
-calls of ``project_metrics/render.py``: the list of services, and the bandwidth and
-instance-count metrics of one service. Its shapes follow what that module assumes of
+``FakeRender`` is an ``httpx.MockTransport`` handler that answers the two read-only
+calls of ``project_metrics/render.py``: the bandwidth and instance-count metrics of one
+service. Its shapes follow what that module assumes of
 Render's API, which was **not** checked against the real one (see the module).
 """
 
@@ -14,7 +14,8 @@ import httpx
 from baby_sleep.project_metrics.render import RenderClient
 
 API_KEY = "rnd_test_key_value"
-SERVICE_IDS = {"baby-sleep": "srv-prod0001", "baby-sleep-staging": "srv-dev0001"}
+# The two services by environment, as the collector is told them.
+SERVICE_IDS = {"prod": "srv-prod0001", "dev": "srv-dev00001"}
 
 
 class FakeRender:
@@ -25,12 +26,12 @@ class FakeRender:
         self.bandwidth: dict[str, list[tuple[datetime, float]]] = {}
         self.instances: dict[str, list[tuple[datetime, float]]] = {}
         self.bandwidth_unit = "MB"
-        self.services = dict(SERVICE_IDS)
+        self.service_ids: dict[str, str | None] = dict(SERVICE_IDS)
         self.requests: list[httpx.Request] = []
         self.fail_with: int | None = None
 
     def client(self, api_key: str | None = API_KEY) -> RenderClient:
-        return RenderClient(api_key, transport=self.transport())
+        return RenderClient(api_key, self.service_ids, transport=self.transport())  # type: ignore[arg-type]
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self)
@@ -40,12 +41,6 @@ class FakeRender:
         if self.fail_with:
             return httpx.Response(self.fail_with, json={"message": "refused rnd_secret_body"})
         path = request.url.path.removeprefix("/v1")
-        if path == "/services":
-            listed = [
-                {"cursor": "c", "service": {"id": i, "name": n, "ownerId": "tea-1"}}
-                for n, i in self.services.items()
-            ] + [{"cursor": "d", "service": {"id": "srv-other", "name": "something-else"}}]
-            return httpx.Response(200, json=listed)
         if path == "/metrics/bandwidth":
             return self._series(request, self.bandwidth, self.bandwidth_unit)
         if path == "/metrics/instance-count":

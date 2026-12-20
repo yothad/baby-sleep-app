@@ -272,7 +272,7 @@ def fake_github_cli(github: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> Fake
     monkeypatch.setenv("GITHUB_TOKEN", "test-token-value")
     # The usage-by-service sources (#382) have their own tests
     # (test_project_metrics_usage.py); here they are left without their settings.
-    for name in (*READ_URL_VARIABLES.values(), "RENDER_API_KEY"):
+    for name in (*READ_URL_VARIABLES.values(), "RENDER_API_KEY"):  # no key: Render skipped
         monkeypatch.delenv(name, raising=False)
     return github
 

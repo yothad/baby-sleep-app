@@ -18,8 +18,11 @@
 #                                counts from (#382).
 #   METRICS_PROD_READ_DB_URL     PRODUCTION, the `metrics_reader` login: may read four
 #                                columns of `llm_calls` and nothing else (#382).
-#   RENDER_API_KEY               optional: a Render API key (#382). Without it the two
-#                                Render sources are skipped and the run stays green.
+#   RENDER_API_KEY               optional: a Render API key with "Monitoring: Read" only
+#                                (#382). Without it, or without the two service ids, the
+#                                two Render sources are skipped and the run stays green.
+#   RENDER_PRODUCTION_SERVICE_ID, RENDER_STAGING_SERVICE_ID
+#                                the ids (srv-...) of `baby-sleep` and `baby-sleep-staging`.
 # A source whose connection string is missing or wrong fails by itself: the others are
 # still written, its earlier rows stay, and the run ends red.
 #
@@ -75,6 +78,8 @@ jobs:
           METRICS_STAGING_READ_DATABASE_URL: ${{ secrets.METRICS_STAGING_READ_DB_URL }}
           METRICS_PROD_READ_DATABASE_URL: ${{ secrets.METRICS_PROD_READ_DB_URL }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_PRODUCTION_SERVICE_ID: ${{ secrets.RENDER_PRODUCTION_SERVICE_ID }}
+          RENDER_STAGING_SERVICE_ID: ${{ secrets.RENDER_STAGING_SERVICE_ID }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$METRICS_DATABASE_URL" ]; then

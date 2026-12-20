@@ -9,7 +9,6 @@ reference from the build session. What it assumes, each to be checked at the fir
 run (a wrong assumption makes the source fail with a short message; it can't write a
 wrong table, and the dashboard keeps its links to Render's own pages):
 
-- ``GET /v1/services`` lists the workspace's services as ``[{"service": {"id", "name"}}]``;
 - ``GET /v1/metrics/bandwidth`` and ``GET /v1/metrics/instance-count`` take ``resource``
   (the service id), ``startTime`` and ``endTime`` (RFC 3339), the second also
   ``resolutionSeconds``, and answer a list of series
@@ -20,12 +19,19 @@ wrong table, and the dashboard keeps its links to Render's own pages):
   "instances x sample length" gives its running hours;
 - Render keeps at least ``tuning.RENDER_RECOMPUTE_DAYS`` days of both.
 
+The key needs **Monitoring: Read** only (docs/MCP.md: a key with "Services: Read" could
+also read the services' environment variables, production's secrets among them). So the
+services aren't looked up by name: their ids (``srv-...``, in each service's URL on
+Render) are given as settings. Whether Render's metrics API accepts a key with only that
+right is part of what isn't verified.
+
 The API key is sent to ``api.render.com`` only, in the ``Authorization`` header, and
 only GET requests are made. Nothing here follows a URL that an answer names.
 """
 
+import re
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -41,8 +47,14 @@ from baby_sleep.project_metrics.collector import NotConfiguredError, SourceError
 RENDER_API = "https://api.render.com/v1"
 # The environment variable that holds the API key (the workflow's secret RENDER_API_KEY).
 API_KEY_VARIABLE = "RENDER_API_KEY"
-# Render's service name → the environment it serves (render.yaml).
-SERVICES: dict[str, Environment] = {"baby-sleep": "prod", "baby-sleep-staging": "dev"}
+# The environment variable that holds each service's id (the same names as the agents'
+# cloud environment uses, docs/MCP.md): ``baby-sleep`` is prod, ``baby-sleep-staging`` dev.
+SERVICE_ID_VARIABLES: dict[Environment, str] = {
+    "prod": "RENDER_PRODUCTION_SERVICE_ID",
+    "dev": "RENDER_STAGING_SERVICE_ID",
+}
+# What a Render service id looks like. Checked before it is sent anywhere.
+SERVICE_ID = re.compile(r"^srv-[a-z0-9]{6,40}$")
 
 # How many megabytes (decimal, like Render's own bandwidth numbers) one unit is.
 MEGABYTES_PER_UNIT: dict[str, Decimal] = {
@@ -82,32 +94,24 @@ class Series(_RenderModel):
     values: list[Point] = []
 
 
-class _Service(_RenderModel):
-    id: str
-    name: str
-
-
-class _ListedService(_RenderModel):
-    service: _Service
-
-
 class RenderClient:
-    """The three read-only GET calls the collector needs from Render's API."""
+    """The two read-only GET calls the collector needs from Render's API."""
 
     def __init__(
         self,
         api_key: str | None,
+        service_ids: Mapping[Environment, str | None],
         transport: httpx.BaseTransport | None = None,
         timeout: float = 30.0,
     ) -> None:
         self._configured = bool(api_key)
+        self._given_ids = dict(service_ids)
         headers = {"Accept": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         self._http = httpx.Client(
             base_url=RENDER_API, headers=headers, transport=transport, timeout=timeout
         )
-        self._service_ids: dict[Environment, str] | None = None
 
     def _get(self, path: str, params: dict[str, Any]) -> Any:
         if not self._configured:
@@ -124,19 +128,18 @@ class RenderClient:
             raise RenderError(f"Render: GET {path}: the answer isn't JSON") from e
 
     def service_ids(self) -> dict[Environment, str]:
-        """The id of each of the two services, by environment (asked once per client)."""
-        if self._service_ids is None:
-            path = "/services"
-            listed = self._parse(list[_ListedService], self._get(path, {"limit": 100}), path)
-            found = {
-                SERVICES[item.service.name]: item.service.id
-                for item in listed
-                if item.service.name in SERVICES
-            }
-            if len(found) != len(SERVICES):
-                raise RenderError(f"Render: GET {path}: a service of render.yaml is missing")
-            self._service_ids = found
-        return self._service_ids
+        """The id of each of the two services, by environment, from the settings."""
+        if not self._configured:
+            raise NotConfiguredError(f"{API_KEY_VARIABLE} is not set")
+        found: dict[Environment, str] = {}
+        for environment, variable in SERVICE_ID_VARIABLES.items():
+            service_id = (self._given_ids.get(environment) or "").strip()
+            if not service_id:
+                raise NotConfiguredError(f"{variable} is not set")
+            if not SERVICE_ID.fullmatch(service_id):
+                raise RenderError(f"Render: {variable} doesn't look like a service id (srv-...)")
+            found[environment] = service_id
+        return found
 
     def bandwidth(self, service_id: str, start: datetime, end: datetime) -> list[Series]:
         return self._series("/metrics/bandwidth", service_id, start, end, {})
@@ -195,8 +198,8 @@ class RenderHoursRow(RenderDayRow):
 class _RenderSource:
     """What the two Render sources share: optional, a short window, one series per service.
 
-    Optional: without ``RENDER_API_KEY`` the source is skipped, not failed (the key is
-    Yotam's choice, #382 "Needs your OK"). The window is short because Render keeps its
+    Optional: without ``RENDER_API_KEY`` or a service id the source is skipped, not failed
+    (the key is Yotam's choice, #382 "Needs your OK"). The window is short because Render keeps its
     metrics for a short time (``tuning.RENDER_RECOMPUTE_DAYS``).
     """
 

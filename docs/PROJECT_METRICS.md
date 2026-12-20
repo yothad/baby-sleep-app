@@ -7,8 +7,9 @@ The project dashboards in Grafana show how the **project** is running (agent tok
 Feature: #376, [PRD 0004](prd/0004-376-project-dashboards.md). Built in six slices; this page grows with each one.
 
 ```
-production DB ─┐  read-only, counts per day only (slices 4-5)
-staging DB    ─┼─► daily collector (GitHub Actions, ~06:10 UTC, #380) ─► staging DB, schema `metrics`
+production DB ─┐  read-only login, totals per day only (#382; slice 5 adds more)
+staging DB    ─┤  read-only login (#382)
+Render API    ─┼─► daily collector (GitHub Actions, ~06:10 UTC, #380) ─► staging DB, schema `metrics`
 GitHub API    ─┘                                                               │ read-only login
                                                                                ▼
                                      grafana/dashboards/*.json ──copy──►  Grafana Cloud (4 dashboards)
@@ -32,7 +33,8 @@ GitHub API    ─┘                                                            
 - **Labels hold only their fixed list** (#380): each label column has a database CHECK listing its values (`kind IN ('bug', 'feature', 'chore', 'analysis')`), and every `environment` column has `CHECK (environment IN ('prod', 'dev'))` (the test fails on a table without it). Two labels have no fixed list, because a new agent or model appears by itself: the agent **role** and the **model** of `agent_tokens` (#381). Their CHECK holds them to the shape of a label instead (letters, digits and `. _ : / + -`, at most 40 characters, never a space, `@`, a line break or 8 digits in a row), and anything else is written as `other`: by the script before a record is published, and again by the collector before a row is stored. The collector's tests also read the **values** stored in every label column and fail on one that looks like an email, a UUID, a long number or free text (`label_value_problems` in `project_metrics/schema.py`).
 - **Small numbers:** with two or three families, "2 active" still says something about known people. So only Yotam's Grafana account sees the dashboards; none is shared by public link or snapshot.
 - **A missing day** is a gap on a chart, not a zero, unless the definition says the source always answers (then a day with nothing is a real zero).
-- **Recomputed, not added up:** each collector run replaces the last 35 days it can recompute, so running twice gives the same rows and a missed day is filled the next day (#380; `tuning.METRICS_RECOMPUTE_DAYS`).
+- **Recomputed, not added up:** each collector run replaces the last 35 days it can recompute, so running twice gives the same rows and a missed day is filled the next day (#380; `tuning.METRICS_RECOMPUTE_DAYS`). Two kinds of number can't be recomputed that far (#382): a database's size can only be read "now", so each run writes today's value and leaves earlier days as they are; Render keeps a short history, so only the last 7 days are replaced (`tuning.RENDER_RECOMPUTE_DAYS`).
+- **Each environment's rows are replaced apart** (#382): when production can't be read, its earlier rows stay and staging's are still written (and the other way round).
 
 ## 2. Where the numbers live
 
@@ -40,6 +42,7 @@ GitHub API    ─┘                                                            
 - **Logins** (set up once by Yotam, [SETUP.md "Project dashboards"](SETUP.md#project-dashboards-grafana)):
   - `metrics_collector` owns `metrics`: creates its tables and writes them. No right on the app's tables.
   - `metrics_grafana` may only read `metrics`, nothing else, never write. It is the login of Grafana's data source `baby-sleep-metrics`, through Supabase's session pooler.
+  - `metrics_reader` (#382), one in **each** app database, reads the few columns the collector counts from, and nothing else: no right on `metrics`, no write. See "How the app databases are read" under Usage by service. It is a login of its own, never `metrics_collector`: the collector owns the schema Grafana reads, and a view it made there would run with its rights, so it must have none on the app's tables (a test checks that such a view is refused).
 - **Dashboards:** JSON files in [`grafana/dashboards/`](../grafana/dashboards/), copied to Grafana's folder "Baby Sleep project" by `uv run baby-sleep grafana-dashboards` (the files win over hand edits). Grafana reads the numbers live from `metrics` each time a dashboard opens.
 
 ## 3. The metrics
@@ -48,7 +51,7 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
-- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
 
 ### Code changes (dashboard 2)
 
@@ -117,7 +120,55 @@ On the dashboard: total tokens per day by role and by model, the same pair for l
 - A session that runs over several days is counted whole on its first day.
 
 ### Usage by service (dashboard 3)
-_Slice 4 (#382)._
+
+How much of each **free tier** is used per UTC day, so none runs out by surprise (rule 7: no paid services), with `prod` and `dev` apart. Added in #382. The limits are the constants of `src/baby_sleep/tuning.py` (each says where it comes from and when it was read); the dashboard file holds the same numbers and a test compares them. The same rules as `uv run baby-sleep usage`, which stays as it is: the counting code is shared (`services/usage.py`), the dashboard only adds the history and production.
+
+**LLM use** · stored in `metrics.llm_usage`, one row per day, environment, **provider** and **model** · code: `project_metrics/app_usage.py`.
+
+- **Calls** (`calls`) · chatbot answers that used an LLM: rows of the app's `llm_calls` table **with a model**, on the UTC day of `created_at`. An answer from the FAQ, the cache or the data alone has no model and isn't counted. An answer that failed the numbers check and was asked again is one call with the tokens of both requests, so calls can be a little below the provider's own count.
+- **Input tokens**, **output tokens** (`input_tokens`, `output_tokens`) · the sums of those rows. "Tokens" on the charts is the two together.
+- **Provider** (`provider`) · `llm_calls` stores the model only; the model's name decides the provider (`gpt-oss`, `llama`, `qwen` → `groq`; `gemini` → `gemini`; anything else → `other`, which has no limit to compare with). This is `provider_for` of `baby-sleep usage`, run without LLM settings.
+- **Model** (`model`) · the model name as stored, when it has the shape of a label (§1); otherwise `other`.
+- **Against the limits** · calls as a share of the provider's free daily requests (`GROQ_REQUESTS_PER_DAY` 1,000; `GEMINI_REQUESTS_PER_DAY` 250) and Groq's tokens as a share of `GROQ_TOKENS_PER_DAY` (200,000). Gemini has no daily token limit. Lines at 80% (`NEAR_LIMIT_SHARE`) and 100%.
+- **A lower bound:** a request the provider refused still counts against Groq's daily limit but leaves no call. Gemini resets its day at midnight Pacific time, not UTC, so its day is up to 8 hours off.
+- A day with no call has no row and no point: the database always answers, so that is a real zero.
+
+**Rate-limit refusals (429)** · `metrics.llm_rate_limits`, one row per day, environment and provider · **`dev` only**.
+
+- **Refusals** (`refusals`) · requests a provider refused with HTTP 429, counted from the text of `chat_traces.error` on the UTC day the trace was written (`rate_limits_in`, as in `baby-sleep usage`). A lower bound: the text is cut at 2,000 characters.
+- **Why not production:** they can only be counted by reading a free-text column of a table that holds parents' chat text, and the production login reads no free text (Yotam's answer on #382). Issue #396 asks that the app record a 429 as a plain count; production's refusals come with it.
+- The provider is the app's `LLM_PROVIDER_NAME` setting, lower-cased, when it has the shape of a label; otherwise `other`.
+
+**Database size** · `metrics.database_size`, one row per day and environment.
+
+- **Size** (`size_bytes`) · `pg_database_size` of the whole database **at the time of the collector's run** (about 06:10 UTC), against Supabase's free 500 MB (`DATABASE_LIMIT_BYTES`). One value per day: a second run the same day replaces it. History starts with the first run, and a day without a run has no row. Staging's size includes the `metrics` schema itself.
+
+**GitHub Actions run time** · `metrics.actions_minutes`, one row per day and **workflow** · no environment (about the repository) · code: `project_metrics/actions_minutes.py`.
+
+- **Runs** (`runs`) · the **finished** runs of the workflow that were created that UTC day, whatever their result. A run still waiting or going is counted by a later run of the collector.
+- **Minutes** (`minutes`) · their run time: from when the run started (its last attempt, if it was re-run) to when it finished. **Run time, not billed minutes:** GitHub bills each job rounded up to a whole minute and adds jobs that ran side by side, so a run with three parallel jobs bills more than its run time; and it bills nothing while the repository is public. Time spent waiting for a runner isn't counted.
+- **Workflow** (`workflow`) · the workflow's **file name** (`ci.yml`, `project-metrics.yml`), not its display name, which is free text. A run without a workflow file → `other`.
+- **The month's total** · the minutes added up from the 1st of the month (UTC), against GitHub's free 2,000 minutes a month for a private repository (`GITHUB_ACTIONS_MINUTES_PER_MONTH`).
+- Source: GitHub's REST API (`GET /actions/runs`, one request per day), with the workflow's own read-only token.
+
+**Render** · `metrics.render_bandwidth` and `metrics.render_hours`, one row per day and environment (`baby-sleep` is `prod`, `baby-sleep-staging` is `dev`) · code: `project_metrics/render.py`.
+
+- **Running hours** (`hours`) · how long the service was running that UTC day: Render's instance count, sampled every 5 minutes (`RENDER_SAMPLE_SECONDS`), each sample counted as "instances × 5 minutes". A free service that sleeps has no instance and adds nothing. Both services together against Render's free 750 hours a month (`RENDER_FREE_HOURS_PER_MONTH`).
+- **Bandwidth** (`megabytes`) · megabytes the service sent that UTC day, the sum of Render's bandwidth values of the day.
+- **Not verified yet (#382).** These two were built from memory of Render's public API reference, without a Render API key and without access to the reference: the request names, the shape of the answers, that a key with only Monitoring: Read may ask them, that an asleep service counts 0 instances, that a bandwidth value is the traffic of its own interval, and how many days Render keeps. `project_metrics/render.py` lists each assumption. If one is wrong the source fails with a short message (it can't write a wrong table) and the charts stay empty. **Until the first real run is checked against Render's own page, read these two charts as unconfirmed.**
+- **Optional:** without the `RENDER_API_KEY` secret (a key with Monitoring: Read only) and the two services' ids both are skipped and the run stays green. The services aren't looked up by name: that needs a key that can also read their environment variables. The dashboard has a link to Render's own usage page either way.
+- Only the last 7 days are recomputed; a day Render returned nothing for has no row.
+
+**Supabase egress** · not collected (out of scope of #382). The dashboard has a link to Supabase's usage page, where the project filter chooses production or staging. Limit: 5 GB a month (`SUPABASE_EGRESS_GB_PER_MONTH`).
+
+**How the app databases are read** (PRD answer 6b, [decision 0020](decisions/0020-agents-see-production-counts.md)):
+
+- **Production:** the login `metrics_reader` may `SELECT` four columns of `llm_calls`: `created_at`, `model`, `input_tokens`, `output_tokens`. No other column (so never `user_id`, `baby_id` or `sources`), no other table, no write. Its SQL (`project_metrics/reader_production.sql`) adds the login, that grant, and one row-level-security policy on `llm_calls` for this login alone: the app's tables have row level security on with no policy, which hides every row from every login but the owner, so without the policy the grant would read nothing. No table, view or function is added.
+- **What is asked of production:** totals per day and model (`llm_use_by_model`), and the database's size. Never a row. A database's size needs no right on any table.
+- **Staging:** its own `metrics_reader` (`reader_staging.sql`) with the same four columns, plus `chat_traces.created_at` and `chat_traces.error` for the 429s. Staging holds no real family.
+- Both logins start their sessions read-only, with a 30-second limit per query, and connect through Supabase's session pooler with TLS.
+- **In the workflow's public log:** each source's name and row count, or the kind of error. Never a count, a model name or a connection string.
+- **Before production's counts are on a dashboard**, sharing is off in Grafana (snapshots and public links; Yotam's answer on #388).
 
 ### User interaction (dashboard 4)
 _Slice 5 (#383)._

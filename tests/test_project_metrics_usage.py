@@ -587,7 +587,7 @@ def test_a_workflow_is_named_by_its_file_never_its_display_name() -> None:
 @pytest.fixture
 def render() -> FakeRender:
     fake = FakeRender()
-    prod, dev = SERVICE_IDS["baby-sleep"], SERVICE_IDS["baby-sleep-staging"]
+    prod, dev = SERVICE_IDS["prod"], SERVICE_IDS["dev"]
     fake.bandwidth = {
         prod: [(at(days_ago(1), 10), 1.5), (at(days_ago(1), 23), 0.25), (at(TODAY, 1), 2.0)],
         dev: [(at(days_ago(1), 12), 0.125)],
@@ -624,7 +624,7 @@ def test_render_is_only_read_and_the_key_goes_to_render_only(render: FakeRender)
     client = render.client()
     RenderBandwidthSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
     RenderHoursSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
-    assert len(render.requests) == 5  # the services once, then two metrics for two services
+    assert len(render.requests) == 4  # two metrics for two services
     for request in render.requests:
         assert request.method == "GET"
         assert str(request.url).startswith(f"{RENDER_API}/")
@@ -652,11 +652,20 @@ def test_render_errors_name_the_request_only(render: FakeRender) -> None:
     render.fail_with = 401
     with pytest.raises(RenderError) as failure:
         RenderHoursSource(render.client(), now=lambda: NOW).rows(days_ago(6), TODAY)
-    assert str(failure.value) == "Render: GET /services: 401"
-    render.fail_with = None
-    del render.services["baby-sleep-staging"]
-    with pytest.raises(RenderError, match=r"a service of render\.yaml is missing"):
+    assert str(failure.value) == "Render: GET /metrics/instance-count: 401"
+    assert "srv-" not in str(failure.value) and API_KEY not in str(failure.value)
+
+
+def test_render_needs_both_service_ids_and_checks_their_shape(render: FakeRender) -> None:
+    """The services aren't looked up by name: that needs a key that can also read their
+    environment variables. Their ids are settings, checked before anything is sent."""
+    render.service_ids["dev"] = None
+    with pytest.raises(NotConfiguredError, match="RENDER_STAGING_SERVICE_ID is not set"):
         RenderHoursSource(render.client(), now=lambda: NOW).rows(days_ago(6), TODAY)
+    render.service_ids["dev"] = "srv-x&resource=other"
+    with pytest.raises(RenderError, match="RENDER_STAGING_SERVICE_ID doesn't look like"):
+        RenderBandwidthSource(render.client(), now=lambda: NOW).rows(days_ago(6), TODAY)
+    assert render.requests == []
 
 
 def test_without_a_key_render_is_never_called(render: FakeRender) -> None:
@@ -837,6 +846,8 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
         assert secret_or_row not in result.output
 
     monkeypatch.setenv("RENDER_API_KEY", API_KEY)
+    monkeypatch.setenv("RENDER_PRODUCTION_SERVICE_ID", SERVICE_IDS["prod"])
+    monkeypatch.setenv("RENDER_STAGING_SERVICE_ID", SERVICE_IDS["dev"])
     monkeypatch.delenv("METRICS_PROD_READ_DATABASE_URL")
     result = CliRunner().invoke(cli.app, ["collect-metrics"])
     assert result.exit_code == 1
@@ -859,9 +870,11 @@ def test_workflow_gives_each_secret_to_the_collect_step_only() -> None:
         "METRICS_STAGING_READ_DATABASE_URL": "${{ secrets.METRICS_STAGING_READ_DB_URL }}",
         "METRICS_PROD_READ_DATABASE_URL": "${{ secrets.METRICS_PROD_READ_DB_URL }}",
         "RENDER_API_KEY": "${{ secrets.RENDER_API_KEY }}",
+        "RENDER_PRODUCTION_SERVICE_ID": "${{ secrets.RENDER_PRODUCTION_SERVICE_ID }}",
+        "RENDER_STAGING_SERVICE_ID": "${{ secrets.RENDER_STAGING_SERVICE_ID }}",
         "GITHUB_TOKEN": "${{ github.token }}",
     }
-    assert text.count("${{ secrets.") == 4  # no secret anywhere else
+    assert text.count("${{ secrets.") == 6  # no secret anywhere else
     assert "baby-sleep collect-metrics" in step["run"]
     assert "--dry-run" not in text  # a dry run prints rows; the log is public
     assert "env" not in job and "env" not in workflow

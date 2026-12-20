@@ -113,6 +113,9 @@ from baby_sleep.project_metrics.logins import (
 )
 from baby_sleep.project_metrics.render import API_KEY_VARIABLE as RENDER_API_KEY_VARIABLE
 from baby_sleep.project_metrics.render import (
+    SERVICE_ID_VARIABLES as RENDER_SERVICE_ID_VARIABLES,
+)
+from baby_sleep.project_metrics.render import (
     RenderBandwidthSource,
     RenderClient,
     RenderHoursSource,
@@ -619,7 +622,9 @@ def metrics_sources() -> list[MetricsSource]:
         for environment in ("dev", "prod")
     )
     render = RenderClient(
-        os.environ.get(RENDER_API_KEY_VARIABLE) or None, transport=render_transport()
+        os.environ.get(RENDER_API_KEY_VARIABLE) or None,
+        {env: os.environ.get(name) for env, name in RENDER_SERVICE_ID_VARIABLES.items()},
+        transport=render_transport(),
     )
     return [
         CodeChangesSource(github),
