@@ -6,6 +6,7 @@ import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings } from "/todaybars.js";
+import { noonUtc, typicalLine } from "/shared.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -187,20 +188,20 @@ const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric
 /** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
 const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 /** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
-const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-/** "2026-12-04" (a sleep day) -> "Fri". */
+const fmtSleepDay = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 /** "Wed 16" / "ד׳ 16": a day's name on the log's week bars (#312). Hebrew's own short form
  *  ("יום ד׳ ה-16") is too long for the bar's label at 320 px, so it takes the narrow weekday. */
 function fmtWeekdayDay(d) {
-  const date = new Date(`${d}T12:00:00Z`);
+  const date = noonUtc(d);
   if (lang() !== "he") return date.toLocaleDateString(locale(), { weekday: "short", day: "numeric", timeZone: "UTC" });
   return `${date.toLocaleDateString(locale(), { weekday: "narrow", timeZone: "UTC" })} ${date.getUTCDate()}`;
 }
 /** "Dec 10 – 16" / "10–16 בדצמ׳": the log's week, from its first to its last sleep day, in
  *  the language's own range format (#312). */
 const fmtWeekRange = (a, b) => new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short", timeZone: "UTC" })
-  .formatRange(new Date(`${a}T12:00:00Z`), new Date(`${b}T12:00:00Z`));
-const fmtWeekday = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
+  .formatRange(noonUtc(a), noonUtc(b));
+/** "2026-12-04" (a sleep day) -> "Fri". */
+const fmtWeekday = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
 const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
@@ -2103,7 +2104,7 @@ const dashCenter = () => (store.get("dashCenter") === "mean" ? "mean" : "median"
 /** The baby's calendar date today and yesterday, as "YYYY-MM-DD". */
 function calendarDays() {
   const today = dayKey(new Date().toISOString());
-  const y = new Date(`${today}T12:00:00Z`); y.setUTCDate(y.getUTCDate() - 1);
+  const y = noonUtc(today); y.setUTCDate(y.getUTCDate() - 1);
   return { today, yesterday: y.toISOString().slice(0, 10) };
 }
 
@@ -2162,11 +2163,12 @@ function dashboardHtml(data, unsaved = null) {
   const { today: calToday, yesterday } = calendarDays();
   const center = dashCenter();
   const showTypical = !!sum && sum.complete_days >= DASH_MIN_COMPLETE;
-  // "7-day median: …" / "7-day mean: …" under a number.
-  const typicalLine = (value) => t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days, value });
+  // "7-day median: …" / "7-day mean: …" under a number (shared.js). The translate function
+  // goes in wrapped, as for the trends screen: app.js only ever calls it (#9).
+  const typicalText = (value) => typicalLine((key, vars) => t(key, vars), center, sum.days, value);
   const typ = (key, fmt) => {
     const v = showTypical ? centers[key][center] : null;
-    return v == null ? "" : typicalLine(fmt(v));
+    return v == null ? "" : typicalText(fmt(v));
   };
   const parts = [];
 
@@ -2197,7 +2199,7 @@ function dashboardHtml(data, unsaved = null) {
     const title = today.date === calToday ? t("card.todaySoFar") : t("card.daySoFar", { day: fmtSleepDay(today.date) });
     const naps = day.naps_count ? t("card.napsValue", { n: day.naps_count, dur: fmtDur(day.nap_min_total) }) : t("card.noNaps");
     const napsTyp = showTypical && centers.naps_count[center] != null
-      ? typicalLine(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
+      ? typicalText(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
       : "";
     const stats = [dashStat(t("card.naps"), naps, napsTyp)];
     if (today.awake_since) {
@@ -2320,7 +2322,7 @@ function loadPlotly() {
 function trendsTick(d, days) {
   if (days === 0) return fmtSleepDay(d);
   if (days <= 7) return fmtWeekday(d);
-  return new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { day: "numeric", month: "short", timeZone: "UTC" });
+  return noonUtc(d).toLocaleDateString(locale(), { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 function openTrends() {

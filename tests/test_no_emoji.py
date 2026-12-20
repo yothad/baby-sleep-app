@@ -33,7 +33,15 @@ EMOJI = re.compile(
 # find on screen: they are text, not our icons (spec of #320).
 BROWSER_MENU_KEYS = {"install.samsung", "install.android"}
 # The screens' own files. Code comments may mention the old glyphs; they are not shown.
-CODE_FILES = ["index.html", "app.js", "trends.js", "summary.js", "todaybars.js", "nightmode.js"]
+CODE_FILES = [
+    "index.html",
+    "app.js",
+    "trends.js",
+    "shared.js",
+    "summary.js",
+    "todaybars.js",
+    "nightmode.js",
+]
 SVG = re.compile(r"<svg\b.*?</svg>", re.S)
 
 

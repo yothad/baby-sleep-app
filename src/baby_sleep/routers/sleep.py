@@ -50,7 +50,20 @@ def _conflict(e: svc.SleepError) -> SleepConflict:
     return SleepConflict(e)
 
 
+def rows_invalid(e: sleep_bulk.BulkRowsInvalid) -> HTTPException:
+    """A refused batch of rows ("Add several" or a file import) as a 422 whose ``detail`` lists
+    every problem by row (``SleepBulkProblem``). #129: both endpoints wrote it out."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=[p.model_dump() for p in e.problems],
+    )
+
+
 def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
+    """The sleep ``sleep_id`` when it is this baby's; else 404 "Sleep entry not found", the
+    same for a missing sleep and another baby's one, so nobody learns that another family's
+    sleep exists. One check for every router that takes a sleep's id (#129). The other
+    routers import it under this name: tests/test_auto_stop.py replaces it by name."""
     s = db.get(SleepSession, sleep_id)
     if s is None or s.baby_id != baby_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sleep entry not found")
@@ -166,10 +179,7 @@ def add_bulk(db: DB, access: WriteAccess, body: SleepBulkCreate) -> SleepBulkOut
     try:
         return sleep_bulk.add_bulk(db, access.baby, access.user, body.rows)
     except sleep_bulk.BulkRowsInvalid as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[p.model_dump() for p in e.problems],
-        ) from e
+        raise rows_invalid(e) from e
 
 
 @router.get("")
@@ -340,10 +350,7 @@ def import_file(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=[e.problem.model_dump()]
         ) from e
     except sleep_bulk.BulkRowsInvalid as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[p.model_dump() for p in e.problems],
-        ) from e
+        raise rows_invalid(e) from e
     if out.saved:
         response.status_code = status.HTTP_201_CREATED
     return out

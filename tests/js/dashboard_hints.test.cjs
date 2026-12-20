@@ -24,9 +24,10 @@ const vm = require("node:vm");
 const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
 const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 
-const { topLevel, constLine } = require("./helpers.cjs");
+const { topLevel, constLine, sharedJs } = require("./helpers.cjs");
 
 const CODE = [
+  sharedJs(),
   constLine("fmtSleepDay"),
   ...["escapeHtml", "fmtDur", "hintsHtml", "unsavedStop", "unsavedStopHtml"].map(topLevel),
   "globalThis.hintsHtml = hintsHtml;",
@@ -141,6 +142,7 @@ test("no note for a parent, for saved stops only, or when the hints didn't load"
 // The card itself (dashboardHtml), for the night case. Its helpers come from app.js; the
 // baby's clock and the mean/median choice are stubbed (UTC, median).
 const CARD_CODE = [
+  sharedJs(),
   "const tz = () => 'UTC';",
   "const dashCenter = () => 'median';",
   ...["DASH_MIN_COMPLETE", "fmtTime", "dayKey", "fmtHm", "fmtSleepDay", "fmtNum"].map(constLine),

@@ -37,7 +37,7 @@ are linked to this account automatically.
 
 import json
 import uuid
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -52,6 +52,7 @@ from baby_sleep.devtools import (
     DevError,
     add_fake_days,
     baby_for,
+    birth_date_for_age,
     ensure_app_user,
     ensure_auth_user,
     new_password,
@@ -217,7 +218,7 @@ def seed_test_user(
     password = password or new_password()
     try:
         auth_id = None if no_login else ensure_auth_user(s, email, password, "Test Parent")
-        birth = date.today() - timedelta(days=round(age_months * 30.4375))
+        birth = birth_date_for_age(date.today(), age_months)
         with get_sessionmaker()() as db:
             user, baby = ensure_app_user(db, email, "Test Parent", auth_id, birth)
             added, first, last = add_fake_days(db, baby, user, days, profile, seed=42)
@@ -297,7 +298,7 @@ def demo_setup(
                     account_type=AccountType.CONSULTANT.value,
                     reset_password=False,
                 )
-        birth = date.today() - timedelta(days=round(DEMO_AGE_MONTHS * 30.4375))
+        birth = birth_date_for_age(date.today(), DEMO_AGE_MONTHS)
         with get_sessionmaker()() as db:
             baby = DemoService(db).setup(birth, parent_id, cons_id, with_consultant=consultant)
             db.commit()

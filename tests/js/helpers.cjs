@@ -11,14 +11,16 @@
 //     from `const name = {` to the `};` at the start of a line;
 //   - helpers(): the whole "helpers" block of app.js (the formatters, escapeHtml, the
 //     baby-clock picker conversions...), from its `// ---------------- helpers` heading to the
-//     `// ---------------- sign-in session` heading, whatever the helpers in it are called.
+//     `// ---------------- sign-in session` heading, whatever the helpers in it are called;
+//   - sharedJs(): the code of static/shared.js (the helpers app.js imports from it, #129) with
+//     its `export` words taken out, so a sandbox can run it next to pieces of app.js.
 // They fail the test with "<name> not found in app.js" when the piece is missing, so a renamed
 // function shows up as a clear failure instead of a confusing error in the sandbox.
 //
 // For tests that check the English text on a fake page: EN (en.json), and t(key, vars) /
 // tn(key, n, vars) as i18n.js does them ({placeholders}; tn picks "<key>.one" for 1).
 //
-// Use: const { topLevel, constLine, constDecl, helpers } = require("./helpers.cjs");
+// Use: const { topLevel, constLine, constDecl, helpers, sharedJs } = require("./helpers.cjs");
 // Tested by tests/js/helpers.test.cjs.
 
 "use strict";
@@ -28,6 +30,7 @@ const path = require("node:path");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
 const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
+const SHARED_JS = fs.readFileSync(path.join(STATIC, "shared.js"), "utf8");
 const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 
 /**
@@ -66,6 +69,17 @@ function sourceHelpers(source, fileName) {
 
 const { topLevel, constLine, constDecl, helpers } = sourceHelpers(APP_JS, "app.js");
 
+/**
+ * The code of a module (`source`) as a plain script: each top-level `export ` is taken out, so
+ * `export function f` becomes `function f`. A sandbox runs pieces of app.js as a script, and
+ * the pieces that call an imported helper need the helper's code there too.
+ */
+function withoutExports(source) {
+  return source.replace(/^export /gm, "");
+}
+/** static/shared.js as a plain script (see withoutExports). */
+const sharedJs = () => withoutExports(SHARED_JS);
+
 /** An English string with its {placeholders} filled in; a missing key comes back as the key. */
 function t(key, vars = {}) {
   const s = EN[key] ?? key;
@@ -74,4 +88,4 @@ function t(key, vars = {}) {
 /** Like t, but takes "<key>.one" when n is 1 and en.json has it, as i18n.js's tn does. */
 function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
 
-module.exports = { STATIC, APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, t, tn };
+module.exports = { STATIC, APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, withoutExports, sharedJs, t, tn };

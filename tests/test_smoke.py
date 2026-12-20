@@ -31,6 +31,7 @@ pytestmark = pytest.mark.smoke
 SHELL = (
     "/",
     "/app.js",
+    "/shared.js",
     "/i18n.js",
     "/styles.css",
     "/locales/en.json",

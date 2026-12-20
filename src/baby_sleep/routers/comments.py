@@ -6,7 +6,8 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlalchemy.exc import IntegrityError
 
 from baby_sleep.deps import DB, ReadAccess
-from baby_sleep.models import Comment, SleepSession
+from baby_sleep.models import Comment
+from baby_sleep.routers.sleep import _get_owned
 from baby_sleep.schemas import CommentCreate, CommentOut
 from baby_sleep.services.comments import comment_out, comments_query
 
@@ -33,9 +34,7 @@ def list_comments(
 @router.post("", status_code=status.HTTP_201_CREATED)
 def add_comment(db: DB, access: ReadAccess, body: CommentCreate) -> CommentOut:
     if body.sleep_session_id is not None:
-        s = db.get(SleepSession, body.sleep_session_id)
-        if s is None or s.baby_id != access.baby.id:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sleep entry not found")
+        _get_owned(db, access.baby.id, body.sleep_session_id)
     c = Comment(
         baby_id=access.baby.id,
         sleep_session_id=body.sleep_session_id,
