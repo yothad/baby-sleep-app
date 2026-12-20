@@ -18,6 +18,7 @@
 --   3. one row-level-security policy per table, for this login only (the app's tables
 --      hide every row from any login but their owner otherwise).
 -- The last query lists whatever the login can reach beyond that: expect no rows.
+-- To take the login away again: `uv run baby-sleep metrics-reader-sql dev --remove`.
 
 BEGIN;
 
@@ -50,7 +51,8 @@ COMMIT;
 -- Any column it may read other than the ones granted; any write; any place it may create
 -- tables or schemas. (TEMP tables, which PUBLIC may create by default, aren't listed: they
 -- vanish with the session and hold nothing of the app's. Postgres's own catalogs
--- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed.)
+-- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed;
+-- they show each table's approximate row count and size, never its rows.)
 WITH allowed (table_name, column_name) AS (VALUES
     ('llm_calls', 'created_at'), ('llm_calls', 'model'),
     ('llm_calls', 'input_tokens'), ('llm_calls', 'output_tokens'),

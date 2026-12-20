@@ -27,7 +27,9 @@
 # still written, its earlier rows stay, and the run ends red.
 #
 # The repository is public, so this log is too: the command prints row counts per source
-# only, never a row, a URL or a secret.
+# only, never a row, a URL or a secret; for the sources that read an app database not even
+# the count (#382). Never run `collect-metrics --dry-run` here: it prints rows (the command
+# refuses it in GitHub Actions).
 name: Project metrics (daily, staging)
 
 on:

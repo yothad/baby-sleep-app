@@ -135,7 +135,7 @@ How much of each **free tier** is used per UTC day, so none runs out by surprise
 
 **Rate-limit refusals (429)** · `metrics.llm_rate_limits`, one row per day, environment and provider · **`dev` only**.
 
-- **Refusals** (`refusals`) · requests a provider refused with HTTP 429, counted from the text of `chat_traces.error` on the UTC day the trace was written (`rate_limits_in`, as in `baby-sleep usage`). A lower bound: the text is cut at 2,000 characters.
+- **Refusals** (`refusals`) · requests a provider refused with HTTP 429, counted from the text of `chat_traces.error` on the UTC day the trace was written (`rate_limit_errors`, as in `baby-sleep usage`). The text is matched inside the database; only the provider's name and a count come out, so the error text itself never leaves staging's database. A lower bound: the text is cut at 2,000 characters.
 - **Why not production:** they can only be counted by reading a free-text column of a table that holds parents' chat text, and the production login reads no free text (Yotam's answer on #382). Issue #396 asks that the app record a 429 as a plain count; production's refusals come with it.
 - The provider is the app's `LLM_PROVIDER_NAME` setting, lower-cased, when it has the shape of a label; otherwise `other`.
 
@@ -164,10 +164,16 @@ How much of each **free tier** is used per UTC day, so none runs out by surprise
 **How the app databases are read** (PRD answer 6b, [decision 0020](decisions/0020-agents-see-production-counts.md)):
 
 - **Production:** the login `metrics_reader` may `SELECT` four columns of `llm_calls`: `created_at`, `model`, `input_tokens`, `output_tokens`. No other column (so never `user_id`, `baby_id` or `sources`), no other table, no write. Its SQL (`project_metrics/reader_production.sql`) adds the login, that grant, and one row-level-security policy on `llm_calls` for this login alone: the app's tables have row level security on with no policy, which hides every row from every login but the owner, so without the policy the grant would read nothing. No table, view or function is added.
-- **What is asked of production:** totals per day and model (`llm_use_by_model`), and the database's size. Never a row. A database's size needs no right on any table.
+- **What is asked of production:** totals per day and model (`llm_use_by_model`), the database's size, and whether the login's policy is there. Never a row. A database's size needs no right on any table.
+- **What the production login could read, beyond what is asked** (the grant list is the limit, not the collector's code):
+  - **Rows, not only totals.** The four columns of **every** `llm_calls` row: one line per chatbot answer with its time to the microsecond, its model and its token counts. No user, no baby, no text. With two or three families, the times show when someone used the chatbot, without saying who. Only the collector's code keeps to daily totals; the database doesn't enforce it.
+  - **The size of every table.** Like any Postgres login it can read Postgres's own catalogs, which hold each table's approximate row count and size on disk (`pg_class`, `pg_stat_user_tables`). So it can see roughly how many users, babies, sleeps and chat messages exist. No rows, and Postgres can't switch this off for one login.
+  - **Who can use it.** The connection string is a repository secret, and GitHub gives a repository secret to any workflow on any branch pushed to the repository. `dev` has no branch protection and agents push workflow files. So whoever can push a branch (Yotam, and the agents' sessions) can reach what the login can reach: the two points above. "An agent never reads production directly" is a rule the agents follow, not something the setup enforces, unless the secrets move into a GitHub environment limited to `dev` (a question in #397).
+- **If the policy is missing** (never created, or dropped), the login reads no row and gets no error. The collector checks for it first (`require_visible_rows`) and fails, so production's earlier rows stay and the run ends red, instead of 35 days being replaced by nothing.
 - **Staging:** its own `metrics_reader` (`reader_staging.sql`) with the same four columns, plus `chat_traces.created_at` and `chat_traces.error` for the 429s. Staging holds no real family.
 - Both logins start their sessions read-only, with a 30-second limit per query, and connect through Supabase's session pooler with TLS.
-- **In the workflow's public log:** each source's name and row count, or the kind of error. Never a count, a model name or a connection string.
+- **In the workflow's public log:** each source's name and `written`, or the kind of error. For the sources that read an app database **no row count** either: the number of rows of `llm use (prod)` is the number of days and models with chatbot use, so two mornings' logs would tell whether production's chatbot was used yesterday. Never a model name or a connection string. `collect-metrics --dry-run`, which prints rows, refuses to run in GitHub Actions.
+- **Taking a login away:** `uv run baby-sleep metrics-reader-sql prod --remove` (or `dev`) prints the SQL; its first line (`ALTER ROLE metrics_reader NOLOGIN`) closes the door at once.
 - **Before production's counts are on a dashboard**, sharing is off in Grafana (snapshots and public links; Yotam's answer on #388).
 
 ### User interaction (dashboard 4)

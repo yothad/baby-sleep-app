@@ -969,7 +969,8 @@ def test_workflow_gives_each_secret_to_the_collect_step_only() -> None:
     }
     assert text.count("${{ secrets.") == 6  # no secret anywhere else
     assert "baby-sleep collect-metrics" in step["run"]
-    assert "--dry-run" not in text  # a dry run prints rows; the log is public
+    # A dry run prints rows and the log is public: no step runs one.
+    assert not any("--dry-run" in step.get("run", "") for step in job["steps"])
     assert "env" not in job and "env" not in workflow
     assert workflow["permissions"]["actions"] == "read"
 

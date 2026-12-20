@@ -17,6 +17,14 @@
 -- It creates no table, no view and no function. The daily collector asks this login for
 -- totals per day and model, never for rows (src/baby_sleep/services/usage.py,
 -- `llm_use_by_model`).
+--
+-- What the login COULD read, whatever the collector asks (docs/PROJECT_METRICS.md, "How
+-- the app databases are read"):
+--   * those four columns of EVERY row of `llm_calls`: when each chatbot answer was given
+--     (to the microsecond), its model and its tokens. No user, no baby, no text;
+--   * like any Postgres login, Postgres's own catalogs, which show every table's
+--     approximate number of rows and its size (not its rows).
+-- To take the login away again: `uv run baby-sleep metrics-reader-sql prod --remove`.
 -- The last query lists whatever the login can reach beyond that: expect no rows.
 
 BEGIN;
@@ -47,7 +55,8 @@ COMMIT;
 -- Any column it may read other than the ones granted; any write; any place it may create
 -- tables or schemas. (TEMP tables, which PUBLIC may create by default, aren't listed: they
 -- vanish with the session and hold nothing of the app's. Postgres's own catalogs
--- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed.)
+-- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed;
+-- they show each table's approximate row count and size, never its rows.)
 WITH allowed (table_name, column_name) AS (VALUES
     ('llm_calls', 'created_at'), ('llm_calls', 'model'),
     ('llm_calls', 'input_tokens'), ('llm_calls', 'output_tokens')
