@@ -495,6 +495,30 @@ This **replaces** the current data with the backup's. Only do it if the data is 
 
 The backup includes the migration version, so the next deploy carries on from the right place.
 
+### Task table (`tools/tasks.html`)
+Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub (PRD 0003 in `docs/prd/`, #374).
+
+**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 6).
+
+**Make the token** (once, 2 min; needed only to change milestones and priorities):
+1. GitHub → your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token (the "fine-grained token" link in the page's token window opens this form).
+2. Name: `task table`. Expiration: your choice (after it expires the page says the token was not accepted; make a new one).
+3. Repository access: **Only select repositories** → `baby-sleep-app`.
+4. Permissions → Repository permissions → **Issues: Read and write**. Nothing else (GitHub adds "Metadata: Read-only" by itself).
+5. Generate, copy the token, and in the page press **GitHub token…**, paste, **Save**. The top line now says "Editing on".
+
+The token is kept in that browser only (not in the repository, not in a password manager row of its own unless you want one) and is sent only to `api.github.com`. The worst someone holding it could do is edit, label or close issues of this repository. **Forget token** in the same window removes it from the browser; to cancel it everywhere, delete it on GitHub's token page.
+
+**The two yes/no columns** are calculated, not set by hand:
+- **This dev cycle: Yes** = the agents may build it in the next cycle: open, in the current milestone (the open one with the lowest number), with P1/P2/P3, and not waiting for triage, a decision or a spec ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)). Under a No the row says why.
+- **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished.
+
+**Triage from the table.** Giving a task a milestone and a priority is the triage: when a task has both after your choice, the page also removes its `needs-triage` label in the same change, so the agents may start it. A row that waits for triage says what is still missing ("choose a priority"). Choosing "— none —" never puts the label back.
+
+**Types.** `ui`, `bug` or `feature` from the label (a task with the label `ui` shows as ui even if it is also a bug); otherwise from the title ("docs: …", "refactor(x): …", "test: …", "ci: …", "ui: …", "Analysis …"); anything else is a chore. The label `ui` doesn't exist on GitHub yet: create it there the first time you want it.
+
+This page is a tool for running the project, not part of the phone app: it is in English only and made for a desktop screen, so the app's rules "English and Hebrew together" and "360 px first" don't apply to `tools/`. Its tests (`tests/e2e/test_task_table.py`) run against a simulated GitHub; agents never use a real token.
+
 ---
 
 ## Where secrets live (checklist)
@@ -514,6 +538,7 @@ The backup includes the migration version, so the next deploy carries on from th
 | `SENTRY_DSN` | optional | ✅ | – | – |
 | Supabase access token for the agents' MCP (`claude-agents-mcp`, [MCP.md](MCP.md)) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
+| GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write) | optional | – | – | the browser you open `tools/tasks.html` in |
 
 A secret that leaked (pasted in a chat, an issue or a screenshot)? Replace it the way [Replace the secrets pasted on 3 Dec](#replace-the-secrets-pasted-on-3-dec-s016) does: a new one, everywhere in its row above, a check, then revoke the old one.
 
