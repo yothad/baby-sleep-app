@@ -53,7 +53,10 @@ class PullRequest(_GitHubModel):
 
 
 class Comment(_GitHubModel):
+    """A comment and how its author relates to the repository (``OWNER``, ``NONE``, ...)."""
+
     body: str | None = None
+    author_association: str | None = None
 
 
 class ChangedFile(_GitHubModel):
@@ -112,6 +115,9 @@ class GitHubClient:
                 raise GitHubError(f"GET {path}: expected a list")
             yield items
             url = response.links.get("next", {}).get("url")
+            if url and httpx.URL(url).host != self._http.base_url.host:
+                # The token goes with every request: never to a host GitHub's answer names.
+                raise GitHubError(f"GET {path}: the next page is on another host")
             page_params = None  # the next page's URL already holds them
 
     def merged_pulls(self, base: str, since: datetime) -> list[PullRequest]:

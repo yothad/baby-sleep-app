@@ -112,7 +112,11 @@ from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
 from baby_sleep.timezones import canonical_timezone
 
-app = typer.Typer(help="Baby sleep log admin", no_args_is_help=True)
+# Never show local variables in a traceback: a command's locals may hold a connection
+# string or a token (#380, security review), and some logs are public.
+app = typer.Typer(
+    help="Baby sleep log admin", no_args_is_help=True, pretty_exceptions_show_locals=False
+)
 
 
 @app.command()
@@ -579,11 +583,15 @@ def collect_metrics(
     try:
         with connect(database_url) as conn:
             results = Collector(conn, metrics_sources()).run(today)
-    except psycopg.Error as e:
-        # Never the message: it may quote the connection string.
-        typer.echo(
-            f"The metrics database failed ({type(e).__name__}): nothing was collected.", err=True
+    except Exception as e:
+        # Only the error's type, never its message: a database or library message may
+        # quote the connection string, and the workflow's log is public.
+        what = (
+            "The metrics database failed"
+            if isinstance(e, psycopg.Error)
+            else "The collector stopped"
         )
+        typer.echo(f"{what} ({type(e).__name__}): nothing was collected.", err=True)
         raise typer.Exit(1) from e
     for result in results:
         if result.ok:

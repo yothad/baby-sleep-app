@@ -23,7 +23,7 @@ from baby_sleep.project_metrics.code_changes import (
     kind_from_title,
     links_prd,
 )
-from baby_sleep.project_metrics.github import GitHubError
+from baby_sleep.project_metrics.github import GitHubClient, GitHubError
 from tests.fake_github import FakeGitHub, FakePR
 
 FIRST_DAY, LAST_DAY = date(2026, 11, 16), date(2026, 12, 20)
@@ -92,10 +92,12 @@ def test_rounds_count_the_comments_not_the_numbers_written_in_them() -> None:
         "Review: changes requested (round 1)",
         "Review: approve",
         "A note that mentions Review: later in the line",
-        "QA rounds: none needed",  # not "QA: passed" / "QA: failed"
+        "QA rounds: none needed",  # not "QA: pass..." / "QA: fail..."
+        "**QA: reproduced** (the bug, before the fix)",  # a QA line without a verdict
+        "QA: pass (head 1a2b3c)",  # the short form QA also writes (#350, #359)
     ]
     assert count_marked(comments, REVIEW_MARKERS) == 2
-    assert count_marked(comments, QA_MARKERS) == 1
+    assert count_marked(comments, QA_MARKERS) == 2
 
 
 def test_closed_issues_reads_githubs_closing_keywords() -> None:
@@ -217,3 +219,31 @@ def test_github_refusing_raises_an_error_that_names_no_secret(github: FakeGitHub
     with pytest.raises(GitHubError) as error:
         CodeChangesSource(github.client()).rows(FIRST_DAY, LAST_DAY)
     assert str(error.value) == "GET /repos/example/repo/pulls: 403"
+
+
+def test_only_the_owners_members_and_collaborators_comments_are_rounds(
+    github: FakeGitHub,
+) -> None:
+    """The repository is public: a stranger's "Review: approve" or "QA: passed" isn't a
+    round (#380, security review)."""
+    github.prs = [
+        FakePR(1, "fix(log): one", utc(10), comments=[
+            ("Review: approve", "NONE"),
+            ("QA: passed", "CONTRIBUTOR"),
+            ("Review: changes requested (round 1)", "COLLABORATOR"),
+            ("Review: approve", "MEMBER"),
+            ("QA: failed", "OWNER"),
+        ]),
+    ]  # fmt: skip
+    (row,) = CodeChangesSource(github.client()).rows(FIRST_DAY, LAST_DAY)
+    assert (row.review_rounds, row.qa_rounds) == (2, 1)
+
+
+def test_a_next_page_on_another_host_is_refused(github: FakeGitHub) -> None:
+    """The token goes with every request, so a Link header naming another host isn't
+    followed."""
+    github.next_page_host = "evil.example.com"
+    client = GitHubClient(repository="example/repo", token="t", transport=github.transport())
+    with pytest.raises(GitHubError, match="the next page is on another host"):
+        CodeChangesSource(client).rows(FIRST_DAY, LAST_DAY)
+    assert {r.url.host for r in github.requests} == {"api.github.com"}

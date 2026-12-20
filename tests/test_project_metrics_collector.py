@@ -143,16 +143,21 @@ def test_a_source_that_fails_while_writing_leaves_nothing_half_written(
     admin: psycopg.Connection, github: FakeGitHub
 ) -> None:
     """The delete and the inserts are one transaction: a failed insert undoes the delete.
-    The other source is still written, before and after."""
+
+    The broken source runs last, so nothing writes the table after it: without the
+    transaction its delete would leave the table empty. The good source before it is
+    still written.
+    """
     good = CodeChangesSource(github.client())
     Collector(admin, [good]).run(TODAY)
     before = table_rows(admin)
-    sources: list[MetricsSource] = [BrokenSource(), good]
+    assert before
+    sources: list[MetricsSource] = [good, BrokenSource()]
     results = Collector(admin, sources).run(TODAY)
     assert table_rows(admin) == before
     assert [(r.name, r.ok, r.error) for r in results] == [
-        ("broken", False, "UniqueViolation"),  # the type only: never a row or a URL
         ("code changes", True, None),
+        ("broken", False, "UniqueViolation"),  # the type only: never a row or a URL
     ]
 
 
@@ -310,6 +315,29 @@ def test_command_with_an_unreachable_database_names_no_url(
     assert result.exit_code == 1
     assert "The metrics database failed (OperationalError)" in result.output
     assert "pa55word" not in result.output and "127.0.0.1" not in result.output
+
+
+def test_command_names_only_the_type_of_any_other_error(
+    fake_github_cli: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not only database errors: any error's message may quote the connection string."""
+    marker = "postgresql://metrics_collector:SECRET-MARKER@pooler.example.com/postgres"
+
+    def broken_connect(database_url: str) -> None:
+        raise RuntimeError(f"could not use {marker}")
+
+    monkeypatch.setattr(cli, "connect", broken_connect)
+    monkeypatch.setenv("METRICS_DATABASE_URL", marker)
+    result = CliRunner().invoke(cli.app, ["collect-metrics"])
+    assert result.exit_code == 1
+    assert "The collector stopped (RuntimeError): nothing was collected." in result.output
+    assert "SECRET-MARKER" not in result.output
+
+
+def test_tracebacks_never_show_local_variables() -> None:
+    """A traceback in a public log must not print a command's locals (a connection
+    string, a token): set on the app, not left to Typer's default."""
+    assert cli.app.pretty_exceptions_show_locals is False
 
 
 def test_dry_run_prints_rows_without_a_database(

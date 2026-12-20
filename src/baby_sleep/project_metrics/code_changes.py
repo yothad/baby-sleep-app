@@ -8,7 +8,8 @@ merged into ``dev``:
   are all under ``docs/analysis/`` is an analysis; anything else is a chore (PRD 0004,
   answer 3; decision 0017);
 - **review rounds**: its comments whose first line starts with ``Review:``; **QA rounds**:
-  those starting ``QA: passed`` or ``QA: failed``. Leading ``#``, ``*`` and spaces are
+  those starting ``QA: pass`` or ``QA: fail`` (``passed``/``failed`` included). Only
+  comments by the owner, members and collaborators count. Leading ``#``, ``*`` and spaces are
   skipped (``## Review: approve``, ``**QA: passed**``). The comments that exist are
   counted, not the round number written in them (#372 has "round 1" and "approve": 2);
 - **from a PRD**: the issue it closes (``Closes #n``) links a file under ``docs/prd/``.
@@ -46,7 +47,13 @@ KIND_OF_TYPE: dict[str, Kind] = {"fix": "bug", "feat": "feature"}
 # or italics (*) and spaces.
 LEADING_DECORATION = re.compile(r"^[#*\s]+")
 REVIEW_MARKERS = ("review:",)
-QA_MARKERS = ("qa: passed", "qa: failed")
+# "pass" and "fail" also cover "passed" and "failed"; QA wrote "QA: pass (head ...)" too.
+# A "QA:" line without a verdict ("QA: reproduced") isn't a round.
+QA_MARKERS = ("qa: pass", "qa: fail")
+# Only comments by people with a role in the repository count as rounds: the repository
+# is public, so anyone could otherwise add "Review: approve" to a PR (#380, security
+# review). GitHub's ``author_association`` of the comment says it.
+COUNTED_AUTHORS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
 # GitHub's closing keywords followed by an issue number in the same repository
 # ("Closes #380", "fixes: #12"). https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue
@@ -181,7 +188,11 @@ class CodeChangesSource:
             # Only PRs that aren't fix/feat need their files: fewer requests.
             files = self.github.changed_files(pr.number)
             kind = "analysis" if is_analysis(f.filename for f in files) else "chore"
-        bodies = [c.body for c in self.github.comments(pr.number)]
+        bodies = [
+            c.body
+            for c in self.github.comments(pr.number)
+            if c.author_association in COUNTED_AUTHORS
+        ]
         return MergedPR(
             day=day,
             kind=kind,

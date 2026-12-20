@@ -27,7 +27,9 @@ class FakePR:
     merged_at: datetime | None
     base: str = "dev"
     body: str = ""
-    comments: list[str] = field(default_factory=list)
+    # A comment is its text (written by the repository's owner) or (text, GitHub's
+    # author_association), e.g. ("Review: approve", "NONE") for a stranger.
+    comments: list[str | tuple[str, str]] = field(default_factory=list)
     files: list[str] = field(default_factory=lambda: ["src/baby_sleep/app.py"])
     updated_at: datetime | None = None  # defaults to merged_at
 
@@ -57,6 +59,7 @@ class FakeGitHub:
         self.page_size = page_size  # small, so the tests go through several pages
         self.requests: list[httpx.Request] = []
         self.fail_with: int | None = None
+        self.next_page_host: str | None = None  # a Link "next" URL on another host
 
     def client(self) -> GitHubClient:
         return GitHubClient(repository=REPO, token="test-token", transport=self.transport())
@@ -74,7 +77,10 @@ class FakeGitHub:
             return self._list_pulls(request)
         if len(parts) == 3 and parts[0] == "issues" and parts[2] == "comments":
             pr = self._pr(int(parts[1]))
-            return self._json([{"body": c, "user": {"login": "x"}} for c in pr.comments])
+            pairs = [(c, "OWNER") if isinstance(c, str) else c for c in pr.comments]
+            return self._json(
+                [{"body": b, "author_association": a, "user": {"login": "x"}} for b, a in pairs]
+            )
         if len(parts) == 3 and parts[0] == "pulls" and parts[2] == "files":
             pr = self._pr(int(parts[1]))
             return self._json([{"filename": f, "status": "added"} for f in pr.files])
@@ -99,6 +105,8 @@ class FakeGitHub:
         headers = {}
         if page * self.page_size < len(prs):
             next_url = request.url.copy_merge_params({"page": str(page + 1)})
+            if self.next_page_host:
+                next_url = next_url.copy_with(host=self.next_page_host)
             headers["Link"] = f'<{next_url}>; rel="next"'
         return httpx.Response(200, content=json.dumps(chunk), headers=headers)
 
