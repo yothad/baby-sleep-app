@@ -528,6 +528,29 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 
 This page is a tool for running the project, not part of the phone app: it is in English only and made for a desktop screen, so the app's rules "English and Hebrew together" and "360 px first" don't apply to `tools/`. Its tests (`tests/e2e/test_task_table.py`) run against a simulated GitHub; agents never use a real token.
 
+### Project dashboards (Grafana)
+Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent tokens, code changes, free-tier use and how the app is used, production and staging apart (#376, [PRD 0004](prd/0004-376-project-dashboards.md)). Only you see them. What each number means: [PROJECT_METRICS.md](PROJECT_METRICS.md). The numbers live in a `metrics` schema in the **staging** database; production gets nothing new.
+
+**Once, after #379 is merged into `dev` (about 15 min).** Agents can't do these steps: they need your Supabase and Grafana accounts.
+
+1. **Make the SQL** (your PC, in the repository after `git pull` on `dev`): `uv run baby-sleep metrics-staging-sql`. It prints two new passwords first: save both in your password manager (`metrics_collector`, `metrics_grafana`); they aren't shown again. Below them is the SQL. It holds only each password's hash (a SCRAM verifier), so the passwords never reach Supabase's query history or logs.
+2. **Run it on staging** (never production): Supabase → the **staging** project → SQL Editor → paste everything the command printed below the passwords → Run. The last result is a check: it lists anything either login could reach beyond its limits, and should be **empty** ("Success. No rows returned"). If it shows rows, stop and paste them into the PR. Rows for `extensions.pg_stat_statements` or `pg_stat_statements_info` (if any) are Postgres's own statistics view, not app data, and it hides other logins' queries; paste them anyway, so they can be checked.
+   - It creates the two logins, the `metrics` schema (owned by `metrics_collector`) and its first table. `metrics_grafana` may only read `metrics`.
+   - Don't add `metrics` to Settings → API → **Exposed schemas**: the app's API never serves it.
+   - Running it a second time fails at the first line ("role already exists") and changes nothing.
+3. **Find the session pooler's address** (Grafana Cloud reaches databases over IPv4; Supabase's direct address is IPv6 only on the free plan): staging project → **Connect** → **Session pooler**. Note the host (like `aws-0-eu-central-1.pooler.supabase.com`), the port (`5432`) and the user, which reads `postgres.<project-ref>`.
+4. **Add the data source in Grafana** (needs your Admin login; the agents' service account can't): `https://tinymonorail3193.grafana.net` → Connections → Data sources → **Add new data source** → PostgreSQL:
+   - **Name:** `baby-sleep-metrics` (exactly: the dashboards find their data source by this name)
+   - **Host URL:** `<pooler host>:5432` · **Database name:** `postgres`
+   - **Username:** `metrics_grafana.<project-ref>` (the pooler's user with `postgres` replaced) · **Password:** the `metrics_grafana` password from step 1
+   - **TLS/SSL Mode:** try **`verify-full`** first (encrypted, and Grafana checks it is really Supabase). Supabase → the staging project → Database settings → **SSL configuration** → **Download certificate**; in Grafana set **TLS/SSL Method** to "Certificate content" and paste the file's text into **TLS/SSL Root Certificate**. If "Save & test" then fails with a certificate error (the session pooler may use another certificate), switch to **`require`** (still encrypted, the certificate isn't checked) and clear the certificate field.
+   - **Max open connections:** `2` (the login allows 5)
+   - **Save & test** → "Database Connection OK".
+5. **Look:** Dashboards → folder **Baby Sleep project** → **0. It works (metrics connection)**: it shows **1** (the schema version). "No data" or a red corner means step 2 or 4 needs a look; the red corner's message says which.
+6. **Keep the `metrics_collector` password** for the next slice (#380): it becomes the GitHub Actions secret of the daily collector.
+
+**Changing a dashboard.** The files in `grafana/dashboards/` are the source. A change is a PR; after it merges into `dev`, the session that merged it runs `uv run baby-sleep grafana-dashboards` (or `--dry-run` first to see what would change). A chart you change by hand in Grafana is overwritten at the next copy: to keep it, export its JSON (Share → Export) into the file in a PR, without Grafana's `id` and `version` lines.
+
 ---
 
 ## Where secrets live (checklist)
@@ -548,6 +571,9 @@ This page is a tool for running the project, not part of the phone app: it is in
 | Supabase access token for the agents' MCP (`claude-agents-mcp`, [MCP.md](MCP.md)) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write, 30 days) | optional | – | – | the browser you open `tools/tasks.html` in (readable by other local HTML files; if leaked, delete it on GitHub first) |
+| Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ from #380 (the collector) | – |
+| Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |
+| Grafana token for the agents (`claude-dashboards`, Editor) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 
 A secret that leaked (pasted in a chat, an issue or a screenshot)? Replace it the way [Replace the secrets pasted on 3 Dec](#replace-the-secrets-pasted-on-3-dec-s016) does: a new one, everywhere in its row above, a check, then revoke the old one.
 
