@@ -2,8 +2,10 @@
 
 #132: users.password_hash is left over from the app's old built-in login. Sign-in has
 been Supabase Auth since 90e0d1d46f65 (which made the column nullable), and nothing in
-the app reads or writes it, so it goes. No copy of the values is kept: they are hashes
-of passwords no longer used, and keeping them is the greater risk.
+the app reads or writes it, so it goes. The app keeps no copy of the values: they are
+hashes of passwords no longer used, and keeping them is the greater risk. (On Postgres,
+DROP COLUMN only marks the column dropped: the old bytes stay in each row's storage until
+the row is rewritten, and in backups taken before the drop. SQL can't reach them.)
 
 Batch mode: Postgres runs a plain ALTER TABLE ... DROP COLUMN, while SQLite (before 3.35)
 can't drop a column, so batch mode rebuilds users without it. env.py turns foreign keys
