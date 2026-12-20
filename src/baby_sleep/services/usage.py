@@ -34,8 +34,9 @@ provider served it (``provider_for``); without LLM settings, known model names d
 (``MODEL_NAME_PROVIDERS``). Calls from an unknown model show as "Other", which has no
 limit to compare with, and the table prints a warning line about them.
 
-The limits below are the providers' published free-tier numbers. They change from time to
-time: each constant says where it comes from and when it was read; update it there.
+The limits are the providers' published free-tier numbers. They change from time to
+time: each constant in ``tuning.py`` says where it comes from and when it was read; update
+it there.
 """
 
 import enum
@@ -51,43 +52,20 @@ from sqlalchemy.orm import Session
 from baby_sleep.config import Settings
 from baby_sleep.models import ChatTrace, LLMCall
 
-# ---- Limits (read December 2026; check the linked pages when a number looks off) ----
-
-# Supabase free plan: 500 MB database per project.
-# https://supabase.com/pricing  (also docs/LLM_LEARNING_PLAN.md, "Supabase free tier limits")
-# The page doesn't say whether "MB" means 1,000,000 or 1,048,576 bytes. We use the smaller
-# (decimal MB, 500,000,000 bytes), so the warning comes early rather than late; the table
-# shows MB in the same decimal unit.
-DATABASE_LIMIT_BYTES = 500 * 1000 * 1000
-
-# Groq free plan, model openai/gpt-oss-120b (the model in render.yaml): 1,000 requests and
-# 200,000 tokens per day (and 30 requests / 8,000 tokens per minute, see
-# docs/CHATBOT_NOTES.md §4; per-minute limits aren't checked here).
-# https://console.groq.com/docs/rate-limits  (limits differ per model)
-GROQ_REQUESTS_PER_DAY = 1_000
-GROQ_TOKENS_PER_DAY = 200_000
-
-# Gemini API free tier, Flash models: about 250 requests per day; no daily token limit
-# (only per minute). https://ai.google.dev/gemini-api/docs/rate-limits  (differs per model)
-# UNCERTAIN: Google has cut its free daily quotas more than once, and the limit depends on
-# the exact model in LLM_FALLBACK_MODEL. Check the rate-limits page above (or the AI Studio
-# usage page) for that model and lower this number if it's smaller.
-GEMINI_REQUESTS_PER_DAY = 250
-GEMINI_TOKENS_PER_DAY: int | None = None
-
-# Not readable here without an API token, so only shown in the reminder line:
-# Render free plan: 750 free instance hours per month per workspace (production and
-# staging share them; a sleeping service uses none). https://render.com/docs/free
-RENDER_FREE_HOURS_PER_MONTH = 750
-# GitHub Free, private repository: 2,000 Actions minutes per month.
-# https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions
-GITHUB_ACTIONS_MINUTES_PER_MONTH = 2_000
-# Supabase free plan: 5 GB egress per month. https://supabase.com/pricing
-SUPABASE_EGRESS_GB_PER_MONTH = 5
-
-# Our own choice, not a provider number: warn at 80%, leaving time to decide before a tier
-# runs out.
-NEAR_LIMIT_SHARE = 0.8
+# The limits: the providers' free-tier numbers and the "near" share live in tuning.py, each
+# with where it comes from and when it was read (#152). Imported under the same names, so
+# ``from baby_sleep.services.usage import NEAR_LIMIT_SHARE`` keeps working.
+from baby_sleep.tuning import (
+    DATABASE_LIMIT_BYTES,
+    GEMINI_REQUESTS_PER_DAY,
+    GEMINI_TOKENS_PER_DAY,
+    GITHUB_ACTIONS_MINUTES_PER_MONTH,
+    GROQ_REQUESTS_PER_DAY,
+    GROQ_TOKENS_PER_DAY,
+    NEAR_LIMIT_SHARE,
+    RENDER_FREE_HOURS_PER_MONTH,
+    SUPABASE_EGRESS_GB_PER_MONTH,
+)
 
 
 @dataclass(frozen=True)

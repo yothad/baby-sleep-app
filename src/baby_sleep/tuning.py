@@ -8,7 +8,13 @@ deploy.
 What belongs here: numbers that tune how the app behaves and that someone may reasonably
 want to adjust, but that are the same on every server. Secrets and anything that differs
 between staging and production stay in ``config.py`` (environment variables).
+
+Some values are also importable under their old names from the module that uses them
+(``services/usage.py``, ``sleepstats/rules.py``, ``schemas.py``, ``services/sleep_import.py``),
+so code and tests that import them from there keep working (#152). They are defined only here.
 """
+
+from datetime import time
 
 # ---------- sign-in ----------
 
@@ -69,7 +75,28 @@ AUTO_STOP_NO_AGE = (3 * 60 + 30, 13 * 60)
 # fix the end); later lets a forgotten resettle run on into the day.
 AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 
+# ---------- notes on a sleep ----------
+
+# The longest note a sleep may have, however it is written: the SLEEP button, the "Add a
+# sleep" form, editing a sleep, "Add several" and an uploaded file (a longer note in a file
+# is cut to this length, with a warning). Unit: characters. Safe range: 500 to 5,000. Lower
+# refuses notes parents already wrote (an edit of such a sleep would fail until the note is
+# shortened); higher makes the log, the export and the weekly summary longer. The app has its
+# own copies that must change with it: maxlength="2000" in static/index.html and in
+# static/app.js (otherwise a parent can type a note the server then refuses with a 422), and
+# the "up to 2000 characters" text of the Excel template in services/export.py.
+NOTES_MAX = 2000
+
 # ---------- adding several sleeps at once, and uploading a file of them (#38) ----------
+
+# The most rows one "Add several" request may carry, and the most new sleeps one uploaded
+# file may add. Enough for a month of a paper log at 6 sleeps a day (about 180 rows), the
+# largest gap the feature is meant to fill; the whole batch is still checked and saved in
+# one transaction in well under a second, and the answer stays short enough to read row by
+# row. The app's "+ Add row" stops at the same number (BULK_MAX_ROWS in static/app.js;
+# tests/test_bulk_screen.py keeps them equal), so change both. Unit: rows (sleeps).
+# Safe range: 50 to 500; keep it below IMPORT_MAX_FILE_ROWS. Higher means longer saves.
+BULK_MAX_ROWS = 200
 
 # A sleep longer than this is flagged "Is this right?" before it is saved, on the "Add
 # several" form and in the preview of an uploaded file. It catches a typo such as 14:30 →
@@ -81,7 +108,7 @@ AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 BULK_LONG_SLEEP_MIN = 16 * 60
 
 # The most sleeps one uploaded file may have, duplicates included. Only the new ones count
-# toward the 200 a file may add (BULK_MAX_ROWS in schemas.py), so a whole export can be
+# toward the 200 a file may add (BULK_MAX_ROWS above), so a whole export can be
 # uploaded back, while a file of junk still can't keep the server busy (Yotam's decision on
 # #182). About a year of sleeps. Unit: rows (sleeps, the header not counted). Safe range:
 # 500 to 3,000; keep IMPORT_MAX_SHEET_ROWS above it. Higher means longer checks and more
@@ -208,3 +235,119 @@ TYPICAL_RANGES_IN_PRODUCTION = True
 # in the log" for the rest, so the page, its print-out and the email stay a reasonable size
 # (50 short comments still print on a few A4 pages). Unit: comments. Safe range: 20 to 100.
 WEEKLY_COMMENTS_MAX = 50
+
+# ---------- sleep numbers: what counts as night, nap or waking (docs/SLEEP_METRICS.md) ----------
+
+# These are the defaults of ``DayNightRules`` in sleepstats/rules.py (the rules themselves
+# live there). They are modelling decisions, each explained with its alternatives in
+# docs/SLEEP_METRICS.md §1-§2 (the "Setting" column names the field). Clock times are local
+# times in the baby's time zone. After changing any of them, rebuild the stored numbers:
+# `uv run baby-sleep recompute-stats` (on staging and production too, after the deploy),
+# and update the table in SLEEP_METRICS.md §2.
+
+# Rule 1: the night window, 19:00-07:00 (Yotam, 5 Dec 2026, #10). Any sleep that touches it
+# counts entirely as night. NIGHT_END is also the sleep-day cut (SLEEP_METRICS §1): a sleep
+# starting before it belongs to the previous evening's night. The app's own copies must
+# change with them: NIGHT_START_H / NIGHT_END_H in static/nightmode.js and DAY_START_HOUR in
+# static/todaybars.js (no test checks that DAY_START_HOUR matches).
+# Safe range: start 18:00-21:00, end 05:00-08:00.
+NIGHT_START = time(19, 0)
+NIGHT_END = time(7, 0)
+
+# Rule 3: a late catnap (starting between NAP_IF_STARTS_BEFORE and NIGHT_START) is night
+# only if it lasts past this time, or if the night's next sleep starts within
+# CATNAP_LINK_GAP_MIN minutes of it ending (Yotam, 6 Dec). Otherwise it is the day's last
+# nap. Safe range: a time between NIGHT_START and about 20:30; gap 0-60 minutes.
+CATNAP_NIGHT_IF_ENDS_AFTER = time(19, 30)
+CATNAP_LINK_GAP_MIN = 30
+
+# Rule 4a: a sleep starting between EARLY_NAP_FROM and NIGHT_END is an early-morning nap,
+# not "back to sleep", if the baby had been awake at least EARLY_NAP_MIN_AWAKE_MIN minutes,
+# counted from the later of the night's last sleep ending and EARLY_NAP_FROM (Yotam, 6 Dec).
+# Safe range: 03:00-06:00; 30-120 minutes.
+EARLY_NAP_FROM = time(4, 0)
+EARLY_NAP_MIN_AWAKE_MIN = 60
+
+# Rule 5: a sleep starting before this time is a nap, even if it runs past NIGHT_START.
+# Safe range: 15:00-18:00, before NIGHT_START.
+NAP_IF_STARTS_BEFORE = time(17, 0)
+
+# Rule 7: a night whose last sleep ends before this time (next morning) is flagged
+# "unusual" (e.g. asleep 19:00-23:00, then awake until morning). Safe range: 02:00-05:00.
+UNUSUAL_IF_NIGHT_ENDS_BEFORE = time(4, 0)
+
+# The windows summarised for the chatbot and the dashboard, in sleep days, each ending with
+# the last completed night (SLEEP_METRICS §7). Windows up to PER_DAY_MAX_WINDOW days are
+# shown day by day; longer ones as medians and means. Safe to change: add or remove
+# windows (keep 7 and 30: the week comparison and the trends screen read them, and the
+# chatbot's questions name them); PER_DAY_MAX_WINDOW 1-7. The longest window also sets how
+# far back the last completed night is looked for (LAST_NIGHT_SEARCH_DAYS in rules.py).
+WINDOWS: tuple[int, ...] = (1, 2, 3, 7, 14, 30)
+PER_DAY_MAX_WINDOW = 3
+
+# ---------- week comparison: "about the same" or a real change (#34, SLEEP_METRICS §10) ----------
+
+# The defaults of ``StableThresholds`` in sleepstats/rules.py. A change is reported when it
+# reaches the threshold ("at least"), so exactly 30 min of night sleep is reported, 29 min
+# is "about the same". Defaults from Yotam (5 and 6 Dec 2026) until the analysis in #37
+# gives real ones; update the table in SLEEP_METRICS.md §10 with them.
+
+# Night sleep and total sleep: a fixed number of minutes (#97). Safe range: 10-60.
+STABLE_NIGHT_TOTAL_MIN = 30
+# Daytime (nap) sleep: reported only when the change reaches *both* these minutes and this
+# percentage of the earlier period's value (#34). Safe range: 5-45 minutes, 0-30 %.
+STABLE_DAYTIME_MIN = 15
+STABLE_DAYTIME_PCT = 10
+# Bedtime and wake time, minutes. Safe range: 5-45.
+STABLE_CLOCK_MIN = 15
+# Wakings per night. Safe range: 0.25-2.
+STABLE_WAKINGS_PER_NIGHT = 0.5
+# A period is compared only when at least this share of its days is complete, so a week
+# with 2 logged nights doesn't read as "bedtime 40 min later": 0.5 means 4 of 7 days, 15 of
+# 30. A share from 0 to 1. Safe range: 0.3-0.8. Lower compares sparser weeks; higher hides
+# the comparison for families who skip a few days.
+STABLE_MIN_COMPLETE_SHARE = 0.5
+
+# ---------- free-tier limits for `baby-sleep usage` (#43, services/usage.py) ----------
+
+# The providers' published free-tier numbers, read December 2026. They change from time to
+# time: check the linked page when a number looks off and update it here. Changing them
+# changes only the usage report, never the app.
+
+# Supabase free plan: 500 MB database per project.
+# https://supabase.com/pricing  (also docs/LLM_LEARNING_PLAN.md, "Supabase free tier limits")
+# The page doesn't say whether "MB" means 1,000,000 or 1,048,576 bytes. We use the smaller
+# (decimal MB, 500,000,000 bytes), so the warning comes early rather than late; the table
+# shows MB in the same decimal unit. Unit: bytes.
+DATABASE_LIMIT_BYTES = 500 * 1000 * 1000
+
+# Groq free plan, model openai/gpt-oss-120b (the model in render.yaml): 1,000 requests and
+# 200,000 tokens per day (and 30 requests / 8,000 tokens per minute, see
+# docs/CHATBOT_NOTES.md §4; per-minute limits aren't checked here).
+# https://console.groq.com/docs/rate-limits  (limits differ per model)
+GROQ_REQUESTS_PER_DAY = 1_000
+GROQ_TOKENS_PER_DAY = 200_000
+
+# Gemini API free tier, Flash models: about 250 requests per day; no daily token limit
+# (only per minute), hence None. https://ai.google.dev/gemini-api/docs/rate-limits
+# (differs per model)
+# UNCERTAIN: Google has cut its free daily quotas more than once, and the limit depends on
+# the exact model in LLM_FALLBACK_MODEL. Check the rate-limits page above (or the AI Studio
+# usage page) for that model and lower this number if it's smaller.
+GEMINI_REQUESTS_PER_DAY = 250
+GEMINI_TOKENS_PER_DAY: int | None = None
+
+# Not readable by the report without an API token, so only shown in its reminder line:
+# Render free plan: 750 free instance hours per month per workspace (production and
+# staging share them; a sleeping service uses none). https://render.com/docs/free
+RENDER_FREE_HOURS_PER_MONTH = 750
+# GitHub Free, private repository: 2,000 Actions minutes per month.
+# https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions
+GITHUB_ACTIONS_MINUTES_PER_MONTH = 2_000
+# Supabase free plan: 5 GB egress per month. https://supabase.com/pricing
+SUPABASE_EGRESS_GB_PER_MONTH = 5
+
+# Our own choice, not a provider number: a line is marked "near" its limit from this share
+# on, leaving time to decide before a tier runs out. A share from 0 to 1. Safe range:
+# 0.5-0.95. Lower warns earlier (and more often); higher leaves less time to act.
+NEAR_LIMIT_SHARE = 0.8

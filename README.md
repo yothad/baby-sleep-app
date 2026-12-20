@@ -124,7 +124,8 @@ src/baby_sleep/
   deps.py            current user + per-baby access checks (the one choke point)
   timezones.py       which baby timezone names are accepted
   tuning.py          fixed values that may need tuning (token clock leeway, auto-stop limits,
-                     when the app asks about the log)
+                     when the app asks about the log, night/nap and week-comparison
+                     numbers, row and note limits, free-tier limits)
   routers/           HTTP endpoints (me, babies + members + invitations, sleep, questions
                      about the log, comments, stats, chat)
   services/          business logic: family rules, sleep log (one or several at once),
