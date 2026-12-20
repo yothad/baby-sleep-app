@@ -1460,26 +1460,32 @@ def test_an_answer_cannot_make_a_link_or_a_request_go_elsewhere(board: Board) ->
 # A "Yes" row can be marked to be built first: the label `do-first` on the issue.
 
 YES_ROWS = [10, 11, 12, 21, 22, 26]
+# 21 is an untriaged S1: a "Yes" without the switch (it is fixed immediately anyway).
+SWITCH_ROWS = [10, 11, 12, 22, 26]
+S1_MARKED = "Marked to start the next cycle; an S1 is fixed immediately anyway"
 SKIPPED = "Marked to start the next cycle, but the agents skip it while this is No"
 
 
 def test_start_with_this_is_offered_on_yes_rows_only(board: Board) -> None:
     """#385 Done when, line 1: a row that says "This dev cycle: Yes" has the "Start with this"
-    switch, a "No" row and a closed task don't; without a token it is off."""
+    switch, a "No" row and a closed task don't; without a token it is off. An untriaged S1
+    has none either (Yotam, 20 Dec): it is built immediately, the mark would change nothing."""
     board.github.issues[30]["labels"].append({"name": "do-first"})  # closed: nothing is said
     board.open()
     page = board.page
     switches = page.locator('#rows input[type="checkbox"]')
     with_switch = switches.evaluate_all("boxes => boxes.map(b => b.closest('tr').dataset.number)")
-    assert sorted(int(n) for n in with_switch) == YES_ROWS
+    assert sorted(int(n) for n in with_switch) == SWITCH_ROWS
     assert page.locator('#rows input[type="checkbox"]:enabled').count() == 0
     assert page.locator('#rows input[type="checkbox"]:checked').count() == 0
     assert board.cycle(30) == "No"
     assert "to start with" not in board.summary()
 
     board.save_token(TOKEN)
-    assert page.locator('#rows input[type="checkbox"]:enabled').count() == len(YES_ROWS)
+    assert page.locator('#rows input[type="checkbox"]:enabled').count() == len(SWITCH_ROWS)
     expect(board.first_switch(11)).not_to_be_checked()
+    assert board.cycle(21) == "Yes\nS1: fixed immediately"
+    assert board.first_switch(21).count() == 0
     assert board.first_switch(14).count() == 0  # "No: not the current milestone"
     assert board.first_switch(30).count() == 0
 
@@ -1506,20 +1512,13 @@ def test_start_with_this_sets_and_removes_the_label_and_nothing_else(board: Boar
     expect(board.first_switch(11)).to_be_checked()
     assert "6 planned for this dev cycle (1 to start with)" in board.summary()
 
-    # An untriaged S1 is a "Yes" too; marking it doesn't triage it.
-    board.first_switch(21).click()
-    board.settled()
-    assert board.github.labels(21) == {"bug", "S1", "needs-triage", "do-first"}
-    assert board.cycle(21) == "Yes\nS1: fixed immediately\nStarts the next cycle"
-    assert "(2 to start with)" in board.summary()
-
     board.first_switch(11).click()
     board.settled()
     assert board.github.labels(11) == {"feature", "P2"}
     assert board.github.writes[-1]["body"] == {"labels": ["feature", "P2"]}
     assert board.cycle(11) == "Yes"
     expect(board.first_switch(11)).not_to_be_checked()
-    assert len(board.github.writes) == 3
+    assert len(board.github.writes) == 2
     assert board.notice().inner_text() == ""
 
 
@@ -1551,6 +1550,37 @@ def test_marked_tasks_come_first_and_can_be_filtered(board: Board) -> None:
     board.page.locator("thead tr.titles th").nth(CYCLE).click()  # sorted by the column
     assert board.numbers()[:2] == [12, 11]  # marked first (then newest first)
     assert set(board.numbers()[2:6]) == set(YES_ROWS) - {11, 12}
+
+
+def test_the_mark_never_triages(board: Board) -> None:
+    """#385 "nothing else on the issue changes": a task with a milestone, a priority,
+    `needs-triage` and the mark keeps `needs-triage` when the mark is removed (only a milestone
+    or priority choice, or "Mark as triaged", triages). The same for an untriaged S1 that got
+    the label by hand on GitHub: the page says the mark changes nothing and only removes it."""
+    for number in (16, 21):
+        board.github.issues[number]["labels"].append({"name": "do-first"})
+    board.open(TOKEN)
+    assert board.cycle(16) == f"No\nwaiting for triage\n{SKIPPED}"
+    assert board.row(16).get_by_role("button").all_inner_texts() == [
+        "Mark as triaged",
+        "Remove the mark",
+    ]
+    board.row(16).get_by_role("button", name="Remove the mark").click()
+    board.settled()
+    assert board.github.labels(16) == {"P2", "needs-triage"}
+    assert board.github.writes[-1]["body"] == {"labels": ["P2", "needs-triage"]}
+    assert board.cycle(16) == "No\nwaiting for triage"
+    assert board.github.issues[16]["milestone"] == M1
+
+    assert board.cycle(21) == f"Yes\nS1: fixed immediately\n{S1_MARKED}"
+    assert board.first_switch(21).count() == 0
+    assert "to start with" not in board.summary()  # the S1 is built anyway: not counted
+    board.row(21).get_by_role("button", name="Remove the mark").click()
+    board.settled()
+    assert board.github.labels(21) == {"bug", "S1", "needs-triage"}
+    assert board.cycle(21) == "Yes\nS1: fixed immediately"
+    assert len(board.github.writes) == 2
+    assert board.notice().inner_text() == ""
 
 
 def test_a_marked_task_that_is_no_says_the_agents_skip_it(board: Board) -> None:
@@ -1587,7 +1617,7 @@ def test_a_marked_task_that_is_no_says_the_agents_skip_it(board: Board) -> None:
     ("refusal", "reason"),
     [
         ((403, "Resource not accessible by personal access token"), "Resource not accessible"),
-        ((422, "Validation Failed"), 'If the label "do-first" doesn\'t exist'),
+        ((422, "Validation Failed"), 'Validation Failed. If the label "do-first" doesn\'t exist'),
         (None, "could not reach GitHub"),
     ],
     ids=["no-permission", "label-refused", "no-connection"],
@@ -1666,3 +1696,57 @@ def test_start_with_this_while_saving_and_by_keyboard(board: Board) -> None:
     board.settled()
     assert board.github.labels(26) == {"P3"}
     expect(board.first_switch(26)).to_be_focused()
+
+
+def test_only_the_box_and_its_words_switch(board: Board) -> None:
+    """QA on #389: a click in the empty space to the right of "Start with this" (the column is
+    wider than the words) must not mark the task; a click on the words does."""
+    board.open(TOKEN)
+    label = board.row(11).locator("label.first")
+    words = label.bounding_box()
+    cell = board.cell(11, CYCLE).bounding_box()
+    assert words and cell
+    assert cell["width"] - words["width"] > 40  # there is empty space to miss into
+    board.page.mouse.click(cell["x"] + cell["width"] - 14, words["y"] + words["height"] / 2)
+    board.settled()
+    expect(board.first_switch(11)).not_to_be_checked()
+    assert board.github.writes == []
+
+    board.page.mouse.click(words["x"] + words["width"] - 6, words["y"] + words["height"] / 2)
+    board.settled()
+    assert board.github.labels(11) == {"feature", "P2", "do-first"}
+
+
+def test_focus_after_a_link_that_disappears_by_keyboard(board: Board) -> None:
+    """QA on #386 and #389: "Mark as triaged" and "Remove the mark" are gone once they worked.
+    By keyboard the focus then goes to what is left in that cell, else to the row's priority,
+    not to the top of the page."""
+    for number in (14, 16):
+        board.github.issues[number]["labels"].append({"name": "do-first"})
+    board.open(TOKEN)
+
+    board.row(14).get_by_role("button", name="Remove the mark").focus()
+    board.page.keyboard.press("Enter")
+    board.settled()
+    assert board.github.labels(14) == {"P1"}
+    expect(board.priority_select(14)).to_be_focused()
+
+    board.row(16).get_by_role("button", name="Remove the mark").focus()
+    board.page.keyboard.press("Enter")
+    board.settled()
+    expect(board.row(16).get_by_role("button", name="Mark as triaged")).to_be_focused()
+    board.page.keyboard.press("Enter")
+    board.settled()
+    assert board.github.labels(16) == {"P2"}
+    expect(board.first_switch(16)).to_be_focused()
+
+    # A link that is still there after a refusal keeps the focus.
+    board.github.issues[14]["labels"].append({"name": "do-first"})
+    board.page.get_by_role("button", name="Reload").click()
+    board.wait_loaded()
+    board.github.refuse_writes = (403, "Resource not accessible by personal access token")
+    board.row(14).get_by_role("button", name="Remove the mark").focus()
+    board.page.keyboard.press("Enter")
+    board.settled()
+    assert "#14 was not changed" in board.notice().inner_text()
+    expect(board.row(14).get_by_role("button", name="Remove the mark")).to_be_focused()
