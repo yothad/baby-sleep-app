@@ -166,11 +166,11 @@ LONG_NUMBER_PATTERN = re.compile(r"[0-9]{8,}")
 def label_value_problem(value: str) -> str | None:
     """Why a label value could hold a person or free text, or None when it is fine."""
     if not LABEL_VALUE_PATTERN.match(value):
-        return "characters a label from a fixed list never has"
+        return "has characters a label from a fixed list never has"
     if UUID_PATTERN.search(value):
         return "looks like a UUID"
     if LONG_NUMBER_PATTERN.search(value):
-        return "a long number (an id or a phone number?)"
+        return "is a long number (an id or a phone number?)"
     return None
 
 
@@ -185,7 +185,7 @@ def label_value_problems(conn: psycopg.Connection) -> list[str]:
         if column.data_type != LABEL_TYPE:
             continue
         # Names come from Postgres's own catalog (above), quoted as identifiers.
-        query = sql.SQL("SELECT DISTINCT {col} FROM {schema}.{table}").format(
+        query = sql.SQL("SELECT DISTINCT {col} FROM {schema}.{table} ORDER BY 1").format(
             col=sql.Identifier(column.name),
             schema=sql.Identifier(column.schema),
             table=sql.Identifier(column.table),

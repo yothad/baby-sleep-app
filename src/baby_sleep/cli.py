@@ -538,6 +538,11 @@ def github_transport() -> httpx.BaseTransport | None:
     return None
 
 
+def metrics_today() -> date:
+    """Today's UTC day, the last day a collector run recomputes. Tests fix it."""
+    return datetime.now(UTC).date()
+
+
 def metrics_sources() -> list[MetricsSource]:
     """Every source the daily collector writes; later slices add theirs here.
 
@@ -563,7 +568,7 @@ def collect_metrics(
     scheduled workflow sets it from a secret). Prints row counts only. Exits with 1 when
     any source failed, after writing the others.
     """
-    today = datetime.now(UTC).date()
+    today = metrics_today()
     if dry_run:
         _collect_dry_run(today)
         return
