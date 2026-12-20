@@ -19,6 +19,7 @@ Stored per day, kind and from-a-PRD: counts and sums only, never a PR's number o
 import re
 from collections import defaultdict
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Literal
@@ -33,6 +34,9 @@ YesNo = Literal["yes", "no"]
 # Only PRs into this branch count; release PRs into ``main`` don't (PRD answer 3).
 COUNTED_BASE = "dev"
 ANALYSIS_FOLDER = "docs/analysis/"
+# PRs read from GitHub at the same time. Small, to stay far from GitHub's limits on
+# concurrent requests; enough to keep the daily run short.
+GITHUB_PARALLEL_REQUESTS = 6
 
 # The Conventional Commits type at the start of a title: "fix(log): ...", "feat!: ...".
 TITLE_TYPE = re.compile(r"^\s*([A-Za-z]+)(?:\([^)]*\))?!?:")
@@ -157,13 +161,17 @@ class CodeChangesSource:
     def rows(self, first_day: date, last_day: date) -> list[CodeChangeRow]:
         """Rows for the PRs merged into ``dev`` from ``first_day`` to ``last_day`` (UTC)."""
         since = datetime.combine(first_day, time.min, tzinfo=UTC)
-        merged = []
+        counted = []
         for pr in self.github.merged_pulls(COUNTED_BASE, since):
             if pr.merged_at is None:
                 continue
             day = pr.merged_at.astimezone(UTC).date()
             if day <= last_day:
-                merged.append(self._reduce(pr, day))
+                counted.append((pr, day))
+        # Each PR needs one to three GitHub requests; asked a few at a time, a month of
+        # PRs takes well under a minute instead of two (the run's budget is 3 minutes).
+        with ThreadPoolExecutor(max_workers=GITHUB_PARALLEL_REQUESTS) as pool:
+            merged = list(pool.map(lambda pair: self._reduce(*pair), counted))
         return aggregate(merged)
 
     def _reduce(self, pr: PullRequest, day: date) -> MergedPR:
@@ -183,7 +191,11 @@ class CodeChangesSource:
         )
 
     def _issue_links_prd(self, number: int) -> bool:
-        """Whether issue ``number`` links a PRD; asked once per issue per run."""
+        """Whether issue ``number`` links a PRD; asked about once per issue per run.
+
+        Two threads may ask for the same issue at the same moment; both get the same
+        answer, so the cache needs no lock.
+        """
         if number not in self._prd_of_issue:
             issue = self.github.issue(number)
             self._prd_of_issue[number] = issue is not None and links_prd(issue.body)

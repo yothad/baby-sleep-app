@@ -39,9 +39,15 @@ class MetricsSource(Protocol):
     ``first_day`` to ``last_day`` (UTC, both included), and raises if the source fails.
     """
 
-    name: str
-    table: str
-    row_model: type[BaseModel]
+    # Read-only (properties), so a source may declare them as plain class attributes.
+    @property
+    def name(self) -> str: ...  # for the log, such as "code changes"
+
+    @property
+    def table(self) -> str: ...  # its table in ``metrics``
+
+    @property
+    def row_model(self) -> type[BaseModel]: ...
 
     def rows(self, first_day: date, last_day: date) -> Sequence[BaseModel]: ...
 
@@ -73,7 +79,10 @@ def connect(database_url: str) -> psycopg.Connection:
     """
     url = database_url.replace("postgresql+psycopg://", "postgresql://", 1)
     options = conninfo_to_dict(url)
-    extra = {"application_name": "baby-sleep-metrics-collector", "connect_timeout": 30}
+    extra: dict[str, str | int] = {
+        "application_name": "baby-sleep-metrics-collector",
+        "connect_timeout": 30,
+    }
     host = str(options.get("host") or "localhost")  # no host: this machine's socket
     if "sslmode" not in options and host not in LOCAL_HOSTS and not host.startswith("/"):
         extra["sslmode"] = "require"
