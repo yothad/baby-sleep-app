@@ -48,6 +48,7 @@ from baby_sleep.project_metrics.collector import (
 from baby_sleep.project_metrics.grafana import DASHBOARDS_DIR
 from baby_sleep.project_metrics.logins import (
     READER_PLACEHOLDER,
+    READER_REMOVE_SQL,
     READER_ROLE,
     READER_SQL,
     reader_setup_sql,
@@ -457,13 +458,78 @@ def test_the_check_query_lists_exactly_the_planted_leaks(
 
 
 @needs_postgres
-def test_without_its_policy_the_login_would_count_nothing(
+def test_without_its_policy_the_source_fails_and_keeps_its_rows(
     readers: Readers, admin: psycopg.Connection
 ) -> None:
     """Why the SQL adds a policy: with row level security on and no policy, the grant
-    alone reads zero rows without any error, and the dashboard would show 0 forever."""
+    alone reads zero rows without any error. The source must not take that for a quiet
+    month (write nothing, delete 35 days, end green): it fails and its rows stay."""
+    production = readers.database("prod")
+    Collector(admin, [llm_source(production)]).run(TODAY)
+    before = table(admin, "llm_usage")
     admin.execute(f"DROP POLICY {readers.production}_reads ON public.llm_calls")
-    assert llm_source(readers.database("prod")).rows(days_ago(3), TODAY) == []
+    with readers.connect(readers.production) as conn:  # the silent zero this guards against
+        assert conn.execute("SELECT count(model) FROM llm_calls").fetchone() == (0,)
+    (result,) = Collector(admin, [llm_source(production)]).run(TODAY)
+    assert not result.ok
+    assert result.error == "no row-level-security policy lets this login read llm_calls"
+    assert table(admin, "llm_usage") == before != []
+
+
+@needs_postgres
+def test_staging_429s_also_fail_without_their_policy(
+    readers: Readers, admin: psycopg.Connection
+) -> None:
+    admin.execute(f"DROP POLICY {readers.staging}_reads ON public.chat_traces")
+    (result,) = Collector(admin, [RateLimitSource(readers.database("dev"))]).run(TODAY)
+    assert result.error == "no row-level-security policy lets this login read chat_traces"
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_removal_sql_works_for_a_creator_that_is_not_a_superuser(
+    readers: Readers, admin: psycopg.Connection, environment: str
+) -> None:
+    """Given the logins made by a login that may create logins but isn't a superuser
+    (as Supabase's ``postgres``), when that login runs the removal file, then every line
+    succeeds, the login can't connect, and no policy or grant of it is left. (``DROP
+    OWNED BY`` is refused to such a creator, hence the longer file.)"""
+    role = readers.production if environment == "prod" else readers.staging
+    owner = f"test_supa_admin_{role[-8:]}"
+    removal = READER_REMOVE_SQL[environment].read_text().replace(READER_ROLE, role)  # type: ignore[index]
+    with readers.connect(owner) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"DROP OWNED BY {role}")
+        for statement in removal[: removal.index("-- CHECK:")].split(";"):
+            lines = [x for x in statement.splitlines() if x.strip() and not x.startswith("--")]
+            if lines:
+                conn.execute("\n".join(lines).encode())
+        assert conn.execute(removal[removal.index("-- CHECK:") :].encode()).fetchall() == []
+    assert not role_exists(admin, role)
+    assert admin.execute(
+        "SELECT count(*) FROM pg_policies WHERE policyname = %s", (f"{role}_reads",)
+    ).fetchone() == (0,)
+    grants = admin.execute(
+        "SELECT count(*) FROM information_schema.column_privileges WHERE grantee = %s", (role,)
+    ).fetchone()
+    assert grants == (0,)
+    with pytest.raises(psycopg.OperationalError):
+        readers.connect(role)
+    # The other environment's login is untouched.
+    other = readers.staging if environment == "prod" else readers.production
+    assert role_exists(admin, other)
+
+
+def test_the_removal_sql_closes_the_door_first_and_is_printed_by_the_command() -> None:
+    for environment, project in (("prod", "PRODUCTION"), ("dev", "STAGING")):
+        sql = READER_REMOVE_SQL[environment].read_text()  # type: ignore[index]
+        run = [x for x in sql.splitlines() if x.strip() and not x.startswith("--")]
+        assert run[0].startswith("ALTER ROLE metrics_reader NOLOGIN;")
+        assert "DROP OWNED" not in "\n".join(run) and "BEGIN" not in run
+        assert ("chat_traces" in "\n".join(run[:6])) == (environment == "dev")
+        result = CliRunner().invoke(cli.app, ["metrics-reader-sql", environment, "--remove"])
+        assert result.exit_code == 0 and result.stdout.strip() == sql.strip()
+        assert project in result.stderr and "password" not in result.stderr.lower()
 
 
 @needs_postgres
@@ -832,12 +898,14 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
     monkeypatch.delenv("RENDER_API_KEY", raising=False)
     result = CliRunner().invoke(cli.app, ["collect-metrics"])
     assert result.exit_code == 0, result.output
+    # A source that reads an app database prints no number: how many rows production
+    # has says on how many days its chatbot was used, and the log is public.
     assert result.output.splitlines()[2:] == [
-        "llm use (dev): 4 rows written",
-        "llm rate limits (dev): 0 rows written",
-        "database size (dev): 1 rows written",
-        "llm use (prod): 4 rows written",
-        "database size (prod): 1 rows written",
+        "llm use (dev): written",
+        "llm rate limits (dev): written",
+        "database size (dev): written",
+        "llm use (prod): written",
+        "database size (prod): written",
         "actions minutes: 3 rows written",
         "render bandwidth: skipped (RENDER_API_KEY is not set)",
         "render hours: skipped (RENDER_API_KEY is not set)",
@@ -858,6 +926,31 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
     assert "render hours: 3 rows written" in result.output
     assert API_KEY not in result.output
     assert len([r for r in table(admin, "llm_usage") if r[1] == "prod"]) == 4
+
+
+@needs_postgres
+def test_dry_run_is_refused_in_github_actions(
+    app_db: sessionmaker[Session], github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Given ``GITHUB_ACTIONS=true`` and the production string set, when ``collect-metrics
+    --dry-run`` runs, then the output holds no row of ``llm use (prod)``: a dry run
+    prints rows, and a workflow's log is public."""
+    monkeypatch.setattr(cli, "github_transport", github.transport)
+    monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/repo")
+    monkeypatch.setenv("METRICS_PROD_READ_DATABASE_URL", libpq_url())
+    monkeypatch.delenv("METRICS_STAGING_READ_DATABASE_URL", raising=False)
+    monkeypatch.delenv("RENDER_API_KEY", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    local = CliRunner().invoke(cli.app, ["collect-metrics", "--dry-run"])
+    assert local.exit_code == 0 and "gpt-oss" in local.output  # on a laptop it prints rows
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    asked = len(github.requests)
+    result = CliRunner().invoke(cli.app, ["collect-metrics", "--dry-run"])
+    assert result.exit_code == 1
+    assert result.output.strip() == "--dry-run prints rows: it is refused in GitHub Actions."
+    assert len(github.requests) == asked  # nothing was even read
 
 
 def test_workflow_gives_each_secret_to_the_collect_step_only() -> None:

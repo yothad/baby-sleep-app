@@ -34,6 +34,11 @@ READER_SQL: dict[Literal["prod", "dev"], Path] = {
     "dev": Path(__file__).with_name("reader_staging.sql"),
 }
 READER_PLACEHOLDER = "<reader-password-verifier>"
+# The SQL that takes each login away again (its policies, its grants, then the login).
+READER_REMOVE_SQL: dict[Literal["prod", "dev"], Path] = {
+    "prod": Path(__file__).with_name("reader_remove_production.sql"),
+    "dev": Path(__file__).with_name("reader_remove_staging.sql"),
+}
 
 COLLECTOR_PLACEHOLDER = "<collector-password-verifier>"
 GRAFANA_PLACEHOLDER = "<grafana-password-verifier>"

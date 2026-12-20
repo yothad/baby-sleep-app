@@ -31,6 +31,7 @@ Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
     uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
     uv run baby-sleep metrics-reader-sql prod        # Yotam, once each (prod, dev): the read-only
                                                      # login that counts LLM use in that database
+    uv run baby-sleep metrics-reader-sql prod --remove   # the SQL that takes that login away
     uv run baby-sleep grafana-dashboards --dry-run   # what copying the files would change
     uv run baby-sleep grafana-dashboards             # copy grafana/dashboards/ to Grafana
     uv run baby-sleep collect-metrics --dry-run      # the daily counts, printed, nothing written
@@ -105,6 +106,7 @@ from baby_sleep.project_metrics.grafana import (
 from baby_sleep.project_metrics.logins import (
     COLLECTOR_ROLE,
     GRAFANA_ROLE,
+    READER_REMOVE_SQL,
     READER_ROLE,
     new_login_password,
     reader_setup_sql,
@@ -541,6 +543,9 @@ def metrics_reader_sql(
     environment: Annotated[
         ReaderEnvironment, typer.Argument(help="prod (production) or dev (staging)")
     ],
+    remove: Annotated[
+        bool, typer.Option("--remove", help="Print the SQL that takes the login away instead")
+    ] = False,
 ) -> None:
     """Print the SQL that creates one app database's read-only login, with a new password.
 
@@ -549,9 +554,15 @@ def metrics_reader_sql(
     password is printed first (to stderr): keep it, it goes into the connection string
     of an Actions secret. The SQL (to stdout) holds only its SCRAM verifier. Nothing is
     sent anywhere and nothing is saved.
+
+    With ``--remove`` it prints the SQL that takes that login away again (no password).
     """
-    password = new_login_password()
     project = "PRODUCTION" if environment is ReaderEnvironment.PROD else "STAGING"
+    if remove:
+        typer.echo(f"Run everything below in the {project} project's SQL editor.\n", err=True)
+        typer.echo(READER_REMOVE_SQL[environment.value].read_text(encoding="utf-8"))
+        return
+    password = new_login_password()
     typer.echo("Keep this password (password manager); it is not shown again:", err=True)
     typer.echo(f"  {READER_ROLE} ({project}): {password}", err=True)
     typer.echo(f"Then run everything below in the {project} project's SQL editor.\n", err=True)
