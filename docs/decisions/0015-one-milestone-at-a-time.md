@@ -21,5 +21,7 @@ Option 2. Nothing moves between milestones except by Yotam in a priorities sessi
 - `DEVELOPMENT.md` §4, `.claude/commands/agent-cycle.md` and `priorities.md`, and the roadmap follow this rule. The cycle report starts with the current milestone and how many of its issues are open.
 - Milestone 1 includes Yotam's own setup steps as an issue (#270), so it can't close while one is open.
 
+- 20 Dec 2026: the milestones were reordered ([ROADMAP](../product/ROADMAP.md) change log). Yotam's own milestones are now 2 (the chatbot) and 3 (the prediction); the consultant milestone is 7. The rule itself is unchanged.
+
 ## When to revisit
 If a later milestone has small tasks that keep waiting for a long time with nothing in the current one buildable (for example, the current one is all Yotam's steps).
