@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 5 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 7 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.4.0, `dev` has 6 behaviour-changing PRs (#357, #362, #361, #366, #368, #369); their rules are marked dev only below.
+- Since v0.4.0, `dev` has 7 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388); their rules are marked dev only below.
 
 ## Contents
 
@@ -282,10 +282,11 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Two Render services** (`render.yaml`, free plan, Frankfurt): `baby-sleep` (production, `main`) and `baby-sleep-staging` (staging, `dev`, its own Supabase project, "(staging)" name and orange icons). Each deploys after the GitHub checks pass (`checksPass`); health check `/api/health`. The free plan sleeps after 15 minutes idle, so the first request after that waits up to a minute.
 - **CI** ([DEVELOPMENT.md](DEVELOPMENT.md) §4, [decision 0007](decisions/0007-ci-minutes.md)): a push to `dev` runs smoke tests; a PR marked ready runs lint, mypy, the Postgres tests, the migration checks and the browser tests; a push to `main` runs everything. Draft PRs and docs-only changes run nothing.
 - **Migrations** (Alembic): one head, each tested down and up; applied on every container start. Add only; never edit a merged one.
-- **CLI** (`uv run baby-sleep …`): `create-user`, `create-baby`, `add-member`, `remove-member`, `list`, `recompute-stats`, `usage`, `seed-test-user`, `add-fake-days`, `remove-fake-days`, `demo-setup`, `demo-refresh`, `qa-seed`.
+- **CLI** (`uv run baby-sleep …`): `create-user`, `create-baby`, `add-member`, `remove-member`, `list`, `recompute-stats`, `usage`, `seed-test-user`, `add-fake-days`, `remove-fake-days`, `demo-setup`, `demo-refresh`, `qa-seed`, and `metrics-staging-sql`, `grafana-dashboards` (🟡 dev only (#388); on production until the next release: not there).
 - **Demo** (staging only, §1): `demo-setup.yml` by hand, `demo-refresh.yml` daily at 05:23 UTC; they never run at the same time. The refresh is repeatable: the kind of fake day depends only on the date.
 - **Usage report** (`baby-sleep usage`, read-only): database size against 500 MB; LLM calls and tokens per provider against their free limits (from `llm_calls`); 429s; "near limit" from 80%. What it can't read (Render hours, GitHub minutes, Supabase egress) it lists as dashboards to check.
 - **Health:** `GET /api/health` → `{"status":"ok","database":"ok","version":…}`, or 503.
+- **Project dashboards** (🟡 dev only (#388); on production until the next release: none), for Yotam only, nothing parents or consultants see (#376, [PROJECT_METRICS.md](PROJECT_METRICS.md)): daily project numbers are kept in a `metrics` schema in the **staging** database only, created by `project_metrics/schema.sql` outside Alembic (no app model, no migration, nothing in production). Two staging logins, created once by Yotam (`metrics-staging-sql`, [SETUP.md](SETUP.md#project-dashboards-grafana)): `metrics_collector` owns and writes `metrics` and nothing else; `metrics_grafana` only reads `metrics`. Grafana Cloud reads it through Supabase's session pooler; its dashboards are the JSON files in `grafana/dashboards/`, copied by `grafana-dashboards` (the files win over hand edits). Every column is a UTC day, the environment (`prod`/`dev`), a short label or a number; never a person or free text.
 - **Backups:** none automatic; Yotam backs up production by hand before each release from January 2027 ([decision 0011](decisions/0011-backups-by-hand.md), [SETUP.md](SETUP.md) §4).
 
-**Code:** `render.yaml`, `Dockerfile`, `.github/workflows/`, `migrations/`, `cli.py`, `services/demo.py`, `services/usage.py` (limits in `tuning.py`), `main.py` · **Tests:** `test_migrations.py`, `test_cli.py`, `test_demo.py`, `test_usage.py`, `test_production.py`, `test_smoke.py` · **More:** [SETUP.md](SETUP.md), [DEVELOPMENT.md](DEVELOPMENT.md) §3–4
+**Code:** `render.yaml`, `Dockerfile`, `.github/workflows/`, `migrations/`, `cli.py`, `services/demo.py`, `services/usage.py` (limits in `tuning.py`), `main.py`, `project_metrics/`, `grafana/dashboards/` · **Tests:** `test_migrations.py`, `test_cli.py`, `test_demo.py`, `test_usage.py`, `test_production.py`, `test_smoke.py`, `test_project_metrics_schema.py`, `test_grafana_dashboards.py` · **More:** [SETUP.md](SETUP.md), [DEVELOPMENT.md](DEVELOPMENT.md) §3–4
