@@ -14,6 +14,7 @@ which is the case the reader SQL has to solve.
 # ruff: noqa: S608
 
 import json
+import re
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ from baby_sleep.project_metrics.collector import (
     NotConfiguredError,
     replace_days,
 )
+from baby_sleep.project_metrics.grafana import DASHBOARDS_DIR
 from baby_sleep.project_metrics.logins import (
     READER_PLACEHOLDER,
     READER_ROLE,
@@ -864,3 +866,168 @@ def test_workflow_gives_each_secret_to_the_collect_step_only() -> None:
     assert "--dry-run" not in text  # a dry run prints rows; the log is public
     assert "env" not in job and "env" not in workflow
     assert workflow["permissions"]["actions"] == "read"
+
+
+# ---------- the dashboard file ----------
+
+DASHBOARD = DASHBOARDS_DIR / "usage-by-service.json"
+
+
+def dashboard() -> dict[str, Any]:
+    data: dict[str, Any] = json.loads(DASHBOARD.read_text())
+    return data
+
+
+def panels() -> dict[str, dict[str, Any]]:
+    return {p["title"]: p for p in dashboard()["panels"]}
+
+
+def panel_sql(title: str) -> str:
+    (target,) = panels()[title]["targets"]
+    sql: str = target["rawSql"]
+    return sql
+
+
+def test_dashboard_reads_only_the_usage_tables_for_30_days_in_utc() -> None:
+    board = dashboard()
+    assert (board["uid"], board["title"]) == ("bsp-usage-by-service", "3. Usage by service")
+    assert board["time"] == {"from": "now-30d", "to": "now"}
+    assert board["timezone"] == "utc"
+    read = set()
+    for title in panels():
+        tables = set(re.findall(r"metrics\.(\w+)", panel_sql(title)))
+        assert tables and tables <= set(USAGE_TABLES), title
+        read |= tables
+    assert read == set(USAGE_TABLES)
+    # Supabase egress isn't collected: the screen links to the usage pages instead.
+    assert [link["title"] for link in board["links"]] == [
+        "Supabase usage (egress)",
+        "Render usage",
+        "GitHub Actions billing",
+    ]
+    assert all(link["url"].startswith("https://") for link in board["links"])
+
+
+def test_every_limit_on_the_dashboard_comes_from_tuning() -> None:
+    """Done when: every limit drawn on the screen comes from ``tuning.py``. The file holds
+    plain numbers (Grafana can't read Python), so this compares each one."""
+    near = round(tuning.NEAR_LIMIT_SHARE * 100)
+    megabytes = tuning.DATABASE_LIMIT_BYTES // 1_000_000
+    minutes, hours = tuning.GITHUB_ACTIONS_MINUTES_PER_MONTH, tuning.RENDER_FREE_HOURS_PER_MONTH
+    assert tuning.GEMINI_TOKENS_PER_DAY is None  # no line for Gemini's tokens; see the panel
+
+    # A limit a panel divides by, in its SQL.
+    divides_by = {
+        "Database size, prod": [f"/ {tuning.DATABASE_LIMIT_BYTES},"],
+        "Database size, dev": [f"/ {tuning.DATABASE_LIMIT_BYTES},"],
+        "Actions run time this month": [f"/ {minutes},"],
+        "Render hours this month": [f"/ {hours},"],
+        "LLM calls per day, share of the free daily limit": [
+            f"WHEN 'groq' THEN {tuning.GROQ_REQUESTS_PER_DAY} ",
+            f"WHEN 'gemini' THEN {tuning.GEMINI_REQUESTS_PER_DAY} END",
+        ],
+        "LLM tokens per day, share of the free daily limit": [f"/ {tuning.GROQ_TOKENS_PER_DAY},"],
+    }
+    # A limit a panel draws as lines: (near, over).
+    lines = {
+        **dict.fromkeys(divides_by, (near, 100)),
+        "Database size per day": (megabytes * near // 100, megabytes),
+        "GitHub Actions run time, running total of the month": (minutes * near // 100, minutes),
+        "Render running hours, running total of the month": (hours * near // 100, hours),
+    }
+    for title, panel in panels().items():
+        sql = panel_sql(title)
+        for part in divides_by.get(title, []):
+            assert part in sql, title
+        if title not in divides_by:
+            # No other panel's SQL holds a number of its own (but the MB of a size).
+            assert re.findall(r"\b\d{2,}\b", sql.replace("1000000.0", "")) == [], title
+        thresholds = panel["fieldConfig"]["defaults"].get("thresholds")
+        drawn = tuple(step["value"] for step in thresholds["steps"][1:]) if thresholds else None
+        assert drawn == lines.get(title), title
+
+
+def grafana_macros(sql: str, first: date, last: date) -> str:
+    """Grafana's Postgres macro, as Grafana expands it for the time range."""
+    return sql.replace(
+        "$__timeFilter(day)", f"day BETWEEN '{first}T00:00:00Z' AND '{last}T23:59:59Z'"
+    )
+
+
+@needs_postgres
+def test_dashboard_queries_give_the_expected_numbers(
+    readers: Readers, app_db: sessionmaker[Session], admin: psycopg.Connection,
+    github: FakeGitHub, render: FakeRender,
+) -> None:  # fmt: skip
+    """Every panel's SQL runs on the real tables with synthetic rows."""
+    with app_db() as db:
+        add_trace(db, at(days_ago(1), 1), f"{GROQ_429}; {GROQ_429}")
+        db.commit()
+    sources = every_source(github, render, readers.database("prod"), readers.database("dev"))
+    Collector(admin, sources).run(TODAY)
+    # "This month" on the screen is the month of the database's clock; the synthetic rows
+    # are in December 2026, so the month's totals are asked as of TODAY.
+    month = "date_trunc('month', (now() AT TIME ZONE 'utc'))::date"
+    results = {
+        title: admin.execute(
+            grafana_macros(panel_sql(title), days_ago(29), TODAY).replace(month, "'2026-12-01'")
+        ).fetchall()
+        for title in panels()
+    }
+    day1, day2 = (datetime.combine(days_ago(n), datetime.min.time()) for n in (2, 1))
+    today = datetime.combine(TODAY, datetime.min.time())
+    assert results["LLM calls per day, share of the free daily limit"] == [
+        (day1, "dev gemini", Decimal("0.4")),  # 1 of 250
+        (day1, "dev groq", Decimal("0.2")),  # 2 of 1,000
+        (day1, "prod gemini", Decimal("0.4")),
+        (day1, "prod groq", Decimal("0.2")),
+        (day2, "dev gemini", Decimal("0.4")),
+        (day2, "dev groq", Decimal("0.1")),
+        (day2, "prod gemini", Decimal("0.4")),
+        (day2, "prod groq", Decimal("0.1")),
+    ]
+    assert results["LLM tokens per day, share of the free daily limit"][:2] == [
+        (day1, "dev groq", Decimal("0.9")),  # 1,800 of 200,000
+        (day1, "prod groq", Decimal("0.9")),
+    ]
+    assert results["LLM calls per day, by environment and model"][:2] == [
+        (day1, f"dev {GEMINI}", 1),
+        (day1, f"dev {GROQ}", 2),
+    ]
+    assert results["LLM tokens per day, by environment and model"][1] == (day1, f"dev {GROQ}", 1800)
+    assert results["Rate-limit refusals (429) per day, dev only"] == [(day2, "dev groq", 2)]
+    assert [row[:2] for row in results["Database size per day"]] == [
+        (today, "dev"),
+        (today, "prod"),
+    ]
+    ((share,),) = results["Database size, prod"]
+    assert 0 < share < 100
+    assert results["GitHub Actions run time per day, by workflow"] == [
+        (day2, "ci.yml", Decimal("20.00")),
+        (today, "other", Decimal("1.00")),
+        (today, "project-metrics.yml", Decimal("2.25")),
+    ]
+    assert results["GitHub Actions run time, running total of the month"] == [
+        (day2, "all workflows", Decimal("20.00")),
+        (today, "all workflows", Decimal("23.25")),
+    ]
+    assert results["Actions run time this month"] == [(Decimal("1.2"),)]  # 23.25 of 2,000
+    assert results["Render running hours per day"] == [
+        (day2, "dev", Decimal("0.50")),
+        (day2, "prod", Decimal("2.00")),
+        (today, "prod", Decimal("0.25")),
+    ]
+    assert results["Render running hours, running total of the month"] == [
+        (day2, "prod and dev", Decimal("2.50")),
+        (today, "prod and dev", Decimal("2.75")),
+    ]
+    assert results["Render hours this month"] == [(Decimal("0.4"),)]  # 2.75 of 750
+    assert results["Render bandwidth per day"][0] == (day2, "dev", Decimal("0.125"))
+
+
+@needs_postgres
+def test_render_stat_shows_no_data_when_render_is_not_collected(admin: psycopg.Connection) -> None:
+    """Without a key the month's hours aren't "0%" (which would look fine): no row."""
+    Collector(admin, []).run(TODAY)
+    assert admin.execute(panel_sql("Render hours this month")).fetchall() == []
+    assert panels()["Render hours this month"]["fieldConfig"]["defaults"]["noValue"]

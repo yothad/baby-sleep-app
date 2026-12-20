@@ -20,10 +20,12 @@ import psycopg
 import pytest
 import yaml
 from pydantic import BaseModel
+from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import CliRunner
 
 from baby_sleep import cli, tuning
 from baby_sleep.project_metrics import collector as collector_module
+from baby_sleep.project_metrics.app_usage import READ_URL_VARIABLES
 from baby_sleep.project_metrics.code_changes import CodeChangeRow, CodeChangesSource
 from baby_sleep.project_metrics.collector import Collector, MetricsSource, recompute_window
 from baby_sleep.project_metrics.grafana import DASHBOARDS_DIR, DATA_SOURCE_NAME
@@ -268,6 +270,10 @@ def fake_github_cli(github: FakeGitHub, monkeypatch: pytest.MonkeyPatch) -> Fake
     monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
     monkeypatch.setenv("GITHUB_REPOSITORY", "example/repo")
     monkeypatch.setenv("GITHUB_TOKEN", "test-token-value")
+    # The usage-by-service sources (#382) have their own tests
+    # (test_project_metrics_usage.py); here they are left without their settings.
+    for name in (*READ_URL_VARIABLES.values(), "RENDER_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
     return github
 
 
@@ -283,10 +289,17 @@ def test_command_without_the_secret_fails_and_changes_nothing(
 
 @needs_postgres
 def test_command_writes_and_prints_row_counts_only(
-    admin: psycopg.Connection, fake_github_cli: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    db_session_factory: sessionmaker[Session],
+    admin: psycopg.Connection,
+    fake_github_cli: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_github_cli.prs[0].title = "fix(log): Secret Title Marker"
     monkeypatch.setenv("METRICS_DATABASE_URL", libpq_url())
+    # Since #382 the run also reads the two app databases (here: the test database, whose
+    # app tables ``db_session_factory`` created); without them it ends red.
+    for name in READ_URL_VARIABLES.values():
+        monkeypatch.setenv(name, libpq_url())
     result = CliRunner().invoke(cli.app, ["collect-metrics"])
     assert result.exit_code == 0, result.output
     # No usage record on the fake's records issue: the agent tokens source writes nothing.
@@ -405,12 +418,13 @@ def test_workflow_permissions_are_read_only() -> None:
 
 
 def test_workflow_gives_the_secret_to_one_step_only() -> None:
+    """The collector's secret; the three of #382 go to the same step and no other
+    (``test_workflow_gives_each_secret_to_the_collect_step_only``)."""
     text = WORKFLOW.read_text()
     assert text.count(f"secrets.{SECRET}") == 1
-    assert "secrets." not in text.replace(f"secrets.{SECRET}", "")
     (job,) = load_workflow()["jobs"].values()
-    with_secret = [s for s in job["steps"] if SECRET in json.dumps(s.get("env", {}))]
-    assert len(with_secret) == 1
+    with_secret = [s for s in job["steps"] if "secrets." in json.dumps(s.get("env", {}))]
+    assert len(with_secret) == 1 and SECRET in json.dumps(with_secret[0]["env"])
     assert "baby-sleep collect-metrics" in with_secret[0]["run"]
     assert "env" not in job and "env" not in load_workflow()
 
