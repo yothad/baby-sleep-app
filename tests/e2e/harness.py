@@ -17,6 +17,7 @@ Everything is synthetic: ``@example.com`` addresses and made-up names.
 
 import itertools
 import json
+import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -70,7 +71,8 @@ def fmt_dur(minutes: float, lang: str = "en") -> str:
     """fmtDur in app.js: "14h 05m", or "45m" under an hour (in ``lang``), with no-break
     spaces, as the screen shows a duration (#78: it never breaks inside)."""
     word = he if lang == "he" else en
-    h, m = divmod(max(0, round(minutes)), 60)
+    # Math.round in JS rounds halves up; Python's round() rounds them to even.
+    h, m = divmod(max(0, math.floor(minutes + 0.5)), 60)
     text = word("dur.hm", h=h, m=f"{m:02d}") if h else word("dur.m", m=m)
     return text.replace(" ", NBSP)
 
