@@ -6,7 +6,9 @@ timezone, while the log and the status line show the baby's. A parent in London 
 converts picker values with ``Intl.DateTimeFormat`` in ``state.baby.timezone``
 (``zonedInput`` / ``fromBabyInput`` / ``toBabyInput``), including the prefill, ``max`` /
 ``min`` and the Save-time checks. A value that isn't a real time (a 5-digit year) gets
-"Pick a time." instead of a silent ``RangeError`` (#113).
+"Pick a time." instead of a silent ``RangeError`` (#113). The "when" sheet (Edit start time,
+"Earlier…", "Was this right?") saved with its picker untouched uses the prefill's own instant,
+so on the night the clocks go back it no longer moves a time an hour (#120).
 
 The behaviour runs in node with the real functions, a fake clock and a fake server
 (``tests/js/baby_timezone_inputs.test.cjs``), once per phone timezone: the process's ``TZ``
@@ -41,7 +43,7 @@ def test_no_picker_uses_the_phone_timezone_any_more() -> None:
 
 
 def test_service_worker_cache_bumped() -> None:
-    """Phones with the old app.js cached pick up the fix (v28 is #76/#18; this PR is v29)."""
+    """Phones with the old app.js cached pick up the fix (v29 was #12; v90 is #120)."""
     sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
-    assert version >= 29
+    assert version >= 90
