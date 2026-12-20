@@ -686,6 +686,27 @@ def test_render_bandwidth_and_hours_per_day(render: FakeRender) -> None:
     ]
 
 
+def test_render_hours_fail_when_the_points_are_not_the_sample_length_apart(
+    render: FakeRender,
+) -> None:
+    """If Render ignored the sample length asked for and sent a point an hour, counting
+    each as 5 minutes would show a twelfth of the real hours with a green run."""
+    prod = SERVICE_IDS["prod"]
+    render.instances = {prod: [(at(days_ago(1), hour), 1) for hour in range(8, 12)]}
+    source = RenderHoursSource(render.client(), now=lambda: NOW, sample_seconds=300)
+    with pytest.raises(RenderError, match="comes every 3600 s, not the 300 s asked for"):
+        source.rows(days_ago(6), TODAY)
+    # Asked for hourly samples, the same points are 4 hours.
+    hourly = RenderHoursSource(render.client(), now=lambda: NOW, sample_seconds=3600)
+    assert [r.hours for r in hourly.rows(days_ago(6), TODAY)] == [Decimal("4.00")]
+    # Missing points (a gap of 20 minutes) are fine: nothing comes more often than asked.
+    render.instances = {prod: [(at(days_ago(1), 8, m), 1) for m in (0, 5, 10, 30, 35)]}
+    assert [r.hours for r in source.rows(days_ago(6), TODAY)] == [Decimal("0.42")]
+    # One point alone says nothing about the step: counted as asked.
+    render.instances = {prod: [(at(days_ago(1), 8), 1)]}
+    assert [r.hours for r in source.rows(days_ago(6), TODAY)] == [Decimal("0.08")]
+
+
 def test_render_is_only_read_and_the_key_goes_to_render_only(render: FakeRender) -> None:
     client = render.client()
     RenderBandwidthSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
@@ -860,6 +881,45 @@ def test_render_days_older_than_its_short_window_are_kept(
     later = TODAY + timedelta(days=tuning.RENDER_RECOMPUTE_DAYS + 3)
     render.bandwidth = {}
     Collector(admin, [RenderBandwidthSource(render.client(), now=lambda: at(later))]).run(later)
+    assert len(table(admin, "render_bandwidth")) == 3
+
+
+@needs_postgres
+def test_days_render_no_longer_returns_keep_their_stored_rows(
+    admin: psycopg.Connection, render: FakeRender
+) -> None:
+    """If Render keeps fewer days than the 7 the collector recomputes, the older days of
+    the window come back empty. They must keep what an earlier run stored: otherwise
+    the dashboard could never hold more than Render's own history."""
+    prod = SERVICE_IDS["prod"]
+    render.bandwidth = {prod: [(at(days_ago(n)), float(n)) for n in (5, 3, 1)]}
+    source = RenderBandwidthSource(render.client(), now=lambda: NOW)
+    Collector(admin, [source]).run(TODAY)
+    assert [row[0] for row in table(admin, "render_bandwidth")] == [
+        days_ago(5), days_ago(3), days_ago(1)
+    ]  # fmt: skip
+
+    # Now Render only has the last two days, with a new value for yesterday.
+    render.bandwidth = {prod: [(at(days_ago(1)), 9.0)]}
+    (result,) = Collector(admin, [source]).run(TODAY)
+    assert result.ok and result.rows == 1
+    assert table(admin, "render_bandwidth") == [
+        (days_ago(5), "prod", Decimal("5.000")),  # kept: before Render's first answer
+        (days_ago(3), "prod", Decimal("3.000")),
+        (days_ago(1), "prod", Decimal("9.000")),  # replaced
+    ]
+
+    # A day inside what Render still returns, now without a value, is replaced by nothing.
+    render.bandwidth = {prod: [(at(days_ago(3)), 3.5), (at(TODAY, 1), 0.5)]}
+    Collector(admin, [source]).run(TODAY)
+    assert [(day, value) for day, _, value in table(admin, "render_bandwidth")] == [
+        (days_ago(5), Decimal("5.000")), (days_ago(3), Decimal("3.500")), (TODAY, Decimal("0.500"))
+    ]  # fmt: skip
+
+    # Render answers with nothing at all: nothing is deleted.
+    render.bandwidth = {}
+    (result,) = Collector(admin, [source]).run(TODAY)
+    assert result.ok and result.rows == 0
     assert len(table(admin, "render_bandwidth")) == 3
 
 

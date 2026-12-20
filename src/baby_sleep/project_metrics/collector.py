@@ -45,8 +45,9 @@ class MetricsSource(Protocol):
     order, and one of them is ``day``. ``rows`` returns the rows for the days from
     ``first_day`` to ``last_day`` (UTC, both included), and raises if the source fails.
 
-    Three optional attributes, read with their defaults when a source doesn't have them
-    (``source_scope``, ``source_window``, ``is_optional``):
+    Five optional attributes, read with their defaults when a source doesn't have them
+    (``source_scope``, ``source_window``, ``is_optional``, ``has_private_count``,
+    ``replaced_window``):
 
     - ``scope``: column → value that every row of this source has, such as
       ``{"environment": "prod"}``. Only the rows with those values are replaced, so two
@@ -56,6 +57,10 @@ class MetricsSource(Protocol):
       keeps a short history. Default: the whole window.
     - ``optional``: True when the source may be left unconfigured; it is then reported
       as skipped, not failed (``NotConfiguredError``). Default: False.
+    - ``keep_days_before_first_row``: True for a service that may keep a shorter history
+      than the window (Render): the days before the first day it returned a row for are
+      left as stored, and when it returned no row at all nothing is replaced. Default:
+      False (a day the source returns nothing for is replaced with nothing).
     - ``private_count``: True when even the number of rows says something that must not
       be in the public log (a source that reads an app database: its row count is the
       number of days and models with chatbot use). Default: False.
@@ -166,6 +171,21 @@ def source_window(source: MetricsSource, first_day: date, last_day: date) -> tup
     return max(first_day, last_day - timedelta(days=days - 1)), last_day
 
 
+def replaced_window(
+    source: MetricsSource, first_day: date, last_day: date, rows: Sequence[BaseModel]
+) -> tuple[date, date] | None:
+    """The days to replace once ``rows`` are known, or None to replace nothing.
+
+    The source's window, unless it has ``keep_days_before_first_row``: then the window
+    starts at the first day that has a row, so days the service no longer returns keep
+    what an earlier run stored.
+    """
+    if not getattr(source, "keep_days_before_first_row", False):
+        return first_day, last_day
+    days = [row.model_dump()["day"] for row in rows]
+    return (max(first_day, min(days)), last_day) if days else None
+
+
 def has_private_count(source: MetricsSource) -> bool:
     """True when ``source``'s row count must not be printed (the public log)."""
     return bool(getattr(source, "private_count", False))
@@ -241,7 +261,9 @@ class Collector:
             first_day, last_day = source_window(source, *recompute_window(today))
             try:
                 rows = source.rows(first_day, last_day)
-                replace_days(self.conn, source, first_day, last_day, rows)
+                window = replaced_window(source, first_day, last_day, rows)
+                if window is not None:
+                    replace_days(self.conn, source, *window, rows)
             except NotConfiguredError as e:
                 if is_optional(source):
                     results.append(SourceResult(source.name, skipped=str(e)))

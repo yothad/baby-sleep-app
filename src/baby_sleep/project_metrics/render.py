@@ -5,19 +5,36 @@ Definitions: ``docs/PROJECT_METRICS.md``, "Usage by service". The two services a
 
 **Not verified against Render (#382).** This module was written from memory of Render's
 public API reference, without a Render API key and without being able to open the
-reference from the build session. What it assumes, each to be checked at the first real
-run (a wrong assumption makes the source fail with a short message; it can't write a
-wrong table, and the dashboard keeps its links to Render's own pages):
+reference from the build session. What it assumes is checked at the first real run, and
+**not every wrong assumption shows itself**. Until the first run's numbers were compared
+with Render's own usage page, the two charts are unconfirmed.
 
-- ``GET /v1/metrics/bandwidth`` and ``GET /v1/metrics/instance-count`` take ``resource``
-  (the service id), ``startTime`` and ``endTime`` (RFC 3339), the second also
-  ``resolutionSeconds``, and answer a list of series
-  ``{"unit": ..., "values": [{"timestamp", "value"}]}``;
-- a bandwidth value is the traffic **of its own interval** (not a running total), in the
-  unit the series names;
-- a free service that is asleep has an instance count of 0, so adding up
-  "instances x sample length" gives its running hours;
-- Render keeps at least ``tuning.RENDER_RECOMPUTE_DAYS`` days of both.
+Wrong assumptions that **fail loudly** (the source ends red with a short message, and
+its earlier rows stay):
+
+- ``GET /v1/metrics/bandwidth`` and ``GET /v1/metrics/instance-count`` exist and take
+  ``resource`` (the service id), ``startTime`` and ``endTime`` (RFC 3339), the second
+  also ``resolutionSeconds``;
+- they answer a list of series ``{"unit": ..., "values": [{"timestamp", "value"}]}``;
+- a key with only Monitoring: Read may ask them;
+- bandwidth comes in a unit this module knows (bytes, KB, MB, GB);
+- the instance count comes at the sample length that was asked for: if its points are
+  closer together or further apart (Render ignoring ``resolutionSeconds``), the source
+  fails rather than count each point as 5 minutes (``sample_step``).
+
+Wrong assumptions that would give **wrong numbers with a green run**: nothing in the
+code can notice them, only the comparison with Render's page can:
+
+- a bandwidth value is the traffic **of its own interval**. If it is a running total,
+  the day's sum is far too high;
+- a free service that is asleep has an instance count of 0. If Render reports 1 while it
+  sleeps, the hours are too high (up to 24 a day);
+- a point's timestamp is in the interval it describes (a point stamped at the end of its
+  interval would put the last minutes of a day on the next day).
+
+One assumption no longer matters: how long Render keeps its metrics. If it keeps fewer
+than ``tuning.RENDER_RECOMPUTE_DAYS`` days, the days it no longer returns are **left as
+they were stored**, not replaced with nothing (``keep_days_before_first_row``).
 
 The key needs **Monitoring: Read** only (docs/MCP.md: a key with "Services: Read" could
 also read the services' environment variables, production's secrets among them). So the
@@ -34,6 +51,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from itertools import pairwise
 from typing import Any
 
 import httpx
@@ -205,6 +223,9 @@ class _RenderSource:
 
     optional = True
     recompute_days = tuning.RENDER_RECOMPUTE_DAYS
+    # Render may keep fewer days than the window: the days before its first answer keep
+    # what an earlier run stored, instead of being replaced with nothing.
+    keep_days_before_first_row = True
 
     def __init__(self, client: RenderClient, now: Callable[[], datetime] = utc_now) -> None:
         self.client = client
@@ -226,6 +247,19 @@ class _RenderSource:
                 if first_day <= day <= last_day:
                     totals[day] += Decimal(str(point.value)) * weight
         return totals
+
+
+def sample_step(series: list[Series]) -> int | None:
+    """The seconds between two neighbouring points of a metric, or None if it can't be told.
+
+    The smallest distance between two timestamps of one series: points may be missing
+    (larger distances), but none comes more often than the metric's own step.
+    """
+    steps = []
+    for line in series:
+        stamps = sorted({point.timestamp for point in line.values})
+        steps += [round((b - a).total_seconds()) for a, b in pairwise(stamps)]
+    return min(steps) if steps else None
 
 
 class RenderBandwidthSource(_RenderSource):
@@ -277,6 +311,14 @@ class RenderHoursSource(_RenderSource):
         rows = []
         for environment, service_id in sorted(self.client.service_ids().items()):
             series = self.client.instance_count(service_id, start, end, self.sample_seconds)
+            step = sample_step(series)
+            if step is not None and step != self.sample_seconds:
+                # Counting each point as 5 minutes when Render sends one an hour would
+                # show a twelfth of the real hours, with nothing to notice it by.
+                raise RenderError(
+                    f"Render: instance count comes every {step} s, "
+                    f"not the {self.sample_seconds} s asked for"
+                )
             totals = self._per_day(series, first_day, last_day, hours_per_sample)
             rows += [
                 RenderHoursRow(day=day, environment=environment, hours=round(total, 2))
