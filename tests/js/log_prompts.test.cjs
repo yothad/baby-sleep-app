@@ -14,9 +14,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { topLevel, constLine } = require("./helpers.cjs");
+const { topLevel, constLine, sharedJs } = require("./helpers.cjs");
 
 const CODE = [
+  sharedJs(),
   "let editing = null;",
   constLine("tz"),
   constLine("fmtTime"),

@@ -28,6 +28,13 @@ class DevError(RuntimeError):
     pass
 
 
+def birth_date_for_age(today: date, months: float) -> date:
+    """A birth date that makes a baby ``months`` old on ``today``: ``months`` average months of
+    30.4375 days (365.25 / 12) before it, rounded to a whole day. Used for the test, demo and
+    QA babies (#129: it was written out in three places)."""
+    return today - timedelta(days=round(months * 30.4375))
+
+
 def new_password() -> str:
     return secrets.token_urlsafe(12)
 

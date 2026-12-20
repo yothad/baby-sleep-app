@@ -38,7 +38,7 @@ from sqlalchemy import URL, select
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
-from baby_sleep.devtools import add_fake_days, ensure_app_user
+from baby_sleep.devtools import add_fake_days, birth_date_for_age, ensure_app_user
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, SleepSession, SleepSource, User
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
@@ -204,7 +204,7 @@ class QASeeder:
             PERSON["parent1"].email,
             PERSON["parent1"].name,
             None,  # the id is set (or checked) by _person, never overwritten
-            _months_ago(today, 7),
+            birth_date_for_age(today, 7),
             FULL_BABY,
         )
         self._member(full, users["parent2"], Role.PARENT, None)
@@ -222,7 +222,7 @@ class QASeeder:
             PERSON["sparse_parent"].email,
             PERSON["sparse_parent"].name,
             None,
-            _months_ago(today, 4),
+            birth_date_for_age(today, 4),
             SPARSE_BABY,
         )
         added += self._sparse_log(sparse, sp, today)
@@ -283,9 +283,3 @@ class QASeeder:
         self.db.flush()
         recompute_all(self.db, baby)
         return len(sleeps)
-
-
-def _months_ago(today: date, months: float) -> date:
-    """A birth date that makes the baby ``months`` old today (30.4375-day months, as in the
-    rest of the app)."""
-    return today - timedelta(days=round(months * 30.4375))

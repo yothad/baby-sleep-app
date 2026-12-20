@@ -345,10 +345,7 @@ def update_session(
     """
     # Before the re-read: populate_existing refreshes this same object in place.
     was_open = session.end_at is None
-    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
-    if fresh is None:
-        raise SleepError("Sleep entry not found")
-    session = fresh
+    session = lock_again(db, session)
     if was_open and session.end_at is not None and end is None:
         raise SleepError(SLEEP_ENDED_MEANWHILE)
     # Only the times sent in this request are checked, so editing the notes of an older
@@ -387,6 +384,18 @@ def update_session(
     db.commit()
     db.refresh(session)
     return session
+
+
+def lock_again(db: Session, session: SleepSession) -> SleepSession:
+    """``session`` read again from the database under a row lock (SELECT ... FOR UPDATE),
+    refreshed in place, so the checks that follow see what the other parent saved meanwhile.
+    Refused with "Sleep entry not found" when the row was deleted meanwhile. For an edit, a
+    reopen and a discard (#129: each wrote this out). SQLite ignores FOR UPDATE but runs one
+    writer at a time."""
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    return fresh
 
 
 def delete_session(db: Session, session: SleepSession) -> None:
@@ -482,10 +491,7 @@ def reopen_session(
     fresh start. The row is read again under a row lock, so the checks see an edit the other
     parent saved meanwhile (as in ``discard_session``).
     """
-    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
-    if fresh is None:
-        raise SleepError("Sleep entry not found")
-    session = fresh
+    session = lock_again(db, session)
     baby = db.get(Baby, session.baby_id)
     refusal = reopen_refusal(db, baby, session, still_asleep_at=still_asleep_at)
     if refusal is not None:
@@ -521,9 +527,7 @@ def discard_session(db: Session, session: SleepSession) -> None:
     a comment insert needs a key-share lock on this row, so it waits, then fails on the
     foreign key once the row is gone. SQLite ignores FOR UPDATE but runs one writer at a time.
     """
-    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
-    if fresh is None:
-        raise SleepError("Sleep entry not found")
+    fresh = lock_again(db, session)
     if fresh.end_at is None:
         raise SleepError(STILL_OPEN)
     if fresh.notes or comment_counts(db, [fresh.id]).get(fresh.id, 0):

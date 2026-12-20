@@ -470,12 +470,11 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
   border: 0; border-top: 1px solid var(--line); border-radius: 28px 28px 0 0;
   padding: 22px 20px var(--sheet-pad-b);
   width: 100%; max-width: 520px; margin: auto auto 0; background: var(--surface-2); color: var(--text);
+  max-height: 92dvh; overflow-y: auto;
 }
 .sheet::backdrop { background: rgba(0,0,0,.6); }
-.sheet { max-height: 92dvh; overflow-y: auto; }
 .sheet form { display: grid; gap: 16px; }
 .sheet h3 { margin: 0; font-size: 1.4rem; font-weight: 300; line-height: 1.25; overflow-wrap: anywhere; }
-.sheet-body { display: grid; gap: 14px; }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 /* The sheet's (or Add several's) top line: ✕ at the start, the title, links at the end. */
 .sheet-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -538,11 +537,11 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
   position: sticky; bottom: calc(-1 * var(--sheet-pad-b)); z-index: 1; display: grid; gap: 6px;
   background: var(--surface-2); border-top: 1px solid var(--line);
   padding: 10px 0 var(--sheet-pad-b); margin-bottom: calc(-1 * var(--sheet-pad-b));
+  /* One column that may shrink below the comment box's own width (a textarea is about 20
+     characters wide): without it the box and Send pushed the sheet wider than a 320 px screen,
+     and it scrolled sideways (QA on #341; the same fix as .sheet-body, #49). */
+  grid-template-columns: minmax(0, 1fr);
 }
-/* One column that may shrink below the comment box's own width (a textarea is about 20
-   characters wide): without it the box and Send pushed the sheet wider than a 320 px screen,
-   and it scrolled sideways (QA on #341; the same fix as .sheet-body, #49). */
-.sheet-foot { grid-template-columns: minmax(0, 1fr); }
 .sheet-foot .error:empty { display: none; }
 .btn-send { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
 /* Disabled while the chat's history loads or an answer is on its way, or while a comment is
@@ -568,7 +567,7 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
    the sheet wider than the screen at 320-360 px; in Hebrew the extra width went off the left edge
    and cut the Send / Edit / Close buttons (#49). The sheet column may now shrink below that
    (minmax(0, 1fr)), and so may the textarea inside the row (min-width: 0). */
-.sheet-body { grid-template-columns: minmax(0, 1fr); }
+.sheet-body { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .comment-form textarea { flex: 1; min-width: 0; resize: none; min-height: 52px; border-radius: 26px; padding: 14px 18px; }
 /* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
    instead of wrapping to a half-hidden second line (#49). */
@@ -595,10 +594,12 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 }
 .people-group, #pending-wrap .people-label { text-transform: uppercase; }
 .member-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
-.member-list li { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 7px 0; border-top: 1px solid var(--line); }
-/* At 320-360 px the name and email keep at least 12rem; when the buttons don't fit beside
-   them they wrap onto their own line, at the end (#49). */
-.member-list li { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+.member-list li {
+  display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 7px 0; border-top: 1px solid var(--line);
+  /* At 320-360 px the name and email keep at least 12rem; when the buttons don't fit beside
+     them they wrap onto their own line, at the end (#49). */
+  flex-wrap: wrap; justify-content: flex-end; row-gap: 6px;
+}
 .member-list .who { flex: 1 1 12rem; display: grid; gap: 0; min-width: 0; line-height: 1.3; }
 /* Names and long addresses break anywhere rather than widen the sheet. */
 .member-list .who span { overflow-wrap: anywhere; }

@@ -6,6 +6,8 @@
 //   - helpers returns the block between the "helpers" and "sign-in session" headings;
 //   - both fail with "<name> not found in <file>" when the piece is missing;
 //   - the app.js versions read the real app.js;
+//   - withoutExports turns a module's top-level `export` lines into plain ones, and sharedJs
+//     gives static/shared.js that way, so a sandbox can run it;
 //   - t fills {placeholders} from en.json and tn picks "<key>.one" for 1.
 // Run by tests/test_helpers.py (skipped where node is missing): node --test <this file>
 
@@ -13,7 +15,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, t, tn } = require("./helpers.cjs");
+const vm = require("node:vm");
+
+const { APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, withoutExports, sharedJs, t, tn } = require("./helpers.cjs");
 
 const SOURCE = [
   "// ---------------- helpers",
@@ -96,4 +100,18 @@ test("t fills placeholders from en.json, tn picks the singular for 1", () => {
   assert.notEqual(EN["log.comments.one"], EN["log.comments"].replace("{n}", "1"));
   assert.equal(tn("log.comments", 1, { n: 1 }), EN["log.comments.one"]);
   assert.equal(tn("log.comments", 3, { n: 3 }), "3 comments");
+});
+
+test("withoutExports takes out only the top-level `export ` words", () => {
+  const source = 'export const A = 1;\nexport function f() {\n  return "export ";\n}\n  export const indented = 2;\n';
+  assert.equal(withoutExports(source), 'const A = 1;\nfunction f() {\n  return "export ";\n}\n  export const indented = 2;\n');
+});
+
+test("sharedJs runs in a sandbox and gives shared.js's helpers", () => {
+  const ctx = {};
+  vm.createContext(ctx);
+  vm.runInContext(`${sharedJs()}\nglobalThis.out = { noonUtc, typicalLine };`, ctx);
+  assert.equal(typeof ctx.out.noonUtc, "function");
+  assert.equal(typeof ctx.out.typicalLine, "function");
+  assert.doesNotMatch(sharedJs(), /^export /m);
 });

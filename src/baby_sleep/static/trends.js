@@ -1,6 +1,7 @@
 // Trends screen (#33): turns GET /stats?days=7|14|30 and GET /stats/typical into Plotly
-// figures. Plain functions with no imports and no page access, so the node tests can run
-// them (tests/js/trends.test.cjs); app.js passes in the translation and formatting helpers.
+// figures. Plain functions with no page access, so the node tests can run them
+// (tests/js/trends.test.cjs); app.js passes in the translation and formatting helpers. The one
+// import, shared.js, is the same kind of plain helper (also used by app.js, #129).
 //
 // Every number comes from the API (sleepstats, docs/SLEEP_METRICS.md): the daily rows, the
 // window's complete-day count, and the mean and the median from `centers`. Nothing here
@@ -8,6 +9,8 @@
 // time to "minutes after a cut" for the y axis, on the same circles the server averages on
 // (§7: bedtimes from noon, morning times from midnight), so 23:50 and 00:10 sit next to
 // each other instead of a day apart.
+
+import { noonUtc, typicalLine } from "./shared.js";
 
 /** Where the bedtime circle starts (hours): bedtimes are counted from noon (§7). */
 export const BEDTIME_CUT_H = 12;
@@ -32,8 +35,8 @@ export const COLORS = {
 /** Every sleep day from `start` to `end` ("YYYY-MM-DD", both included), oldest first. */
 export function windowDates(start, end) {
   const out = [];
-  const d = new Date(`${start}T12:00:00Z`);
-  const last = new Date(`${end}T12:00:00Z`);
+  const d = noonUtc(start);
+  const last = noonUtc(end);
   while (d <= last) {
     out.push(d.toISOString().slice(0, 10));
     d.setUTCDate(d.getUTCDate() + 1);
@@ -107,8 +110,7 @@ export function buildTrends(stats, typical, opts) {
   const opacity = rows.map((r) => (r?.complete ? 1 : 0.4));
   const ticks = tickDates(dates);
   const centerOf = (key) => (enough ? centers?.[key]?.[center] ?? null : null);
-  const centerLabel = (value) =>
-    t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: summary.days, value });
+  const centerLabel = (value) => typicalLine(t, center, summary.days, value);
   const pick = (key) => rows.map((r) => r?.[key] ?? null);
 
   const xaxis = {
