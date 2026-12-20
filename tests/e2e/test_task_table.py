@@ -13,17 +13,17 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import pytest
-from playwright.sync_api import Browser, Locator, Page, Request, Route, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 
 from tests.e2e.harness import WAIT_MS
 
 PAGE_FILE = Path(__file__).resolve().parents[2] / "tools" / "tasks.html"
 REPO_PATH = "/repos/yothad/baby-sleep-app"
-# Made up: it only has to be recognisable in the requests the page sends.
-TOKEN = "made-up-token-for-the-tests"
+# Made up: it only has to look like a fine-grained token and be recognisable in the requests.
+TOKEN = "github_pat_made_up_for_the_tests"
 # What GitHub sends so a page on another address may read its answers.
 CORS = {
     "access-control-allow-origin": "*",
@@ -52,12 +52,14 @@ def issue(
     state_reason: str | None = None,
     updated_at: str | None = None,
     pull_request: bool = False,
+    user: str = "yothad",
 ) -> dict[str, Any]:
     """One issue as GitHub's API returns it (the fields the page reads)."""
     data: dict[str, Any] = {
         "number": number,
         "title": title,
         "html_url": f"https://github.com/yothad/baby-sleep-app/issues/{number}",
+        "user": {"login": user},
         "labels": [{"name": name} for name in labels],
         "milestone": milestone,
         "state": "closed" if closed_at else "open",
@@ -97,7 +99,7 @@ def standard_issues() -> list[dict[str, Any]]:
         issue(24, "The save button is hard to hit", ("bug", "ui", "needs-triage"), M2),
         issue(26, "ui(log): rounder corners", ("P3",), M1),
         # Waiting for triage, with nothing chosen yet / with only a priority.
-        issue(25, "fix: a prefix that is not a type", ("needs-triage",)),
+        issue(25, "fix: the week view jumps", ("needs-triage",)),
         issue(27, "chore: tidy the test data", ("P2", "needs-triage")),
         # Finished since the release.
         issue(
@@ -155,6 +157,13 @@ class FakeGitHub:
         self.writes_before_failing: int | None = None  # after this many changes, answer 500
         self.rate_limited = False  # the hourly limit is used up
         self.reject_token = False  # a request with a token gets 401
+        self.secondary_limited = False  # "slow down": too many requests in a short time
+        self.ignore_writes = False  # a change is answered 200 but not made (GitHub does this)
+        # (method, path) -> (status, body as text): a made-up answer, e.g. one that isn't JSON.
+        self.raw_answers: dict[tuple[str, str], tuple[int, str]] = {}
+        self.hold: set[int] = set()  # changes of these issues get no answer until release()
+        self._held: list[tuple[Route, dict[str, Any]]] = []
+        self.outside: list[str] = []  # paths asked for outside the repository (must be none)
 
     # ---- what a test reads ----
     def labels(self, number: int) -> set[str]:
@@ -173,38 +182,56 @@ class FakeGitHub:
             self.elsewhere.append(request.url)
             route.abort()
             return
-        method = request.method
-        body = json.loads(request.post_data) if request.post_data else None
-        self.requests.append(
-            {
-                "method": method,
-                "path": url.path,
-                "query": parse_qs(url.query),
-                "authorization": request.headers.get("authorization"),
-                "body": body,
-            }
-        )
+        asked: dict[str, Any] = {
+            "method": request.method,
+            "path": url.path,
+            "query": parse_qs(url.query),
+            "authorization": request.headers.get("authorization"),
+            "body": json.loads(request.post_data) if request.post_data else None,
+        }
+        self.requests.append(asked)
+        held = re.fullmatch(rf"{REPO_PATH}/issues/(\d+)", url.path)
+        if asked["method"] == "PATCH" and held and int(held.group(1)) in self.hold:
+            self._held.append((route, asked))
+            return
+        self._fulfill(route, asked)
+
+    def release(self) -> None:
+        """Answer the changes that were held back."""
+        self.hold.clear()
+        held, self._held = self._held, []
+        for route, asked in held:
+            self._fulfill(route, asked)
+
+    def _fulfill(self, route: Route, asked: dict[str, Any]) -> None:
+        method = asked["method"]
         if method == "OPTIONS":  # the browser's permission check before a change
             route.fulfill(status=204, headers=CORS)
             return
         if method != "GET" and self.offline_for_writes:
             route.abort("internetdisconnected")
             return
-        status, data, headers = self._answer(method, url.path, parse_qs(url.query), body, request)
+        if (method, asked["path"]) in self.raw_answers:
+            status, text = self.raw_answers[(method, asked["path"])]
+            route.fulfill(status=status, headers={**CORS, "content-type": "text/html"}, body=text)
+            return
+        status, data, headers = self._answer(asked)
         route.fulfill(
             status=status,
             headers={**CORS, **headers, "content-type": "application/json"},
             body=json.dumps(data),
         )
 
-    def _answer(
-        self, method: str, path: str, query: dict[str, list[str]], body: Any, request: Request
-    ) -> tuple[int, Any, dict[str, str]]:
-        if self.reject_token and request.headers.get("authorization"):
+    def _answer(self, asked: dict[str, Any]) -> tuple[int, Any, dict[str, str]]:
+        method, path, query, body = asked["method"], asked["path"], asked["query"], asked["body"]
+        if self.reject_token and asked["authorization"]:
             return 401, {"message": "Bad credentials"}, {}
         if self.rate_limited:
             message = "API rate limit exceeded for 203.0.113.5."
             return 403, {"message": message}, {"x-ratelimit-remaining": "0"}
+        if self.secondary_limited:
+            message = "You have exceeded a secondary rate limit. Please wait a few minutes."
+            return 403, {"message": message}, {"x-ratelimit-remaining": "4990"}
         if method != "GET":
             if self.refuse_writes:
                 return self.refuse_writes[0], {"message": self.refuse_writes[1]}, {}
@@ -212,7 +239,9 @@ class FakeGitHub:
                 if self.writes_before_failing == 0:
                     return 500, {"message": "Server Error"}, {}
                 self.writes_before_failing -= 1
-        assert path.startswith(REPO_PATH), f"a request outside the repository: {path}"
+        if not path.startswith(REPO_PATH + "/"):
+            self.outside.append(path)
+            return 404, {"message": "Not Found"}, {}
         rest = path[len(REPO_PATH) :]
 
         if method == "GET" and rest == "/milestones":
@@ -228,30 +257,18 @@ class FakeGitHub:
                 found = [i for i in found if i["updated_at"] >= query["since"][0]]
             return 200, self._page(found, query), {}
 
-        match = re.fullmatch(r"/issues/(\d+)(/labels(?:/(.+))?)?", rest)
-        if not match or int(match.group(1)) not in self.issues:
+        match = re.fullmatch(r"/issues/(\d+)", rest)
+        if not match or int(match.group(1)) not in self.issues or method not in ("GET", "PATCH"):
             return 404, {"message": "Not Found"}, {}
         found_issue = self.issues[int(match.group(1))]
-        if not match.group(2):
-            if method == "PATCH":
-                assert body and set(body) <= {"milestone", "labels"}, f"not the page's: {body}"
-                if "milestone" in body:
-                    by_number = {m["number"]: m for m in self.milestones}
-                    found_issue["milestone"] = by_number.get(body["milestone"])
-                if "labels" in body:
-                    found_issue["labels"] = [{"name": name} for name in body["labels"]]
-            return 200, found_issue, {}
-        # The label endpoints. The page as it is now doesn't use them (it changes an issue with
-        # one PATCH); they are here so a version that does still gets GitHub's real behaviour.
-        names = [label["name"] for label in found_issue["labels"]]
-        if method == "POST":
-            names += [name for name in body["labels"] if name not in names]
-        elif method == "PUT":
-            names = list(body["labels"])
-        elif method == "DELETE":
-            names = [name for name in names if name != unquote(match.group(3))]
-        found_issue["labels"] = [{"name": name} for name in names]
-        return 200, found_issue["labels"], {}
+        if method == "PATCH" and not self.ignore_writes:
+            assert body and set(body) <= {"milestone", "labels"}, f"not the page's: {body}"
+            if "milestone" in body:
+                by_number = {m["number"]: m for m in self.milestones}
+                found_issue["milestone"] = by_number.get(body["milestone"])
+            if "labels" in body:
+                found_issue["labels"] = [{"name": name} for name in body["labels"]]
+        return 200, found_issue, {}
 
     @staticmethod
     def _page(items: list[dict[str, Any]], query: dict[str, list[str]]) -> list[dict[str, Any]]:
@@ -351,6 +368,7 @@ def board(browser: Browser) -> Iterator[Board]:
     b.context.close()
     assert not b.page_errors, f"JavaScript errors on the page: {b.page_errors}"
     assert not b.github.elsewhere, f"requests to other addresses: {b.github.elsewhere}"
+    assert not b.github.outside, f"requests outside the repository: {b.github.outside}"
 
 
 # ---------------------------------------------------------------- the table
@@ -429,7 +447,10 @@ def test_milestone_shown_as_number_and_name(board: Board) -> None:
 def test_type_from_the_label_or_the_title(board: Board) -> None:
     """The table, line 4: ui / bug / feature from the label (`ui` wins); otherwise from the
     title's prefix; "[S3] " in front is ignored; anything else is a chore. With Yotam's answer
-    to open question 6 (20 Dec): there is a "ui" type, by the label or a "ui:" title."""
+    to open question 6 (20 Dec): there is a "ui" type, by the label or a "ui:" title; and
+    "fix:" / "feat:" titles are a bug / a feature when the label is missing."""
+    board.github.issues[28] = issue(28, "feat(export): a file per month", ("P3",), M2)
+    board.github.issues[29] = issue(29, "constructor: not a type", ("P3",), M2)
     board.open()
     expected = {
         10: "bug",
@@ -445,7 +466,9 @@ def test_type_from_the_label_or_the_title(board: Board) -> None:
         21: "bug",
         23: "ui",  # "ui: …"
         24: "ui",  # the label `ui`, next to `bug`
-        25: "chore",  # "fix: …" with no label: only the label makes a bug
+        25: "bug",  # "fix: …" with no label (Yotam, 20 Dec)
+        28: "feature",  # "feat(export): …" with no label
+        29: "chore",  # a prefix that names no type
         26: "ui",  # "ui(log): …"
     }
     shown = {number: board.cell(number, TYPE).inner_text() for number in expected}
@@ -475,6 +498,8 @@ def test_html_in_a_title_or_label_is_shown_as_text(board: Board) -> None:
     ]
     board.open()
     assert board.cell(22, NAME).get_by_role("link").inner_text() == XSS_TITLE
+    # ...in each row's dropdown too.
+    assert "7: <i>Later</i> ideas" in board.milestone_select(23).inner_text()
     assert "<b>bold-label</b>" in board.cell(22, NAME).inner_text()
     assert "7: <i>Later</i> ideas" in board.page.locator("#f-milestone").inner_text()
     assert board.page.locator("#rows img, #rows b, table i").count() == 0
@@ -496,8 +521,7 @@ def test_this_dev_cycle_yes_no_and_the_reason(board: Board) -> None:
         13: "No\nno milestone",
         14: "No\nnot the current milestone",
         15: "No\nno priority",
-        16: "No\nwaiting for triage: it has a milestone and a priority; "
-        "change either of them here (and back) to mark it as triaged",
+        16: "No\nwaiting for triage",  # it has both: with a token, "Mark as triaged"
         17: "No\nwaiting for your decision",
         18: "No\nneeds a spec (PRD)",
         19: "No\nbacklog",
@@ -771,11 +795,8 @@ def test_a_change_starts_from_what_the_issue_has_on_github_now(board: Board) -> 
 def test_a_milestone_and_a_priority_make_a_task_triaged(board: Board) -> None:
     """Changing, line 3, with Yotam's answer to open question 3 (20 Dec: giving a priority is
     the triage): a task that gets a priority while it has a milestone, or a milestone while it
-    has a priority, also loses `needs-triage`, in the same single change. There is no
-    separate "Mark as triaged"."""
+    has a priority, also loses `needs-triage`, in the same single change."""
     board.open(TOKEN)
-    assert board.page.locator("#rows button").count() == 0
-    assert board.page.get_by_text("Mark as triaged").count() == 0
 
     # A priority for a task that has a milestone (not the current one).
     board.priority_select(24).select_option("P2")
@@ -792,14 +813,42 @@ def test_a_milestone_and_a_priority_make_a_task_triaged(board: Board) -> None:
     assert board.cycle(27) == "Yes"
     assert board.github.writes[-1]["body"] == {"milestone": 1, "labels": ["P2"]}
 
-    # Another priority for a task that already had both and was still waiting.
-    board.priority_select(16).select_option("P3")
-    board.settled()
-    assert board.github.labels(16) == {"P3"}
-    assert board.cycle(16) == "Yes"
-
-    assert len(board.github.writes) == 3  # one change per choice
+    assert len(board.github.writes) == 2  # one change per choice
     assert board.notice().inner_text() == ""
+
+
+def test_mark_as_triaged_only_where_a_task_already_has_both(board: Board) -> None:
+    """Changing, line 3 (Yotam, 20 Dec): a task that already has a milestone and a priority
+    and still waits for triage gets a one-click "Mark as triaged"; no other row has it. It
+    removes `needs-triage` and nothing else."""
+    board.open(TOKEN)
+    links = board.page.get_by_role("button", name="Mark as triaged")
+    assert links.count() == 1  # 16 only: 24, 25, 27 and 21 lack a milestone or a priority
+    assert board.cycle(16) == "No\nwaiting for triage\nMark as triaged"
+
+    board.row(16).get_by_role("button", name="Mark as triaged").click()
+    board.settled()
+    assert board.cycle(16) == "Yes"
+    assert board.github.labels(16) == {"P2"}
+    assert board.github.issues[16]["milestone"] == M1
+    assert [w["body"] for w in board.github.writes] == [{"labels": ["P2"]}]
+    assert links.count() == 0
+
+    # A task that gets there by a change made elsewhere: the link appears with the next draw,
+    # and if GitHub no longer has both when it is pressed, nothing is removed.
+    board.github.issues[25]["labels"] = [{"name": "needs-triage"}, {"name": "P3"}]
+    board.github.issues[25]["milestone"] = M1
+    board.page.get_by_role("button", name="Reload").click()
+    board.wait_loaded()
+    assert links.count() == 1
+    board.github.issues[25]["milestone"] = None
+    board.row(25).get_by_role("button", name="Mark as triaged").click()
+    board.settled()
+    assert "#25 was not changed" in board.notice().inner_text()
+    assert "no longer has both a milestone and a priority" in board.notice().inner_text()
+    assert board.github.labels(25) == {"needs-triage", "P3"}
+    assert board.cycle(25) == "No\nwaiting for triage: choose a milestone"
+    assert len(board.github.writes) == 1
 
 
 def test_half_a_triage_keeps_needs_triage_and_none_never_adds_it(board: Board) -> None:
@@ -941,15 +990,17 @@ def test_closed_task_cannot_be_changed(board: Board) -> None:
 
 
 def test_token_is_kept_in_this_browser_and_sent_only_to_github(board: Board) -> None:
-    """Token, line 1: a saved token is stored in this browser, survives opening the page
-    again and goes to api.github.com only; "Forget token" removes it; the page loads nothing
-    (scripts, fonts, images) from any other address."""
+    """Token, line 1: a saved token is stored in this browser (Yotam, 20 Dec: saved until
+    "Forget token"), survives opening the page again and goes to api.github.com only;
+    "Forget token" removes it; the page loads nothing (scripts, fonts, images) from any other
+    address. The token window says who else can read a saved token and what it can do."""
     board.open()
     page = board.page
     assert board.stored_token() is None
 
     board.save_token(TOKEN)
     assert board.stored_token() == TOKEN
+    assert page.evaluate("sessionStorage.length") == 0
     after_saving = [r for r in board.github.requests if r["authorization"]]
     assert after_saving and all(r["authorization"] == f"Bearer {TOKEN}" for r in after_saving)
 
@@ -962,7 +1013,10 @@ def test_token_is_kept_in_this_browser_and_sent_only_to_github(board: Board) -> 
     assert all(r["authorization"] == f"Bearer {TOKEN}" for r in board.github.requests)
     expect(board.priority_select(10)).to_be_enabled()
 
+    # The token window never puts the saved token back on the screen.
     page.get_by_role("button", name="GitHub token…").click()
+    assert page.get_by_label("GitHub token").input_value() == ""
+    expect(page.locator("#tokenInUse")).to_contain_text("A token is saved")
     board.github.requests.clear()
     page.get_by_role("button", name="Forget token").click()
     expect(page.locator("#tokenState")).to_have_text("View only")
@@ -977,14 +1031,56 @@ def test_token_is_kept_in_this_browser_and_sent_only_to_github(board: Board) -> 
     assert hosts == {"file", "api.github.com"}
     assert [u for u in board.loaded_urls if u.startswith("file:")] == [PAGE_FILE.as_uri()] * 2
     assert TOKEN not in " ".join(board.loaded_urls)  # never in an address
-    # The token window tells which token to make, and links to GitHub's page for it.
+    # The browser enforces it too (a content security policy in the page).
+    policy = page.locator('meta[http-equiv="Content-Security-Policy"]').get_attribute("content")
+    assert policy and "default-src 'none'" in policy
+    assert "connect-src https://api.github.com;" in policy
+    # The token window tells which token to make, links to GitHub's page for it, and is
+    # honest about the risk.
     page.get_by_role("button", name="GitHub token…").click()
     dialog = page.locator("#tokenDialog")
     expect(dialog).to_contain_text("fine-grained token")
     expect(dialog).to_contain_text("Issues: Read and write")
+    expect(dialog).to_contain_text("30 days")
+    expect(dialog).to_contain_text(
+        "Any other HTML file opened from this computer in this browser can read it"
+    )
+    expect(dialog).to_contain_text("write, edit and delete comments in your name")
+    expect(dialog).to_contain_text("delete it on GitHub first")
     assert dialog.get_by_role("link").get_attribute("href") == (
         "https://github.com/settings/personal-access-tokens/new"
     )
+
+
+def test_token_window_keyboard_and_only_fine_grained_tokens(board: Board) -> None:
+    """Token window: the typing place has the focus when it opens; Enter saves; a token that
+    isn't fine-grained ("github_pat_…"), such as a classic "ghp_…" one that reaches every
+    repository of the account, is refused in plain words and never stored or sent."""
+    board.open()
+    page = board.page
+    page.get_by_role("button", name="GitHub token…").click()
+    expect(page.get_by_label("GitHub token")).to_be_focused()
+
+    page.keyboard.type("ghp_a_classic_token_made_up")
+    page.keyboard.press("Enter")
+    expect(page.locator("#tokenError")).to_contain_text("not a fine-grained token")
+    expect(page.locator("#tokenDialog")).to_be_visible()
+    assert board.stored_token() is None
+    assert page.locator("#tokenState").inner_text() == "View only"
+
+    page.get_by_label("GitHub token").fill("")
+    page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("#tokenError")).to_contain_text("Paste a token first")
+    assert board.stored_token() is None
+
+    page.get_by_label("GitHub token").focus()
+    page.keyboard.type(TOKEN)
+    page.keyboard.press("Enter")
+    expect(page.locator("#tokenDialog")).to_be_hidden()
+    expect(page.locator("#tokenState")).to_have_text("Editing on")
+    board.wait_loaded()
+    assert board.stored_token() == TOKEN
+    assert {r["authorization"] for r in board.github.requests} == {None, f"Bearer {TOKEN}"}
 
 
 def test_hourly_limit_without_a_token_is_said_in_plain_words(board: Board) -> None:
@@ -999,12 +1095,24 @@ def test_hourly_limit_without_a_token_is_said_in_plain_words(board: Board) -> No
     assert "add a token" in message
     assert "try again" in message
     assert board.numbers() == []
+    expect(board.page.locator("#empty")).to_be_hidden()
 
     # After the hour: Reload works and the message is gone.
     board.github.rate_limited = False
     board.page.get_by_role("button", name="Reload").click()
     expect(board.page.locator("#summary")).to_contain_text("Showing 19 of 19 tasks")
     assert board.notice().inner_text() == ""
+
+
+def test_the_slow_down_limit_is_not_called_the_hourly_one(board: Board) -> None:
+    """Token, line 2, its neighbour: GitHub's "secondary" limit (too many requests in a short
+    time) asks for a few minutes, not an hour."""
+    board.github.secondary_limited = True
+    board.open()
+    message = board.notice().inner_text()
+    assert "slow down" in message
+    assert "few minutes" in message
+    assert "hour" not in message
 
 
 def test_a_saved_token_github_rejects_says_what_to_do(board: Board) -> None:
@@ -1022,3 +1130,302 @@ def test_a_saved_token_github_rejects_says_what_to_do(board: Board) -> None:
     board.page.get_by_role("button", name="Forget token").click()
     expect(board.page.locator("#summary")).to_contain_text("Showing 19 of 19 tasks")
     assert board.notice().inner_text() == ""
+
+
+# ---------------------------------------------------------------- review round 1
+# What QA, the reviewer and the security & privacy review of PR #378 found (20 Dec).
+
+
+def test_an_untriaged_s1_that_is_parked_is_not_planned(board: Board) -> None:
+    """This dev cycle, line 3 with DEVELOPMENT.md §4 ("never … `needs-decision` or
+    `needs-spec`"): the S1 rule skips triage, milestone and priority only."""
+    s1 = ("bug", "S1", "needs-triage")
+    board.github.issues[50] = issue(50, "[S1] made-up, needs a decision", (*s1, "needs-decision"))
+    board.github.issues[51] = issue(51, "[S1] made-up, needs a spec", (*s1, "needs-spec"))
+    board.github.issues[52] = issue(52, "[S1] made-up, the chatbot's", (*s1, "track:chatbot"))
+    board.github.issues[53] = issue(53, "[S1] made-up, in the backlog", (*s1, "backlog"))
+    board.open()
+    assert board.cycle(50) == "No\nwaiting for your decision"
+    assert board.cycle(51) == "No\nneeds a spec (PRD)"
+    assert board.cycle(52) == "No\nchatbot: yours, not the agents'"
+    assert board.cycle(53) == "No\nbacklog"
+    assert board.cycle(21) == "Yes\nS1: fixed immediately"  # the plain untriaged S1 still is
+    assert "6 planned for this dev cycle" in board.summary()
+
+
+def test_no_open_milestone_means_nothing_is_planned(board: Board) -> None:
+    """This dev cycle, line 1: with no open milestone there is no current one, so no task with
+    a milestone and a priority says Yes."""
+    closed = [{**m, "state": "closed"} for m in (M1, M2, M7)]
+    board.github.milestones = closed
+    for found in board.github.issues.values():
+        if found["milestone"]:
+            number = found["milestone"]["number"]
+            found["milestone"] = next(m for m in closed if m["number"] == number)
+    board.open()
+    assert board.cycle(10) == "No\nno current milestone"
+    assert board.cycle(14) == "No\nno current milestone"
+    assert board.cycle(21) == "Yes\nS1: fixed immediately"
+    assert "1 planned for this dev cycle" in board.summary()
+    assert "current milestone" not in board.summary()
+
+
+def test_a_row_being_saved_stays_off_until_github_answers(board: Board) -> None:
+    """Changing: while a change is on its way the row is grey, its dropdowns are off and it
+    shows the chosen value, also when the table is drawn again for another reason (another
+    row's change, a search, a sort). Reload waits for the change, so it can't bring the old
+    value back."""
+    board.open(TOKEN)
+    page = board.page
+    board.github.hold = {10}
+
+    def waiting_row_is_off() -> None:
+        expect(board.row(10)).to_have_class(re.compile("saving"))
+        expect(board.priority_select(10)).to_be_disabled()
+        expect(board.milestone_select(10)).to_be_disabled()
+        assert board.priority_select(10).input_value() == "P2"
+
+    board.priority_select(10).select_option("P2")
+    waiting_row_is_off()
+
+    board.priority_select(11).select_option("P3")  # another row's change comes and goes
+    expect(board.priority_select(11)).to_be_enabled()
+    assert board.github.labels(11) == {"feature", "P3"}
+    waiting_row_is_off()
+
+    page.locator("#f-title").fill("sleep")  # a search draws the table again
+    waiting_row_is_off()
+    page.locator("#f-title").fill("")
+    page.locator("thead tr.titles th").nth(NUM).click()  # and so does a sort
+    waiting_row_is_off()
+    assert [w["path"] for w in board.github.writes].count(f"{REPO_PATH}/issues/10") == 1
+
+    # Reload now: it waits. Nothing is read, and no row can be changed meanwhile.
+    requests_before = len(board.github.requests)
+    page.get_by_role("button", name="Reload").click()
+    expect(page.locator("#summary")).to_have_text("Loading…")
+    page.wait_for_timeout(300)
+    assert len(board.github.requests) == requests_before
+    expect(board.priority_select(11)).to_be_disabled()
+    waiting_row_is_off()
+
+    board.github.release()
+    board.wait_loaded()
+    board.settled()
+    assert board.github.labels(10) == {"bug", "P2"}
+    assert board.priority_select(10).input_value() == "P2"
+    expect(board.priority_select(10)).to_be_enabled()
+    assert len(board.github.requests) > requests_before  # the reload did read, afterwards
+    assert board.notice().inner_text() == ""
+
+
+def test_header_and_filters_stay_in_view_in_a_long_list(board: Board) -> None:
+    """Screens: with a long list the column names and the filters stay visible; the table
+    scrolls inside its frame and the page itself doesn't scroll."""
+    board.github.issues = {
+        n: issue(n, f"chore: made-up task {n}", ("P2",), M1) for n in range(1, 231)
+    }
+    board.open()
+    page = board.page
+    page.locator("#rows tr").last.scroll_into_view_if_needed()
+    assert page.locator(".wrap").evaluate("frame => frame.scrollTop") > 3000
+    expect(page.get_by_role("button", name="Priority", exact=True)).to_be_in_viewport()
+    expect(page.locator("#f-title")).to_be_in_viewport()
+    expect(page.get_by_role("button", name="Reload")).to_be_in_viewport()
+    frame_top = page.locator(".wrap").bounding_box()
+    head_top = page.locator("thead").bounding_box()
+    assert frame_top and head_top and abs(head_top["y"] - frame_top["y"]) < 3
+    assert page.evaluate("document.documentElement.scrollHeight <= window.innerHeight")
+    # The filters still work from down there.
+    page.locator("#f-title").fill("task 229")
+    assert board.numbers() == [229]
+
+
+def test_a_very_long_word_in_a_title_wraps(board: Board) -> None:
+    """Screens: one very long word (an address, a path) in a title breaks inside its cell
+    instead of making the whole table wider than the window."""
+    board.github.issues[60] = issue(60, "fix: " + "averylongwordwithnospaces" * 20, ("P2",), M1)
+    board.open()
+    wider = board.page.locator(".wrap").evaluate("frame => frame.scrollWidth - frame.clientWidth")
+    assert wider <= 0, f"the table is {wider}px wider than its frame"
+    box = board.cell(60, NAME).bounding_box()
+    assert box and box["width"] < 600
+
+
+def test_keyboard_sorts_and_keeps_its_place_after_a_change(board: Board) -> None:
+    """Filters, line 3, and Changing, by keyboard: a column name is a button (Tab, Enter
+    sorts); after a change made with the arrow keys the focus is back on that dropdown."""
+    board.open(TOKEN)
+    page = board.page
+    page.get_by_role("button", name="#", exact=True).focus()
+    page.keyboard.press("Enter")
+    assert board.numbers() == sorted(DEFAULT_ORDER)
+    expect(page.get_by_role("button", name="# ▲", exact=True)).to_be_focused()
+    page.keyboard.press("Enter")
+    assert board.numbers() == sorted(DEFAULT_ORDER, reverse=True)
+    assert page.locator("thead tr.titles th").first.get_attribute("aria-sort") == "descending"
+
+    board.priority_select(11).focus()
+    page.keyboard.press("ArrowDown")  # P2 → P3
+    board.settled()
+    assert board.github.labels(11) == {"feature", "P3"}
+    expect(board.priority_select(11)).to_be_focused()
+    page.keyboard.press("ArrowUp")  # and back, without touching the mouse
+    board.settled()
+    assert board.github.labels(11) == {"feature", "P2"}
+    expect(board.priority_select(11)).to_be_focused()
+
+
+def test_an_unreadable_answer_gets_a_plain_message(board: Board) -> None:
+    """Changing, line 4, its neighbours: an answer that isn't what GitHub normally sends (a
+    web page from a proxy, another shape) gives a plain message, never the browser's own
+    error text, and never a false "was not changed" after a change was sent."""
+    lists = board.github.raw_answers
+    # A list that is a web page instead of JSON.
+    lists[("GET", f"{REPO_PATH}/milestones")] = (200, "<html>a proxy's page</html>")
+    board.open()
+    assert board.summary() == "Could not load the tasks."
+    assert "GitHub's answer could not be read" in board.notice().inner_text()
+    assert "JSON" not in board.notice().inner_text()
+
+    # A list that is JSON of another shape.
+    lists.clear()
+    lists[("GET", f"{REPO_PATH}/issues")] = (200, '{"unexpected": true}')
+    board.page.get_by_role("button", name="Reload").click()
+    expect(board.notice()).to_contain_text("GitHub's answer could not be read")
+    assert "iterable" not in board.notice().inner_text()
+
+    # An issue without its labels.
+    lists[("GET", f"{REPO_PATH}/issues")] = (200, '[{"number": 5, "title": "x"}]')
+    board.page.get_by_role("button", name="Reload").click()
+    board.wait_loaded()
+    expect(board.notice()).to_contain_text("GitHub's answer could not be read")
+    assert "undefined" not in board.notice().inner_text()
+
+    # The answer to a change: the change was sent, so the page can't say it was not made.
+    lists.clear()
+    board.page.get_by_role("button", name="Reload").click()
+    board.wait_loaded()
+    board.save_token(TOKEN)
+    lists[("PATCH", f"{REPO_PATH}/issues/10")] = (200, "<html>oops</html>")
+    board.priority_select(10).select_option("P2")
+    board.settled()
+    message = board.notice().inner_text()
+    assert message.startswith("#10: GitHub's answer could not be read")
+    assert "can't tell whether the change was made" in message
+    assert "was not changed" not in message
+
+
+def test_a_change_github_accepts_but_does_not_make_is_reported(board: Board) -> None:
+    """Changing, line 4: GitHub answers "OK" to a change and silently leaves out what the
+    token may not set. The page compares the answer with what it asked for and says so."""
+    board.open(TOKEN)
+    board.github.ignore_writes = True
+    board.priority_select(10).select_option("P3")
+    board.settled()
+    assert "#10 was not changed" in board.notice().inner_text()
+    assert "did not make the change" in board.notice().inner_text()
+    assert board.priority_select(10).input_value() == "P1"
+
+    board.milestone_select(11).select_option("2")
+    board.settled()
+    assert "#11 was not changed" in board.notice().inner_text()
+    assert board.chosen(board.milestone_select(11)) == "1: our family and a few friends"
+
+
+def test_a_task_closed_on_github_since_the_load_is_not_changed(board: Board) -> None:
+    """Changing, line 5: a task that was closed on GitHub after the table was loaded is not
+    changed; the row turns to Done and a message says why."""
+    board.open(TOKEN)
+    board.github.issues[10].update(
+        state="closed", state_reason="completed", closed_at="2026-12-16T09:00:00Z"
+    )
+    board.priority_select(10).select_option("P3")
+    board.settled()
+    assert board.github.writes == []
+    assert "#10 was not changed" in board.notice().inner_text()
+    assert "closed on GitHub" in board.notice().inner_text()
+    assert board.cell(10, STATUS).inner_text() == "Done"
+    assert board.cell(10, RELEASE).inner_text() == "Yes"
+    expect(board.priority_select(10)).to_be_disabled()
+    assert board.priority_select(10).input_value() == "P1"
+
+
+def test_after_a_refusal_the_row_shows_what_github_has_now(board: Board) -> None:
+    """Changing, line 4, "the row shows what the issue has on GitHub": not what was loaded a
+    while ago, but what the page read just before the refused change."""
+    board.open(TOKEN)
+    board.github.issues[11]["labels"] = [{"name": n} for n in ("feature", "P1", "needs-spec")]
+    board.github.refuse_writes = (403, "Resource not accessible by personal access token")
+    board.milestone_select(11).select_option("2")
+    board.settled()
+    assert "#11 was not changed" in board.notice().inner_text()
+    assert board.priority_select(11).input_value() == "P1"
+    assert board.cycle(11) == "No\nneeds a spec (PRD)"
+    assert board.chosen(board.milestone_select(11)) == "1: our family and a few friends"
+
+
+def test_closed_as_duplicate_is_not_a_finished_task(board: Board) -> None:
+    """This release, line 2: only an issue closed as completed is in the table; one closed as
+    a duplicate is left out like one closed as "not planned"."""
+    board.github.issues[33] = issue(
+        33,
+        "The same as another task",
+        ("bug",),
+        M1,
+        closed_at="2026-12-13T10:00:00Z",
+        state_reason="duplicate",
+    )
+    board.open()
+    assert 33 not in board.numbers()
+    assert "1 finished since v0.10.0" in board.summary()
+
+
+def test_the_release_tag_is_found_among_more_than_100_tags(board: Board) -> None:
+    """This release, line 1: every page of the tags is read, so the newest version is found
+    when it isn't among the first 100."""
+    other = [{"name": f"nightly-{n}", "commit": {"sha": f"{n:040x}"}} for n in range(150)]
+    board.github.tags = other + board.github.tags
+    board.open()
+    assert "1 finished since v0.10.0 (2026-12-10)" in board.summary()
+    assert board.cell(30, RELEASE).inner_text() == "Yes"
+
+
+def test_who_opened_a_task_is_shown_when_it_is_not_the_owner(board: Board) -> None:
+    """Data and privacy (Yotam, 20 Dec): anyone can open an issue in a public repository and
+    one click triages it, so a task not opened by the owner says "by <login>", as text."""
+    html_login = '<img src=x onerror="window.hacked=1">'
+    board.github.issues[70] = issue(
+        70, "A task from outside", ("needs-triage",), user="a-made-up-stranger"
+    )
+    board.github.issues[71] = issue(71, "Another one", ("P2",), M1, user=html_login)
+    board.open()
+    notes = board.cell(70, NAME).locator(".tags").inner_text()
+    assert notes == "by a-made-up-stranger · needs-triage"
+    assert board.cell(71, NAME).locator(".tags").inner_text() == f"by {html_login}"
+    assert board.page.locator("#rows img").count() == 0
+    assert board.page.evaluate("window.hacked") is None
+    assert board.cell(10, NAME).locator(".tags").count() == 0  # the owner's own task
+    board.page.locator("#f-title").fill("by a-made-up")
+    assert board.numbers() == [70]
+
+
+def test_an_answer_cannot_make_a_link_or_a_request_go_elsewhere(board: Board) -> None:
+    """Data and privacy: only an address on github.com becomes a link (never "javascript:…"),
+    and a tag whose commit id isn't one causes no request (it could otherwise point the
+    request, with the token, at another address on api.github.com)."""
+    board.github.issues[10]["html_url"] = "javascript:window.hacked=1"
+    board.github.issues[11]["html_url"] = "https://example.com/elsewhere"
+    board.github.tags = [{"name": "v9.9.9", "commit": {"sha": "../../../../user"}}]
+    board.open(TOKEN)
+    assert board.cell(10, NAME).get_by_role("link").count() == 0
+    assert board.cell(11, NAME).get_by_role("link").count() == 0
+    assert board.cell(10, NAME).inner_text() == "Night sleep is cut at midnight"
+    assert board.cell(12, NAME).get_by_role("link").count() == 1
+    assert board.page.locator("#rows a:not([href^='https://github.com/'])").count() == 0
+    assert board.page.evaluate("window.hacked") is None
+    # No request left the repository's part of the API (the fixture checks it too), and with no
+    # usable version tag there is no release: open issues only.
+    assert all(r["path"].startswith(REPO_PATH + "/") for r in board.github.requests)
+    assert not [r for r in board.github.requests if "/commits/" in r["path"]]
+    assert "finished since" not in board.summary()
