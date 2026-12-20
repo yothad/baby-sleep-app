@@ -9,6 +9,8 @@ The agents work on **one milestone at a time** ([decision 0015](decisions/0015-o
 ### Do first
 Nothing.
 
+The label `do-first` on an issue does the same without a PR: Yotam sets it with "Start with this" in the task table (`tools/tasks.html`), and the agents build those issues first ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order), [decision 0019](decisions/0019-do-first-label.md)).
+
 ### Current: Milestone 1, our family and a few friends
 Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
 

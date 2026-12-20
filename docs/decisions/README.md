@@ -30,3 +30,4 @@ One file per decision that should still be understood six months from now: a pro
 | [0016](0016-baby-name-in-examples.md) | 2026-12-15 | app | The name "Gili" stays in existing examples and tests for now; nothing new adds real details |
 | [0017](0017-bug-feature-chore-in-turn.md) | 2026-12-15 | process | Bug, feature and chore in turn, inside the highest priority |
 | [0018](0018-agent-rules-review-answers.md) | 2026-12-16 | process | Rules and analysis PRs wait for Yotam outside the 2-PR limit; an analyst agent, no chore agent; ask before building when possible |
+| [0019](0019-do-first-label.md) | 2026-12-20 | process | Issues labelled `do-first` start the next cycle; Yotam sets the label from the task table |
