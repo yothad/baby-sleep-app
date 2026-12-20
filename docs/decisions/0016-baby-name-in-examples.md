@@ -16,4 +16,4 @@ Rule 4 says no real family data in tests, logs, issues or docs. The repo is publ
 Option 2. Agents don't replace or report these existing mentions. Rule 4 still holds for everything new: never add the name, or any other real family detail, anywhere.
 
 ## When to revisit
-If the repo stays public, or before Google Play (Milestone 6).
+If the repo stays public, or before Google Play (Milestone 4).

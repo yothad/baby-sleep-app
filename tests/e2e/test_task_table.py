@@ -1225,6 +1225,25 @@ def test_a_row_being_saved_stays_off_until_github_answers(board: Board) -> None:
     assert board.notice().inner_text() == ""
 
 
+def test_a_change_ending_elsewhere_leaves_the_row_in_use_alone(board: Board) -> None:
+    """Changing: when a change ends while the keyboard is on another row, only the changed
+    row is drawn again, so the row in use keeps the keyboard."""
+    board.open(TOKEN)
+    board.github.hold = {10}
+    board.priority_select(10).select_option("P2")
+    expect(board.row(10)).to_have_class(re.compile("saving"))
+
+    board.priority_select(11).focus()
+    in_use = board.priority_select(11).element_handle()
+    board.github.release()
+
+    expect(board.priority_select(10)).to_be_enabled()
+    assert board.priority_select(10).input_value() == "P2"
+    expect(board.priority_select(11)).to_be_focused()
+    # The very same dropdown, not a new one drawn in its place.
+    assert in_use.evaluate("element => element.isConnected")
+
+
 def test_header_and_filters_stay_in_view_in_a_long_list(board: Board) -> None:
     """Screens: with a long list the column names and the filters stay visible; the table
     scrolls inside its frame and the page itself doesn't scroll."""
