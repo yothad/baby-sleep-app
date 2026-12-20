@@ -245,7 +245,8 @@ function zoneOffsetMs(ms, timeZone) {
  *    moves forward by the gap, so 02:30 becomes 03:30, the same instant as "02:30 by the
  *    winter clock". The log then shows 03:30, which is what the clock on the wall said.
  *  (Edit sends a field left at its prefill as the stored time, so an untouched time in the
- *  second pass of a repeated hour isn't moved to the first: see onSaveManual.) */
+ *  second pass of a repeated hour isn't moved to the first: see onSaveManual, and
+ *  onWhenSubmit for the "when" sheet, #120.) */
 function fromBabyInput(value) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
   if (!m) return NaN;
