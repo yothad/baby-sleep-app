@@ -340,8 +340,14 @@ class Board:
         expect(self.page.locator("#rows tr.saving")).to_have_count(0)
 
     def cycle(self, number: int) -> str:
-        """The "This dev cycle" cell: "Yes", or "No" and the reason on the next line."""
-        return re.sub(r"\s*\n\s*", "\n", self.cell(number, CYCLE).inner_text().strip())
+        """What the "This dev cycle" cell says: "Yes" or "No", then each line of text under it
+        (the reason, "Starts the next cycle"). Its controls are read with their own helpers."""
+        lines = self.cell(number, CYCLE).locator(".pill, .why").all_inner_texts()
+        return "\n".join(line.strip() for line in lines)
+
+    def first_switch(self, number: int) -> Locator:
+        """The "Start with this" switch of a row."""
+        return self.row(number).get_by_label("Start with this")
 
     def summary(self) -> str:
         return self.page.locator("#summary").inner_text()
@@ -824,7 +830,7 @@ def test_mark_as_triaged_only_where_a_task_already_has_both(board: Board) -> Non
     board.open(TOKEN)
     links = board.page.get_by_role("button", name="Mark as triaged")
     assert links.count() == 1  # 16 only: 24, 25, 27 and 21 lack a milestone or a priority
-    assert board.cycle(16) == "No\nwaiting for triage\nMark as triaged"
+    assert board.cycle(16) == "No\nwaiting for triage"
 
     board.row(16).get_by_role("button", name="Mark as triaged").click()
     board.settled()
@@ -1429,3 +1435,215 @@ def test_an_answer_cannot_make_a_link_or_a_request_go_elsewhere(board: Board) ->
     assert all(r["path"].startswith(REPO_PATH + "/") for r in board.github.requests)
     assert not [r for r in board.github.requests if "/commits/" in r["path"]]
     assert "finished since" not in board.summary()
+
+
+# ---------------------------------------------------------------- start with this (#385)
+# A "Yes" row can be marked to be built first: the label `do-first` on the issue.
+
+YES_ROWS = [10, 11, 12, 21, 22, 26]
+SKIPPED = "Marked to start the next cycle, but the agents skip it while this is No"
+
+
+def test_start_with_this_is_offered_on_yes_rows_only(board: Board) -> None:
+    """#385 Done when, line 1: a row that says "This dev cycle: Yes" has the "Start with this"
+    switch, a "No" row and a closed task don't; without a token it is off."""
+    board.github.issues[30]["labels"].append({"name": "do-first"})  # closed: nothing is said
+    board.open()
+    page = board.page
+    switches = page.locator('#rows input[type="checkbox"]')
+    with_switch = switches.evaluate_all("boxes => boxes.map(b => b.closest('tr').dataset.number)")
+    assert sorted(int(n) for n in with_switch) == YES_ROWS
+    assert page.locator('#rows input[type="checkbox"]:enabled').count() == 0
+    assert page.locator('#rows input[type="checkbox"]:checked').count() == 0
+    assert board.cycle(30) == "No"
+    assert "to start with" not in board.summary()
+
+    board.save_token(TOKEN)
+    assert page.locator('#rows input[type="checkbox"]:enabled').count() == len(YES_ROWS)
+    expect(board.first_switch(11)).not_to_be_checked()
+    assert board.first_switch(14).count() == 0  # "No: not the current milestone"
+    assert board.first_switch(30).count() == 0
+
+
+def test_start_with_this_sets_and_removes_the_label_and_nothing_else(board: Board) -> None:
+    """#385 Done when, line 1: switching it on adds `do-first` to that issue in one change and
+    nothing else; the row says "Starts the next cycle"; switching it off removes it."""
+    board.open(TOKEN)
+
+    board.first_switch(11).click()
+    board.settled()
+    assert board.github.labels(11) == {"feature", "P2", "do-first"}
+    assert board.github.issues[11]["milestone"] == M1
+    assert board.github.writes == [
+        {
+            "method": "PATCH",
+            "path": f"{REPO_PATH}/issues/11",
+            "query": {},
+            "authorization": f"Bearer {TOKEN}",
+            "body": {"labels": ["feature", "P2", "do-first"]},
+        }
+    ]
+    assert board.cycle(11) == "Yes\nStarts the next cycle"
+    expect(board.first_switch(11)).to_be_checked()
+    assert "6 planned for this dev cycle (1 to start with)" in board.summary()
+
+    # An untriaged S1 is a "Yes" too; marking it doesn't triage it.
+    board.first_switch(21).click()
+    board.settled()
+    assert board.github.labels(21) == {"bug", "S1", "needs-triage", "do-first"}
+    assert board.cycle(21) == "Yes\nS1: fixed immediately\nStarts the next cycle"
+    assert "(2 to start with)" in board.summary()
+
+    board.first_switch(11).click()
+    board.settled()
+    assert board.github.labels(11) == {"feature", "P2"}
+    assert board.github.writes[-1]["body"] == {"labels": ["feature", "P2"]}
+    assert board.cycle(11) == "Yes"
+    expect(board.first_switch(11)).not_to_be_checked()
+    assert len(board.github.writes) == 3
+    assert board.notice().inner_text() == ""
+
+
+def test_marked_tasks_come_first_and_can_be_filtered(board: Board) -> None:
+    """#385 Done when, line 2: several tasks may be marked; with no click on a header they are
+    on top of the "Yes" rows, by priority; the This dev cycle filter can show only them."""
+    for number in (12, 11):  # P3 and P2
+        board.github.issues[number]["labels"].append({"name": "do-first"})
+    board.open()
+    unmarked = [n for n in DEFAULT_ORDER if n not in (11, 12)]
+    assert board.numbers() == [11, 12, *unmarked]
+    assert "(2 to start with)" in board.summary()
+
+    assert board.page.locator("#f-cycle option").all_inner_texts() == [
+        "All",
+        "Yes",
+        "Yes, start with this",
+        "No",
+    ]
+    board.set_filter("cycle", "first")
+    assert board.numbers() == [11, 12]
+    board.set_filter("cycle", "yes")  # "Yes" still shows every Yes row, marked or not
+    assert sorted(board.numbers()) == YES_ROWS
+    board.set_filter("cycle", "")
+    board.page.locator("#f-title").fill("do-first")  # the label can be searched too
+    assert board.numbers() == [11, 12]
+    board.page.locator("#f-title").fill("")
+
+    board.page.locator("thead tr.titles th").nth(CYCLE).click()  # sorted by the column
+    assert board.numbers()[:2] == [12, 11]  # marked first (then newest first)
+    assert set(board.numbers()[2:6]) == set(YES_ROWS) - {11, 12}
+
+
+def test_a_marked_task_that_is_no_says_the_agents_skip_it(board: Board) -> None:
+    """#385 Done when, line 1: a row that carries the label but is "No" has no switch; it
+    says the agents will skip it and offers to remove the mark."""
+    board.github.issues[14]["labels"].append({"name": "do-first"})  # in a later milestone
+    board.open()
+    assert board.cycle(14) == f"No\nnot the current milestone\n{SKIPPED}"
+    assert board.first_switch(14).count() == 0
+    assert board.row(14).get_by_role("button").count() == 0  # view only
+    assert "to start with" not in board.summary()  # it doesn't count
+    board.set_filter("cycle", "first")
+    assert board.numbers() == []
+    board.set_filter("cycle", "")
+
+    board.save_token(TOKEN)
+    board.row(14).get_by_role("button", name="Remove the mark").click()
+    board.settled()
+    assert board.github.labels(14) == {"P1"}
+    assert board.github.writes[-1]["body"] == {"labels": ["P1"]}
+    assert board.cycle(14) == "No\nnot the current milestone"
+    assert board.row(14).get_by_role("button").count() == 0
+
+    # A marked task that stops being a Yes here (its priority is removed) says so at once.
+    board.first_switch(12).click()
+    board.settled()
+    board.priority_select(12).select_option("")
+    board.settled()
+    assert board.cycle(12) == f"No\nno priority\n{SKIPPED}"
+    assert board.github.labels(12) == {"do-first"}  # the mark is not taken off behind his back
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        ((403, "Resource not accessible by personal access token"), "Resource not accessible"),
+        ((422, "Validation Failed"), 'If the label "do-first" doesn\'t exist'),
+        (None, "could not reach GitHub"),
+    ],
+    ids=["no-permission", "label-refused", "no-connection"],
+)
+def test_a_refused_start_with_this_says_so(
+    board: Board, refusal: tuple[int, str] | None, reason: str
+) -> None:
+    """#385 Done when, line 4 ("a refusal"): GitHub refuses → "#N was not changed" and why;
+    the switch is back where it was and the issue is untouched."""
+    board.open(TOKEN)
+    if refusal:
+        board.github.refuse_writes = refusal
+    else:
+        board.github.offline_for_writes = True
+    board.first_switch(11).click()
+    board.settled()
+    assert "#11 was not changed" in board.notice().inner_text()
+    assert reason in board.notice().inner_text()
+    expect(board.first_switch(11)).not_to_be_checked()
+    assert board.cycle(11) == "Yes"
+    assert board.github.labels(11) == {"feature", "P2"}
+
+
+def test_start_with_this_that_github_drops_or_that_no_longer_applies(board: Board) -> None:
+    """#385: GitHub answers "OK" without adding the label (it does that for a label the token
+    may not set) → the page says so and how to create the label once. And a task that stopped
+    being a "Yes" on GitHub since the table was loaded is not marked."""
+    board.open(TOKEN)
+    board.github.ignore_writes = True
+    board.first_switch(11).click()
+    board.settled()
+    message = board.notice().inner_text()
+    assert "#11 was not changed" in message
+    assert "did not make the change" in message
+    assert 'If the label "do-first" doesn\'t exist in the repository yet, create it once' in message
+    expect(board.first_switch(11)).not_to_be_checked()
+
+    board.github.ignore_writes = False
+    board.github.issues[10]["labels"].append({"name": "needs-decision"})
+    writes_before = len(board.github.writes)
+    board.first_switch(10).click()
+    board.settled()
+    message = board.notice().inner_text()
+    assert "#10 was not changed" in message
+    assert "no longer planned for this dev cycle (waiting for your decision)" in message
+    assert len(board.github.writes) == writes_before
+    assert board.cycle(10) == "No\nwaiting for your decision"
+    assert board.first_switch(10).count() == 0
+    assert board.github.labels(10) == {"bug", "P1", "needs-decision"}
+
+
+def test_start_with_this_while_saving_and_by_keyboard(board: Board) -> None:
+    """#385: like the dropdowns, the switch is off and shows the choice while its change is on
+    the way, and it works from the keyboard (Space) with the focus kept."""
+    board.open(TOKEN)
+    board.github.hold = {11}
+    board.first_switch(11).click()
+    expect(board.row(11)).to_have_class(re.compile("saving"))
+    expect(board.first_switch(11)).to_be_disabled()
+    expect(board.first_switch(11)).to_be_checked()
+    board.page.locator("#f-title").fill("export")  # a redraw meanwhile
+    expect(board.first_switch(11)).to_be_disabled()
+    expect(board.first_switch(11)).to_be_checked()
+    board.page.locator("#f-title").fill("")
+    board.github.release()
+    board.settled()
+    expect(board.first_switch(11)).to_be_enabled()
+    assert board.github.labels(11) == {"feature", "P2", "do-first"}
+
+    board.first_switch(26).focus()
+    board.page.keyboard.press("Space")
+    board.settled()
+    assert board.github.labels(26) == {"P3", "do-first"}
+    expect(board.first_switch(26)).to_be_focused()
+    board.page.keyboard.press("Space")
+    board.settled()
+    assert board.github.labels(26) == {"P3"}
+    expect(board.first_switch(26)).to_be_focused()
