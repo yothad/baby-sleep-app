@@ -195,8 +195,6 @@ class User(TimestampMixin, Base):
         default=AccountType.PARENT,
         server_default=AccountType.PARENT.value,
     )
-    # Legacy: from the app's old built-in login. Unused since Supabase Auth.
-    password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(default=True)
 
     memberships: Mapped[list["BabyMember"]] = relationship(
