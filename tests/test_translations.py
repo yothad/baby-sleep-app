@@ -14,8 +14,9 @@ def _load(lang: str) -> dict[str, str]:
 
 
 def _keys_used() -> set[str]:
-    # trends.js gets t() from app.js as an argument, so its keys count too (#44).
-    js = "\n".join(static_text(f) for f in ("app.js", "trends.js"))
+    # trends.js gets t() from app.js as an argument, so its keys count too (#44); so does
+    # shared.js, the helpers both screens share (#129).
+    js = "\n".join(static_text(f) for f in ("app.js", "trends.js", "shared.js"))
     html = static_text("index.html")
     used = set(re.findall(r'data-i18n(?:-placeholder|-aria|-title)?="([^"]+)"', html))
     # t("key"), t(cond ? "a" : "b") and t(`role.badge.${...}`)
