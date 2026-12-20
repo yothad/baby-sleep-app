@@ -45,9 +45,10 @@ FORBIDDEN_NAME_PARTS = (
     "phone",
     "token",
 )
-# Whole words taken out of a name before the parts above are looked for. ``tokens`` is a
-# count of LLM tokens, the main number of the agent-token and usage dashboards (#381,
-# #382); a single ``token`` (an access token, ``token_hash``) is still refused.
+# Whole words taken out of a name before the parts above are looked for, in number
+# columns only. ``tokens`` is a count of LLM tokens, the main number of the agent-token and
+# usage dashboards (#381, #382); a single ``token`` (an access token, ``token_hash``), or a
+# ``tokens`` label that could hold one, is still refused.
 ALLOWED_WORDS = frozenset({"tokens"})
 
 
@@ -114,7 +115,10 @@ def privacy_problems(columns: list[Column]) -> list[str]:
     problems = []
     for column in columns:
         lowered = column.name.lower()
-        checked = "_".join(w for w in lowered.split("_") if w not in ALLOWED_WORDS)
+        if column.data_type in NUMBER_TYPES:
+            checked = "_".join(w for w in lowered.split("_") if w not in ALLOWED_WORDS)
+        else:
+            checked = lowered
         bad_part = next((part for part in FORBIDDEN_NAME_PARTS if part in checked), None)
         if bad_part:
             problems.append(

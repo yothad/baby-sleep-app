@@ -389,6 +389,7 @@ def test_privacy_rules_accept_days_environments_labels_and_numbers() -> None:
         (Column("metrics", "t", "token_kind", "character varying", 20), "name suggests"),
         (Column("metrics", "t", "access_token", "character varying", 40), "name suggests"),
         (Column("metrics", "t", "tokens_of_user", "integer", None), "name suggests"),
+        (Column("metrics", "t", "tokens", "character varying", 40), "name suggests"),
         (Column("metrics", "t", "birth_day", "date", None), "only as the column 'day'"),
     ],
 )

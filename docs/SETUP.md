@@ -534,7 +534,7 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
    - **Name:** `baby-sleep-metrics` (exactly: the dashboards find their data source by this name)
    - **Host URL:** `<pooler host>:5432` · **Database name:** `postgres`
    - **Username:** `metrics_grafana.<project-ref>` (the pooler's user with `postgres` replaced) · **Password:** the `metrics_grafana` password from step 1
-   - **TLS/SSL Mode:** `require`
+   - **TLS/SSL Mode:** try **`verify-full`** first (encrypted, and Grafana checks it is really Supabase). Supabase → the staging project → Database settings → **SSL configuration** → **Download certificate**; in Grafana set **TLS/SSL Method** to "Certificate content" and paste the file's text into **TLS/SSL Root Certificate**. If "Save & test" then fails with a certificate error (the session pooler may use another certificate), switch to **`require`** (still encrypted, the certificate isn't checked) and clear the certificate field.
    - **Max open connections:** `2` (the login allows 5)
    - **Save & test** → "Database Connection OK".
 5. **Look:** Dashboards → folder **Baby Sleep project** → **0. It works (metrics connection)**: it shows **1** (the schema version). "No data" or a red corner means step 2 or 4 needs a look; the red corner's message says which.
