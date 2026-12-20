@@ -546,8 +546,15 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
    - **TLS/SSL Mode:** try **`verify-full`** first (encrypted, and Grafana checks it is really Supabase). Supabase → the staging project → Database settings → **SSL configuration** → **Download certificate**; in Grafana set **TLS/SSL Method** to "Certificate content" and paste the file's text into **TLS/SSL Root Certificate**. If "Save & test" then fails with a certificate error (the session pooler may use another certificate), switch to **`require`** (still encrypted, the certificate isn't checked) and clear the certificate field.
    - **Max open connections:** `2` (the login allows 5)
    - **Save & test** → "Database Connection OK".
-5. **Look:** Dashboards → folder **Baby Sleep project** → **0. It works (metrics connection)**: it shows **1** (the schema version). "No data" or a red corner means step 2 or 4 needs a look; the red corner's message says which.
-6. **Keep the `metrics_collector` password** for the next slice (#380): it becomes the GitHub Actions secret of the daily collector.
+5. **Look:** Dashboards → folder **Baby Sleep project** → **0. It works (metrics connection)**: it shows the schema version (**1** after step 2; **2** once the collector below has run). "No data" or a red corner means step 2 or 4 needs a look; the red corner's message says which.
+6. **Keep the `metrics_collector` password**: it goes into the collector's secret below.
+
+**The daily collector (once, after #380 is merged into `dev`, about 5 min).** A GitHub Actions workflow, **Project metrics (daily, staging)** (`.github/workflows/project-metrics.yml`), runs every day at about 06:10 UTC: it reads the last 35 days of PRs from GitHub and writes the counts to staging's `metrics` schema as `metrics_collector` (what it counts: [PROJECT_METRICS.md](PROJECT_METRICS.md)). Its log shows row counts only.
+
+1. **Build the connection string** from step 3's pooler address, with the collector's login: `postgresql://metrics_collector.<project-ref>:<metrics_collector password>@<pooler host>:5432/postgres?sslmode=require`. If the password has characters such as `@`, `/`, `:` or `#`, write them URL-encoded (`%40`, `%2F`, `%3A`, `%23`). The pooler is needed: GitHub's runners reach the internet over IPv4 only. (`sslmode=verify-full` is stricter, but needs Supabase's certificate file on the runner: not for now.)
+2. **Add the secret:** GitHub → the repository → Settings → Secrets and variables → **Actions** → New repository secret → Name **`METRICS_COLLECTOR_DB_URL`**, Secret: the string from step 1.
+3. **Run it once:** Actions → **Project metrics (daily, staging)** → **Run workflow** (branch `dev`). After a minute or two it is green and its log says `code changes: N rows written`. Red with "Add the METRICS_COLLECTOR_DB_URL secret" means step 2; "The metrics database failed (OperationalError)" means the string of step 1 (host, user `metrics_collector.<project-ref>`, password).
+4. **Look:** Grafana → Baby Sleep project → **2. Code changes** shows the last 30 days (after the dashboard files are copied, which the session that merges #380 does).
 
 **Changing a dashboard.** The files in `grafana/dashboards/` are the source. A change is a PR; after it merges into `dev`, the session that merged it runs `uv run baby-sleep grafana-dashboards` (or `--dry-run` first to see what would change). A chart you change by hand in Grafana is overwritten at the next copy: to keep it, export its JSON (Share → Export) into the file in a PR, without Grafana's `id` and `version` lines.
 
@@ -571,7 +578,7 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
 | Supabase access token for the agents' MCP (`claude-agents-mcp`, [MCP.md](MCP.md)) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write, 30 days) | optional | – | – | the browser you open `tools/tasks.html` in (readable by other local HTML files; if leaked, delete it on GitHub first) |
-| Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ from #380 (the collector) | – |
+| Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ `METRICS_COLLECTOR_DB_URL`, the whole connection string (#380, the daily collector) | – |
 | Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |
 | Grafana token for the agents (`claude-dashboards`, Editor) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 
