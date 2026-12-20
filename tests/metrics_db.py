@@ -35,8 +35,11 @@ needs_postgres = pytest.mark.skipif(not PG_URL, reason="needs TEST_DATABASE_URL 
 
 def libpq_url(user: str | None = None, password: str | None = None) -> str:
     """The test database's URL in the form psycopg takes, optionally as another login."""
-    assert PG_URL
-    url = make_url(Settings(database_url=PG_URL).database_url).set(drivername="postgresql")
+    # Read now, not at import: conftest.py imports this module before pytest_configure
+    # gives each parallel worker its own database in TEST_DATABASE_URL.
+    pg_url = os.environ.get("TEST_DATABASE_URL")
+    assert pg_url
+    url = make_url(Settings(database_url=pg_url).database_url).set(drivername="postgresql")
     # Only ever a local database: these tests create logins and drop schemas.
     assert url.host in ("localhost", "127.0.0.1", "::1"), url.host
     if user is not None:
