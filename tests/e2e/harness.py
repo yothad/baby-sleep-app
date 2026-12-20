@@ -63,6 +63,18 @@ def he(key: str, **values: object) -> str:
     return _fill(_HE[key], values)
 
 
+NBSP = "\u00a0"  # a no-break space: a line never wraps at it
+
+
+def fmt_dur(minutes: float, lang: str = "en") -> str:
+    """fmtDur in app.js: "14h 05m", or "45m" under an hour (in ``lang``), with no-break
+    spaces, as the screen shows a duration (#78: it never breaks inside)."""
+    word = he if lang == "he" else en
+    h, m = divmod(max(0, round(minutes)), 60)
+    text = word("dur.hm", h=h, m=f"{m:02d}") if h else word("dur.m", m=m)
+    return text.replace(" ", NBSP)
+
+
 def isolated(text: str) -> str:
     """``text`` as app.js puts a typed name or note into a sentence: between the Unicode
     marks FSI and PDI (isolate() in i18n.js, #44), so its direction can't mix with the

@@ -1006,7 +1006,8 @@ async function tapAndAsk(s) {
   assert.match(s.$("overdue-question").textContent, /^overdue\.question /);
   const vars = JSON.parse(s.$("overdue-question").textContent.slice("overdue.question ".length));
   assert.equal(vars.time, iso(LIMIT), "the automatic stop time");
-  assert.equal(vars.dur, "dur.hm {\"h\":9,\"m\":\"00\"}", "running 9 h");
+  // fmtDur keeps a duration whole with no-break spaces (#78), here in the fake t()'s text too.
+  assert.equal(vars.dur, "dur.hm\u00a0{\"h\":9,\"m\":\"00\"}", "running 9 h");
   assert.equal(s.$("overdue-limit").textContent, `overdue.endAtLimit {"time":"${iso(LIMIT)}"}`);
   assert.equal(s.posts("/stop").length, 0, "nothing sent before the answer");
   assert.equal(s.$("big-btn").disabled, true);

@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 4 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 5 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.4.0, `dev` has 4 behaviour-changing PRs (#357, #362, #361, #366); their rules are marked dev only below.
+- Since v0.4.0, `dev` has 5 behaviour-changing PRs (#357, #362, #361, #366, #PRNUM); their rules are marked dev only below.
 
 ## Contents
 
@@ -257,6 +257,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Line icons**: slice 13 of [PRD 0002](prd/0002-306-quiet-night-redesign.md). No emoji is left on the app's screens or in its strings: every icon is a thin line drawing (inline SVG in the app's own files, nothing fetched from elsewhere) in its text's colour (`currentColor`), hidden from screen readers next to its text; a button that is only an icon (✕) keeps its name ("Dismiss") in both languages. The install hint has a phone drawing; the install hint's, the invite card's, the "taps not saved" card's and the where/how card's ✕ is the sheets' thin cross in a 44 × 44 px button; Back on Add a baby and Upload sleeps is an arrow and the word ("Back" / "חזרה", without the glyph); More's rows end in a chevron; the unread-comments head has the log rows' comment drawing. Icons that point somewhere (Back, the chevrons) are turned round in Hebrew. Kept as text on purpose: "☰" and "⋮" in the install hints (they name the browser's own menu buttons), the emails, the printed weekly summary and the chatbot's answers. A test (`test_no_emoji.py`) checks the screens and both strings files. Tests: `test_no_emoji.py`, `e2e/test_icons_layout.py`, `e2e/test_night_mode.py`.
 - **Plurals:** exactly 1 is singular; any non-whole count is plural ("0.5 wakings"), in both languages.
 - **Numbers and times:** at most one decimal; durations "Xh MMm"; sleep times and days on the **baby's** clock.
+- **A duration never breaks inside** (🟡 dev only (#PRNUM)): on screen, "3h 26m" (Hebrew "3 ש׳ 26 ד׳") is kept on one line (no-break spaces in `fmtDur`, #78), on every screen that shows a duration; a line wraps before or after it. The weekly summary's email and share text keep plain spaces. On production until the next release: a line can break inside a duration ("3h" over "26m").
 - **Small screens (320–360 px):** the tab labels never wrap (at most 7 characters, tested); long text wraps; toasts sit under the top bar. Reduced-motion settings stop animations.
 - **The chatbot answers in English** (§12).
 

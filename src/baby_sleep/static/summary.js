@@ -122,9 +122,15 @@ export function summaryParts(table, parts) {
   return { table: lines, sections };
 }
 
-/** The parts as one text: the table, then each section after a blank line. */
+/** The parts as one text: the table, then each section after a blank line.
+ *
+ *  Every text that leaves the app (the email body, the share text) is made here, so this is
+ *  where the no-break spaces of the screen's durations (fmtDur in app.js, #78) go back to
+ *  plain spaces: the text people send stays as it was, whatever their mail app does with a
+ *  no-break space. */
 export function joinParts({ table, sections }) {
-  return [...table, ...sections.flatMap((s) => ["", s.heading, ...s.lines])].join("\n");
+  return [...table, ...sections.flatMap((s) => ["", s.heading, ...s.lines])].join("\n")
+    .replaceAll("\u00a0", " ");
 }
 
 /** The full summary as plain text (the share sheet). */

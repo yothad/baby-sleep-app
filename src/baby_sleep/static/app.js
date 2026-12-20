@@ -203,9 +203,15 @@ const fmtWeekRange = (a, b) => new Intl.DateTimeFormat(locale(), { day: "numeric
 /** "2026-12-04" (a sleep day) -> "Fri". */
 const fmtWeekday = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
 const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
+/** A duration for the screen: "3h 26m" / "3 ש׳ 26 ד׳", or "45m" under an hour.
+ *  Its spaces are no-break spaces (#78), so a line never splits it ("3h" over "26m",
+ *  "12 ש׳" over "00 ד׳"): the line wraps before or after the whole duration instead. One
+ *  place for every screen that shows a duration. Text that leaves the app (the weekly
+ *  summary's email and share text) turns them back into plain spaces (summary.js). */
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
-  return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
+  const text = h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
+  return text.replaceAll(" ", "\u00a0"); // U+00A0, a no-break space
 }
 // ---- datetime-local pickers in the baby's timezone (#12) ----
 // A `datetime-local` value ("2026-12-03T10:00") is a wall-clock time with no zone. The log,

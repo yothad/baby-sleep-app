@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, days_ago_at, en, he, isolated
+from tests.e2e.harness import NBSP, App, days_ago_at, en, fmt_dur, he, isolated
 
 CONSULTANT = "qa.consultant@example.com"
 
@@ -26,22 +26,16 @@ def _fmt_num(x: float) -> str:
     return f"{x:.1f}".rstrip("0").rstrip(".")
 
 
-def _fmt_dur(minutes: int) -> str:
-    """fmtDur in app.js, in English: "14h 05m", or "45m" under an hour."""
-    h, m = divmod(minutes, 60)
-    return en("dur.hm", h=h, m=f"{m:02d}") if h else en("dur.m", m=m)
-
-
 def _cells(s: dict[str, Any]) -> dict[str, str]:
     """What the page should show for one week's summary (enough complete days)."""
-    naps = en("card.napsValue", n=_fmt_num(s["naps_mean"]), dur=_fmt_dur(s["nap_total_mean_min"]))
+    naps = en("card.napsValue", n=_fmt_num(s["naps_mean"]), dur=fmt_dur(s["nap_total_mean_min"]))
     return {
         "bedtime": s["bedtime_median"][:5],
         "wake_time": s["wake_median"][:5],
-        "night_sleep": _fmt_dur(s["night_sleep_mean_min"]),
+        "night_sleep": fmt_dur(s["night_sleep_mean_min"]),
         "wakings": _fmt_num(s["wakings_mean"]),
         "naps": naps,
-        "longest": _fmt_dur(s["longest_stretch_median_min"]),
+        "longest": fmt_dur(s["longest_stretch_median_min"]),
         "complete": en("weekly.completeValue", n=s["complete_days"], days=7),
     }
 
@@ -192,7 +186,9 @@ def test_summary_in_hebrew_on_a_phone(app: App, qa_seed: dict[str, Any]) -> None
     for i in range(7):
         label = rows.nth(i).locator("th").inner_text()
         cur, prev = rows.nth(i).locator("td").all_inner_texts()
-        assert he("weekly.textLine", label=label, current=cur, previous=prev) in body, label
+        line = he("weekly.textLine", label=label, current=cur, previous=prev)
+        # The page keeps each duration whole with no-break spaces (#78); the email has plain ones.
+        assert line.replace(NBSP, " ") in body, label
     assert he("week.vs.previous_week") in body
     assert he("weekly.comments") in body
     assert he("weekly.shortened") not in body
@@ -208,7 +204,8 @@ ISOLATE_MARKS = str.maketrans("", "", "\u2068\u2069")
 def _text_from_the_page(page: Page, word: Any) -> str:
     """The summary as text, built from what the page shows in the order and format the
     email always had (summary.js summaryParts: title, range, a line per row, the sparse
-    note, then "vs last week" and the comments after a blank line)."""
+    note, then "vs last week" and the comments after a blank line). The page's durations
+    have no-break spaces (#78); the email and share text have plain spaces, as before."""
     plain = lambda s: s.translate(ISOLATE_MARKS)  # noqa: E731 - a one-line helper
     lines = [word("weekly.heading", baby="Full Baby"), page.inner_text("#weekly-range"), ""]
     for row in page.locator("#weekly-rows tr").all():
@@ -227,7 +224,7 @@ def _text_from_the_page(page: Page, word: Any) -> str:
         else:
             meta = plain(item.locator(".weekly-comment-meta").inner_text())
             lines.append(f"{meta}: {item.locator('.weekly-comment-body').inner_text()}")
-    return "\n".join(lines)
+    return "\n".join(lines).replace(NBSP, " ")
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])

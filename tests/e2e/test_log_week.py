@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, Api, App, days_ago_at, en, he, show_log_day
+from tests.e2e.harness import TZ, Api, App, days_ago_at, en, fmt_dur, he, show_log_day
 from tests.e2e.test_quiet_night_day import _check as _check_finger_sized
 
 QA_PARENT = "qa.parent1@example.com"
@@ -40,12 +40,6 @@ VAR_COLOUR_JS = """(name) => {
   probe.remove();
   return colour;
 }"""
-
-
-def _fmt_dur(minutes: float) -> str:
-    """The app's fmtDur in English: "5h 06m" or "12m"."""
-    m = max(0, round(minutes))
-    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
 
 
 def _today() -> date:
@@ -86,7 +80,7 @@ def _check_week_against_stats(page: Page, api: Api, baby_id: str) -> None:
     compared = [b for b in bars if b[0] in totals]
     assert len(compared) >= 4, (bars, sorted(totals))
     for b in compared:
-        assert b[2] == _fmt_dur(totals[b[0]]), (b, totals[b[0]])
+        assert b[2] == fmt_dur(totals[b[0]]), (b, totals[b[0]])
 
 
 def test_seven_bars_today_marked_and_totals_match_the_stats(
@@ -182,7 +176,7 @@ def test_tap_a_day_shows_only_its_sleeps(app: App) -> None:
     expect(page.locator("#log-list .entry")).to_have_count(2)
     expect(page.locator(f'#log-list .entry[data-id="{ids[3]}"]')).to_be_visible()
     # The day's total: its two one-hour naps.
-    expect(bar.locator(".lw-total")).to_have_text("2h 00m")
+    expect(bar.locator(".lw-total")).to_have_text(fmt_dur(120))
     # A day without sleeps says so.
     empty = (_today() - timedelta(days=6)).isoformat()
     page.locator(f'#log-week .log-day[data-day="{empty}"]').click()
