@@ -37,7 +37,7 @@ const CODE = [
   constDecl("CLOSE_ICON"),
   ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkRowValues", "bulkPayload", "bulkProblemText",
     "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
-    "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
+    "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk", "logChanged"].map(topLevel),
   constDecl("BULK_LONG_MIN"),
   "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, noteBulkFrom, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
 ].join("\n");

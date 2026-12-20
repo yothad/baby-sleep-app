@@ -43,6 +43,8 @@
 //     Log out anyway deletes only their waiting taps and not-saved list, then signs out; Cancel
 //     and ✕ change nothing; with nothing waiting it logs out at once (and still forgets their
 //     not-saved list); a sync running meanwhile adds nothing back.
+//   - #194: a question about the log (#30) whose answer arrives after a tap on this phone
+//     (saved, or kept offline) or an Undo doesn't open, and isn't counted as shown.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -73,15 +75,19 @@ const CODE = [
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when",
-    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync"].map(constLine),
+    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync",
+    // The questions about the log (#30), for a question that arrives after a tap (#194).
+    "ALREADY_ANSWERED", "promptKey", "promptPath"].map(constLine),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
+    "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen", "endedMeanwhile",
     // The offline queue (#26).
     "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap",
     "renderDroppedTaps", "dismissDroppedTaps",
+    // A question that arrives after a tap on this phone is dropped (#194).
+    "checkPrompt", "openGapPrompt", "openReview", "answerReview",
     // Log out with taps waiting (#261).
     "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "logOut"].map((n) => topLevel(n)),
   // Log out and its question's buttons, wired as at the bottom of app.js (#261).
@@ -92,7 +98,7 @@ const CODE = [
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("overdue-')),
   // The "Earlier…" sheet's Save and Cancel, which the "stopped automatically" question reuses.
   ...APP_JS.split("\n").filter((line) => ['$("when-form")', '$("when-cancel")', '$("when-close")'].some((p) => line.startsWith(p))),
-  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue, stopSync, droppedTaps };",
+  "globalThis.app = { ApiError, checkPrompt, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue, stopSync, droppedTaps };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast). */
@@ -122,6 +128,7 @@ function element(tag = "div", id = "") {
     open: false,
     showModal() { this.open = true; },
     close() { if (!this.open) return; this.open = false; this.dispatch("close"); },
+    querySelectorAll: () => [], // the "Earlier…" sheet's quick buttons (#30), not clicked here
   };
 }
 
@@ -136,6 +143,8 @@ function fakeServer(clock, ApiError) {
   const sleeps = { "baby-a": [], "baby-b": [] };
   let n = 0;
   // A 409 may carry a fixed code (#112), like the real one's ``code``.
+  // What GET /sleep/prompt answers (#30): set by a test, null for no question.
+  const questions = { prompt: null };
   const refuse = (msg, status = 409, code = null) => { throw Object.assign(new ApiError(msg, status), code ? { code } : {}); };
   const open = (baby) => sleeps[baby].find((s) => !s.end_at);
   const out = (s) => ({ ...s, comment_count: 0, notes: null,
@@ -152,6 +161,7 @@ function fakeServer(clock, ApiError) {
       return { is_sleeping: Boolean(cur), current: cur ? out(cur) : null, last_woke_at: done[0]?.end_at ?? null,
         auto_stop_at: cur?.auto_stop_at ?? null };
     }
+    if (tail === "prompt") return { prompt: questions.prompt };
     if (url.includes("/sleep?")) { // GET /sleep?limit=n: newest first by start
       const limit = Number(new URL(url, "http://x").searchParams.get("limit"));
       return [...list].sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at)).slice(0, limit).map(out);
@@ -201,7 +211,7 @@ function fakeServer(clock, ApiError) {
     }
     throw new Error(`unexpected ${method} ${url}`);
   }
-  return { handle, sleeps };
+  return { handle, sleeps, questions };
 }
 
 /** Date whose now() is the phone's clock (clock.phone). */
@@ -229,8 +239,11 @@ function sandbox({ store = null, userId = null } = {}) {
   const ctx = {
     $,
     // No sheet open: toastHome() puts the toast in the body (#151, toast_over_sheet.test.cjs).
-    document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [] },
-    state: { me: { id: userId, babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null },
+    document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [],
+      // checkPrompt's "another sheet is open" (#30): the first open sheet, if any.
+      querySelector: () => Object.values(els).find((e) => e.open) || null },
+    state: { me: { id: userId, babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null,
+      prompt: null, promptsShown: new Set(), logChanges: 0 },
     // `store`: localStorage for the offline queue (#26). The default keeps nothing, like a
     // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
     store: store ?? { get: () => null, set() {}, del() {} }, fillBabyList() {}, applyTheme() {},
@@ -239,6 +252,7 @@ function sandbox({ store = null, userId = null } = {}) {
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     // Today's bars (#311) have their own tests (today_bars.test.cjs, e2e/test_today.py).
     loadTodayBars() {}, drawTodayBars() {},
+    fmtSleepDay: (d) => `sleepDay(${d})`,
     fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`, fmtDay: (iso) => `day(${iso})`,
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
@@ -1956,4 +1970,93 @@ test("a tap that fails while Log out is running isn't kept under the person logg
   signedOut(); await s.tick();
   assert.ok(!("tapQueue" in s.store.data), "nothing of u1's on the phone");
   assert.equal(s.ctx.state.loggingOut, false);
+});
+
+// ---------------- a question that arrives after a tap on this phone (#194) ----------------
+// The app asks GET /sleep/prompt when the main screen opens (#30). On a slow connection the
+// answer can arrive after the parent has already tapped SLEEP: the server worked the question
+// out before the tap, so it no longer applies, and answering it would end in a misleading
+// "Already answered on another phone". Such an answer is dropped, and not marked as shown, so
+// the next check (next open, or back to the front) asks it again if it still applies.
+
+const FORGOT = { kind: "forgot_sleep", gap_key: "s0", awake_since: iso(T0 - 370 * 6e4),
+  suggested_start: iso(T0 - 205 * 6e4), suggested_end: iso(T0 - 6e4) };
+const NIGHT = { kind: "missing_night", gap_key: "2026-12-06", night_date: "2026-12-06",
+  suggested_start: iso(T0 - 9 * 3600e3), suggested_end: iso(T0 - 3600e3) };
+const REVIEW = { kind: "review_auto_stop", gap_key: "s0", night: false, can_still_asleep: false,
+  sleep: { id: "s0", start_at: iso(T0 - 5 * 3600e3), end_at: iso(T0 - 2 * 3600e3), duration_minutes: 180, end_reason: "auto_limit" } };
+
+/** Start checkPrompt() with the server's answer (`prompt`) held on its way. Returns a function
+ *  that lets the answer arrive and waits for checkPrompt() to finish. */
+async function heldQuestion(s, prompt) {
+  s.server.questions.prompt = prompt;
+  s.faults.push({ match: "/sleep/prompt", kind: "hold" });
+  const asking = s.app.checkPrompt();
+  await s.tick();
+  const i = s.held.findIndex((h) => h.url.endsWith("/sleep/prompt"));
+  assert.ok(i >= 0, "the question's request is on its way");
+  const [request] = s.held.splice(i, 1);
+  return async () => { request.release(); await asking; await s.tick(); };
+}
+const asked = (s, p) => s.ctx.state.promptsShown.has(`baby-a:${p.kind}:${p.gap_key}`);
+
+test("#194: nothing changed while the question was on its way: it opens, as before", async () => {
+  const s = await awakeOnMain();
+  const arrive = await heldQuestion(s, FORGOT);
+  await arrive();
+  assert.equal(s.$("prompt-dialog").open, true);
+  assert.ok(asked(s, FORGOT));
+});
+
+for (const [label, prompt] of [["forgot_sleep", FORGOT], ["missing_night", NIGHT]]) {
+  test(`#194: a SLEEP tap saved while the ${label} question was on its way: the question doesn't open`, async () => {
+    const s = await awakeOnMain();
+    const arrive = await heldQuestion(s, prompt);
+    await s.app.onBigButton(); await s.tick();
+    assert.equal(s.lastToast(), "main.sleepStarted");
+    await arrive();
+    assert.equal(s.$("prompt-dialog").open, false, "no question over 'Asleep since…'");
+    assert.equal(s.$("big-text").textContent, "main.wakeUp");
+    assert.equal(asked(s, prompt), false, "not marked as shown");
+    assert.deepEqual(s.posts("/forgot-sleep").concat(s.posts("/missing-night")), [], "nothing answered");
+    // Not marked as shown: if the server still has it at the next check, it is asked then.
+    await s.app.checkPrompt(); await s.tick();
+    assert.equal(s.$("prompt-dialog").open, true);
+  });
+}
+
+test("#194: a SLEEP tap kept on the phone (offline) while the question was on its way: it doesn't open", async () => {
+  const s = await queueOnMain();
+  const arrive = await heldQuestion(s, FORGOT);
+  s.ctx.navigator.onLine = false;
+  s.faults.push({ match: "/sleep/status", kind: "network" });
+  await s.app.onBigButton(); await s.tick();
+  assert.equal(s.queued().length, 1, "kept on the phone, no server answer");
+  assert.equal(s.posts("/start").length, 0);
+  await arrive();
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(asked(s, FORGOT), false);
+});
+
+test("#194: 'Was this right?' arriving after a tap doesn't open the Earlier sheet over the new state", async () => {
+  const s = await awakeOnMain();
+  const arrive = await heldQuestion(s, REVIEW);
+  await s.app.onBigButton(); await s.tick();
+  await arrive();
+  assert.equal(s.$("when-dialog").open, false);
+  assert.equal(s.ctx.app.when.mode === "review", false, "the sheet wasn't set up for the question");
+  assert.equal(asked(s, REVIEW), false);
+});
+
+test("#194: an Undo while the question was on its way: it doesn't open", async () => {
+  const s = await awakeOnMain();
+  await s.app.onBigButton(); await s.tick();
+  s.clock.phone += 1500; s.clock.server += 1500;
+  await s.app.onBigButton(); await s.tick();
+  const arrive = await heldQuestion(s, FORGOT);
+  s.undoButton().click(); await s.tick();
+  assert.deepEqual(s.server.sleeps["baby-a"], [], "the double tap was undone");
+  await arrive();
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(asked(s, FORGOT), false);
 });

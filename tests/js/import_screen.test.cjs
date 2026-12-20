@@ -29,7 +29,7 @@ const CODE = [
   'let bulkFrom = "main";', // where Add several's ✕ goes (#314); onImportFile notes it
   ...["BULK_PROBLEM_KEYS", "IMPORT_FILE_KEYS", "IMPORT_COLUMNS", "sleepTags"].map(constDecl),
   ...["noteBulkFrom", "uploadBody", "onImportFile", "previewUpload", "uploadErrorText", "uploadProblemText", "uploadRowHtml",
-    "uploadSummary", "renderUpload", "renderUploadButtons", "onImportSave", "bulkSummary", "sleepTagsText"].map(topLevel),
+    "uploadSummary", "renderUpload", "renderUploadButtons", "onImportSave", "logChanged", "bulkSummary", "sleepTagsText"].map(topLevel),
   "globalThis.app = { onImportFile, previewUpload, onImportSave, uploadErrorText, get upload() { return upload; } };",
 ].join("\n");
 

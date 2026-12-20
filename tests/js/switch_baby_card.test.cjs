@@ -42,7 +42,7 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("DASH_DAYS"),
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "forgetCard", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
+    "renderStatus", "forgetCard", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "logChanged", "saveTap", "sendTap",
     "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "barSegmentsHtml", "yesterdayText",
     "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
