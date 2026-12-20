@@ -91,3 +91,72 @@ CREATE TABLE IF NOT EXISTS metrics.agent_tokens (
     PRIMARY KEY (day, session_kind, role, model)
 );
 INSERT INTO metrics.schema_version (version) VALUES (3) ON CONFLICT (version) DO NOTHING;
+
+-- Version 4 (#382): free-tier use, the "3. Usage by service" dashboard
+-- (docs/PROJECT_METRICS.md, "Usage by service"). Five tables of counts per UTC day. Models,
+-- providers and workflows aren't a fixed list, so their CHECK holds them to the shape of a
+-- label, as for `agent_tokens`.
+
+-- LLM calls (answers of the chatbot that used an LLM) and their tokens, per environment,
+-- provider and model. Read from each app database's `llm_calls` as totals per day.
+CREATE TABLE IF NOT EXISTS metrics.llm_usage (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    provider varchar(40) NOT NULL
+        CHECK (provider ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND provider !~ '[0-9]{8}'),
+    model varchar(40) NOT NULL
+        CHECK (model ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND model !~ '[0-9]{8}'),
+    calls bigint NOT NULL CHECK (calls > 0),
+    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
+    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
+    PRIMARY KEY (day, environment, provider, model)
+);
+
+-- Requests an LLM provider refused with HTTP 429, per provider. Collected for `dev` only:
+-- they can be counted only from a free-text column, which production's login can't read.
+CREATE TABLE IF NOT EXISTS metrics.llm_rate_limits (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    provider varchar(40) NOT NULL
+        CHECK (provider ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND provider !~ '[0-9]{8}'),
+    refusals bigint NOT NULL CHECK (refusals > 0),
+    PRIMARY KEY (day, environment, provider)
+);
+
+-- The size of each app database at the time of the run: one value per day, so the
+-- history starts with the first run and a day without a run has no row.
+CREATE TABLE IF NOT EXISTS metrics.database_size (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    size_bytes bigint NOT NULL CHECK (size_bytes >= 0),
+    PRIMARY KEY (day, environment)
+);
+
+-- GitHub Actions: finished runs per workflow (its file, such as `ci.yml`) on the day they
+-- were created, and their run time in minutes. About the repository: no `environment`.
+CREATE TABLE IF NOT EXISTS metrics.actions_minutes (
+    day date NOT NULL,
+    workflow varchar(40) NOT NULL
+        CHECK (workflow ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND workflow !~ '[0-9]{8}'),
+    runs integer NOT NULL CHECK (runs > 0),
+    minutes numeric(12, 2) NOT NULL CHECK (minutes >= 0),
+    PRIMARY KEY (day, workflow)
+);
+
+-- Render, per service (`baby-sleep` is prod, `baby-sleep-staging` is dev): bandwidth in
+-- megabytes and running hours (a sleeping service runs none). Two tables, because the
+-- two are read from Render apart and one may be readable when the other isn't.
+CREATE TABLE IF NOT EXISTS metrics.render_bandwidth (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    megabytes numeric(14, 3) NOT NULL CHECK (megabytes >= 0),
+    PRIMARY KEY (day, environment)
+);
+CREATE TABLE IF NOT EXISTS metrics.render_hours (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    -- a little above 24: the last sample of a day may reach into the next
+    hours numeric(6, 2) NOT NULL CHECK (hours >= 0 AND hours <= 25),
+    PRIMARY KEY (day, environment)
+);
+INSERT INTO metrics.schema_version (version) VALUES (4) ON CONFLICT (version) DO NOTHING;

@@ -1,0 +1,866 @@
+"""Usage by service: the collector's free-tier sources and their logins (#382, PRD 0004).
+
+Everything runs on a local throwaway Postgres (``TEST_DATABASE_URL``) with synthetic
+rows, a fake GitHub (``tests/fake_github.py``) and a fake Render (``tests/fake_render.py``):
+never the real APIs, never a real database. Without ``TEST_DATABASE_URL`` the database
+tests are skipped; the checks of the fakes, the SQL files and the workflow still run.
+
+The app tables get row level security switched on, as the migrations do on Supabase
+(``create_all`` alone doesn't): a read-only login then sees no row without a policy,
+which is the case the reader SQL has to solve.
+"""
+
+# S608: the SQL here is built from the test's own constants, never from outside input.
+# ruff: noqa: S608
+
+import json
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+import yaml
+from sqlalchemy.orm import Session, sessionmaker
+from typer.testing import CliRunner
+
+from baby_sleep import cli, tuning
+from baby_sleep.config import Settings
+from baby_sleep.models import Baby, Base, ChatTrace, LLMCall
+from baby_sleep.project_metrics.actions_minutes import ActionsMinutesSource, workflow_label
+from baby_sleep.project_metrics.app_usage import (
+    AppDatabase,
+    DatabaseSizeSource,
+    LlmUsageSource,
+    RateLimitSource,
+)
+from baby_sleep.project_metrics.collector import (
+    Collector,
+    MetricsSource,
+    NotConfiguredError,
+    replace_days,
+)
+from baby_sleep.project_metrics.logins import (
+    READER_PLACEHOLDER,
+    READER_ROLE,
+    READER_SQL,
+    reader_setup_sql,
+    scram_sha256_verifier,
+)
+from baby_sleep.project_metrics.render import (
+    RENDER_API,
+    RenderBandwidthSource,
+    RenderError,
+    RenderHoursSource,
+)
+from baby_sleep.project_metrics.schema import (
+    METRICS_SCHEMA,
+    environment_problems,
+    label_value_problems,
+    metrics_columns,
+    privacy_problems,
+)
+from baby_sleep.services.usage import UsageService
+from tests.fake_github import FakeGitHub, FakeRun
+from tests.fake_render import API_KEY, SERVICE_IDS, FakeRender
+from tests.metrics_db import Logins, libpq_url, needs_postgres, role_exists
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "project-metrics.yml"
+TODAY = date(2026, 12, 20)
+NOW = datetime(2026, 12, 20, 6, 10, tzinfo=UTC)  # when the daily run starts
+GROQ, GEMINI = "openai/gpt-oss-120b", "gemini-3.6-flash"
+# No LLM settings, as in the workflow: the model's name decides the provider.
+NO_LLM_SETTINGS = Settings(
+    llm_base_url="",
+    llm_model_small="",
+    llm_model_large="",
+    llm_fallback_base_url="",
+    llm_fallback_model="",
+)
+USAGE_TABLES = (
+    "llm_usage",
+    "llm_rate_limits",
+    "database_size",
+    "actions_minutes",
+    "render_bandwidth",
+    "render_hours",
+)
+
+
+def at(day: date, hour: int = 12, minute: int = 0) -> datetime:
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC)
+
+
+def days_ago(n: int) -> date:
+    return TODAY - timedelta(days=n)
+
+
+def add_call(
+    db: Session, when: datetime, model: str | None, tokens_in: int, tokens_out: int
+) -> None:
+    db.add(
+        LLMCall(
+            created_at=when,
+            step="rag" if model else "faq",
+            language="en",
+            model=model,
+            input_tokens=tokens_in,
+            output_tokens=tokens_out,
+        )
+    )
+
+
+def add_trace(db: Session, when: datetime, error: str | None) -> None:
+    baby = Baby(name="Test Baby")
+    db.add(baby)
+    db.flush()
+    db.add(ChatTrace(created_at=when, baby_id=baby.id, question="q", kind="fallback", answer="a",
+                     error=error))  # fmt: skip
+
+
+@pytest.fixture
+def app_db(
+    db_session_factory: sessionmaker[Session], admin: psycopg.Connection
+) -> sessionmaker[Session]:
+    """The app's tables in the test database, with row level security on as on Supabase,
+    and a few synthetic LLM calls: two models of two providers on two days, and answers
+    without a model."""
+    for table in Base.metadata.tables:
+        admin.execute(f'ALTER TABLE public."{table}" ENABLE ROW LEVEL SECURITY')
+    with db_session_factory() as db:
+        add_call(db, at(days_ago(2), 9), GROQ, 1000, 200)
+        add_call(db, at(days_ago(2), 10), GROQ, 500, 100)
+        add_call(db, at(days_ago(2), 11), GEMINI, 40, 10)
+        add_call(db, at(days_ago(1), 9), GROQ, 3000, 0)
+        add_call(db, at(days_ago(1), 9), GEMINI, 7, 3)
+        add_call(db, at(days_ago(1), 9), None, 0, 0)  # FAQ answer: no LLM call
+        add_call(db, at(days_ago(2), 9), None, 5, 5)  # cache answer: no LLM call
+        db.commit()
+    return db_session_factory
+
+
+def staging() -> AppDatabase:
+    return AppDatabase("dev", libpq_url())
+
+
+def llm_source(database: AppDatabase) -> LlmUsageSource:
+    return LlmUsageSource(database, NO_LLM_SETTINGS)
+
+
+def table(conn: psycopg.Connection, name: str) -> list[tuple[Any, ...]]:
+    return conn.execute(f"SELECT * FROM {METRICS_SCHEMA}.{name} ORDER BY 1, 2, 3").fetchall()
+
+
+# ---------- LLM use ----------
+
+
+@needs_postgres
+def test_llm_calls_and_tokens_per_day_provider_and_model(app_db: sessionmaker[Session]) -> None:
+    rows = llm_source(staging()).rows(days_ago(34), TODAY)
+    assert [tuple(r.model_dump().values()) for r in rows] == [
+        (days_ago(2), "dev", "gemini", GEMINI, 1, 40, 10),
+        (days_ago(2), "dev", "groq", GROQ, 2, 1500, 300),
+        (days_ago(1), "dev", "gemini", GEMINI, 1, 7, 3),
+        (days_ago(1), "dev", "groq", GROQ, 1, 3000, 0),
+    ]  # rows without a model are nowhere
+
+
+@needs_postgres
+def test_a_call_just_before_and_just_after_midnight_utc_are_on_different_days(
+    app_db: sessionmaker[Session],
+) -> None:
+    with app_db() as db:
+        add_call(db, at(days_ago(6), 23, 59), GROQ, 11, 1)
+        add_call(db, at(days_ago(5), 0, 1), GROQ, 22, 2)
+        db.commit()
+    rows = llm_source(staging()).rows(days_ago(6), days_ago(5))
+    assert [(r.day, r.calls, r.input_tokens) for r in rows] == [
+        (days_ago(6), 1, 11),
+        (days_ago(5), 1, 22),
+    ]
+
+
+@needs_postgres
+def test_the_collector_counts_a_day_as_the_usage_report_does(
+    app_db: sessionmaker[Session],
+) -> None:
+    """Done when: the collector's LLM numbers for a day equal what ``UsageService``
+    reports for the same database and day (they share ``llm_use_by_model``)."""
+    day = days_ago(2)
+    with app_db() as db:
+        report = UsageService(db, NO_LLM_SETTINGS).report(at(day, 23, 59))
+    used = {(x.service, x.what): x.used for x in report.lines}
+    rows = [r for r in llm_source(staging()).rows(day, day)]
+    for provider in ("groq", "gemini"):
+        mine = [r for r in rows if r.provider == provider]
+        assert sum(r.calls for r in mine) == used[(provider.capitalize(), "calls today")]
+        assert (
+            sum(r.input_tokens + r.output_tokens for r in mine)
+            == used[(provider.capitalize(), "tokens today")]
+        )
+    assert sum(r.calls for r in rows) == 3
+
+
+@needs_postgres
+def test_a_model_name_that_is_not_a_label_is_counted_as_other(
+    app_db: sessionmaker[Session], admin: psycopg.Connection
+) -> None:
+    with app_db() as db:
+        add_call(db, at(TODAY, 1), "someone@example.com model", 5, 5)
+        add_call(db, at(TODAY, 2), "x" * 60, 1, 1)
+        db.commit()
+    results = Collector(admin, [llm_source(staging())]).run(TODAY)
+    assert [r.ok for r in results] == [True]
+    assert (TODAY, "dev", "other", "other", 2, 6, 6) in table(admin, "llm_usage")
+    assert label_value_problems(admin) == []
+
+
+# ---------- 429 refusals (staging only) ----------
+
+GROQ_429 = 'groq: LLM request failed (429): {"error":{"message":"Rate limit reached"}}'
+GEMINI_429 = "gemini: LLM request failed (429): quota exceeded"
+
+
+@needs_postgres
+def test_rate_limit_refusals_per_day_and_provider(app_db: sessionmaker[Session]) -> None:
+    with app_db() as db:
+        add_trace(db, at(days_ago(1), 23, 59), f"{GROQ_429}; {GEMINI_429}")
+        add_trace(db, at(TODAY, 0, 1), GROQ_429)
+        add_trace(db, at(TODAY, 3), "groq: LLM request failed (500): server error")
+        add_trace(
+            db, at(TODAY, 4), f"Somebody's Name: LLM request failed (429): x; retry: {GROQ_429}"
+        )
+        add_trace(db, at(days_ago(40)), GROQ_429)  # before the window
+        db.commit()
+    rows = RateLimitSource(staging()).rows(days_ago(34), TODAY)
+    assert [tuple(r.model_dump().values()) for r in rows] == [
+        (days_ago(1), "dev", "gemini", 1),
+        (days_ago(1), "dev", "groq", 1),
+        (TODAY, "dev", "groq", 2),
+        (TODAY, "dev", "other", 1),  # a provider name that isn't a label
+    ]
+
+
+def test_rate_limits_are_never_read_from_production() -> None:
+    with pytest.raises(ValueError, match="staging only"):
+        RateLimitSource(AppDatabase("prod", "postgresql://example.invalid/db"))
+    names = [type(s).__name__ + str(getattr(s, "scope", "")) for s in cli.metrics_sources()]
+    assert "RateLimitSource{'environment': 'dev'}" in names
+    assert "RateLimitSource{'environment': 'prod'}" not in names
+
+
+# ---------- database size ----------
+
+
+@needs_postgres
+def test_database_size_is_one_value_per_day_and_earlier_days_are_kept(
+    app_db: sessionmaker[Session], admin: psycopg.Connection
+) -> None:
+    source = DatabaseSizeSource(staging())
+    Collector(admin, [source]).run(days_ago(1))
+    Collector(admin, [source]).run(TODAY)
+    Collector(admin, [source]).run(TODAY)  # a second run today replaces today's value only
+    rows = table(admin, "database_size")
+    assert [(day, env) for day, env, _ in rows] == [(days_ago(1), "dev"), (TODAY, "dev")]
+    size = admin.execute("SELECT pg_database_size(current_database())").fetchone()
+    assert size is not None
+    assert all(0 < value <= size[0] for _, _, value in rows)
+
+
+# ---------- the read-only logins ----------
+
+
+@dataclass
+class Readers:
+    """The two ``metrics_reader`` logins, made from the PR's SQL under test-only names."""
+
+    production: str
+    staging: str
+    password: str = "test-only-password"  # a local throwaway database
+
+    def connect(self, role: str) -> psycopg.Connection:
+        return psycopg.connect(libpq_url(role, self.password), autocommit=True)
+
+    def database(self, environment: str) -> AppDatabase:
+        role = self.production if environment == "prod" else self.staging
+        return AppDatabase(environment, libpq_url(role, self.password))  # type: ignore[arg-type]
+
+    def check_query(self, environment: str) -> str:
+        role = self.production if environment == "prod" else self.staging
+        sql = READER_SQL[environment].read_text()  # type: ignore[index]
+        return sql[sql.index("-- CHECK:") :].replace(READER_ROLE, role)
+
+
+@pytest.fixture
+def readers(app_db: sessionmaker[Session], admin: psycopg.Connection) -> Iterator[Readers]:
+    """Both reader SQL files run as Yotam would run them: by a login with Supabase's
+    ``postgres`` rights (it owns the app's tables and may create logins; no superuser).
+
+    Production and staging are one local database here, so the two logins get different
+    names; their rights are those of their own file.
+    """
+    suffix = uuid.uuid4().hex[:8]
+    owner = f"test_supa_admin_{suffix}"
+    names = Readers(production=f"{READER_ROLE}_prd_{suffix}", staging=f"{READER_ROLE}_stg_{suffix}")
+    admin.execute(f"CREATE ROLE {owner} LOGIN CREATEROLE PASSWORD '{names.password}'")
+    for name in Base.metadata.tables:
+        admin.execute(f'ALTER TABLE public."{name}" OWNER TO {owner}')
+    verifier = scram_sha256_verifier(names.password)
+    try:
+        with names.connect(owner) as conn:
+            for environment, role in (("prod", names.production), ("dev", names.staging)):
+                sql = reader_setup_sql(environment, verifier=verifier)  # type: ignore[arg-type]
+                conn.execute(sql.replace(READER_ROLE, role).encode())
+        yield names
+    finally:
+        admin.execute(f"REASSIGN OWNED BY {owner} TO CURRENT_USER")
+        for role in (names.production, names.staging, owner):
+            if role_exists(admin, role):
+                admin.execute(f"DROP OWNED BY {role}")  # its rights and its policies
+                admin.execute(f"DROP ROLE {role}")
+
+
+@needs_postgres
+def test_the_production_login_runs_the_collectors_queries(
+    readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Done when: a login created from the PR's SQL can run the collector's queries. Row
+    level security is on, so this also shows the policy lets it see the rows."""
+    production = readers.database("prod")
+    results = Collector(admin, [llm_source(production), DatabaseSizeSource(production)]).run(TODAY)
+    assert [(r.name, r.ok) for r in results] == [
+        ("llm use (prod)", True),
+        ("database size (prod)", True),
+    ]
+    assert [row[:5] for row in table(admin, "llm_usage")] == [
+        (days_ago(2), "prod", "gemini", GEMINI, 1),
+        (days_ago(2), "prod", "groq", GROQ, 2),
+        (days_ago(1), "prod", "gemini", GEMINI, 1),
+        (days_ago(1), "prod", "groq", GROQ, 1),
+    ]
+    assert [row[:2] for row in table(admin, "database_size")] == [(TODAY, "prod")]
+
+
+REFUSED_ON_PRODUCTION = [
+    "SELECT * FROM llm_calls",
+    "SELECT id FROM llm_calls",
+    "SELECT user_id FROM llm_calls",
+    "SELECT baby_id FROM llm_calls",
+    "SELECT sources FROM llm_calls",
+    "SELECT count(*) FROM users",
+    "SELECT email FROM users",
+    "SELECT count(*) FROM chat_messages",
+    "SELECT count(*) FROM chat_traces",
+    "SELECT error FROM chat_traces",
+    "SELECT created_at FROM chat_traces",
+    "SELECT count(*) FROM babies",
+    "SELECT count(*) FROM sleep_sessions",
+    "INSERT INTO llm_calls (id, step, language) VALUES (gen_random_uuid(), 'x', 'en')",
+    "UPDATE llm_calls SET model = 'x'",
+    "DELETE FROM llm_calls",
+    "TRUNCATE llm_calls",
+    "CREATE TABLE public.leak (x int)",
+    "CREATE SCHEMA leak",
+    "CREATE VIEW public.leak AS SELECT model FROM llm_calls",
+    "ALTER TABLE llm_calls DISABLE ROW LEVEL SECURITY",
+]
+
+
+@needs_postgres
+@pytest.mark.parametrize("statement", REFUSED_ON_PRODUCTION)
+def test_the_production_login_is_refused_everything_else(readers: Readers, statement: str) -> None:
+    with readers.connect(readers.production) as conn:
+        # Its sessions start read-only; switching that off must not help it either.
+        conn.execute("SET default_transaction_read_only = off")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(statement)
+
+
+@needs_postgres
+def test_the_production_login_reads_its_four_columns_and_nothing_of_metrics(
+    readers: Readers, admin: psycopg.Connection
+) -> None:
+    Collector(admin, []).run(TODAY)  # the metrics schema exists
+    with readers.connect(readers.production) as conn:
+        row = conn.execute(
+            "SELECT count(model), sum(input_tokens), sum(output_tokens), max(created_at) "
+            "FROM llm_calls WHERE model IS NOT NULL"
+        ).fetchone()
+        assert row is not None and row[:3] == (5, 4547, 313)
+        assert conn.execute("SHOW default_transaction_read_only").fetchone() == ("on",)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT * FROM {METRICS_SCHEMA}.schema_version")
+
+
+@needs_postgres
+def test_the_staging_login_also_reads_the_429_columns_and_nothing_more(
+    readers: Readers, app_db: sessionmaker[Session], admin: psycopg.Connection
+) -> None:
+    with app_db() as db:
+        add_trace(db, at(TODAY, 1), GROQ_429)
+        db.commit()
+    dev = readers.database("dev")
+    results = Collector(
+        admin, [llm_source(dev), RateLimitSource(dev), DatabaseSizeSource(dev)]
+    ).run(TODAY)
+    assert [r.ok for r in results] == [True, True, True]
+    assert table(admin, "llm_rate_limits") == [(TODAY, "dev", "groq", 1)]
+    with readers.connect(readers.staging) as conn:
+        conn.execute("SET default_transaction_read_only = off")  # must not help it
+        for statement in (
+            "SELECT * FROM chat_traces",
+            "SELECT question FROM chat_traces",
+            "SELECT answer FROM chat_traces",
+            "SELECT baby_id FROM chat_traces",
+            "SELECT count(*) FROM users",
+            "SELECT count(*) FROM chat_messages",
+            "SELECT user_id FROM llm_calls",
+            "DELETE FROM chat_traces",
+            f"SELECT * FROM {METRICS_SCHEMA}.llm_usage",
+            f"CREATE TABLE {METRICS_SCHEMA}.leak (x int)",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(statement)
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_check_query_finds_nothing_beyond_the_granted_columns(
+    readers: Readers, admin: psycopg.Connection, environment: str
+) -> None:
+    Collector(admin, []).run(TODAY)
+    with readers.connect(f"test_supa_admin_{readers.production[-8:]}") as conn:
+        assert conn.execute(readers.check_query(environment)).fetchall() == []
+
+
+@needs_postgres
+def test_the_check_query_lists_exactly_the_planted_leaks(
+    readers: Readers, admin: psycopg.Connection
+) -> None:
+    role = readers.production
+    admin.execute(f"GRANT SELECT (user_id) ON public.llm_calls TO {role}")
+    admin.execute(f"GRANT SELECT (created_at) ON public.chat_traces TO {role}")
+    admin.execute(f"GRANT DELETE ON public.users TO {role}")
+    found = admin.execute(readers.check_query("prod")).fetchall()
+    assert found == [
+        ("public", "chat_traces", "created_at", "SELECT"),
+        ("public", "llm_calls", "user_id", "SELECT"),
+        ("public", "users", "(any column)", "DELETE"),
+    ]
+
+
+@needs_postgres
+def test_without_its_policy_the_login_would_count_nothing(
+    readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Why the SQL adds a policy: with row level security on and no policy, the grant
+    alone reads zero rows without any error, and the dashboard would show 0 forever."""
+    admin.execute(f"DROP POLICY {readers.production}_reads ON public.llm_calls")
+    assert llm_source(readers.database("prod")).rows(days_ago(3), TODAY) == []
+
+
+@needs_postgres
+def test_a_view_the_collector_creates_in_metrics_cannot_open_public(logins: Logins) -> None:
+    """The collector owns ``metrics``, and a view there runs with its rights: it must
+    have none on the app's tables, or Grafana could read them through such a view (#382,
+    from the security review of #388). The app tables are read by ``metrics_reader``."""
+    with logins.connect(logins.collector) as conn:
+        # Postgres lets anyone define a view over a table; the rights are checked when the
+        # view is read, as the view's owner (the collector), who has none.
+        conn.execute(f"CREATE VIEW {METRICS_SCHEMA}.leak AS SELECT * FROM {logins.app_table}")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT * FROM {METRICS_SCHEMA}.leak")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(
+                f"CREATE MATERIALIZED VIEW {METRICS_SCHEMA}.leak_kept AS "
+                f"SELECT email FROM {logins.app_table}"
+            )
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT count(*) FROM {logins.app_table}")
+    with logins.connect(logins.grafana) as conn:
+        # Grafana may read every table and view of metrics, this one included: refused.
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT * FROM {METRICS_SCHEMA}.leak")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT count(*) FROM {METRICS_SCHEMA}.leak")
+
+
+def test_the_reader_sql_grants_what_the_issue_lists_and_nothing_else() -> None:
+    """The exact grants of both files, read from the SQL itself (the part that runs,
+    before the check query)."""
+
+    def statements(environment: str, word: str) -> list[str]:
+        sql = READER_SQL[environment].read_text()  # type: ignore[index]
+        body = "\n".join(
+            line for line in sql[: sql.index("-- CHECK:")].splitlines() if not line.startswith("--")
+        )
+        return [" ".join(s.split()) for s in body.split(";") if s.strip().startswith(word)]
+
+    usage = "GRANT USAGE ON SCHEMA public TO metrics_reader"
+    llm = (
+        "GRANT SELECT (created_at, model, input_tokens, output_tokens) "
+        "ON public.llm_calls TO metrics_reader"
+    )
+    assert statements("prod", "GRANT") == [usage, llm]
+    assert statements("dev", "GRANT") == [
+        usage,
+        llm,
+        "GRANT SELECT (created_at, error) ON public.chat_traces TO metrics_reader",
+    ]
+    policy = (
+        "CREATE POLICY metrics_reader_reads ON public.{} FOR SELECT TO metrics_reader USING (true)"
+    )
+    assert statements("prod", "CREATE POLICY") == [policy.format("llm_calls")]
+    assert statements("dev", "CREATE POLICY") == [
+        policy.format("llm_calls"),
+        policy.format("chat_traces"),
+    ]
+    for environment in ("prod", "dev"):
+        (role,) = statements(environment, "CREATE ROLE")
+        for word in ("NOSUPERUSER", "NOCREATEDB", "NOCREATEROLE", "NOINHERIT", "NOBYPASSRLS"):
+            assert word in role
+        assert statements(environment, "CREATE") == [
+            role,
+            *statements(environment, "CREATE POLICY"),
+        ]
+
+
+def test_reader_sql_command_keeps_the_password_out_of_the_sql() -> None:
+    result = CliRunner().invoke(cli.app, ["metrics-reader-sql", "prod"])
+    assert result.exit_code == 0
+    password = result.stderr.split("(PRODUCTION): ")[1].split()[0]
+    assert len(password) == 32 and password not in result.stdout
+    assert READER_PLACEHOLDER not in result.stdout and "SCRAM-SHA-256$" in result.stdout
+    assert "chat_traces" not in result.stdout.split("-- CHECK:")[0].split("BEGIN;")[1]
+    staging_sql = CliRunner().invoke(cli.app, ["metrics-reader-sql", "dev"])
+    assert "STAGING project's SQL editor" in staging_sql.stderr
+    with pytest.raises(ValueError, match="verifier"):
+        reader_setup_sql("prod", verifier="a-plain-password")
+
+
+# ---------- GitHub Actions minutes ----------
+
+
+@pytest.fixture
+def github() -> FakeGitHub:
+    fake = FakeGitHub()
+    fake.runs = [
+        FakeRun(".github/workflows/ci.yml", at(days_ago(1), 8), minutes=6.5),
+        FakeRun(".github/workflows/ci.yml", at(days_ago(1), 9), minutes=3.5, queued_seconds=90),
+        FakeRun(".github/workflows/ci.yml", at(days_ago(1), 23, 59), minutes=10),
+        FakeRun(".github/workflows/project-metrics.yml", at(TODAY, 0, 1), minutes=2.25),
+        FakeRun(".github/workflows/ci.yml", at(TODAY, 6), minutes=4, status="in_progress"),
+        FakeRun(None, at(TODAY, 5), minutes=1),  # a workflow without a file
+        FakeRun(".github/workflows/ci.yml", at(days_ago(40)), minutes=99),  # before the window
+    ]
+    return fake
+
+
+def test_actions_minutes_per_day_and_workflow(github: FakeGitHub) -> None:
+    rows = ActionsMinutesSource(github.client()).rows(days_ago(34), TODAY)
+    assert [tuple(r.model_dump().values()) for r in rows] == [
+        (days_ago(1), "ci.yml", 3, Decimal("20.00")),  # the run at 23:59 is on its own day
+        (TODAY, "other", 1, Decimal("1.00")),
+        (TODAY, "project-metrics.yml", 1, Decimal("2.25")),
+    ]  # the run still going isn't counted yet; time waiting to start isn't run time
+    assert all(r.method == "GET" for r in github.requests)
+    assert len(github.requests) >= 35  # asked day by day
+
+
+def test_a_workflow_is_named_by_its_file_never_its_display_name() -> None:
+    assert workflow_label(".github/workflows/demo-refresh.yml") == "demo-refresh.yml"
+    assert workflow_label("dynamic/dependabot/dependabot-updates") == "dependabot-updates"
+    assert workflow_label(".github/workflows/someone@example.com.yml") == "other"
+    assert workflow_label(None) == "other"
+
+
+# ---------- Render ----------
+
+
+@pytest.fixture
+def render() -> FakeRender:
+    fake = FakeRender()
+    prod, dev = SERVICE_IDS["baby-sleep"], SERVICE_IDS["baby-sleep-staging"]
+    fake.bandwidth = {
+        prod: [(at(days_ago(1), 10), 1.5), (at(days_ago(1), 23), 0.25), (at(TODAY, 1), 2.0)],
+        dev: [(at(days_ago(1), 12), 0.125)],
+    }
+    # 5-minute samples: prod ran 2 hours yesterday (24 samples) and 15 minutes today;
+    # staging was asleep (0 instances) but for 30 minutes.
+    fake.instances = {
+        prod: [(at(days_ago(1), 8) + timedelta(minutes=5 * i), 1) for i in range(24)]
+        + [(at(TODAY, 0, 5 * i), 1) for i in range(3)],
+        dev: [
+            (at(days_ago(1), 8) + timedelta(minutes=5 * i), 1 if i < 6 else 0) for i in range(12)
+        ],
+    }
+    return fake
+
+
+def test_render_bandwidth_and_hours_per_day(render: FakeRender) -> None:
+    client = render.client()
+    bandwidth = RenderBandwidthSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
+    hours = RenderHoursSource(client, now=lambda: NOW, sample_seconds=300).rows(days_ago(6), TODAY)
+    assert [tuple(r.model_dump().values()) for r in bandwidth] == [
+        (days_ago(1), "dev", Decimal("0.125")),
+        (days_ago(1), "prod", Decimal("1.750")),
+        (TODAY, "prod", Decimal("2.000")),
+    ]
+    assert [tuple(r.model_dump().values()) for r in hours] == [
+        (days_ago(1), "dev", Decimal("0.50")),
+        (days_ago(1), "prod", Decimal("2.00")),
+        (TODAY, "prod", Decimal("0.25")),
+    ]
+
+
+def test_render_is_only_read_and_the_key_goes_to_render_only(render: FakeRender) -> None:
+    client = render.client()
+    RenderBandwidthSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
+    RenderHoursSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
+    assert len(render.requests) == 5  # the services once, then two metrics for two services
+    for request in render.requests:
+        assert request.method == "GET"
+        assert str(request.url).startswith(f"{RENDER_API}/")
+        assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+        assert request.url.params.get("endTime", "2026-12-20T06:10:00Z") == "2026-12-20T06:10:00Z"
+
+
+@pytest.mark.parametrize(
+    ("unit", "megabytes"),
+    [("GB", "1750.000"), ("bytes", "0.000"), ("kb", "0.002"), ("mb", "1.750")],
+)
+def test_render_bandwidth_is_stored_in_megabytes(
+    render: FakeRender, unit: str, megabytes: str
+) -> None:
+    render.bandwidth_unit = unit
+    rows = RenderBandwidthSource(render.client(), now=lambda: NOW).rows(days_ago(1), days_ago(1))
+    assert rows[1].megabytes == Decimal(megabytes)
+
+
+def test_render_errors_name_the_request_only(render: FakeRender) -> None:
+    source = RenderBandwidthSource(render.client(), now=lambda: NOW)
+    render.bandwidth_unit = "furlongs per <script>"
+    with pytest.raises(RenderError, match=r"unknown unit \(other\)"):
+        source.rows(days_ago(6), TODAY)
+    render.fail_with = 401
+    with pytest.raises(RenderError) as failure:
+        RenderHoursSource(render.client(), now=lambda: NOW).rows(days_ago(6), TODAY)
+    assert str(failure.value) == "Render: GET /services: 401"
+    render.fail_with = None
+    del render.services["baby-sleep-staging"]
+    with pytest.raises(RenderError, match=r"a service of render\.yaml is missing"):
+        RenderHoursSource(render.client(), now=lambda: NOW).rows(days_ago(6), TODAY)
+
+
+def test_without_a_key_render_is_never_called(render: FakeRender) -> None:
+    with pytest.raises(NotConfiguredError, match="RENDER_API_KEY is not set"):
+        RenderHoursSource(render.client(api_key=None)).rows(days_ago(6), TODAY)
+    assert render.requests == []
+
+
+# ---------- the whole run ----------
+
+
+def every_source(
+    github: FakeGitHub, render: FakeRender, production: AppDatabase, dev: AppDatabase
+) -> list[MetricsSource]:
+    client = render.client()
+    return [
+        llm_source(dev),
+        RateLimitSource(dev),
+        DatabaseSizeSource(dev),
+        llm_source(production),
+        DatabaseSizeSource(production),
+        ActionsMinutesSource(github.client()),
+        RenderBandwidthSource(client, now=lambda: NOW),
+        RenderHoursSource(client, now=lambda: NOW),
+    ]
+
+
+def snapshot(conn: psycopg.Connection) -> dict[str, list[tuple[Any, ...]]]:
+    """Every usage table's rows; a database's size only as "there is a value"."""
+    rows = {name: table(conn, name) for name in USAGE_TABLES}
+    rows["database_size"] = [(day, env, size > 0) for day, env, size in rows["database_size"]]
+    return rows
+
+
+@needs_postgres
+def test_two_runs_give_identical_rows(
+    readers: Readers, app_db: sessionmaker[Session], admin: psycopg.Connection,
+    github: FakeGitHub, render: FakeRender,
+) -> None:  # fmt: skip
+    with app_db() as db:
+        add_trace(db, at(TODAY, 1), GROQ_429)
+        db.commit()
+    sources = every_source(github, render, readers.database("prod"), readers.database("dev"))
+    assert all(r.ok and not r.skipped for r in Collector(admin, sources).run(TODAY))
+    first = snapshot(admin)
+    assert all(r.ok for r in Collector(admin, sources).run(TODAY))
+    assert snapshot(admin) == first
+    assert {name: len(rows) for name, rows in first.items()} == {
+        "llm_usage": 8,  # 4 per environment
+        "llm_rate_limits": 1,
+        "database_size": 2,
+        "actions_minutes": 3,
+        "render_bandwidth": 3,
+        "render_hours": 3,
+    }
+
+
+@needs_postgres
+def test_the_new_tables_pass_the_privacy_rules(
+    readers: Readers, admin: psycopg.Connection, github: FakeGitHub, render: FakeRender
+) -> None:
+    """Slice 1's privacy test on the new tables, with rows in them."""
+    sources = every_source(github, render, readers.database("prod"), readers.database("dev"))
+    Collector(admin, sources).run(TODAY)
+    columns = metrics_columns(admin)
+    assert set(USAGE_TABLES) <= {c.table for c in columns}
+    assert privacy_problems(columns) == []
+    assert label_value_problems(admin) == []
+    assert environment_problems(admin) == []
+
+
+@needs_postgres
+@pytest.mark.parametrize(
+    "production_url", ["postgresql://reader:pa55word@127.0.0.1:1/postgres", None]
+)
+def test_production_unreachable_or_unset_keeps_its_rows_and_writes_the_others(
+    readers: Readers, admin: psycopg.Connection, github: FakeGitHub, render: FakeRender,
+    production_url: str | None,
+) -> None:  # fmt: skip
+    """Done when: production unreachable (or its secret missing): staging, GitHub and
+    Render rows are still written, production's earlier rows stay, the run ends red."""
+    good = every_source(github, render, readers.database("prod"), readers.database("dev"))
+    Collector(admin, good).run(days_ago(1))
+    before = snapshot(admin)
+
+    broken = every_source(
+        github, render, AppDatabase("prod", production_url), readers.database("dev")
+    )
+    results = {r.name: r for r in Collector(admin, broken).run(TODAY)}
+    failed = sorted(name for name, r in results.items() if not r.ok)
+    assert failed == ["database size (prod)", "llm use (prod)"]
+    expected = "OperationalError" if production_url else "METRICS_PROD_READ_DATABASE_URL is not set"
+    assert results["llm use (prod)"].error == expected
+    assert "pa55word" not in str(results)
+
+    after = snapshot(admin)
+    prod_rows = [r for r in after["llm_usage"] if r[1] == "prod"]
+    assert prod_rows == [r for r in before["llm_usage"] if r[1] == "prod"] and prod_rows
+    assert [r for r in after["database_size"] if r[1] == "prod"] == [(days_ago(1), "prod", True)]
+    # The others were written for today's run.
+    assert (TODAY, "dev", True) in after["database_size"]
+    assert [r for r in after["llm_usage"] if r[1] == "dev"]
+    assert (TODAY, "project-metrics.yml", 1, Decimal("2.25")) in after["actions_minutes"]
+    assert (TODAY, "prod", Decimal("2.000")) in after["render_bandwidth"]
+
+
+@needs_postgres
+def test_render_without_a_key_is_skipped_and_its_earlier_rows_stay(
+    admin: psycopg.Connection, render: FakeRender
+) -> None:
+    Collector(admin, [RenderBandwidthSource(render.client(), now=lambda: NOW)]).run(TODAY)
+    before = table(admin, "render_bandwidth")
+    (result,) = Collector(admin, [RenderBandwidthSource(render.client(api_key=None))]).run(TODAY)
+    assert result.ok and result.skipped == "RENDER_API_KEY is not set" and result.rows is None
+    assert table(admin, "render_bandwidth") == before != []
+
+
+@needs_postgres
+def test_render_days_older_than_its_short_window_are_kept(
+    admin: psycopg.Connection, render: FakeRender
+) -> None:
+    """Render keeps a short history, so only the last days are replaced: an older day
+    that Render no longer returns keeps its row."""
+    source = RenderBandwidthSource(render.client(), now=lambda: NOW)
+    Collector(admin, [source]).run(TODAY)
+    later = TODAY + timedelta(days=tuning.RENDER_RECOMPUTE_DAYS + 3)
+    render.bandwidth = {}
+    Collector(admin, [RenderBandwidthSource(render.client(), now=lambda: at(later))]).run(later)
+    assert len(table(admin, "render_bandwidth")) == 3
+
+
+@needs_postgres
+def test_a_source_only_replaces_its_own_environment(
+    app_db: sessionmaker[Session], admin: psycopg.Connection
+) -> None:
+    dev, prod = llm_source(staging()), llm_source(AppDatabase("prod", libpq_url()))
+    Collector(admin, [dev, prod]).run(TODAY)
+    with app_db() as db:
+        db.query(LLMCall).delete()
+        db.commit()
+    Collector(admin, [dev]).run(TODAY)  # staging now has no call; production wasn't asked
+    assert {row[1] for row in table(admin, "llm_usage")} == {"prod"}
+    row = prod.row_model(day=TODAY, environment="dev", provider="groq", model="m", calls=1,
+                         input_tokens=0, output_tokens=0)  # fmt: skip
+    with pytest.raises(ValueError, match="outside the source's own rows"):
+        replace_days(admin, prod, TODAY, TODAY, [row])
+
+
+# ---------- the command and the workflow ----------
+
+
+@needs_postgres
+def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
+    app_db: sessionmaker[Session], admin: psycopg.Connection, github: FakeGitHub,
+    render: FakeRender, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    monkeypatch.setattr(cli, "github_transport", github.transport)
+    monkeypatch.setattr(cli, "render_transport", render.transport)
+    monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "example/repo")
+    monkeypatch.setenv("METRICS_DATABASE_URL", libpq_url())
+    monkeypatch.setenv("METRICS_STAGING_READ_DATABASE_URL", libpq_url())
+    monkeypatch.setenv("METRICS_PROD_READ_DATABASE_URL", libpq_url())
+    monkeypatch.delenv("RENDER_API_KEY", raising=False)
+    result = CliRunner().invoke(cli.app, ["collect-metrics"])
+    assert result.exit_code == 0, result.output
+    assert result.output.splitlines()[2:] == [
+        "llm use (dev): 4 rows written",
+        "llm rate limits (dev): 0 rows written",
+        "database size (dev): 1 rows written",
+        "llm use (prod): 4 rows written",
+        "database size (prod): 1 rows written",
+        "actions minutes: 3 rows written",
+        "render bandwidth: skipped (RENDER_API_KEY is not set)",
+        "render hours: skipped (RENDER_API_KEY is not set)",
+    ]
+    for secret_or_row in ("postgres:", "gpt-oss", "gemini", "ci.yml"):
+        assert secret_or_row not in result.output
+
+    monkeypatch.setenv("RENDER_API_KEY", API_KEY)
+    monkeypatch.delenv("METRICS_PROD_READ_DATABASE_URL")
+    result = CliRunner().invoke(cli.app, ["collect-metrics"])
+    assert result.exit_code == 1
+    assert (
+        "llm use (prod): FAILED, earlier rows kept (METRICS_PROD_READ_DATABASE_URL is not set)"
+        in result.output
+    )
+    assert "render hours: 3 rows written" in result.output
+    assert API_KEY not in result.output
+    assert len([r for r in table(admin, "llm_usage") if r[1] == "prod"]) == 4
+
+
+def test_workflow_gives_each_secret_to_the_collect_step_only() -> None:
+    text = WORKFLOW.read_text()
+    workflow = yaml.safe_load(text)
+    (job,) = workflow["jobs"].values()
+    (step,) = [s for s in job["steps"] if "secrets." in json.dumps(s.get("env", {}))]
+    assert step["env"] == {
+        "METRICS_DATABASE_URL": "${{ secrets.METRICS_COLLECTOR_DB_URL }}",
+        "METRICS_STAGING_READ_DATABASE_URL": "${{ secrets.METRICS_STAGING_READ_DB_URL }}",
+        "METRICS_PROD_READ_DATABASE_URL": "${{ secrets.METRICS_PROD_READ_DB_URL }}",
+        "RENDER_API_KEY": "${{ secrets.RENDER_API_KEY }}",
+        "GITHUB_TOKEN": "${{ github.token }}",
+    }
+    assert text.count("${{ secrets.") == 4  # no secret anywhere else
+    assert "baby-sleep collect-metrics" in step["run"]
+    assert "--dry-run" not in text  # a dry run prints rows; the log is public
+    assert "env" not in job and "env" not in workflow
+    assert workflow["permissions"]["actions"] == "read"

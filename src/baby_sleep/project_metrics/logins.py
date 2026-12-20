@@ -18,12 +18,22 @@ import hashlib
 import hmac
 import secrets
 from pathlib import Path
+from typing import Literal
 
 from baby_sleep.project_metrics.schema import SCHEMA_SQL
 
 LOGINS_SQL = Path(__file__).with_name("staging_logins.sql")
 COLLECTOR_ROLE = "metrics_collector"
 GRAFANA_ROLE = "metrics_grafana"
+
+# The read-only login of each app database (#382), one file per environment: production's
+# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``.
+READER_ROLE = "metrics_reader"
+READER_SQL: dict[Literal["prod", "dev"], Path] = {
+    "prod": Path(__file__).with_name("reader_production.sql"),
+    "dev": Path(__file__).with_name("reader_staging.sql"),
+}
+READER_PLACEHOLDER = "<reader-password-verifier>"
 
 COLLECTOR_PLACEHOLDER = "<collector-password-verifier>"
 GRAFANA_PLACEHOLDER = "<grafana-password-verifier>"
@@ -79,3 +89,14 @@ def staging_setup_sql(*, collector_verifier: str, grafana_verifier: str) -> str:
         .replace(GRAFANA_PLACEHOLDER, grafana_verifier)
         .replace(SCHEMA_MARKER, schema)
     )
+
+
+def reader_setup_sql(environment: Literal["prod", "dev"], *, verifier: str) -> str:
+    """The SQL Yotam runs on one app database to create its ``metrics_reader`` login (#382).
+
+    Refuses anything that isn't a verifier, as ``staging_setup_sql`` does.
+    """
+    if not verifier.startswith(SCRAM_PREFIX):
+        raise ValueError("expected a SCRAM-SHA-256 verifier, not a password")
+    template = READER_SQL[environment].read_text(encoding="utf-8")
+    return template.replace(READER_PLACEHOLDER, verifier)

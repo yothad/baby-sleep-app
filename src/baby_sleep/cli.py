@@ -29,6 +29,8 @@ Free-tier usage (#43; read-only, no network):
 
 Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
     uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
+    uv run baby-sleep metrics-reader-sql prod        # Yotam, once each (prod, dev): the read-only
+                                                     # login that counts LLM use in that database
     uv run baby-sleep grafana-dashboards --dry-run   # what copying the files would change
     uv run baby-sleep grafana-dashboards             # copy grafana/dashboards/ to Grafana
     uv run baby-sleep collect-metrics --dry-run      # the daily counts, printed, nothing written
@@ -42,6 +44,7 @@ A user created here has no password: they sign up in the app with the same email
 are linked to this account automatically.
 """
 
+import enum
 import json
 import os
 import uuid
@@ -71,14 +74,24 @@ from baby_sleep.devtools import (
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
 from baby_sleep.ops_mcp import McpBridge, McpError
+from baby_sleep.project_metrics.actions_minutes import ActionsMinutesSource
 from baby_sleep.project_metrics.agent_tokens import AgentTokensSource
+from baby_sleep.project_metrics.app_usage import (
+    READ_URL_VARIABLES,
+    AppDatabase,
+    DatabaseSizeSource,
+    LlmUsageSource,
+    RateLimitSource,
+)
 from baby_sleep.project_metrics.code_changes import CodeChangesSource
 from baby_sleep.project_metrics.collector import (
     Collector,
     MetricsSource,
+    NotConfiguredError,
     connect,
     recompute_window,
     safe_error,
+    source_window,
 )
 from baby_sleep.project_metrics.github import GitHubClient
 from baby_sleep.project_metrics.grafana import (
@@ -92,9 +105,17 @@ from baby_sleep.project_metrics.grafana import (
 from baby_sleep.project_metrics.logins import (
     COLLECTOR_ROLE,
     GRAFANA_ROLE,
+    READER_ROLE,
     new_login_password,
+    reader_setup_sql,
     scram_sha256_verifier,
     staging_setup_sql,
+)
+from baby_sleep.project_metrics.render import API_KEY_VARIABLE as RENDER_API_KEY_VARIABLE
+from baby_sleep.project_metrics.render import (
+    RenderBandwidthSource,
+    RenderClient,
+    RenderHoursSource,
 )
 from baby_sleep.services.demo import (
     DEMO_AGE_MONTHS,
@@ -505,6 +526,35 @@ def metrics_staging_sql() -> None:
     )
 
 
+class ReaderEnvironment(enum.StrEnum):
+    """The app database a ``metrics_reader`` login is made for."""
+
+    PROD = "prod"
+    DEV = "dev"
+
+
+@app.command("metrics-reader-sql")
+def metrics_reader_sql(
+    environment: Annotated[
+        ReaderEnvironment, typer.Argument(help="prod (production) or dev (staging)")
+    ],
+) -> None:
+    """Print the SQL that creates one app database's read-only login, with a new password.
+
+    For Yotam, once per database (#382, docs/SETUP.md "Project dashboards"): ``prod`` is
+    run in the PRODUCTION project's SQL editor, ``dev`` in the STAGING project's. The
+    password is printed first (to stderr): keep it, it goes into the connection string
+    of an Actions secret. The SQL (to stdout) holds only its SCRAM verifier. Nothing is
+    sent anywhere and nothing is saved.
+    """
+    password = new_login_password()
+    project = "PRODUCTION" if environment is ReaderEnvironment.PROD else "STAGING"
+    typer.echo("Keep this password (password manager); it is not shown again:", err=True)
+    typer.echo(f"  {READER_ROLE} ({project}): {password}", err=True)
+    typer.echo(f"Then run everything below in the {project} project's SQL editor.\n", err=True)
+    typer.echo(reader_setup_sql(environment.value, verifier=scram_sha256_verifier(password)))
+
+
 def grafana_transport() -> httpx.BaseTransport | None:
     """The HTTP transport for Grafana: the default one (None). Tests swap in a fake."""
     return None
@@ -548,16 +598,42 @@ def metrics_today() -> date:
     return datetime.now(UTC).date()
 
 
+def render_transport() -> httpx.BaseTransport | None:
+    """The HTTP transport for Render: the default one (None). Tests swap in a fake."""
+    return None
+
+
 def metrics_sources() -> list[MetricsSource]:
     """Every source the daily collector writes; later slices add theirs here.
 
     GitHub is read with ``GITHUB_TOKEN`` when it is set (the workflow's own token), else
-    anonymously (enough for a local dry run on the public repository).
+    anonymously (enough for a local dry run on the public repository). Each app database
+    is read through its own read-only connection string and Render with its API key
+    (#382); a source whose setting is missing says so when it runs.
     """
     github = GitHubClient(
         token=os.environ.get("GITHUB_TOKEN") or None, transport=github_transport()
     )
-    return [CodeChangesSource(github), AgentTokensSource(github)]
+    staging, production = (
+        AppDatabase(environment, os.environ.get(READ_URL_VARIABLES[environment]) or None)
+        for environment in ("dev", "prod")
+    )
+    render = RenderClient(
+        os.environ.get(RENDER_API_KEY_VARIABLE) or None, transport=render_transport()
+    )
+    return [
+        CodeChangesSource(github),
+        AgentTokensSource(github),
+        # Staging before production, so production failing never delays staging's rows.
+        LlmUsageSource(staging),
+        RateLimitSource(staging),
+        DatabaseSizeSource(staging),
+        LlmUsageSource(production),
+        DatabaseSizeSource(production),
+        ActionsMinutesSource(github),
+        RenderBandwidthSource(render),
+        RenderHoursSource(render),
+    ]
 
 
 @app.command("collect-metrics")
@@ -595,7 +671,9 @@ def collect_metrics(
         typer.echo(f"{what} ({type(e).__name__}): nothing was collected.", err=True)
         raise typer.Exit(1) from e
     for result in results:
-        if result.ok:
+        if result.skipped:
+            typer.echo(f"{result.name}: skipped ({result.skipped})")
+        elif result.ok:
             typer.echo(f"{result.name}: {result.rows} rows written")
         else:
             typer.echo(f"{result.name}: FAILED, earlier rows kept ({result.error})", err=True)
@@ -604,13 +682,21 @@ def collect_metrics(
 
 
 def _collect_dry_run(today: date) -> None:
-    """Print every source's rows for the recomputed days, without any database."""
-    first_day, last_day = recompute_window(today)
-    typer.echo(f"Dry run, {first_day} to {last_day} (UTC); nothing is written.")
+    """Print every source's rows for the recomputed days; nothing is written anywhere.
+
+    A source whose connection string or key isn't set is skipped here (a dry run on a
+    laptop usually has none), so only GitHub is read by default.
+    """
+    window = recompute_window(today)
+    typer.echo(f"Dry run, {window[0]} to {window[1]} (UTC); nothing is written.")
     failed = False
     for source in metrics_sources():
+        first_day, last_day = source_window(source, *window)
         try:
             rows = source.rows(first_day, last_day)
+        except NotConfiguredError as e:
+            typer.echo(f"{source.name}: skipped ({e})")
+            continue
         except Exception as e:  # show the other sources anyway
             typer.echo(f"{source.name}: FAILED ({safe_error(e)})", err=True)
             failed = True
