@@ -1,6 +1,6 @@
 # Roadmap
 
-**Set by Yotam, 15 Dec 2026.** Early development: the milestones are a direction and are expected to change. Only *Now* has exit criteria in detail. Milestones are written out as "Milestone N", so they aren't mixed up with the learning plan's modules (M1–M14).
+**Set by Yotam, 15 Dec 2026; reordered 20 Dec 2026.** Early development: the milestones are a direction and are expected to change. Only *Now* has exit criteria in detail. Milestones are written out as "Milestone N", so they aren't mixed up with the learning plan's modules (M1–M14).
 
 ## How this file works
 
@@ -14,7 +14,7 @@
 
 ## Who it's for
 
-Parents who want to log their baby's sleep and ask questions about it. Later (Milestone 3), the sleep consultant a family works with, who follows the baby's sleep through the app.
+Parents who want to log their baby's sleep and ask questions about it. Later (Milestone 7), the sleep consultant a family works with, who follows the baby's sleep through the app.
 
 ## Not doing (for now)
 
@@ -49,14 +49,22 @@ Logging, family and consultant access, exports, dashboards and trends, weekly su
 - [ ] Phase 1 done (modules 1–5): LLM client with redaction and a call log, the evaluation harness, embeddings, the corpus loaded with retrieval hit rate at 5 of at least 80%
 - [ ] Phase 2 done (modules 6–8): the safety set passes, data questions answered without an LLM, RAG answers pass the groundedness check
 - [ ] Hebrew questions answered (module 10)
+- [ ] The typical ranges for age are validated (#215); the prediction in Milestone 3 is built on them
 - [ ] The evaluation run is no worse than the v1 baseline in `evaluation/chat_runs/`
 
 ### Later (in this order, for now)
-- **Milestone 3, a sleep consultant follows their clients:** a consultant uses the app to follow their client families' babies' sleep. Includes the consultant access issues (#8, #15, #22), the consultant overview of all families (#35) and the automatic weekly email (#27). Exit criteria written when Milestone 2 is close.
-- **Milestone 4, sleep plans:** the consultant creates a plan for a baby and follows up on it (learning plan Phase 3).
-- **Milestone 5, charging money:** pricing, a financial plan and the policies that come with payment (learning plan modules 13–14).
-- **Milestone 6, Google Play:** the app is installable from Google Play (custom domain #41, store listing and packaging).
+- **Milestone 3, the app says what's next:** the app tells a parent when the baby is likely to be sleepy next (the next nap and bedtime), from the baby's own log and the typical ranges for its age, and can remind them. Yotam builds the prediction himself with Claude, like the chatbot; agents only fix the app bugs and screen issues filed in it. Exit criteria (draft):
+  - [ ] Tested on real logs (each past sleep predicted from the days before it): the prediction misses by less than the age table alone, and the miss in minutes is written down
+  - [ ] Today shows the next likely sleep as a time window with its reason, in English and Hebrew
+  - [ ] Under 4 months the app shows time awake against the typical range, not a clock time
+  - [ ] When recent days don't agree (a nap being dropped), the app falls back to the age table
+  - [ ] A parent can turn on a reminder before the window
+- **Milestone 4, Google Play, free:** the app is installable from Google Play at no charge (custom domain #41, account deletion web link #283, store listing and packaging). Google asks a new personal account for a closed test with 12 testers for 14 days first, so 12 families are needed by then.
+- **Milestone 5, sleep plans a parent can follow:** the app proposes a sleep plan for a baby from the method data, and follows up on it with the parent (learning plan Phase 3). No consultant needed.
+- **Milestone 6, charging money:** pricing, a financial plan and the policies that come with payment (learning plan modules 13–14). Comes after there is something to pay for: the chatbot in Hebrew, the prediction and the plans.
+- **Milestone 7, a sleep consultant follows their clients:** a consultant uses the app to follow their client families' babies' sleep, and can write a baby's plan. Includes the consultant access issues (#8, #15, #22), the consultant overview of all families (#35) and the automatic weekly email (#27).
 
 ## Change log
 - 15 Dec 2026: first version (Yotam): 1 own family and friends, 2 chatbot with context and RAG, 3 consultant, 4 sleep plans, 5 charging money, 6 Google Play.
 - 15 Dec 2026: milestones are worked on one at a time, in order; every open issue attached to a GitHub Milestone (Yotam).
+- 20 Dec 2026: reordered to fit the market (Yotam): 2 chatbot (unchanged), 3 prediction and reminders (new, built by Yotam), 4 Google Play, free (was 6), 5 sleep plans a parent can follow (was 4, no longer written by the consultant), 6 charging money (was 5), 7 consultant (was 3). Why: the next-nap prediction is what parents pay for in other sleep apps; the store comes before charging, to have users and reviews first.
