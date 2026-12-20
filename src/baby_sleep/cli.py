@@ -71,6 +71,7 @@ from baby_sleep.devtools import (
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
 from baby_sleep.ops_mcp import McpBridge, McpError
+from baby_sleep.project_metrics.agent_tokens import AgentTokensSource
 from baby_sleep.project_metrics.code_changes import CodeChangesSource
 from baby_sleep.project_metrics.collector import (
     Collector,
@@ -556,7 +557,7 @@ def metrics_sources() -> list[MetricsSource]:
     github = GitHubClient(
         token=os.environ.get("GITHUB_TOKEN") or None, transport=github_transport()
     )
-    return [CodeChangesSource(github)]
+    return [CodeChangesSource(github), AgentTokensSource(github)]
 
 
 @app.command("collect-metrics")

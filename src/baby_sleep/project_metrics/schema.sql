@@ -55,3 +55,33 @@ CREATE TABLE IF NOT EXISTS metrics.code_changes (
     PRIMARY KEY (day, kind, from_prd)
 );
 INSERT INTO metrics.schema_version (version) VALUES (2) ON CONFLICT (version) DO NOTHING;
+
+-- Version 3 (#381): agent tokens, the "1. Agent tokens" dashboard. One row per UTC day on
+-- which a Claude Code session or nightly cycle started, per session kind, agent role and
+-- model (docs/PROJECT_METRICS.md, "Agent tokens"). Numbers about the repository's agents,
+-- so no `environment` column. Only counts: no session id, no prompt or transcript text.
+-- Roles and models aren't a fixed list (a new agent or model appears by itself), so their
+-- CHECK holds them to the shape of a label: letters, digits and a few joining characters,
+-- never "@", a line break or 8 digits in a row (an id, a phone number).
+CREATE TABLE IF NOT EXISTS metrics.agent_tokens (
+    day date NOT NULL,
+    session_kind varchar(12) NOT NULL CHECK (session_kind IN ('nightly', 'interactive')),
+    role varchar(40) NOT NULL
+        CHECK (role ~ '^[A-Za-z0-9][A-Za-z0-9 ._:/+-]*$' AND role !~ '[0-9]{8}'),
+    model varchar(40) NOT NULL
+        CHECK (model ~ '^[A-Za-z0-9][A-Za-z0-9 ._:/+-]*$' AND model !~ '[0-9]{8}'),
+    -- API messages, and their tokens by kind; thinking is part of output
+    messages integer NOT NULL CHECK (messages >= 0),
+    input_tokens bigint NOT NULL CHECK (input_tokens >= 0),
+    cache_read_tokens bigint NOT NULL CHECK (cache_read_tokens >= 0),
+    cache_write_tokens bigint NOT NULL CHECK (cache_write_tokens >= 0),
+    output_tokens bigint NOT NULL CHECK (output_tokens >= 0),
+    thinking_tokens bigint NOT NULL CHECK (thinking_tokens >= 0),
+    -- input + cache read + cache write + output
+    total_tokens bigint NOT NULL
+        CHECK (total_tokens = input_tokens + cache_read_tokens + cache_write_tokens + output_tokens),
+    -- what the tokens would cost at list price, in US dollars: not what is paid
+    list_cost_usd numeric(12, 6) NOT NULL CHECK (list_cost_usd >= 0),
+    PRIMARY KEY (day, session_kind, role, model)
+);
+INSERT INTO metrics.schema_version (version) VALUES (3) ON CONFLICT (version) DO NOTHING;
