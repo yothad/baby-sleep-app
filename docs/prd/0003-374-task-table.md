@@ -85,10 +85,11 @@ Answered by Yotam on 20 Dec 2026, in a session.
 4. **Does this get a milestone?** **Milestone 1.**
 5. **English only, desktop first?** **Yes.**
 6. **The `ui` type.** Yotam: there were UI tasks before and there may be again; Claude's call. **Added:** a task is type ui when it has a label `ui` or a title that starts with "ui:". The label isn't created until a task needs it.
+7. **Does a change save at once, or on a "Save" button?** **At once:** each choice goes to GitHub the moment it is made, so nothing is lost when the page is closed.
+8. **The priority of #374:** **P1.**
 
 ## Open questions
-- **Does a change save at once, or on a "Save" button?** Yotam described "open, save and close, and then it updates the tasks in GitHub". The first version saves each choice to GitHub the moment it is made. Recommended: **keep saving at once** (nothing is lost if the page is closed, and the yes/no columns are always true); alternative: collect the changes and send them on "Save".
-- **The priority of #374 itself** (P1, P2 or P3 inside Milestone 1): Yotam sets it.
+None.
 
 ## How we'll know it worked
 - Yotam runs the next two priorities sessions from this page instead of the Issues list, and changes milestones and priorities there.
@@ -98,3 +99,4 @@ Answered by Yotam on 20 Dec 2026, in a session.
 ## Change log
 - 20 Dec 2026: draft, from Yotam's request and the first version on `claude/task-board`.
 - 20 Dec 2026: Yotam's answers: calculated columns; a local file; a priority plus a milestone marks a task as triaged (no separate step); Milestone 1; English, desktop first; a `ui` type added.
+- 20 Dec 2026: changes save at once (no Save button); #374 is P1 in Milestone 1.
