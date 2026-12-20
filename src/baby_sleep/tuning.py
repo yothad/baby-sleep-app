@@ -81,7 +81,10 @@ AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 # sleep" form, editing a sleep, "Add several" and an uploaded file (a longer note in a file
 # is cut to this length, with a warning). Unit: characters. Safe range: 500 to 5,000. Lower
 # refuses notes parents already wrote (an edit of such a sleep would fail until the note is
-# shortened); higher makes the log, the export and the weekly summary longer.
+# shortened); higher makes the log, the export and the weekly summary longer. The app has its
+# own copies that must change with it: maxlength="2000" in static/index.html and in
+# static/app.js (otherwise a parent can type a note the server then refuses with a 422), and
+# the "up to 2000 characters" text of the Excel template in services/export.py.
 NOTES_MAX = 2000
 
 # ---------- adding several sleeps at once, and uploading a file of them (#38) ----------
@@ -244,8 +247,9 @@ WEEKLY_COMMENTS_MAX = 50
 
 # Rule 1: the night window, 19:00-07:00 (Yotam, 5 Dec 2026, #10). Any sleep that touches it
 # counts entirely as night. NIGHT_END is also the sleep-day cut (SLEEP_METRICS §1): a sleep
-# starting before it belongs to the previous evening's night. The app's own copies
-# (NIGHT_START_H / NIGHT_END_H, DAY_START_HOUR in static/app.js) must change with them.
+# starting before it belongs to the previous evening's night. The app's own copies must
+# change with them: NIGHT_START_H / NIGHT_END_H in static/nightmode.js and DAY_START_HOUR in
+# static/todaybars.js (no test checks that DAY_START_HOUR matches).
 # Safe range: start 18:00-21:00, end 05:00-08:00.
 NIGHT_START = time(19, 0)
 NIGHT_END = time(7, 0)
