@@ -54,6 +54,58 @@ SESSION_MARKER = "<!-- session-usage v1 -->"
 SESSION_RECORD_KIND = "session_usage"
 CHANGE_FLAG_PCT = 25.0  # a role whose cost moved more than this is named in the report
 
+# Whose comments on the records issue may be read back as "last night": people with a role
+# in the repository (GitHub's ``author_association``). The issue is public, so anyone else
+# could post a made-up record. The collector has the same rule (agent_tokens.py).
+COUNTED_AUTHORS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+# What a role or a model may look like in a record: a label, never free text. Letters,
+# digits and a few joining characters, no spaces, at most 40 characters, no UUID and no 8
+# digits in a row (an id, an account or phone number). Anything else is written as "other".
+# The same rule as the table's (``agent_tokens.label`` and the CHECKs of schema.sql; a
+# test checks they agree, because this script can't import the app).
+OTHER_LABEL = "other"
+MAX_LABEL_LENGTH = 40
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/+-]*")
+_UUID_START = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-")
+_LONG_NUMBER = re.compile(r"[0-9]{8,}")
+# The release date some model ids end with ("claude-sonnet-4-5-20250929"): dropped.
+_MODEL_DATE = re.compile(r"-\d{8}$")
+# The efforts Claude Code records; anything else is written as "other".
+NO_EFFORT = "not recorded"
+EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max", NO_EFFORT})
+
+
+def clean_label(value: Any) -> str:
+    """``value`` as a label that may be published and stored, or ``other``."""
+    text = value.strip() if isinstance(value, str) else ""
+    if (
+        len(text) > MAX_LABEL_LENGTH
+        or not _LABEL.fullmatch(text)
+        or _UUID_START.search(text)
+        or _LONG_NUMBER.search(text)
+    ):
+        return OTHER_LABEL
+    return text
+
+
+def clean_model(value: Any) -> str:
+    """A model id as a label, without the release date some ids end with."""
+    return clean_label(_MODEL_DATE.sub("", value.strip()) if isinstance(value, str) else value)
+
+
+def clean_effort(value: Any) -> str:
+    """An effort from its known values (none recorded: ``not recorded``), or ``other``."""
+    if not value:
+        return NO_EFFORT
+    return value if isinstance(value, str) and value in EFFORTS else OTHER_LABEL
+
+
+def clean_task_label(value: Any) -> str:
+    """A task label on one line and without backticks, so it can't open a code block."""
+    return " ".join(str(value or "").replace("`", "'").split())
+
+
 # Prompts that start no cycle: background agents finishing and messages from other sessions.
 NOT_A_CYCLE_START = {"task-notification", "peer"}
 
@@ -229,11 +281,14 @@ def _messages_in(path: Path, role: str, agent: str, label: str, session: str) ->
         yield Message(
             id=str(mid),
             at=parse_time(str(d["timestamp"])),
-            role=role,
-            model=model,
-            effort=str(d.get("effort") or "not recorded"),
+            # Role, model and effort are cleaned here, before anything is counted or
+            # written: a record is published, and holds labels only. The price is looked
+            # up with the model id as the API gave it.
+            role=clean_label(role),
+            model=clean_model(model),
+            effort=clean_effort(d.get("effort")),
             agent=agent,
-            label=label,
+            label=clean_task_label(label),
             counts=counts_from_usage(usage, model),
             session=session,
         )
@@ -353,8 +408,11 @@ def summarize(
     roles: dict[str, Group] = {}
     total = Group()
     sessions: set[str] = set()
+    unpriced_models: set[str] = set()
     for m in messages:
         if since <= m.at <= until:
+            if m.counts.unpriced:
+                unpriced_models.add(m.model)
             rows.setdefault((m.role, m.model), Group()).add(m)
             roles.setdefault(m.role, Group()).add(m)
             total.add(m)
@@ -397,7 +455,7 @@ def summarize(
         },
         "total": {"agents": agent_count(total), **total.counts.as_dict()},
         "unpriced_messages": total.counts.unpriced,
-        "unpriced_models": sorted(m for m in total.models if price_for(m) is None),
+        "unpriced_models": sorted(unpriced_models),
     }
     return record
 
@@ -455,23 +513,58 @@ def load_previous(text: str, before: datetime) -> dict[str, Any] | None:
     """
     try:
         obj: Any = json.loads(text)
-    except json.JSONDecodeError:
+    except ValueError:
         obj = None
+    found: list[dict[str, Any] | None]
     if isinstance(obj, dict) and obj.get("kind") == RECORD_KIND:
-        candidates = [obj]
+        found = [obj]
     elif isinstance(obj, list):
-        candidates = []
-        comments = [c for c in _flatten(obj) if isinstance(c, dict)]
+        # The issue is public: only comments by people with a role in the repository count.
+        comments = [
+            c
+            for c in _flatten(obj)
+            if isinstance(c, dict) and c.get("author_association") in COUNTED_AUTHORS
+        ]
         comments.sort(key=lambda c: str(c.get("created_at") or ""))
-        for c in comments:
-            rec = record_from_text(str(c.get("body") or ""))
-            if rec:
-                candidates.append(rec)
+        found = [record_from_text(str(c.get("body") or "")) for c in comments]
     else:
-        rec = record_from_text(text)
-        candidates = [rec] if rec else []
-    earlier = [r for r in candidates if parse_time(str(r["until"])) <= before]
+        found = [record_from_text(text)]
+    candidates = [clean for clean in map(previous_fields, found) if clean]
+    earlier = [r for r in candidates if parse_time(r["until"]) <= before]
     return max(earlier, key=lambda r: str(r["until"])) if earlier else None
+
+
+def previous_fields(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What the comparison uses of an earlier record, each value checked; else None.
+
+    Tonight's comment is posted from the owner's account and read by the collector, so
+    nothing of an earlier record is copied into it as it is: times are parsed and written
+    again, roles, models and efforts go through the label rules, and numbers must be
+    numbers. A record that doesn't fit is not used.
+    """
+    if not record:
+        return None
+    try:
+        roles = {
+            clean_label(role): {
+                "models": [clean_model(m) for m in list(info["models"])[:20]],
+                "effort": [clean_effort(e) for e in list(info["effort"])[:20]],
+                "cost_usd": float(info["cost_usd"]),
+            }
+            for role, info in list(dict(record["roles"]).items())[:100]
+        }
+        return {
+            "kind": RECORD_KIND,
+            "since": iso(parse_time(str(record["since"]))),
+            "until": iso(parse_time(str(record["until"]))),
+            "roles": roles,
+            "total": {
+                "cost_usd": float(record["total"]["cost_usd"]),
+                "total": int(record["total"]["total"]),
+            },
+        }
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 @dataclass(frozen=True)

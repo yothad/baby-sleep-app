@@ -44,6 +44,8 @@ from tests.fake_github import FakeGitHub
 from tests.metrics_db import Logins, needs_postgres
 from tests.test_night_usage import assistant, nu, write_jsonl
 
+SESSION_MARKER = "<!-- session-usage v1 -->"
+
 DASHBOARD = DASHBOARDS_DIR / "agent-tokens.json"
 TABLE = f"{METRICS_SCHEMA}.agent_tokens"
 TODAY = date(2026, 12, 20)
@@ -241,16 +243,45 @@ def record_block(**changes: Any) -> str:
         "rows": [row],
     }
     record.update(changes)
-    return f"some words\n```json\n{json.dumps(record)}\n```\n"
+    return f"{SESSION_MARKER}\nsome words\n```json\n{json.dumps(record)}\n```\n"
+
+
+def one_row(**changes: Any) -> list[dict[str, Any]]:
+    row = {"role": "qa", "model": OPUS, "messages": 1, "input": 1, "cache_read": 0,
+           "cache_write": 0, "output": 1, "cost_usd": 0.5}  # fmt: skip
+    return [{**row, **changes}]
+
+
+# The JSON of a good record, to break by hand where json.dumps couldn't write the value.
+RECORD_JSON = record_block().split("```json\n")[1].split("\n```")[0]
+
+
+def fenced(json_text: str) -> str:
+    """A comment in a record's form whose block holds ``json_text`` as it is."""
+    return f"{SESSION_MARKER}\n```json\n{json_text}\n```\n"
 
 
 @pytest.mark.parametrize(
     "comment",
     [
         "a person's note about the numbers",
-        "```json\n{not json at all\n```",
-        '```json\n{"kind": "something_else", "rows": []}\n```',
-        '```json\n["a", "list"]\n```',
+        fenced("{not json at all"),
+        fenced('{"kind": "something_else", "rows": []}'),
+        fenced('["a", "list"]'),
+        record_block().removeprefix(SESSION_MARKER),  # no marker at the start
+        record_block(session="not sixteen hex"),
+        record_block(kind="night_usage", sessions=["0123456789abcdef"] * 51),
+        # extreme values (QA): skipped as malformed, never a failed source
+        fenced('{"kind": "session_usage", "n": ' + "9" * 5000 + "}"),
+        fenced("[" * 100_000 + "]" * 100_000),
+        record_block(since="0001-01-01T00:00:00+14:00"),
+        record_block(until="9999-12-31T23:59:59-12:00"),
+        record_block(rows=one_row(input=2**63)),
+        record_block(rows=one_row(messages=10**12 + 1)),
+        record_block(rows=one_row(cost_usd=1e9)),
+        fenced(RECORD_JSON.replace("0.01", "1e400")),
+        fenced(RECORD_JSON.replace("0.01", "NaN")),
+        record_block(rows=one_row() * 201),
         record_block(rows="none"),
         record_block(rows=[{"role": "qa", "model": OPUS, "messages": -1}]),
         record_block(since="yesterday"),
@@ -265,6 +296,44 @@ def test_a_comment_that_is_not_a_record_or_is_malformed_is_skipped(
     """Skipped without failing the run: the good record next to it is still counted."""
     assert rows_of(comment, interactive) == rows_of(interactive)
     assert rows_of(comment) == []
+
+
+def test_a_comment_with_two_json_blocks_is_not_a_record() -> None:
+    """Text that got into a record's comment can't pass for the record: with a second
+    block, or anything after the block, the comment is not counted at all."""
+    good = record_block()
+    block = good[good.index("```json") :]
+    assert record_from_comment(good) is not None
+    assert record_from_comment(good + block) is None
+    assert record_from_comment(good.replace("some words", "words\n```json\n{}\n```")) is None
+    assert record_from_comment(good.replace("some words", "words\n```\ncode\n```")) is None
+    assert record_from_comment(good + "\nand a line after the block") is None
+    assert record_from_comment(good.replace("some words", "```json\nunclosed")) is None
+    assert rows_of(good + block) == []
+
+
+@needs_postgres
+def test_extreme_records_next_to_a_good_one_do_not_fail_the_source(
+    admin: psycopg.Connection, interactive: str
+) -> None:
+    """From QA: each of these used to make the whole source fail (an error from the JSON
+    parser, the day arithmetic or the insert). Now only the good records are written, and
+    the largest record that is allowed fits the table."""
+    top = 10**12
+    largest = record_block(
+        rows=one_row(messages=top, input=top, cache_read=top, cache_write=top, output=top,
+                     thinking=top, cost_usd=100_000) * 200,
+        session="ffffffffffffffff",
+    )  # fmt: skip
+    extreme = [
+        fenced("[" * 100_000 + "]" * 100_000),
+        record_block(since="0001-01-01T00:00:00+14:00"),
+        record_block(rows=one_row(input=2**63, messages=2**31)),
+    ]
+    results = Collector(admin, [source_for(*extreme, interactive, largest)[0]]).run(TODAY)
+    assert [(r.ok, r.rows) for r in results] == [(True, 3)]
+    biggest = f"SELECT max(total_tokens), max(messages), max(list_cost_usd) FROM {TABLE}"
+    assert admin.execute(biggest).fetchone() == (200 * 4 * top, 200 * top, Decimal(20_000_000))
 
 
 def test_a_well_formed_hand_written_record_counts() -> None:
@@ -287,6 +356,7 @@ def test_roles_and_models_are_stored_only_as_labels() -> None:
     assert label("two words\nand a line") == "other"
     assert label("0b9c1d2e-1111-4222-8333-444455556666") == "other"
     assert label("x" * 41) == "other"
+    assert label("John Smith") == "other"  # no agent role or model id has a space
     assert label("") == "other"
     assert model_label("claude-sonnet-4-5-20250929") == "claude-sonnet-4-5"
     assert model_label(OPUS) == OPUS
@@ -294,7 +364,7 @@ def test_roles_and_models_are_stored_only_as_labels() -> None:
         record_block(
             rows=[
                 {
-                    "role": "Free text, a task!",
+                    "role": "client acme renewal",
                     "model": "claude-opus-4-1-20250805",
                     "messages": 1,
                     "input": 1,
@@ -397,6 +467,8 @@ def test_the_new_table_passes_the_privacy_rules(
         ("nightly", "two words\nand a line", OPUS),
         ("nightly", "qa", "id-1234567890"),
         ("nightly", "", OPUS),
+        ("nightly", "John Smith", OPUS),
+        ("nightly", "qa", "a model"),
     ],
 )
 def test_the_table_refuses_a_label_that_is_not_one(

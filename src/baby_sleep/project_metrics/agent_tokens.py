@@ -23,7 +23,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from pydantic import (
     AwareDatetime,
@@ -32,7 +32,6 @@ from pydantic import (
     Field,
     NonNegativeFloat,
     NonNegativeInt,
-    ValidationError,
 )
 
 from baby_sleep.project_metrics.github import GitHubClient
@@ -54,9 +53,26 @@ KIND_OF_RECORD: dict[str, SessionKind] = {
 COUNTED_AUTHORS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # What a role or model that can't be stored as a label is counted under.
 OTHER_LABEL = "other"
+# A role and a model never have a space ("John Smith" is not an agent), besides the rule
+# for every stored label (``schema.label_value_problem``).
+_NO_SPACE_LABEL = re.compile(r"[^ ]+")
 
-# A record is the last fenced ``json`` block of its comment (night_usage.comment_body).
+# A record's comment starts with one of these (MARKER and SESSION_MARKER of the script)
+# and ends with its one fenced ``json`` block (night_usage.comment_body).
+RECORD_MARKERS = ("<!-- night-usage v1 -->", "<!-- session-usage v1 -->")
+_FENCE = "```"
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
+# The largest values a record may hold: far above any real session, and small enough that
+# the sums fit the table's columns. A record beyond them is malformed (skipped).
+MAX_COUNT = 10**12  # tokens or messages of one role and model
+MAX_COST_USD = 100_000.0
+MAX_ROWS = 200
+MAX_SESSIONS = 50
+FIRST_TIME = datetime(2026, 1, 1, tzinfo=UTC)
+LAST_TIME = datetime(2100, 1, 1, tzinfo=UTC)
+Count = Annotated[int, Field(ge=0, le=MAX_COUNT)]
+SessionLabel = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]  # night_usage.session_label
+RecordTime = Annotated[AwareDatetime, Field(ge=FIRST_TIME, le=LAST_TIME)]
 # The date some model ids end with ("claude-sonnet-4-5-20250929"). It is dropped, so two
 # releases of one model are one line on the chart, and a label never holds a long number.
 _MODEL_DATE = re.compile(r"-\d{8}$")
@@ -73,13 +89,13 @@ class UsageRow(_RecordModel):
 
     role: Annotated[str, Field(min_length=1, max_length=200)]
     model: Annotated[str, Field(min_length=1, max_length=200)]
-    messages: NonNegativeInt
-    input: NonNegativeInt
-    cache_read: NonNegativeInt
-    cache_write: NonNegativeInt
-    output: NonNegativeInt
-    thinking: NonNegativeInt = 0
-    cost_usd: NonNegativeFloat
+    messages: Count
+    input: Count
+    cache_read: Count
+    cache_write: Count
+    output: Count
+    thinking: Count = 0
+    cost_usd: Annotated[float, Field(ge=0, le=MAX_COST_USD, allow_inf_nan=False)]
 
 
 class UsageRecord(_RecordModel):
@@ -87,11 +103,11 @@ class UsageRecord(_RecordModel):
     of session ids (``night_usage.session_label``), used only to count a session once."""
 
     kind: Literal["night_usage", "session_usage"]
-    since: AwareDatetime
-    until: AwareDatetime
-    rows: list[UsageRow]
-    session: str | None = None
-    sessions: list[str] = []
+    since: RecordTime
+    until: RecordTime
+    rows: Annotated[list[UsageRow], Field(max_length=MAX_ROWS)]
+    session: SessionLabel | None = None
+    sessions: Annotated[list[SessionLabel], Field(max_length=MAX_SESSIONS)] = []
 
     @property
     def session_kind(self) -> SessionKind:
@@ -116,23 +132,27 @@ class UsageRecord(_RecordModel):
 
 
 def record_from_comment(body: str | None) -> UsageRecord | None:
-    """The usage record in a comment (its last fenced json block that is one), or None.
+    """The usage record of a comment, or None when the comment isn't one.
 
-    A comment that isn't a record, or whose record is malformed (broken JSON, a missing or
-    negative count, a time without a zone), gives None: it is skipped, never an error.
+    A record's comment is what ``night_usage.comment_body`` writes: it starts with a record
+    marker and holds exactly one fenced block, the ``json`` record, at its end. Anything
+    else gives None and is skipped, never an error: a note, a comment with a second block
+    (text that got into the comment could otherwise pass for the record), broken JSON, a
+    missing, negative or absurdly large count, a time without a zone or far from today.
     """
-    for block in reversed(_FENCED_JSON.findall(body or "")):
-        try:
-            data: Any = json.loads(block)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(data, dict) or data.get("kind") not in KIND_OF_RECORD:
-            continue
-        try:
-            return UsageRecord.model_validate(data)
-        except ValidationError:
-            return None
-    return None
+    text = (body or "").strip()
+    blocks = _FENCED_JSON.findall(text)
+    if (
+        not text.startswith(RECORD_MARKERS)
+        or len(blocks) != 1
+        or text.count(_FENCE) != 2
+        or not text.endswith(_FENCE)
+    ):
+        return None
+    try:
+        return UsageRecord.model_validate(json.loads(blocks[0]))
+    except (ValueError, RecursionError):  # broken or extreme JSON, or not a record
+        return None
 
 
 def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
@@ -165,7 +185,11 @@ def label(value: str) -> str:
     passes; anything that could be an email, an id or free text is counted under ``other``.
     """
     value = value.strip()
-    if len(value) > MAX_LABEL_LENGTH or label_value_problem(value):
+    if (
+        len(value) > MAX_LABEL_LENGTH
+        or not _NO_SPACE_LABEL.fullmatch(value)
+        or label_value_problem(value)
+    ):
         return OTHER_LABEL
     return value
 
