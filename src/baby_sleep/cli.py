@@ -656,6 +656,11 @@ def collect_metrics(
     """
     today = metrics_today()
     if dry_run:
+        if os.environ.get("GITHUB_ACTIONS"):
+            # A dry run prints rows (production's daily totals among them, when its
+            # connection string is set), and a workflow's log is public.
+            typer.echo("--dry-run prints rows: it is refused in GitHub Actions.", err=True)
+            raise typer.Exit(1)
         _collect_dry_run(today)
         return
     database_url = os.environ.get("METRICS_DATABASE_URL", "")
@@ -678,6 +683,10 @@ def collect_metrics(
     for result in results:
         if result.skipped:
             typer.echo(f"{result.name}: skipped ({result.skipped})")
+        elif result.ok and result.private_count:
+            # Read from an app database: even the number of rows says how many days
+            # the chatbot was used, and this log is public (#382, security review).
+            typer.echo(f"{result.name}: written")
         elif result.ok:
             typer.echo(f"{result.name}: {result.rows} rows written")
         else:

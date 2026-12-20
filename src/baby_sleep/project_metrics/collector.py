@@ -18,7 +18,9 @@ can't be reached its earlier rows stay and staging's are still written. A source
 also recompute fewer days than the others (``recompute_days``).
 
 What it prints (the repository is public, so its Actions logs are too): each source's
-name and row count, or the kind of error. Never a row, a URL or a secret.
+name and row count, or the kind of error. Never a row, a URL or a secret. For a source
+that reads an app database not even the row count (#382): it would tell on how many days
+the chatbot was used.
 """
 
 from collections.abc import Sequence
@@ -54,6 +56,9 @@ class MetricsSource(Protocol):
       keeps a short history. Default: the whole window.
     - ``optional``: True when the source may be left unconfigured; it is then reported
       as skipped, not failed (``NotConfiguredError``). Default: False.
+    - ``private_count``: True when even the number of rows says something that must not
+      be in the public log (a source that reads an app database: its row count is the
+      number of days and models with chatbot use). Default: False.
     """
 
     # Read-only (properties), so a source may declare them as plain class attributes.
@@ -89,6 +94,8 @@ class SourceResult:
     rows: int | None = None
     error: str | None = None
     skipped: str | None = None
+    # True: the log says "written" without the number (``private_count`` of the source).
+    private_count: bool = False
 
     @property
     def ok(self) -> bool:
@@ -157,6 +164,11 @@ def source_window(source: MetricsSource, first_day: date, last_day: date) -> tup
     if days is None:
         return first_day, last_day
     return max(first_day, last_day - timedelta(days=days - 1)), last_day
+
+
+def has_private_count(source: MetricsSource) -> bool:
+    """True when ``source``'s row count must not be printed (the public log)."""
+    return bool(getattr(source, "private_count", False))
 
 
 def is_optional(source: MetricsSource) -> bool:
@@ -238,5 +250,9 @@ class Collector:
             except Exception as e:  # one source's failure must not stop the others
                 results.append(SourceResult(source.name, error=safe_error(e)))
             else:
-                results.append(SourceResult(source.name, rows=len(rows)))
+                results.append(
+                    SourceResult(
+                        source.name, rows=len(rows), private_count=has_private_count(source)
+                    )
+                )
         return results

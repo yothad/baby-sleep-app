@@ -16,7 +16,9 @@ The counting rules are those of ``uv run baby-sleep usage`` and live in one plac
 ``metrics_reader``, apart from the collector's login (``metrics_collector`` owns the
 ``metrics`` schema Grafana reads, so it never gets a right on an app table). On
 **production** that login may read four columns of ``llm_calls`` and nothing else, and
-what this module asks of production is totals per day and model: never a row. On staging
+what this module asks of production is totals per day and model: never a row. (The login
+itself could read those four columns row by row; only this code keeps to totals. See
+``docs/PROJECT_METRICS.md``, "How the app databases are read".) On staging
 it may also read ``chat_traces.created_at`` and ``error`` (staging holds no real family).
 The SQL that creates the logins: ``reader_production.sql`` and ``reader_staging.sql``.
 """
@@ -29,13 +31,17 @@ from typing import Literal
 
 import psycopg
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from baby_sleep.config import Settings
 from baby_sleep.project_metrics.agent_tokens import label
-from baby_sleep.project_metrics.collector import NotConfiguredError, connection_info
+from baby_sleep.project_metrics.collector import (
+    NotConfiguredError,
+    SourceError,
+    connection_info,
+)
 from baby_sleep.services.usage import (
     llm_use_by_model,
     postgres_database_size,
@@ -86,6 +92,34 @@ class AppDatabase:
             engine.dispose()
 
 
+class RowsHiddenError(SourceError):
+    """Row level security hides a table's rows from the login that is asked to count them."""
+
+
+def require_visible_rows(db: Session, table: str) -> None:
+    """Fail when row level security would hide every row of ``public.<table>`` from us.
+
+    The app's tables have row level security on. A login with the column grant but
+    without its policy (never created, or dropped) reads **no row and gets no error**:
+    the source would write nothing, replace 35 days with nothing and end green, and the
+    dashboard would show a quiet month. So before counting, ask Postgres whether row
+    security applies to this login on the table, and if so whether a policy lets it
+    read. Every login may ask both (``row_security_active``, the view ``pg_policies``).
+    """
+    hidden = db.execute(
+        text(
+            "SELECT row_security_active(CAST(:name AS regclass)) AND NOT EXISTS ("
+            " SELECT 1 FROM pg_policies"
+            " WHERE schemaname = 'public' AND tablename = :table"
+            " AND cmd IN ('SELECT', 'ALL')"
+            " AND roles && ARRAY[CAST(current_user AS name), CAST('public' AS name)])"
+        ),
+        {"name": f"public.{table}", "table": table},
+    ).scalar()
+    if hidden:
+        raise RowsHiddenError(f"no row-level-security policy lets this login read {table}")
+
+
 def day_bounds(day: date) -> tuple[datetime, datetime]:
     """The first instant of UTC ``day`` and the first instant of the next day."""
     start = datetime.combine(day, time.min, tzinfo=UTC)
@@ -117,6 +151,7 @@ class LlmUsageSource:
 
     table = "llm_usage"
     row_model = LlmUsageRow
+    private_count = True
 
     def __init__(self, database: AppDatabase, settings: Settings | None = None) -> None:
         self.database = database
@@ -130,6 +165,7 @@ class LlmUsageSource:
         """One totals query per day; models with the same label (``other``) are summed."""
         totals: Counter[tuple[date, str, str, str]] = Counter()
         with self.database.session() as db:
+            require_visible_rows(db, "llm_calls")
             for day in days_between(first_day, last_day):
                 for use in llm_use_by_model(db, *day_bounds(day)):
                     key = (day, label(provider_for(use.model, self.settings)), label(use.model))
@@ -171,6 +207,7 @@ class RateLimitSource:
     name = "llm rate limits (dev)"
     table = "llm_rate_limits"
     row_model = RateLimitRow
+    private_count = True
 
     def __init__(self, database: AppDatabase) -> None:
         if database.environment != "dev":
@@ -182,6 +219,7 @@ class RateLimitSource:
         since, until = day_bounds(first_day)[0], day_bounds(last_day)[1]
         totals: Counter[tuple[date, str]] = Counter()
         with self.database.session() as db:
+            require_visible_rows(db, "chat_traces")
             for created_at, counts in rate_limit_errors(db, since, until):
                 for provider, refusals in counts.items():
                     # The provider is a free-text setting: held to the label rule.
@@ -211,6 +249,7 @@ class DatabaseSizeSource:
     table = "database_size"
     row_model = DatabaseSizeRow
     recompute_days = 1
+    private_count = True  # always 1 row; kept quiet like the other app-database sources
 
     def __init__(self, database: AppDatabase) -> None:
         self.database = database

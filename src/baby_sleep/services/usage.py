@@ -287,17 +287,43 @@ def llm_use_by_model(db: Session, since: datetime, until: datetime) -> list[Mode
     return [ModelUse(str(model), int(calls), int(i), int(o)) for model, calls, i, o in rows]
 
 
+# RATE_LIMIT_ERROR as Postgres writes it (the same pattern; ``regexp_matches`` returns the
+# provider name of each refusal). tests/test_usage.py compares the two on the same texts.
+RATE_LIMIT_ERROR_SQL = text(
+    "SELECT t.created_at, lower(m.found[1]), count(*)"
+    " FROM chat_traces AS t,"
+    " regexp_matches(t.error, :pattern, 'g') AS m (found)"
+    " WHERE t.error LIKE '%(429)%' AND t.created_at >= :since AND t.created_at < :until"
+    " GROUP BY t.created_at, lower(m.found[1])"
+    " ORDER BY t.created_at"
+)
+
+
 def rate_limit_errors(
     db: Session, since: datetime, until: datetime
 ) -> list[tuple[datetime, Counter[str]]]:
     """The 429 refusals in ``chat_traces.error`` from ``since`` up to, not including, ``until``.
 
-    One entry per trace that holds at least one: when it was written and the refusals per
-    provider (``rate_limits_in``). Few rows, so the text is matched here rather than in
-    SQL. Shared with the collector (#382), which runs it on **staging only**: the table
-    holds parents' chat text, and the production login gets no right on it.
+    One entry per moment a trace with at least one was written: that time and the
+    refusals per provider. Shared with the collector (#382), which runs it on **staging
+    only**: the table holds parents' chat text, and the production login gets no right
+    on it.
+
+    On Postgres the text is matched **in the database** and only the provider's name and
+    a count come back, so an error text (which may quote a provider's answer) never
+    leaves the database (#382, security review). On SQLite, which has no such function,
+    the few texts are read and matched here with the same pattern (``rate_limits_in``).
     """
-    rows = db.execute(
+    found: dict[datetime, Counter[str]] = {}
+    if db.get_bind().dialect.name == "postgresql":
+        rows = db.execute(
+            RATE_LIMIT_ERROR_SQL,
+            {"pattern": RATE_LIMIT_ERROR.pattern, "since": since, "until": until},
+        ).all()
+        for created_at, provider, refusals in rows:
+            found.setdefault(created_at.astimezone(UTC), Counter())[provider] += int(refusals)
+        return sorted(found.items())
+    texts = db.execute(
         select(ChatTrace.created_at, ChatTrace.error)
         .where(
             ChatTrace.error.contains("(429)"),
@@ -306,8 +332,11 @@ def rate_limit_errors(
         )
         .order_by(ChatTrace.created_at)
     ).all()
-    found = [(created_at, rate_limits_in(error or "")) for created_at, error in rows]
-    return [(created_at, counts) for created_at, counts in found if counts]
+    for created_at, error in texts:
+        counts = rate_limits_in(error or "")
+        if counts:
+            found.setdefault(created_at, Counter()).update(counts)
+    return sorted(found.items())
 
 
 def postgres_database_size(db: Session) -> int:
