@@ -20,4 +20,4 @@ Agents never build an issue labelled `needs-spec`.
 ## Index
 - [0001: Account deletion](0001-39-account-deletion.md) · #39 · Milestone 1 · approved
 - [0002: "Quiet night" redesign](0002-306-quiet-night-redesign.md) · #306 · Milestone 1 · approved
-- [0004: Project dashboards in Grafana](0004-376-project-dashboards.md) · #376 · milestone not set · draft
+- [0004: Project dashboards in Grafana](0004-376-project-dashboards.md) · #376 · Milestone 1 · draft
