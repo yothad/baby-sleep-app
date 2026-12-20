@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, Api, App, Family, days_ago_at, en, he
+from tests.e2e.harness import TZ, Api, App, Family, days_ago_at, en, fmt_dur, he
 from tests.e2e.test_quiet_night_day import _check as _check_finger_sized
 
 KEPT_MS = 15_000  # a first offline tap is kept after its retry and last look (about 5 s)
@@ -45,12 +45,6 @@ SEGMENTS_JS = """() => ["bar-today", "bar-yesterday"].flatMap((id) =>
     id, s.classList.contains("night") ? "night" : "nap", parseFloat(s.style.left)]))"""
 
 
-def _fmt_dur(minutes: float) -> str:
-    """The app's fmtDur in English: "5h 06m" or "12m"."""
-    m = max(0, round(minutes))
-    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
-
-
 def _sleep_days(now: datetime) -> tuple[date, date]:
     """Today's and yesterday's sleep days at ``now`` (07:00 cut on the baby's clock)."""
     today = (now.astimezone(TZ) - timedelta(hours=7)).date()
@@ -69,9 +63,9 @@ def _expected_line(api: Api, baby_id: str, yesterday: date, track_empty: bool) -
         return en("today.noNaps") if track_empty else None
     n = row["naps_count"]
     naps_key = "today.naps.one" if n == 1 else "today.naps"
-    parts = [en(naps_key, n=n, dur=_fmt_dur(row["nap_min_total"])) if n else en("today.noNaps")]
+    parts = [en(naps_key, n=n, dur=fmt_dur(row["nap_min_total"])) if n else en("today.noNaps")]
     if row["night_sleep_min"] is not None:
-        parts.append(en("today.night", dur=_fmt_dur(row["night_sleep_min"])))
+        parts.append(en("today.night", dur=fmt_dur(row["night_sleep_min"])))
         w = row["night_wakings"]
         if w is not None:
             parts.append(en("today.wakings.one" if w == 1 else "today.wakings", n=w))
@@ -136,8 +130,8 @@ def test_awake_parent_sees_awake_since_and_the_filled_button(app: App) -> None:
     expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
     expect(page.locator("#status-label")).to_have_text(en("main.awake"))
     expect(page.locator("#status-since")).to_have_text(en("main.since", time="14:30"))
-    # Hours and minutes, never seconds: "94h 12m".
-    expect(page.locator("#status-timer")).to_have_text(re.compile(r"^\d+h \d\dm$"))
+    # Hours and minutes, never seconds: "94h 12m" (a no-break space between them, #78).
+    expect(page.locator("#status-timer")).to_have_text(re.compile(r"^\d+h\u00a0\d\dm$"))
     big = page.locator("#big-btn")
     expect(big).not_to_have_class(re.compile(r"\bsleeping\b"))
     expect(big).to_have_css("background-color", VIOLET)
@@ -372,5 +366,5 @@ def test_the_bars_reload_when_the_sleep_day_turns_at_seven(app: App) -> None:
     expect(page.locator("#bar-yesterday .bar-seg.night")).to_have_count(1)
     expect(page.locator("#bar-today .bar-seg")).to_have_count(0)
     line = _expected_line(family.api, family.baby_id, yesterday, track_empty=False)
-    assert line and en("today.night", dur="10h 30m") in line, line
+    assert line and en("today.night", dur=fmt_dur(630)) in line, line
     expect(page.locator("#yesterday-line")).to_have_text(line)

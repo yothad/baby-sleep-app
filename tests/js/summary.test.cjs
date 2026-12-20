@@ -160,6 +160,23 @@ test("mailto link: recipients, subject and body, CRLF line ends", async () => {
   assert.equal(decodeURIComponent(he.split("body=")[1]), "שבוע");
 });
 
+test("plain spaces: the email and share text have no no-break space (#78)", async () => {
+  // On screen, fmtDur keeps a duration whole with no-break spaces; the text people send
+  // keeps ordinary spaces, as before #78.
+  const mod = await import(SUMMARY_JS);
+  const screenDur = (m) => `${Math.floor(m / 60)}h\u00a0${String(m % 60).padStart(2, "0")}m`;
+  const table = mod.summaryRows(data(), { ...OPTS, fmtDur: screenDur });
+  assert.equal(table.rows.find((r) => r.key === "night_sleep").current, "10h\u00a040m");
+  const parts = mod.summaryParts(table, {
+    title: "T", range: "R", changes: ["Night sleep 30m\u00a0longer"], comments: [], notes: [], translate: OPTS.translate,
+  });
+  const text = mod.joinParts(parts);
+  assert.ok(!text.includes("\u00a0"), JSON.stringify(text));
+  assert.ok(text.includes("10h 40m") && text.includes("30m longer"), text);
+  const body = bodyOf(mod.mailtoHref({ to: TO, subject: "s", parts, shortened: "S" })).join("\n");
+  assert.ok(!body.includes("\u00a0") && body.includes("10h 40m"), body);
+});
+
 test("Hebrew: the whole summary fits, with the changes and comments", async () => {
   const mod = await import(SUMMARY_JS);
   const changes = ["שעת השכבה מאוחרת ב־16 ד׳", "התעוררות מאוחרת ב־18 ד׳", "שינת לילה בערך אותו דבר",

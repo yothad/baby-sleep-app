@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.e2e.harness import TZ, App, FakeAuth, days_ago_at, en, new_person
+from tests.e2e.harness import TZ, App, FakeAuth, days_ago_at, en, fmt_dur, new_person
 from tests.live_server import LiveServer
 
 CONSULTANT = "qa.consultant@example.com"
@@ -39,15 +39,9 @@ def _fmt_num(x: float) -> str:
     return f"{x:.1f}".rstrip("0").rstrip(".")
 
 
-def _fmt_dur(minutes: int) -> str:
-    """fmtDur in app.js, in English: "14h 05m", or "45m" under an hour."""
-    h, m = divmod(minutes, 60)
-    return en("dur.hm", h=h, m=f"{m:02d}") if h else en("dur.m", m=m)
-
-
 def _total_text(kind: str, days: int, minutes: int) -> str:
     """The sleep chart's line text: "7-day median 14h 12m in total"."""
-    return en(kind, days=days, value=en("trends.totalValue", dur=_fmt_dur(minutes)))
+    return en(kind, days=days, value=en("trends.totalValue", dur=fmt_dur(minutes)))
 
 
 def test_trends_match_the_stats_api_and_toggle(app: App, qa_seed: dict[str, Any]) -> None:

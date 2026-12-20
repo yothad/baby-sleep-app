@@ -67,7 +67,8 @@ test("no block when there is nothing to say or the hints failed to load", () => 
 test("a long time awake names the day, the stretch and the usual limit", () => {
   const html = load()({ ...none, long_awake: [{ date: "2026-11-28", longest_awake_min: 570, usual_max_min: 330 }] }, { canEdit: true, baby: "Gili" });
   assert.match(html, /Some days look incomplete/);
-  assert.deepEqual(items(html), ["Sat 28 Nov: awake 9h 30m in one stretch (usually up to 5h 30m). A sleep may be missing from the log."]);
+  // "9h\u00a030m": a duration's spaces are no-break spaces, so it never wraps inside (#78).
+  assert.deepEqual(items(html), ["Sat 28 Nov: awake 9h\u00a030m in one stretch (usually up to 5h\u00a030m). A sleep may be missing from the log."]);
   assert.match(html, /Fixing these in the log/);
 });
 
@@ -84,16 +85,16 @@ test("automatic stops say nap or night; a parent is told how to fix them", () =>
     ],
   }, PARENT);
   assert.deepEqual(items(html), [
-    `Tue 1 Dec: a nap was stopped automatically after 3h 00m, so its end time is a guess.${FIX}`,
-    `Wed 2 Dec: the night was stopped automatically after 13h 30m, so its end time is a guess.${FIX}`,
-    `Thu 3 Dec: a nap was stopped automatically after 3h 00m, so its end time is a guess.${FIX}`,
+    `Tue 1 Dec: a nap was stopped automatically after 3h\u00a000m, so its end time is a guess.${FIX}`,
+    `Wed 2 Dec: the night was stopped automatically after 13h\u00a030m, so its end time is a guess.${FIX}`,
+    `Thu 3 Dec: a nap was stopped automatically after 3h\u00a000m, so its end time is a guess.${FIX}`,
   ]);
   assert.match(html, /Fixing these in the log/);
 });
 
 test("a consultant gets the facts only: no how-to, no footer", () => {
   const html = load()({ ...none, auto_stopped: [stop({ date: "2026-12-03", minutes: 180, running: true })] }, { canEdit: false });
-  assert.deepEqual(items(html), ["Thu 3 Dec: a nap was stopped automatically after 3h 00m, so its end time is a guess."]);
+  assert.deepEqual(items(html), ["Thu 3 Dec: a nap was stopped automatically after 3h\u00a000m, so its end time is a guess."]);
   assert.doesNotMatch(html, /Fixing these|Tap it/);
 });
 

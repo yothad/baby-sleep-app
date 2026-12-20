@@ -17,6 +17,7 @@ Everything is synthetic: ``@example.com`` addresses and made-up names.
 
 import itertools
 import json
+import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -61,6 +62,19 @@ def en(key: str, **values: object) -> str:
 def he(key: str, **values: object) -> str:
     """The Hebrew UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
     return _fill(_HE[key], values)
+
+
+NBSP = "\u00a0"  # a no-break space: a line never wraps at it
+
+
+def fmt_dur(minutes: float, lang: str = "en") -> str:
+    """fmtDur in app.js: "14h 05m", or "45m" under an hour (in ``lang``), with no-break
+    spaces, as the screen shows a duration (#78: it never breaks inside)."""
+    word = he if lang == "he" else en
+    # Math.round in JS rounds halves up; Python's round() rounds them to even.
+    h, m = divmod(max(0, math.floor(minutes + 0.5)), 60)
+    text = word("dur.hm", h=h, m=f"{m:02d}") if h else word("dur.m", m=m)
+    return text.replace(" ", NBSP)
 
 
 def isolated(text: str) -> str:
