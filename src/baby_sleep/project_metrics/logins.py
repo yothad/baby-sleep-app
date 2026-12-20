@@ -1,0 +1,81 @@
+"""The one-off staging setup: two logins for the project dashboards (#379).
+
+Yotam runs the setup himself in the staging project's SQL editor (agents never change
+Supabase settings). ``uv run baby-sleep metrics-staging-sql`` prepares it:
+
+1. it makes two random passwords, which Yotam keeps (the collector's becomes a GitHub
+   Actions secret in slice 2; Grafana's goes into the data source);
+2. it prints ``staging_logins.sql`` with each password replaced by its SCRAM verifier, a
+   one-way hash Postgres accepts in place of the password, and ``schema.sql`` inserted.
+
+Why verifiers: Postgres may write a ``CREATE ROLE`` statement to its logs, and the SQL
+editor keeps a history; both can be read by more people and agents than the password
+should be. A verifier lets Postgres check a password without anyone learning it.
+"""
+
+import base64
+import hashlib
+import hmac
+import secrets
+from pathlib import Path
+
+from baby_sleep.project_metrics.schema import SCHEMA_SQL
+
+LOGINS_SQL = Path(__file__).with_name("staging_logins.sql")
+COLLECTOR_ROLE = "metrics_collector"
+GRAFANA_ROLE = "metrics_grafana"
+
+COLLECTOR_PLACEHOLDER = "<collector-password-verifier>"
+GRAFANA_PLACEHOLDER = "<grafana-password-verifier>"
+SCHEMA_MARKER = "-- SCHEMA FILE: the command inserts schema.sql here."
+
+# Postgres's own default for SCRAM-SHA-256 (``scram_iterations``); Supabase uses it too.
+SCRAM_ITERATIONS = 4096
+SCRAM_PREFIX = f"SCRAM-SHA-256${SCRAM_ITERATIONS}:"
+
+
+def new_login_password() -> str:
+    """A random password for a database login: 32 URL-safe characters (192 bits).
+
+    URL-safe, so it can go into a connection string without escaping.
+    """
+    return secrets.token_urlsafe(24)
+
+
+def scram_sha256_verifier(password: str, salt: bytes | None = None) -> str:
+    """The SCRAM-SHA-256 verifier Postgres stores for ``password`` (RFC 5802, RFC 7677).
+
+    The result looks like ``SCRAM-SHA-256$4096:<salt>$<StoredKey>:<ServerKey>`` and can be
+    given to ``CREATE ROLE ... PASSWORD '...'`` instead of the password itself. Only
+    ASCII passwords are accepted: Postgres would normalise other characters (SASLprep)
+    and this function doesn't, so the login would fail.
+    """
+    if not password.isascii():
+        raise ValueError("only ASCII passwords are supported")
+    salt = salt if salt is not None else secrets.token_bytes(16)
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, SCRAM_ITERATIONS)
+    client_key = hmac.digest(salted, b"Client Key", "sha256")
+    stored_key = hashlib.sha256(client_key).digest()
+    server_key = hmac.digest(salted, b"Server Key", "sha256")
+
+    def b64(data: bytes) -> str:
+        return base64.b64encode(data).decode()
+
+    return f"{SCRAM_PREFIX}{b64(salt)}${b64(stored_key)}:{b64(server_key)}"
+
+
+def staging_setup_sql(*, collector_verifier: str, grafana_verifier: str) -> str:
+    """The setup SQL Yotam runs on staging, with both verifiers filled in.
+
+    Refuses anything that isn't a verifier, so a plain password is never put in the SQL.
+    """
+    for verifier in (collector_verifier, grafana_verifier):
+        if not verifier.startswith(SCRAM_PREFIX):
+            raise ValueError("expected a SCRAM-SHA-256 verifier, not a password")
+    template = LOGINS_SQL.read_text(encoding="utf-8")
+    schema = SCHEMA_SQL.read_text(encoding="utf-8").strip()
+    return (
+        template.replace(COLLECTOR_PLACEHOLDER, collector_verifier)
+        .replace(GRAFANA_PLACEHOLDER, grafana_verifier)
+        .replace(SCHEMA_MARKER, schema)
+    )

@@ -27,6 +27,11 @@ QA families for the browser tests and QA agents (#42; synthetic, never in produc
 Free-tier usage (#43; read-only, no network):
     uv run baby-sleep usage                          # database size, LLM calls/tokens vs limits
 
+Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
+    uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
+    uv run baby-sleep grafana-dashboards --dry-run   # what copying the files would change
+    uv run baby-sleep grafana-dashboards             # copy grafana/dashboards/ to Grafana
+
 Render and Supabase MCP, read-only, from a cloud run (docs/MCP.md "Project threads"):
     uv run baby-sleep mcp-tools render               # the read-only tools and their inputs
     uv run baby-sleep mcp-call render list_deploys '{"serviceId": "srv-..."}'
@@ -41,6 +46,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -61,6 +67,21 @@ from baby_sleep.devtools import (
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
 from baby_sleep.ops_mcp import McpBridge, McpError
+from baby_sleep.project_metrics.grafana import (
+    DASHBOARDS_DIR,
+    GRAFANA_URL,
+    DashboardSync,
+    GrafanaClient,
+    GrafanaError,
+    load_dashboards,
+)
+from baby_sleep.project_metrics.logins import (
+    COLLECTOR_ROLE,
+    GRAFANA_ROLE,
+    new_login_password,
+    scram_sha256_verifier,
+    staging_setup_sql,
+)
 from baby_sleep.services.demo import (
     DEMO_AGE_MONTHS,
     DEMO_CONSULTANT_EMAIL,
@@ -442,3 +463,58 @@ def mcp_call(
     except (McpError, json.JSONDecodeError) as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1) from e
+
+
+@app.command("metrics-staging-sql")
+def metrics_staging_sql() -> None:
+    """Print the staging setup SQL for the project dashboards, with two new passwords.
+
+    For Yotam, once (#379, docs/SETUP.md "Project dashboards"). The two passwords are
+    printed first (to stderr): keep them. The SQL (to stdout) holds only their SCRAM
+    verifiers; run it in the STAGING project's SQL editor, never production. Nothing is
+    sent anywhere and nothing is saved.
+    """
+    collector_password, grafana_password = new_login_password(), new_login_password()
+    typer.echo("Keep these two passwords (password manager); they are not shown again:", err=True)
+    typer.echo(f"  {COLLECTOR_ROLE}: {collector_password}", err=True)
+    typer.echo(f"  {GRAFANA_ROLE}:   {grafana_password}", err=True)
+    typer.echo("Then run everything below in the STAGING project's SQL editor.\n", err=True)
+    typer.echo(
+        staging_setup_sql(
+            collector_verifier=scram_sha256_verifier(collector_password),
+            grafana_verifier=scram_sha256_verifier(grafana_password),
+        )
+    )
+
+
+def grafana_transport() -> httpx.BaseTransport | None:
+    """The HTTP transport for Grafana: the default one (None). Tests swap in a fake."""
+    return None
+
+
+@app.command("grafana-dashboards")
+def grafana_dashboards(
+    folder: Annotated[
+        Path, typer.Option("--dir", help="Folder of dashboard JSON files")
+    ] = DASHBOARDS_DIR,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show what would change; change nothing")
+    ] = False,
+    url: Annotated[str, typer.Option(help="The Grafana stack")] = GRAFANA_URL,
+) -> None:
+    """Copy the dashboard files to Grafana: create the missing, replace the changed.
+
+    The files in the repository are the source (PRD 0004, answer 8); a dashboard edited
+    by hand in Grafana is overwritten. Works from the cloud environment, whose proxy adds
+    the Grafana token (project_metrics/grafana.py).
+    """
+    try:
+        client = GrafanaClient(url, transport=grafana_transport())
+        changes = DashboardSync(client).run(load_dashboards(folder), dry_run=dry_run)
+    except GrafanaError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(1) from e
+    for change in changes:
+        typer.echo(f"{change.action}  {change.uid}  {change.title}")
+    if dry_run:
+        typer.echo("(dry run: nothing was changed)")

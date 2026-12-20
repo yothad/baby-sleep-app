@@ -135,12 +135,16 @@ src/baby_sleep/
   sleepstats/        sleep numbers: night/nap, sleep days, windows, week comparison
                      (definitions in docs/SLEEP_METRICS.md)
   cli.py             admin commands for support tasks
+  project_metrics/   project dashboards in Grafana, for the owner only: the staging
+                     `metrics` schema, its logins, the copy of grafana/dashboards/
+                     (definitions in docs/PROJECT_METRICS.md)
   devtools.py        test user and fake sleep days
   chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)
   static/            the PWA: index.html, app.js, i18n.js, styles.css, sw.js, manifest,
                      trends.js (trends charts), summary.js (weekly summary page),
                      locales/, icons, vendor/ (bundled supabase-js)
 migrations/          Alembic
+grafana/dashboards/  the project dashboards' JSON files (copied to Grafana, #376)
 tests/
 ```
 
