@@ -191,6 +191,26 @@ def test_the_privacy_test_catches_a_bad_column_in_the_database(admin: psycopg.Co
     assert problems == ["metrics.bad.user_id: the name suggests a person or free text (user)"]
 
 
+@needs_postgres
+def test_the_privacy_test_reads_materialized_views_and_every_kind_of_column(
+    admin: psycopg.Connection,
+) -> None:
+    """Every column is read from Postgres's catalog, so a materialized view (which
+    ``information_schema`` leaves out) and a varchar's size are both seen."""
+    apply_schema(admin)
+    admin.execute(
+        f"CREATE MATERIALIZED VIEW {METRICS_SCHEMA}.mv AS "
+        "SELECT 1 AS parent_id, 'x'::text AS summary, 'y'::varchar(40) AS provider"
+    )
+    columns = {c.name: c for c in metrics_columns(admin) if c.table == "mv"}
+    assert columns["provider"].data_type == "character varying"
+    assert columns["provider"].max_length == 40
+    assert privacy_problems(list(columns.values())) == [
+        "metrics.mv.parent_id: the name suggests a person or free text (parent)",
+        "metrics.mv.summary: type text is not a day, a label or a number",
+    ]
+
+
 # ---------- the two logins ----------
 
 
@@ -248,11 +268,67 @@ def test_setup_check_query_finds_nothing_outside_metrics(logins: Logins) -> None
 
     Yotam runs it after the setup and expects no rows; here it must return none too.
     """
+    with logins.connect(logins.supabase_admin) as conn:
+        assert conn.execute(_check_query(logins)).fetchall() == []
+
+
+def _check_query(logins: Logins) -> str:
+    """The setup's last query (the check), for this test's login names."""
     sql = LOGINS_SQL.read_text(encoding="utf-8")
     check = sql[sql.index("-- CHECK") :]
-    check = check.replace(COLLECTOR_ROLE, logins.collector).replace(GRAFANA_ROLE, logins.grafana)
-    with logins.connect(logins.supabase_admin) as conn:
-        assert conn.execute(check).fetchall() == []
+    return check.replace(COLLECTOR_ROLE, logins.collector).replace(GRAFANA_ROLE, logins.grafana)
+
+
+@needs_postgres
+def test_setup_check_query_lists_exactly_the_planted_leaks(
+    admin: psycopg.Connection, logins: Logins
+) -> None:
+    """The check is Yotam's only proof on real Supabase, whose own grants can't be
+    reproduced here, so it must report each kind of leak, and nothing else."""
+    db = admin.info.dbname
+    column_table = f"{logins.app_table}_cols"
+    admin.execute(f"CREATE TABLE {column_table} (id int, email text)")
+    admin.execute(f"GRANT SELECT ON {logins.app_table} TO PUBLIC")  # both logins, via PUBLIC
+    admin.execute(f"GRANT INSERT ON {METRICS_SCHEMA}.schema_version TO {logins.grafana}")
+    admin.execute(f"GRANT CREATE ON SCHEMA public TO {logins.collector}")
+    admin.execute(f'GRANT CREATE ON DATABASE "{db}" TO {logins.grafana}')
+    admin.execute(f"GRANT SELECT (id) ON {column_table} TO {logins.collector}")  # one column
+    try:
+        with logins.connect(logins.supabase_admin) as conn:
+            rows = conn.execute(_check_query(logins)).fetchall()
+    finally:
+        admin.execute(f"DROP TABLE {column_table}")
+        admin.execute(f"REVOKE CREATE ON SCHEMA public FROM {logins.collector}")
+    app = logins.app_table.removeprefix("public.")
+    assert sorted(rows) == sorted(
+        [
+            (logins.collector, "public", app, "SELECT"),
+            (logins.grafana, "public", app, "SELECT"),
+            (logins.grafana, "metrics", "schema_version", "INSERT"),
+            (logins.collector, "public", "(any new table)", "CREATE"),
+            (logins.grafana, db, "(any new schema)", "CREATE"),
+            (logins.collector, "public", column_table.removeprefix("public."), "SELECT"),
+        ]
+    )
+
+
+@needs_postgres
+def test_a_login_with_no_rights_cannot_reach_metrics(
+    admin: psycopg.Connection, logins: Logins
+) -> None:
+    """Nobody but the two logins gets a right on ``metrics``: a bare login stands in for
+    Supabase's ``anon`` and ``authenticated`` (and PUBLIC)."""
+    outsider = f"test_outsider_{uuid.uuid4().hex[:8]}"
+    admin.execute(f"CREATE ROLE {outsider} LOGIN PASSWORD '{logins.password}'")
+    try:
+        usage = admin.execute(
+            "SELECT has_schema_privilege(%s, %s, 'USAGE')", (outsider, METRICS_SCHEMA)
+        ).fetchone()
+        assert usage == (False,)
+        with logins.connect(outsider) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(f"SELECT * FROM {METRICS_SCHEMA}.schema_version")
+    finally:
+        admin.execute(f"DROP ROLE {outsider}")
 
 
 @needs_postgres
@@ -279,6 +355,7 @@ def test_privacy_rules_accept_days_environments_labels_and_numbers() -> None:
         Column("metrics", "t", "provider", "character varying", 40),
         Column("metrics", "t", "calls", "integer", None),
         Column("metrics", "t", "tokens", "bigint", None),
+        Column("metrics", "t", "input_tokens", "bigint", None),
         Column("metrics", "t", "cost_usd", "numeric", None),
     ]
     assert privacy_problems(columns) == []
@@ -300,6 +377,19 @@ def test_privacy_rules_accept_days_environments_labels_and_numbers() -> None:
         (Column("metrics", "t", "at", "timestamp with time zone", None), "type timestamp"),
         (Column("metrics", "t", "who", "uuid", None), "type uuid"),
         (Column("metrics", "t", "raw", "jsonb", None), "type jsonb"),
+        (Column("metrics", "t", "id", "integer", None), "an id"),
+        (Column("metrics", "t", "session_id", "bigint", None), "an id"),
+        (Column("metrics", "t", "parent_count", "integer", None), "name suggests"),
+        (Column("metrics", "t", "person", "character varying", 40), "name suggests"),
+        (Column("metrics", "t", "consultants", "integer", None), "name suggests"),
+        (Column("metrics", "t", "member_kind", "character varying", 20), "name suggests"),
+        (Column("metrics", "t", "family", "character varying", 40), "name suggests"),
+        (Column("metrics", "t", "account_kind", "character varying", 20), "name suggests"),
+        (Column("metrics", "t", "phone", "character varying", 20), "name suggests"),
+        (Column("metrics", "t", "token_kind", "character varying", 20), "name suggests"),
+        (Column("metrics", "t", "access_token", "character varying", 40), "name suggests"),
+        (Column("metrics", "t", "tokens_of_user", "integer", None), "name suggests"),
+        (Column("metrics", "t", "birth_day", "date", None), "only as the column 'day'"),
     ],
 )
 def test_privacy_rules_refuse_people_and_free_text(column: Column, problem: str) -> None:

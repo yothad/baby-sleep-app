@@ -22,7 +22,9 @@ from typing import Any, Literal
 import httpx
 
 GRAFANA_URL = "https://tinymonorail3193.grafana.net"
-DASHBOARDS_DIR = Path("grafana/dashboards")
+# The repository's dashboard files, found from this file (src/baby_sleep/project_metrics/),
+# so the command works from any folder of the checkout.
+DASHBOARDS_DIR = Path(__file__).resolve().parents[3] / "grafana" / "dashboards"
 FOLDER_UID = "baby-sleep-project"
 FOLDER_TITLE = "Baby Sleep project"
 # The name Yotam gives the Postgres data source in Grafana (docs/SETUP.md). Dashboards
@@ -66,10 +68,14 @@ def load_dashboards(folder: Path) -> list[Dashboard]:
 
     A file must be a JSON object with a valid ``uid`` and a ``title``, without Grafana's
     own ``id``/``version`` (left over when a dashboard is exported), and no two files may
-    share a ``uid``.
+    share a ``uid``. A folder with no file is an error, not "nothing to do": it almost
+    always means the wrong folder.
     """
+    paths = sorted(folder.glob("*.json"))
+    if not paths:
+        raise GrafanaError(f"no dashboard file (*.json) in {folder}")
     dashboards: list[Dashboard] = []
-    for path in sorted(folder.glob("*.json")):
+    for path in paths:
         try:
             body = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as e:

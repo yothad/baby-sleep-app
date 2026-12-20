@@ -22,8 +22,9 @@ CREATE ROLE metrics_collector WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOI
 CREATE ROLE metrics_grafana WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
     NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5 PASSWORD '<grafana-password-verifier>';
 
--- Grafana's sessions are read-only by default too (a second guard beside the rights
--- below), and no query of either login runs for long.
+-- Defaults that guard against mistakes, not limits: a login can switch them off for its
+-- own session with SET. The real limit is the rights below (and the lack of any other).
+-- Grafana's sessions start read-only, and queries stop after 30 s (5 min for the collector).
 ALTER ROLE metrics_grafana SET default_transaction_read_only = on;
 ALTER ROLE metrics_grafana SET statement_timeout = '30s';
 ALTER ROLE metrics_collector SET statement_timeout = '5min';
@@ -49,8 +50,10 @@ RESET ROLE;
 COMMIT;
 
 -- CHECK: everything either login can reach beyond its limits. Expected: no rows.
--- (The collector: any table or view outside `metrics`, or creating outside it. Grafana:
--- anything outside `metrics`, or any write or create inside it.)
+-- The collector: any table, view or column outside `metrics`; creating outside it.
+-- Grafana: anything outside `metrics`; any write or create inside it.
+-- Both: creating new schemas in the database. (TEMP tables, which PUBLIC may create by
+-- default, aren't listed: they vanish with the session and hold nothing of the app's.)
 WITH logins (login) AS (VALUES ('metrics_collector'), ('metrics_grafana')),
 objects AS (
     SELECT n.oid AS schema_oid, n.nspname AS schema_name, c.oid AS object_oid, c.relname
@@ -63,7 +66,11 @@ rights (privilege) AS (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('
 SELECT l.login, o.schema_name, o.relname AS object, r.privilege
 FROM logins l CROSS JOIN objects o CROSS JOIN rights r
 WHERE has_schema_privilege(l.login, o.schema_oid, 'USAGE')
-  AND has_table_privilege(l.login, o.object_oid, r.privilege)
+  -- has_any_column_privilege also sees a right on a single column, which
+  -- has_table_privilege doesn't; DELETE and TRUNCATE exist for whole tables only.
+  AND CASE WHEN r.privilege IN ('DELETE', 'TRUNCATE')
+           THEN has_table_privilege(l.login, o.object_oid, r.privilege)
+           ELSE has_any_column_privilege(l.login, o.object_oid, r.privilege) END
   AND (o.schema_name <> 'metrics' OR (l.login = 'metrics_grafana' AND r.privilege <> 'SELECT'))
 UNION ALL
 SELECT l.login, n.nspname, '(any new table)', 'CREATE'
@@ -71,4 +78,8 @@ FROM logins l CROSS JOIN pg_namespace n
 WHERE n.nspname NOT LIKE 'pg\_%'
   AND has_schema_privilege(l.login, n.oid, 'CREATE')
   AND (n.nspname <> 'metrics' OR l.login = 'metrics_grafana')
+UNION ALL
+SELECT l.login, current_database(), '(any new schema)', 'CREATE'
+FROM logins l
+WHERE has_database_privilege(l.login, current_database(), 'CREATE')
 ORDER BY 1, 2, 3, 4;

@@ -170,6 +170,36 @@ def test_load_refuses_a_file_without_uid_or_with_a_duplicate(tmp_path: Path) -> 
         load_dashboards(tmp_path)
 
 
+def test_load_refuses_a_folder_without_dashboard_files(tmp_path: Path) -> None:
+    """An empty or wrong folder is an error, not a silent "nothing to do" (round 1)."""
+    with pytest.raises(GrafanaError, match="no dashboard file"):
+        load_dashboards(tmp_path)
+
+
+def test_cli_finds_the_repository_dashboards_from_any_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The default folder is found from the code, not from the current directory."""
+    fake = FakeGrafana()
+    monkeypatch.setattr(cli, "grafana_transport", lambda: httpx.MockTransport(fake))
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(cli.app, ["grafana-dashboards", "--dry-run"])
+    assert result.exit_code == 0, result.output
+    assert "create  bsp-it-works" in result.output
+    assert fake.writes == []
+
+
+def test_cli_fails_on_a_folder_without_dashboard_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake = FakeGrafana()
+    monkeypatch.setattr(cli, "grafana_transport", lambda: httpx.MockTransport(fake))
+    result = CliRunner().invoke(cli.app, ["grafana-dashboards", "--dir", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "no dashboard file" in result.stderr
+    assert fake.requests == []
+
+
 def test_load_refuses_a_file_with_grafanas_own_id(tmp_path: Path) -> None:
     """An exported dashboard keeps Grafana's ``id``; the files are matched by ``uid`` only."""
     (tmp_path / "a.json").write_text(
@@ -183,7 +213,8 @@ def test_the_repository_dashboards_are_valid_and_use_the_metrics_data_source() -
     """Every file in grafana/dashboards loads, and each panel reads the staging data source
     through the ``metrics_db`` variable, which picks it by name (Yotam creates it in the UI,
     so its uid isn't known in advance)."""
-    dashboards = load_dashboards(ROOT / DASHBOARDS_DIR)
+    assert DASHBOARDS_DIR == ROOT / "grafana" / "dashboards"
+    dashboards = load_dashboards(DASHBOARDS_DIR)
     assert dashboards, "no dashboard file in the repository"
     for dashboard in dashboards:
         variables = {v["name"]: v for v in dashboard.body["templating"]["list"]}

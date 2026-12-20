@@ -19,11 +19,16 @@ GitHub API    ─┘                                                            
 - **A day is the UTC calendar day**, 00:00 to 24:00 UTC. Not the sleep day of SLEEP_METRICS §1: these are project and provider numbers, not sleep data (PRD answer 9). Providers (Groq, Gemini, GitHub, Render) count their own limits in UTC days too.
 - **Environments:** every row that describes the app says which one: `prod` (production, the `main` app families use) or `dev` (staging, the `dev` app). Numbers about the repository (GitHub, agent tokens) have no environment.
 - **Stored: counts and totals only**, one row per day and label. Each column of a `metrics` table is one of:
-  - `day`, a `date` (the UTC day);
+  - `day`, a `date` (the UTC day): the only date column a table may have;
   - `environment`, `prod` or `dev`;
   - a short **label** from a fixed list (an agent role, a model, a provider, a workflow, a kind), at most 40 characters;
   - a **number** (a count, a total, minutes, tokens, bytes).
-- **Never stored:** user ids, baby ids, emails, names, sleep times, chat or comment text, or any other free text. A test (`tests/test_project_metrics_schema.py`, "the privacy test") reads every column of every table in `metrics` and fails if one is anything but the four kinds above, or if its name contains `user`, `baby`, `email`, `name`, `text`, `content` or `note`. A count of people is named for what it counts (`active_people`, `new_accounts`), never `users`.
+- **Never stored:** ids of any row (user, baby, sleep, session), emails, names, phone numbers, access tokens, birth days or any other date than `day`, sleep times, chat or comment text, or any other free text. A test (`tests/test_project_metrics_schema.py`, "the privacy test") reads every column of every table, view and materialized view in `metrics` from Postgres's own catalog, and fails if:
+  - a column is anything but the four kinds above (a `date` not named `day` included);
+  - its name is `id` or ends in `_id`;
+  - its name contains `user`, `baby`, `email`, `name`, `text`, `content`, `note`, `person`, `parent`, `consultant`, `member`, `family`, `account`, `phone` or `token`. The one exception is the whole word `tokens` (a count of LLM tokens, as in `input_tokens`).
+
+  A count of people is named for what it counts (`active_people`, `new_signups`), never with one of the words above.
 - **Small numbers:** with two or three families, "2 active" still says something about known people. So only Yotam's Grafana account sees the dashboards; none is shared by public link or snapshot.
 - **A missing day** is a gap on a chart, not a zero, unless the definition says the source always answers (then a day with nothing is a real zero).
 - **Recomputed, not added up:** each collector run replaces the last 35 days it can recompute, so running twice gives the same rows and a missed day is filled the next day (slice 2).
@@ -42,7 +47,7 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
-- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `applied_on`, the UTC day it was first applied) · #379.
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
 
 ### Code changes (dashboard 2)
 _Slice 2 (#380)._

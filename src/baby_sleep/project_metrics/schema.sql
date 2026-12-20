@@ -7,9 +7,9 @@
 --
 -- Rules every table here follows (docs/PROJECT_METRICS.md, checked by
 -- tests/test_project_metrics_schema.py):
---   * columns are only a day (`date`, a UTC calendar day), the environment ('prod' or
---     'dev'), a short label from a fixed list (varchar of at most 40), or a number;
---   * never a user id, a baby id, an email, a name or free text.
+--   * columns are only the day (`day date`, a UTC calendar day), the environment ('prod'
+--     or 'dev'), a short label from a fixed list (varchar of at most 40), or a number;
+--   * never an id, an email, a name, any other date or free text.
 -- A later slice adds its tables below, with `CREATE TABLE IF NOT EXISTS`, and raises the
 -- schema version.
 
@@ -24,11 +24,12 @@ BEGIN
 END
 $$;
 
--- Which version of this file was applied, and on which UTC day. It is also the "it works"
--- dashboard's number: Grafana shows the highest version, read through its own login.
+-- Which version of this file was applied, and on which UTC day (`day`, the only name a
+-- date column may have here). It is also the "it works" dashboard's number: Grafana shows
+-- the highest version, read through its own login.
 CREATE TABLE IF NOT EXISTS metrics.schema_version (
     version smallint PRIMARY KEY CHECK (version > 0),
-    applied_on date NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::date
+    day date NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::date
 );
 
 -- Version 1: this file's first form (#379). A later slice adds a line for its version.
