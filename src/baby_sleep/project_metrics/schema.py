@@ -7,13 +7,23 @@ short label or a number, and its name must not suggest a person or free text. La
 slices' tables go through the same check.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import psycopg
+from psycopg import sql
 
 METRICS_SCHEMA = "metrics"
 SCHEMA_SQL = Path(__file__).with_name("schema.sql")
+# The highest version ``schema.sql`` inserts into ``metrics.schema_version``: 1 for the
+# schema itself (#379), 2 with ``code_changes`` (#380). Each slice that adds a table
+# raises it, in the file and here (a test checks they agree).
+SCHEMA_VERSION = 2
+
+# The only values an ``environment`` column may hold (docs/PROJECT_METRICS.md §1). Every
+# table with that column enforces them with a CHECK constraint (``environment_problems``).
+ENVIRONMENTS = frozenset({"prod", "dev"})
 
 # Column types a metric may have. A label (an agent role, a model, a provider, the
 # environment) is a short ``varchar``; anything longer could carry free text. A date is
@@ -140,5 +150,81 @@ def privacy_problems(columns: list[Column]) -> list[str]:
         elif column.data_type not in NUMBER_TYPES:
             problems.append(
                 f"{column.full_name}: type {column.data_type} is not a day, a label or a number"
+            )
+    return problems
+
+
+# What a stored label value may look like: letters, digits and a few joining characters,
+# as in "feature", "claude-opus-4" or "openai/gpt-oss-120b". Never "@" (an email), never
+# a UUID and never a long run of digits (an id or a phone number), whatever the column's
+# name says (#380, from the security review of #388).
+LABEL_VALUE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._:/+-]*$")
+UUID_PATTERN = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-")
+LONG_NUMBER_PATTERN = re.compile(r"[0-9]{8,}")
+
+
+def label_value_problem(value: str) -> str | None:
+    """Why a label value could hold a person or free text, or None when it is fine."""
+    if not LABEL_VALUE_PATTERN.match(value):
+        return "has characters a label from a fixed list never has"
+    if UUID_PATTERN.search(value):
+        return "looks like a UUID"
+    if LONG_NUMBER_PATTERN.search(value):
+        return "is a long number (an id or a phone number?)"
+    return None
+
+
+def label_value_problems(conn: psycopg.Connection) -> list[str]:
+    """One message per stored label value in ``metrics`` that breaks ``label_value_problem``.
+
+    The column-name rule (``privacy_problems``) can't see what a 40-character label really
+    holds, so this reads the values themselves, in every table of the schema.
+    """
+    problems = []
+    for column in metrics_columns(conn):
+        if column.data_type != LABEL_TYPE:
+            continue
+        # Names come from Postgres's own catalog (above), quoted as identifiers.
+        query = sql.SQL("SELECT DISTINCT {col} FROM {schema}.{table} ORDER BY 1").format(
+            col=sql.Identifier(column.name),
+            schema=sql.Identifier(column.schema),
+            table=sql.Identifier(column.table),
+        )
+        for (value,) in conn.execute(query).fetchall():
+            problem = value is not None and label_value_problem(value)
+            if problem:
+                problems.append(f"{column.full_name}: a stored value {problem}")
+    return problems
+
+
+def environment_problems(conn: psycopg.Connection) -> list[str]:
+    """One message per ``metrics`` table whose ``environment`` isn't held to prod/dev.
+
+    A table with an ``environment`` column must have a CHECK constraint on that column
+    alone that allows exactly ``ENVIRONMENTS`` (#380, from the review of #388), so a
+    mistyped "production" or "staging" can never be stored next to the right rows.
+    """
+    rows = conn.execute(
+        """
+        SELECT c.relname,
+               array_remove(array_agg(pg_get_constraintdef(k.oid)), NULL)
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_constraint k
+               ON k.conrelid = c.oid AND k.contype = 'c' AND k.conkey = ARRAY[a.attnum]
+        WHERE n.nspname = %s AND c.relkind IN ('r', 'p')
+          AND a.attname = 'environment' AND NOT a.attisdropped
+        GROUP BY c.relname
+        ORDER BY c.relname
+        """,
+        (METRICS_SCHEMA,),
+    ).fetchall()
+    problems = []
+    for table, checks in rows:
+        if not any(set(re.findall(r"'([^']*)'", check)) == ENVIRONMENTS for check in checks):
+            problems.append(
+                f"{METRICS_SCHEMA}.{table}.environment: needs CHECK (environment IN "
+                "('prod', 'dev'))"
             )
     return problems

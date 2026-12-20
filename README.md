@@ -136,7 +136,8 @@ src/baby_sleep/
                      (definitions in docs/SLEEP_METRICS.md)
   cli.py             admin commands for support tasks
   project_metrics/   project dashboards in Grafana, for the owner only: the staging
-                     `metrics` schema, its logins, the copy of grafana/dashboards/
+                     `metrics` schema, its logins, the daily collector (workflow
+                     project-metrics.yml), the copy of grafana/dashboards/
                      (definitions in docs/PROJECT_METRICS.md)
   devtools.py        test user and fake sleep days
   chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)

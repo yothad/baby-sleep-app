@@ -13,18 +13,13 @@ gives the two logins a unique suffix and drops them afterwards: parallel workers
 # from outside input.
 # ruff: noqa: S608
 
-import os
 import uuid
-from collections.abc import Iterator
-from dataclasses import dataclass
 
 import psycopg
 import pytest
-from sqlalchemy.engine import make_url
 from typer.testing import CliRunner
 
 from baby_sleep import cli
-from baby_sleep.config import Settings
 from baby_sleep.project_metrics.logins import (
     COLLECTOR_ROLE,
     GRAFANA_ROLE,
@@ -35,96 +30,13 @@ from baby_sleep.project_metrics.logins import (
 from baby_sleep.project_metrics.schema import (
     METRICS_SCHEMA,
     SCHEMA_SQL,
+    SCHEMA_VERSION,
     Column,
     apply_schema,
     metrics_columns,
     privacy_problems,
 )
-
-PG_URL = os.environ.get("TEST_DATABASE_URL")
-needs_postgres = pytest.mark.skipif(not PG_URL, reason="needs TEST_DATABASE_URL (Postgres)")
-
-
-def _libpq_url(user: str | None = None, password: str | None = None) -> str:
-    """The test database's URL in the form psycopg takes, optionally as another login."""
-    assert PG_URL
-    url = make_url(Settings(database_url=PG_URL).database_url).set(drivername="postgresql")
-    # Only ever a local database: these tests create logins and drop schemas.
-    assert url.host in ("localhost", "127.0.0.1", "::1"), url.host
-    if user is not None:
-        url = url.set(username=user, password=password)
-    return url.render_as_string(hide_password=False)
-
-
-@pytest.fixture
-def admin() -> Iterator[psycopg.Connection]:
-    """A superuser connection to a test database with no ``metrics`` schema."""
-    with psycopg.connect(_libpq_url(), autocommit=True) as conn:
-        conn.execute(f"DROP SCHEMA IF EXISTS {METRICS_SCHEMA} CASCADE")
-        yield conn
-        conn.execute(f"DROP SCHEMA IF EXISTS {METRICS_SCHEMA} CASCADE")
-
-
-@dataclass
-class Logins:
-    """The three logins of a test, with their passwords."""
-
-    supabase_admin: str
-    collector: str
-    grafana: str
-    app_table: str
-    password: str = "test-only-password"  # a local throwaway database
-
-    def connect(self, role: str) -> psycopg.Connection:
-        return psycopg.connect(_libpq_url(role, self.password), autocommit=True)
-
-
-@pytest.fixture
-def logins(admin: psycopg.Connection) -> Iterator[Logins]:
-    """The staging setup run as Yotam would run it, under test-only login names.
-
-    Supabase's ``postgres`` login isn't a superuser: it may create logins and schemas, not
-    much more. ``supabase_admin`` here has the same rights, so the setup is tested with the
-    rights it will really have. The setup SQL is the one the PR gives Yotam, with the
-    login names given a suffix (see the module docstring).
-    """
-    suffix = uuid.uuid4().hex[:8]
-    names = Logins(
-        supabase_admin=f"test_supa_admin_{suffix}",
-        collector=f"{COLLECTOR_ROLE}_{suffix}",
-        grafana=f"{GRAFANA_ROLE}_{suffix}",
-        app_table=f"public.app_table_{suffix}",
-    )
-    db = admin.info.dbname
-    admin.execute(
-        f"CREATE ROLE {names.supabase_admin} LOGIN CREATEROLE PASSWORD '{names.password}'"
-    )
-    admin.execute(f'GRANT CREATE ON DATABASE "{db}" TO {names.supabase_admin}')
-    # An app table in public, like the real ones, owned by the admin.
-    admin.execute(f"CREATE TABLE {names.app_table} (id int, email text)")
-    admin.execute(f"ALTER TABLE {names.app_table} OWNER TO {names.supabase_admin}")
-
-    verifier = scram_sha256_verifier(names.password)
-    sql = (
-        staging_setup_sql(collector_verifier=verifier, grafana_verifier=verifier)
-        .replace(COLLECTOR_ROLE, names.collector)
-        .replace(GRAFANA_ROLE, names.grafana)
-    )
-    try:
-        with names.connect(names.supabase_admin) as conn:
-            conn.execute(sql)
-        yield names
-    finally:
-        admin.execute(f"DROP SCHEMA IF EXISTS {METRICS_SCHEMA} CASCADE")
-        admin.execute(f"DROP TABLE IF EXISTS {names.app_table}")
-        for role in (names.collector, names.grafana, names.supabase_admin):
-            if _role_exists(admin, role):
-                admin.execute(f"DROP OWNED BY {role}")  # its rights, default rights included
-                admin.execute(f"DROP ROLE {role}")
-
-
-def _role_exists(conn: psycopg.Connection, role: str) -> bool:
-    return conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone() is not None
+from tests.metrics_db import Logins, libpq_url, needs_postgres
 
 
 def _snapshot(
@@ -151,7 +63,8 @@ def test_schema_file_applied_twice_leaves_the_same_schema(admin: psycopg.Connect
     apply_schema(admin)  # no error the second time
     assert _snapshot(admin) == first
     assert first[0], "the schema file created no table"
-    assert len(first[1]) == 1, "the schema version row is written once"
+    # One row per version (1, 2, ...), each written once however often the file runs.
+    assert [row[0] for row in first[1]] == list(range(1, SCHEMA_VERSION + 1))
 
 
 @needs_postgres
@@ -220,7 +133,7 @@ def test_grafana_login_reads_metrics_only_and_never_writes(logins: Logins) -> No
     app_table = logins.app_table
     with logins.connect(logins.grafana) as conn:
         version = conn.execute(f"SELECT max(version) FROM {METRICS_SCHEMA}.schema_version")
-        assert version.fetchone() == (1,)
+        assert version.fetchone() == (SCHEMA_VERSION,)
         refused = [
             f"SELECT * FROM {app_table}",
             f"INSERT INTO {METRICS_SCHEMA}.schema_version (version) VALUES (99)",
@@ -337,10 +250,10 @@ def test_scram_verifier_lets_the_login_sign_in(admin: psycopg.Connection) -> Non
     role = f"test_scram_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{scram_sha256_verifier('s3cret-pw')}'")
     try:
-        with psycopg.connect(_libpq_url(role, "s3cret-pw")) as conn:
+        with psycopg.connect(libpq_url(role, "s3cret-pw")) as conn:
             assert conn.execute("SELECT current_user").fetchone() == (role,)
         with pytest.raises(psycopg.OperationalError):
-            psycopg.connect(_libpq_url(role, "wrong-pw")).close()
+            psycopg.connect(libpq_url(role, "wrong-pw")).close()
     finally:
         admin.execute(f"DROP ROLE {role}")
 

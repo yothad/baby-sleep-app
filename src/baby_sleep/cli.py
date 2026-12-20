@@ -31,6 +31,8 @@ Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
     uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
     uv run baby-sleep grafana-dashboards --dry-run   # what copying the files would change
     uv run baby-sleep grafana-dashboards             # copy grafana/dashboards/ to Grafana
+    uv run baby-sleep collect-metrics --dry-run      # the daily counts, printed, nothing written
+    uv run baby-sleep collect-metrics                # the daily collector (the workflow runs it)
 
 Render and Supabase MCP, read-only, from a cloud run (docs/MCP.md "Project threads"):
     uv run baby-sleep mcp-tools render               # the read-only tools and their inputs
@@ -41,12 +43,14 @@ are linked to this account automatically.
 """
 
 import json
+import os
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
 import httpx
+import psycopg
 import typer
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -67,6 +71,15 @@ from baby_sleep.devtools import (
 )
 from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
 from baby_sleep.ops_mcp import McpBridge, McpError
+from baby_sleep.project_metrics.code_changes import CodeChangesSource
+from baby_sleep.project_metrics.collector import (
+    Collector,
+    MetricsSource,
+    connect,
+    recompute_window,
+    safe_error,
+)
+from baby_sleep.project_metrics.github import GitHubClient
 from baby_sleep.project_metrics.grafana import (
     DASHBOARDS_DIR,
     GRAFANA_URL,
@@ -99,7 +112,11 @@ from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
 from baby_sleep.timezones import canonical_timezone
 
-app = typer.Typer(help="Baby sleep log admin", no_args_is_help=True)
+# Never show local variables in a traceback: a command's locals may hold a connection
+# string or a token (#380, security review), and some logs are public.
+app = typer.Typer(
+    help="Baby sleep log admin", no_args_is_help=True, pretty_exceptions_show_locals=False
+)
 
 
 @app.command()
@@ -518,3 +535,87 @@ def grafana_dashboards(
         typer.echo(f"{change.action}  {change.uid}  {change.title}")
     if dry_run:
         typer.echo("(dry run: nothing was changed)")
+
+
+def github_transport() -> httpx.BaseTransport | None:
+    """The HTTP transport for GitHub: the default one (None). Tests swap in a fake."""
+    return None
+
+
+def metrics_today() -> date:
+    """Today's UTC day, the last day a collector run recomputes. Tests fix it."""
+    return datetime.now(UTC).date()
+
+
+def metrics_sources() -> list[MetricsSource]:
+    """Every source the daily collector writes; later slices add theirs here.
+
+    GitHub is read with ``GITHUB_TOKEN`` when it is set (the workflow's own token), else
+    anonymously (enough for a local dry run on the public repository).
+    """
+    github = GitHubClient(
+        token=os.environ.get("GITHUB_TOKEN") or None, transport=github_transport()
+    )
+    return [CodeChangesSource(github)]
+
+
+@app.command("collect-metrics")
+def collect_metrics(
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Print the rows; no database, nothing written")
+    ] = False,
+) -> None:
+    """The daily collector of the project dashboards (#380, docs/PROJECT_METRICS.md).
+
+    Recomputes the last days of every source and writes them to the ``metrics`` schema of
+    the database in ``METRICS_DATABASE_URL`` (staging, as ``metrics_collector``; the
+    scheduled workflow sets it from a secret). Prints row counts only. Exits with 1 when
+    any source failed, after writing the others.
+    """
+    today = metrics_today()
+    if dry_run:
+        _collect_dry_run(today)
+        return
+    database_url = os.environ.get("METRICS_DATABASE_URL", "")
+    if not database_url:
+        typer.echo("METRICS_DATABASE_URL is not set: nothing was collected.", err=True)
+        raise typer.Exit(1)
+    try:
+        with connect(database_url) as conn:
+            results = Collector(conn, metrics_sources()).run(today)
+    except Exception as e:
+        # Only the error's type, never its message: a database or library message may
+        # quote the connection string, and the workflow's log is public.
+        what = (
+            "The metrics database failed"
+            if isinstance(e, psycopg.Error)
+            else "The collector stopped"
+        )
+        typer.echo(f"{what} ({type(e).__name__}): nothing was collected.", err=True)
+        raise typer.Exit(1) from e
+    for result in results:
+        if result.ok:
+            typer.echo(f"{result.name}: {result.rows} rows written")
+        else:
+            typer.echo(f"{result.name}: FAILED, earlier rows kept ({result.error})", err=True)
+    if not all(result.ok for result in results):
+        raise typer.Exit(1)
+
+
+def _collect_dry_run(today: date) -> None:
+    """Print every source's rows for the recomputed days, without any database."""
+    first_day, last_day = recompute_window(today)
+    typer.echo(f"Dry run, {first_day} to {last_day} (UTC); nothing is written.")
+    failed = False
+    for source in metrics_sources():
+        try:
+            rows = source.rows(first_day, last_day)
+        except Exception as e:  # show the other sources anyway
+            typer.echo(f"{source.name}: FAILED ({safe_error(e)})", err=True)
+            failed = True
+            continue
+        typer.echo(f"{source.name}: {len(rows)} rows")
+        for row in rows:
+            typer.echo("  " + "  ".join(str(v) for v in row.model_dump().values()))
+    if failed:
+        raise typer.Exit(1)

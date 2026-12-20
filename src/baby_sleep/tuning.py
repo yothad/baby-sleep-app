@@ -351,3 +351,11 @@ SUPABASE_EGRESS_GB_PER_MONTH = 5
 # on, leaving time to decide before a tier runs out. A share from 0 to 1. Safe range:
 # 0.5-0.95. Lower warns earlier (and more often); higher leaves less time to act.
 NEAR_LIMIT_SHARE = 0.8
+
+# ---------- Project dashboards (#376, docs/PROJECT_METRICS.md) ----------
+
+# How many UTC days each daily collector run recomputes, today included (#380). Each run
+# replaces these days, so a missed run is filled by the next one as long as it comes
+# within this many days. 35 covers the dashboards' 30 days plus a few days of missed runs.
+# Unit: days. Safe range: 31-90 (more days = more GitHub requests per run).
+METRICS_RECOMPUTE_DAYS = 35

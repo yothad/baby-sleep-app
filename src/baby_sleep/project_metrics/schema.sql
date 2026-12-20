@@ -34,3 +34,24 @@ CREATE TABLE IF NOT EXISTS metrics.schema_version (
 
 -- Version 1: this file's first form (#379). A later slice adds a line for its version.
 INSERT INTO metrics.schema_version (version) VALUES (1) ON CONFLICT (version) DO NOTHING;
+
+-- Version 2 (#380): code changes, the "2. Code changes" dashboard. One row per UTC day
+-- on which PRs merged into `dev`, per kind and per "from a PRD" (docs/PROJECT_METRICS.md,
+-- "Code changes"). Numbers about the repository, so no `environment` column. Only counts:
+-- no PR number, title or text. A label column holds only the values its CHECK allows.
+CREATE TABLE IF NOT EXISTS metrics.code_changes (
+    day date NOT NULL,
+    kind varchar(10) NOT NULL CHECK (kind IN ('bug', 'feature', 'chore', 'analysis')),
+    from_prd varchar(3) NOT NULL CHECK (from_prd IN ('yes', 'no')),
+    -- PRs merged that day
+    prs integer NOT NULL CHECK (prs > 0),
+    -- the sum of their review rounds, and how many of them had at least one (the
+    -- average leaves out PRs never reviewed)
+    review_rounds integer NOT NULL CHECK (review_rounds >= 0),
+    reviewed_prs integer NOT NULL CHECK (reviewed_prs BETWEEN 0 AND prs),
+    -- the same two for QA rounds
+    qa_rounds integer NOT NULL CHECK (qa_rounds >= 0),
+    qa_prs integer NOT NULL CHECK (qa_prs BETWEEN 0 AND prs),
+    PRIMARY KEY (day, kind, from_prd)
+);
+INSERT INTO metrics.schema_version (version) VALUES (2) ON CONFLICT (version) DO NOTHING;

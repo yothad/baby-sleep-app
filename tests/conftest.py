@@ -59,6 +59,7 @@ from baby_sleep.models import (  # noqa: E402
 from baby_sleep.routers.babies import get_invite_limiter  # noqa: E402
 from baby_sleep.routers.chat import get_chat_deps  # noqa: E402
 from baby_sleep.sleepstats.store import recompute_all  # noqa: E402
+from tests.metrics_db import admin_fixture, logins_fixture  # noqa: E402, F401 (fixtures)
 
 get_settings.cache_clear()
 
