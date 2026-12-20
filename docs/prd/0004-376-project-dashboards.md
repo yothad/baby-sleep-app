@@ -1,9 +1,9 @@
 # 0004: Project dashboards in Grafana
 
 - **Issue:** #376 · **Milestone:** Milestone 1, our family and a few friends use it ([ROADMAP](../product/ROADMAP.md)); priority not set yet
-- **Status:** draft (most questions answered by Yotam on 20 Dec 2026; one narrow one is still open)
+- **Status:** approved (20 Dec 2026) by Yotam: he answered the questions in a session and asked for this PRD to be merged and built.
 - **Flagged areas** (DEVELOPMENT.md §2): database (a new `metrics` schema and new logins) · outside services (Grafana Cloud, new; GitHub, Render and Supabase read) · settings and secrets · deploy and CI (a new scheduled workflow) · read access to production counts
-- **Number:** 0004, because 0003 is the task table's PRD (#374, PR #375, still open).
+- **Number:** 0004, because 0003 is the task table's PRD (#374).
 
 ## Problem
 Yotam is the only user of this feature; parents and consultants never see it. The numbers that say how the project is doing are spread over the nightly report, `uv run baby-sleep usage` (which he must run by hand with the production settings), GitHub and four provider dashboards. None of them shows a trend, so "are the agents costing more this week?", "is a free tier filling up?" and "are the first families still using the app?" each take a morning to answer. He wants one place, by day, for the last 30 days.
@@ -66,8 +66,7 @@ One PR each, in this order; each works on its own, lists Yotam's steps under "Ne
 6. **Grafana MCP:** an `mcp-grafana` entry in `.mcp.json`, the tools agents may not call, and `docs/MCP.md`. Done when: a session lists the dashboards through it; whether agents get read-only or edit rights is asked in that PR.
 
 ## Open questions
-Each with the recommended option. Yotam answers on the PRD PR.
-1. **Review rounds when comments and round numbers disagree** (narrow). Rounds are counted from the comments on the PR (answer 3 below). On #372 the reviewer's comments say "round 1" and then "Round 3", but only two review comments exist. Recommended: count the comments that are there (2), since that is what anyone can check on the page. Alternative: take the highest round number written in a comment (3).
+None. The last one (review rounds when the comments and the round numbers written in them disagree, as on #372: "round 1" then "Round 3" in two comments) was left unanswered when Yotam asked for the merge, so the recommended rule applies until he says otherwise: count the comments that are there (2 on #372).
 
 ## Answered by Yotam, 20 Dec 2026
 1. **Milestone:** Milestone 1 (set on #376). The priority is still his to set.
@@ -90,5 +89,6 @@ Each with the recommended option. Yotam answers on the PRD PR.
 Two weeks after slice 5: the collector has run every day without a hand, Yotam opens Grafana rather than four dashboards and a terminal, the free-tier section of the cycle report agrees with screen 3, and no service has billed anything.
 
 ## Change log
+- 20 Dec 2026: approved; Yotam asked in the session for the merge and for the slices to be built. Review rounds are counted from the comments (the recommended rule; he left that question unanswered).
 - 20 Dec 2026: Yotam's answers written in (Milestone 1; tokens of all sessions; review rounds, QA rounds and PRD or not on screen 2; a definitions document, `docs/PROJECT_METRICS.md`; 5, 6a, 7, 9, 10 as recommended; 6b: read rights on the counted columns; 8: dashboard files in the repo). Open: one counting rule for review rounds.
 - 20 Dec 2026: draft, from Yotam's request and decisions in a session.
