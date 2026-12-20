@@ -12,6 +12,11 @@
   It talks to GitHub's REST API directly. Reading works without signing in
   (the repo is public); changing a milestone or priority needs a GitHub token,
   which stays in this browser only (localStorage) and is sent only to api.github.com.
+  The page loads nothing else: no scripts, fonts or images from any address.
+
+  English only and made for a desktop screen: it is a tool for running the project,
+  not part of the phone app. How to open it and make the token: docs/SETUP.md, "Task table".
+  Its tests: tests/e2e/test_task_table.py (a simulated GitHub, never the real one).
 
   The rules behind the two yes/no columns are in docs/DEVELOPMENT.md §4
   ("What gets worked on, in order") and §3 ("Releases").
@@ -39,7 +44,6 @@
   button, select, input { font: inherit; color: inherit; }
   button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
-  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
   select, input[type=text], input[type=password] {
     background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
   #notice { margin: 0 20px 8px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
@@ -68,8 +72,10 @@
   .why { display: block; color: var(--muted); font-size: 12px; }
   .type { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--no-bg); font-size: 12px; }
   .type.bug { background: #fde3e1; color: #9c1c12; } .type.feature { background: #dfe8ff; color: #1f3f99; }
+  .type.ui { background: #efe2fb; color: #5b2a91; }
   @media (prefers-color-scheme: dark) {
     .type.bug { background: #4a1f1b; color: #ffb4ab; } .type.feature { background: #1f2f5c; color: #b6c8ff; }
+    .type.ui { background: #3a2456; color: #dcc2fa; }
   }
   tr.saving { opacity: .55; }
   #empty { padding: 24px; text-align: center; color: var(--muted); }
@@ -101,7 +107,9 @@
   <summary>What the two yes/no columns mean</summary>
   <p><b>This dev cycle: yes</b> = the agents may pick it up in the next cycle: it is open, in the current milestone
      (the open milestone with the lowest number), has a priority (P1/P2/P3), and isn't waiting for triage, a decision
-     or a spec. An untriaged S1 bug is also "yes" (fixed immediately). Under a "no" the table says why.</p>
+     or a spec. An untriaged S1 bug is also "yes" (fixed immediately). Under a "no" the table says why.
+     Giving a task both a milestone and a priority here is the triage: the page then also removes the
+     <code>needs-triage</code> label.</p>
   <p><b>This release: yes</b> = it is already finished on <code>dev</code> since the last release, so the next weekly
      release ships it. An open task is "no" until it is finished.</p>
 </details>
@@ -120,8 +128,7 @@
         <th data-sort="status">Status</th>
       </tr>
       <tr class="filters">
-        <th></th>
-        <th><input type="text" id="f-title" placeholder="Search name or #" aria-label="Filter by task name"></th>
+        <th colspan="2"><input type="text" id="f-title" placeholder="Search name, #number or label" aria-label="Filter by task name, number or label"></th>
         <th><select id="f-type" aria-label="Filter by type"></select></th>
         <th><select id="f-milestone" aria-label="Filter by milestone"></select></th>
         <th><select id="f-priority" aria-label="Filter by priority"></select></th>
@@ -139,8 +146,8 @@
   <h2>GitHub token</h2>
   <p>Viewing needs no token. To change a milestone or a priority from this page, paste a GitHub
      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
-     limited to the <code>baby-sleep-app</code> repository with <b>Issues: Read and write</b>.
-     It is kept in this browser only and sent only to GitHub.</p>
+     limited to the <code>baby-sleep-app</code> repository only, with <b>Issues: Read and write</b> and nothing else.
+     It is kept in this browser only and sent only to GitHub (api.github.com).</p>
   <input type="password" id="tokenInput" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub token">
   <div class="row">
     <button type="button" id="tokenForget">Forget token</button>
@@ -156,11 +163,15 @@ const REPO = "yothad/baby-sleep-app";
 const API = "https://api.github.com/repos/" + REPO;
 const TOKEN_KEY = "baby-sleep-tasks.github-token";
 const PRIORITIES = ["P1", "P2", "P3"];
+const TRIAGE = "needs-triage";
 // Labels that park an issue: agents don't build it until the label is removed (DEVELOPMENT.md §4).
-const PARKED = { "needs-triage": "waiting for triage", "needs-decision": "waiting for your decision", "needs-spec": "needs a spec (PRD)" };
-// Title prefixes ("docs: …", "refactor(x): …") that name the kind of a task with no bug/feature label.
-const PREFIX_TYPES = { fix: "bug", bug: "bug", feat: "feature", feature: "feature", docs: "docs", refactor: "refactor",
-                       test: "test", ci: "ci", chore: "chore", analysis: "analysis", research: "analysis", ui: "ui" };
+// needs-triage parks it too; its reason is written in devCycle(), because it says what to choose.
+const PARKED = { "needs-decision": "waiting for your decision", "needs-spec": "needs a spec (PRD)" };
+// Labels that name the type of a task. "ui" comes first: a UI task is usually also a bug or a feature.
+const TYPE_LABELS = ["ui", "bug", "feature"];
+// Title prefixes ("docs: …", "refactor(x): …") that name the type of a task with none of those labels.
+// A prefix that isn't here ("fix: …", "feat: …") is a chore: only the label makes a bug or a feature.
+const PREFIX_TYPES = ["docs", "refactor", "test", "ci", "chore", "analysis", "ui"];
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
                 sort: { key: "default", dir: 1 }, token: readToken() };
@@ -171,20 +182,36 @@ function readToken() {
   try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
 }
 
-/** Call GitHub's REST API; throws an Error with a readable message when GitHub refuses. */
+/**
+ * Call GitHub's REST API for this repository; throws an Error with a readable message when
+ * GitHub refuses or can't be reached. `path` is always a path inside the repository ("/issues/5"),
+ * so the token can't be sent to any other address.
+ */
 async function github(path, options = {}) {
   const headers = { Accept: "application/vnd.github+json" };
   if (state.token) headers.Authorization = "Bearer " + state.token;
   if (options.body) headers["Content-Type"] = "application/json";
-  const response = await fetch(path.startsWith("http") ? path : API + path, { ...options, headers });
+  let response;
+  try {
+    response = await fetch(API + path, { ...options, headers });
+  } catch {
+    throw new Error("The page could not reach GitHub: check the internet connection and try again.");
+  }
   if (!response.ok) {
     let detail = "";
     try { detail = (await response.json()).message || ""; } catch { /* no JSON body */ }
-    if (response.status === 401) detail = "the token was not accepted";
-    if (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") {
-      detail = "GitHub's hourly limit for anonymous reads is used up; add a token or try later";
+    const limitUsedUp = response.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(detail);
+    if (response.status === 401) {
+      throw new Error("GitHub says the token was not accepted (mistyped, expired or deleted). " +
+                      "Open \"GitHub token…\" and paste a new one, or press \"Forget token\" to go on viewing without it.");
     }
-    throw new Error(`GitHub ${response.status}: ${detail || response.statusText}`);
+    if ([403, 429].includes(response.status) && limitUsedUp) {
+      throw new Error(state.token
+        ? "GitHub's hourly limit of requests for this token is used up. Try again in an hour."
+        : "GitHub's hourly limit for reading without a token (60 requests) is used up. " +
+          "Press \"GitHub token…\" to add a token (5,000 an hour), or try again in an hour.");
+    }
+    throw new Error(`GitHub answered ${response.status}: ${detail || response.statusText}`);
   }
   return response.status === 204 ? null : response.json();
 }
@@ -206,14 +233,14 @@ function milestoneLabel(milestone) {
   return match ? `${match[1]}: ${match[2]}` : `${milestone.number}: ${milestone.title}`;
 }
 
+/** The type of a task: from its label (ui, bug, feature), else from its title's prefix, else "chore". */
 function taskType(issue, labels) {
-  if (labels.includes("bug")) return "bug";
-  if (labels.includes("feature")) return "feature";
+  const fromLabel = TYPE_LABELS.find((label) => labels.includes(label));
+  if (fromLabel) return fromLabel;
   const title = issue.title.replace(/^\[[^\]]*\]\s*/, "");          // drop "[S3] "
   const prefix = /^([A-Za-z]+)(\([^)]*\))?:/.exec(title);            // "docs(development): …"
-  if (prefix && PREFIX_TYPES[prefix[1].toLowerCase()]) return PREFIX_TYPES[prefix[1].toLowerCase()];
-  const firstWord = /^([A-Za-z]+)/.exec(title);
-  if (firstWord && ["analysis", "research"].includes(firstWord[1].toLowerCase())) return "analysis";
+  if (prefix && PREFIX_TYPES.includes(prefix[1].toLowerCase())) return prefix[1].toLowerCase();
+  if (/^analysis\b/i.test(title)) return "analysis";                // "Analysis of …"
   return "chore";   // decision 0017: everything that is not a bug or a feature is a chore
 }
 
@@ -221,10 +248,18 @@ function taskType(issue, labels) {
 function devCycle(task) {
   if (task.status === "done") return { yes: false, why: "already done" };
   const parked = Object.keys(PARKED).filter((label) => task.labels.includes(label));
-  if (task.labels.includes("S1") && !task.priority && task.labels.includes("needs-triage")) {
+  const untriaged = task.labels.includes(TRIAGE);
+  if (task.labels.includes("S1") && !task.priority && untriaged) {
     return { yes: true, why: "S1: fixed immediately" };
   }
   if (task.labels.includes("backlog")) return { yes: false, why: "backlog" };
+  if (untriaged) {
+    // Triage = giving a milestone and a priority (changeTask() then removes the label), so say what is missing.
+    const missing = [task.milestone ? "" : "a milestone", task.priority ? "" : "a priority"].filter(Boolean);
+    return { yes: false, why: "waiting for triage: " + (missing.length
+      ? "choose " + missing.join(" and ")
+      : "it has a milestone and a priority; change either of them here (and back) to mark it as triaged") };
+  }
   if (!task.milestone) return { yes: false, why: "no milestone" };
   if (state.currentMilestone && task.milestone.number !== state.currentMilestone.number) {
     return { yes: false, why: "not the current milestone" };
@@ -235,6 +270,7 @@ function devCycle(task) {
   return { yes: true, why: "" };
 }
 
+/** The row's data for one issue as GitHub returns it. */
 function toTask(issue) {
   const labels = issue.labels.map((label) => label.name);
   const task = {
@@ -275,10 +311,15 @@ async function load() {
     }
     // The issues endpoint also returns pull requests; a task is an issue.
     state.issues = [...open, ...closed].filter((issue) => !issue.pull_request).map(toTask);
-    fillFilters();
+    fillFilters();   // keeps the filters that were chosen
     render();
   } catch (error) {
+    // Nothing half-loaded stays on the screen: the table is emptied and the message says why.
+    state.issues = [];
+    $("rows").replaceChildren();
+    $("empty").hidden = true;
     $("summary").textContent = "Could not load the tasks.";
+    $("tokenState").textContent = state.token ? "Editing on" : "View only";
     setNotice(error.message, true);
   }
 }
@@ -375,7 +416,7 @@ function rowFor(task) {
 
   const link = document.createElement("a");
   link.href = task.url; link.target = "_blank"; link.rel = "noopener"; link.textContent = task.title;
-  const otherLabels = task.labels.filter((l) => !PRIORITIES.includes(l) && !["bug", "feature"].includes(l));
+  const otherLabels = task.labels.filter((l) => !PRIORITIES.includes(l) && !TYPE_LABELS.includes(l));
   const nameCell = cell("name", link);
   if (otherLabels.length) nameCell.append(small("tags", otherLabels.join(" · ")));
 
@@ -388,24 +429,18 @@ function rowFor(task) {
     milestoneSelect.append(option(String(m.number), milestoneLabel(m), task.milestone?.number === m.number));
   }
   milestoneSelect.disabled = !canEdit; milestoneSelect.title = editHint;
-  milestoneSelect.addEventListener("change", () => save(task, tr, () => setMilestone(task, milestoneSelect.value)));
+  milestoneSelect.addEventListener("change", () =>
+    save(task, tr, { milestone: milestoneSelect.value ? Number(milestoneSelect.value) : null }));
 
   const prioritySelect = document.createElement("select");
   prioritySelect.setAttribute("aria-label", `Priority of #${task.number}`);
   prioritySelect.append(option("", "— none —", !task.priority),
                         ...PRIORITIES.map((p) => option(p, p, task.priority === p)));
   prioritySelect.disabled = !canEdit; prioritySelect.title = editHint;
-  prioritySelect.addEventListener("change", () => save(task, tr, () => setPriority(task, prioritySelect.value)));
+  prioritySelect.addEventListener("change", () => save(task, tr, { priority: prioritySelect.value }));
 
   const cycleCell = cell("", pill(task.cycle.yes));
   if (task.cycle.why && task.status === "open") cycleCell.append(small("why", task.cycle.why));
-  if (canEdit && task.labels.includes("needs-triage")) {
-    const button = document.createElement("button");
-    button.type = "button"; button.className = "link"; button.textContent = "Mark as triaged";
-    button.title = "Removes the needs-triage label";
-    button.addEventListener("click", () => save(task, tr, () => removeLabel(task, "needs-triage")));
-    cycleCell.append(button);
-  }
 
   const typeSpan = small("type " + task.type, task.type);
   tr.append(
@@ -438,42 +473,58 @@ function render() {
   }
 }
 
-/** Run one change on GitHub, then recompute and redraw; on failure say why and put the old value back. */
+/**
+ * Change one task on GitHub: `change` is { milestone: number or null } or { priority: "P2" or "" }.
+ * While it runs the row is greyed and its dropdowns are off. Afterwards the table is drawn again
+ * from what GitHub answered; if GitHub refused, a message says why and the row shows the old values.
+ */
 async function save(task, tr, change) {
   tr.classList.add("saving");
+  for (const control of tr.querySelectorAll("select")) control.disabled = true;
   setNotice("");
   try {
-    await change();
-    task.cycle = devCycle(task);
+    await changeTask(task, change);
   } catch (error) {
     setNotice(`#${task.number} was not changed. ${error.message}`, true);
   }
+  fillFilters();   // the Type list may change; the chosen filters stay
   render();
 }
 
-async function setMilestone(task, value) {
-  const updated = await github(`/issues/${task.number}`, {
-    method: "PATCH", body: JSON.stringify({ milestone: value ? Number(value) : null }),
-  });
-  task.milestone = updated.milestone;
-}
+/**
+ * The change itself, as ONE request to GitHub, so it can't stop half-way (for example with two
+ * priority labels, or a new priority while needs-triage is still there):
+ *   1. read the issue again, so labels added on GitHub since the table was loaded are kept;
+ *   2. work out the new milestone and labels. A priority replaces the other priority labels.
+ *      A task that ends up with a milestone AND a priority is triaged, so needs-triage is
+ *      removed with the same request (Yotam, 20 Dec: giving a priority is the triage).
+ *      Choosing "— none —" never puts needs-triage back. No other label is touched;
+ *   3. send it, and show what GitHub answers (the issue as it now is).
+ * If step 1 or 3 fails, nothing was changed on GitHub and the row keeps what it showed.
+ */
+async function changeTask(task, change) {
+  const fresh = await github(`/issues/${task.number}`);
+  const labels = fresh.labels.map((label) => label.name);
+  const chosePriority = "priority" in change;
+  const milestone = chosePriority ? (fresh.milestone ? fresh.milestone.number : null) : change.milestone;
+  const priority = chosePriority ? change.priority : (PRIORITIES.find((p) => labels.includes(p)) || "");
 
-async function removeLabel(task, label) {
-  await github(`/issues/${task.number}/labels/${encodeURIComponent(label)}`, { method: "DELETE" });
-  task.labels = task.labels.filter((l) => l !== label);
-}
+  let newLabels = labels;
+  if (chosePriority) {
+    newLabels = labels.filter((label) => !PRIORITIES.includes(label));
+    if (priority) newLabels.push(priority);
+  }
+  const choseValue = chosePriority ? priority : milestone;   // not "— none —"
+  if (choseValue && milestone && priority) newLabels = newLabels.filter((label) => label !== TRIAGE);
 
-/** One priority at a time: add the new label first, then take the old ones off. */
-async function setPriority(task, value) {
-  if (value) {
-    await github(`/issues/${task.number}/labels`, { method: "POST", body: JSON.stringify({ labels: [value] }) });
-    task.labels.push(value);
-    task.priority = value;
-  }
-  for (const old of PRIORITIES.filter((p) => p !== value && task.labels.includes(p))) {
-    await removeLabel(task, old);
-  }
-  task.priority = value;
+  const body = {};
+  if (!chosePriority) body.milestone = milestone;
+  if (newLabels.join("\n") !== labels.join("\n")) body.labels = newLabels;
+  // Nothing to send (the priority chosen is the one the issue already has on GitHub): just show it.
+  const updated = Object.keys(body).length
+    ? await github(`/issues/${task.number}`, { method: "PATCH", body: JSON.stringify(body) })
+    : fresh;
+  Object.assign(task, toTask(updated));
 }
 
 // ---- wiring ----
