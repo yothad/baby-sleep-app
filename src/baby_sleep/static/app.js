@@ -65,7 +65,8 @@ const state = { sb: null, me: null, baby: null, status: null, timer: null, recov
   members: null, openSleep: null, dashTimer: null, dashShown: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
-  prompt: null, promptsShown: new Set(), addingFor: null };
+  // logChanges counts the changes to the log made on this phone (logChanged, #194).
+  prompt: null, promptsShown: new Set(), addingFor: null, logChanges: 0 };
 babyTimezone = () => state.baby?.timezone; // night mode: the baby's night (nightmode.js)
 
 // ---------------- helpers ----------------
@@ -1303,6 +1304,7 @@ function isMistap(sleep) {
  *  again: the most recent sleep, finished, under a minute, nothing added). Then reload what is
  *  on screen, if that baby is still selected. */
 async function undoMistap(sleep) {
+  logChanged();
   try {
     await api(`/api/babies/${sleep.baby_id}/sleep/${sleep.id}/discard`, { method: "POST" });
     toast(t("main.undoneMistap"));
@@ -1390,6 +1392,7 @@ async function onBigButton() {
   }
   const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, atLimit, cancelled: false, timer: null, wake: null };
   state.tap = tap;
+  logChanged();
   let result;
   try {
     // Taps already waiting on the phone (#26): this one goes behind them, never ahead (a
@@ -1939,6 +1942,7 @@ async function saveWhen(at) {
   const sleep = when.sleep;
   when.busy = true;
   $("when-error").textContent = "";
+  logChanged();
   let fixed = null; // the sleep whose end "stopped automatically" fixed (#159)
   try {
     if (when.mode === "editStart") {
@@ -1991,15 +1995,25 @@ const promptPath = (p) => babyPath(`/sleep/prompt/${p.kind === "missing_night" ?
 async function checkPrompt() {
   const busyScreen = () => $("view-main").hidden || state.tap || document.querySelector("dialog[open]");
   if (!isParent() || busyScreen()) return;
-  const stale = startRequest("prompt");
+  const stale = startRequest("prompt"), changesBefore = state.logChanges;
   let res;
   try { res = await api(babyPath("/sleep/prompt")); } catch { return; }
   const p = res?.prompt;
-  if (stale() || !p || busyScreen() || state.promptsShown.has(promptKey(p))) return;
+  // The log changed on this phone while the answer was on its way (a SLEEP tap, an undo, an
+  // edit): the server worked the question out before that, so it may no longer apply (#194).
+  // Dropped without marking it shown: if it still applies, the next check asks it.
+  if (stale() || state.logChanges !== changesBefore) return;
+  if (!p || busyScreen() || state.promptsShown.has(promptKey(p))) return;
   state.promptsShown.add(promptKey(p));
   state.prompt = p;
   if (p.kind === "review_auto_stop") openReview(p);
   else openGapPrompt(p);
+}
+/** Note a change to the log made on this phone, before it is sent: a SLEEP / WAKE UP tap (also
+ *  one kept on the phone to send later), an undo, a sleep added, edited, reopened or deleted.
+ *  A question still on its way from the server is then dropped (checkPrompt, #194). */
+function logChanged() {
+  state.logChanges += 1;
 }
 
 /** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" ("… nap on Mon 7 Dec
@@ -3403,6 +3417,7 @@ async function onReopenSleep() {
   const entry = state.openSleep, btn = $("sleep-reopen");
   busy(btn, true);
   $("sleep-error").textContent = "";
+  logChanged();
   try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
   catch (e) {
     // 409: the screen is out of date (the stop time has passed, or a newer sleep was logged
@@ -3475,6 +3490,7 @@ async function onSaveManual(ev) {
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
   if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(wakeBeforeStartKey(f.start_at.value, f.end_at.value)); return; }
+  logChanged();
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
@@ -3741,6 +3757,7 @@ async function onSaveBulk() {
   const forBaby = bulk;
   busy(btn, true);
   let answer;
+  logChanged();
   try { answer = await api(babyPath("/sleep/bulk"), { method: "POST", body }); }
   catch (e) {
     if (bulk !== forBaby) return;
@@ -3902,6 +3919,7 @@ async function onImportSave() {
   $("import-error").textContent = "";
   busy(btn, true);
   let answer, failure;
+  logChanged();
   try { answer = await api(babyPath("/sleep/import"), { method: "POST", body: uploadBody(mine.file) }); }
   catch (e) { failure = e; }
   finally { busy(btn, false); }
@@ -3955,6 +3973,7 @@ async function onConfirmDelete() {
   const entry = deleting, btn = $("delete-confirm");
   if (!entry) return;
   busy(btn, true);
+  logChanged();
   try { await api(babyPath(`/sleep/${entry.id}`), { method: "DELETE" }); }
   catch (e) { $("delete-error").textContent = e.message; busy(btn, false); return; }
   deleting = null;

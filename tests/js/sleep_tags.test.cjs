@@ -30,7 +30,7 @@ const { topLevel, constLine } = require("./helpers.cjs");
 const CODE = [
   ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
-    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual"].map(topLevel),
+    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual", "logChanged"].map(topLevel),
   "let editing = null;",
   "globalThis.app = { sleepTagsText, offerSleepTags, onSameTags, toastLogged, openManual, onSaveManual, readTagChips, openMain };",
 ].join("\n");

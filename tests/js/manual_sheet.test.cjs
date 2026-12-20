@@ -47,7 +47,7 @@ const CODE = [
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),
   constBlock("BULK_PROBLEM_KEYS"),
-  ...["isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "openManual", "onSaveManual"].map(topLevel),
+  ...["isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "openManual", "onSaveManual", "logChanged"].map(topLevel),
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
 

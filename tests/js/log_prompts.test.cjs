@@ -7,6 +7,7 @@
 //     "already answered" (the other parent) closes the sheet;
 //   - "No night sleep logged" / "Did you forget…?": "No" sends answer "no"; "Add it" opens the
 //     Add sheet with the server's suggested times and saves through the question's endpoint.
+//   - #194: an answer that arrives after a sleep was added on this phone is dropped.
 // Run by tests/test_log_prompts.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -29,7 +30,7 @@ const CODE = [
   constLine("promptKey"),
   constLine("promptPath"),
   ...["checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
-    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual"].map(topLevel),
+    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "logChanged"].map(topLevel),
   "globalThis.app = { checkPrompt, onWhenSubmit, onPromptNo, onPromptAdd, onSaveManual };",
 ].join("\n");
 
@@ -41,8 +42,9 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 function input(name) { return { name, value: "", max: "", min: "", required: name !== "notes" }; }
 
-/** A fake page and server. `answer` is what GET /sleep/prompt returns; `post` answers POSTs. */
-function sandbox({ role = "parent", prompt = null, post = async () => null } = {}) {
+/** A fake page and server. `prompt` is what GET /sleep/prompt returns; `post` answers POSTs.
+ *  `hold`: that answer waits until the test calls `arrive()` (a slow connection, #194). */
+function sandbox({ role = "parent", prompt = null, post = async () => null, hold = false } = {}) {
   let now = NOW;
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(now); }
@@ -70,11 +72,12 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   $("view-log").hidden = true;
   const calls = [];
   const toasts = [];
+  let arrive = () => {};
   const ctx = {
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k), toast: (m) => toasts.push(m),
     locale: () => "en-GB",
-    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null, addingFor: null },
+    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null, addingFor: null, logChanges: 0 },
     isParent: () => role === "parent",
     document: { querySelector: () => Object.values(els).find((e) => e.open) || null },
     babyPath: (p) => `/api/babies/baby-a${p}`,
@@ -84,6 +87,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
     Date: FakeDate, Math, Number, Promise, Intl,
     api: async (url, opts = {}) => {
       calls.push({ url, method: opts.method || "GET", body: opts.body });
+      if (!opts.method && hold) return new Promise((resolve) => { arrive = () => resolve({ prompt }); });
       if (!opts.method) return { prompt };
       return post(url, opts.body);
     },
@@ -92,7 +96,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
   const local = (ms) => vm.runInContext(`toBabyInput(${ms})`, ctx);
-  return { ctx, app: ctx.app, $, forms, calls, toasts, local, posts: () => calls.filter((c) => c.method === "POST") };
+  return { ctx, app: ctx.app, $, forms, calls, toasts, local, posts: () => calls.filter((c) => c.method === "POST"), arrive: () => arrive() };
 }
 
 const STOPPED = {
@@ -265,4 +269,19 @@ test("no question over another open sheet or while a tap is being saved", async 
   s.ctx.state.tap = { babyId: "baby-a" };
   await s.app.checkPrompt();
   assert.equal(s.calls.length, 0);
+});
+
+test("#194: a sleep added on this phone while the question was on its way: it doesn't open", async () => {
+  const s = sandbox({ prompt: FORGOT, hold: true });
+  const asking = s.app.checkPrompt();
+  // The parent opens the Add sheet and saves a sleep before the slow answer arrives.
+  vm.runInContext("openManual()", s.ctx);
+  const f = s.forms["manual-form"];
+  f.start_at.value = s.local(NOW - 200 * MIN); f.end_at.value = s.local(NOW - 20 * MIN);
+  await s.app.onSaveManual({ preventDefault() {}, target: f });
+  assert.equal(s.posts()[0].url, "/api/babies/baby-a/sleep");
+  assert.equal(s.$("manual-dialog").open, false);
+  s.arrive(); await asking;
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(s.ctx.state.promptsShown.size, 0, "not marked as shown: the next check may ask it");
 });

@@ -34,7 +34,7 @@ const CODE = [
   constLine("EARLIER_MINUTES"),
   constLine("when"),
   constLine("ALREADY_ANSWERED"),
-  ...["openManual", "onSaveManual", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen",
+  ...["openManual", "onSaveManual", "logChanged", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen",
     "openReview", "answerReview"].map(topLevel),
 ].join("\n");
 
