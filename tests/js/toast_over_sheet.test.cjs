@@ -37,7 +37,7 @@ assert.equal(WIRING.length, 1, "every dialog gets onSheetClose once, at start-up
 const CODE = [
   /^const UNDO_MS = .*;$/m.exec(APP_JS)[0],
   /^const when = .*;$/m.exec(APP_JS)[0],
-  ...["toastHome", "toast", "onSheetClose", "saveWhen", "onWhenQuick"].map(topLevel),
+  ...["toastHome", "toast", "onSheetClose", "saveWhen", "logChanged", "onWhenQuick"].map(topLevel),
   ...WIRING,
   "globalThis.app = { toast, saveWhen, onWhenQuick, when };",
 ].join("\n");
