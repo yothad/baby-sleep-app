@@ -53,7 +53,7 @@
   button, select, input { font: inherit; color: inherit; }
   button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
-  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; display: block; }
+  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; display: block; text-align: left; }
   /* A column name is a button, so the keyboard can sort too (Tab, then Enter). */
   button.sort { all: unset; display: block; width: 100%; cursor: pointer; font-weight: 600; }
   button.sort:hover { color: var(--accent); }
@@ -89,6 +89,10 @@
   .pill.yes { background: var(--yes-bg); color: var(--yes); }
   .pill.no { background: var(--no-bg); color: var(--no); }
   .why { display: block; color: var(--muted); font-size: 12px; }
+  .why.first { color: var(--yes); font-weight: 600; }
+  /* fit-content: only the box and its words switch, not the empty space beside them. */
+  label.first { display: block; width: fit-content; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  label.first input { margin: 0 4px 0 0; vertical-align: -2px; }
   .type { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--no-bg); font-size: 12px; }
   .type.bug { background: #fde3e1; color: #9c1c12; } .type.feature { background: #dfe8ff; color: #1f3f99; }
   .type.ui { background: #efe2fb; color: #5b2a91; }
@@ -132,6 +136,11 @@
      the backlog or is the chatbot's. Under a "no" the table says why.
      Giving a task both a milestone and a priority here is the triage: the page then also removes the
      <code>needs-triage</code> label. A task that already has both shows "Mark as triaged".</p>
+  <p><b>Start with this</b> (on a "yes" row) = the next cycle builds this task before the others: it puts the label
+     <code>do-first</code> on the issue. Several may be marked; they are built in priority order, then the usual order
+     goes on. The mark comes off when its PR is merged, or when the agents park it. A marked task that is "no" is
+     skipped by the agents. An untriaged S1 has no switch: it is fixed immediately anyway.
+     The mark counts once the agents' rules include it (PR #390).</p>
   <p><b>This release: yes</b> = it is already finished on <code>dev</code> since the last release, so the next weekly
      release ships it. An open task is "no" until it is finished.</p>
 </details>
@@ -195,6 +204,13 @@ const TOKEN_KEY = "baby-sleep-tasks.github-token";
 const TOKEN_PREFIX = "github_pat_";
 const PRIORITIES = ["P1", "P2", "P3"];
 const TRIAGE = "needs-triage";
+// "Start with this": the agents build an issue with this label before the others (DEVELOPMENT.md §4, #385).
+const FIRST = "do-first";
+const NEEDS_TOKEN = "Add a GitHub token to change this";   // the tooltip on a control that is off
+// Added to a refusal of "Start with this": GitHub should create a label the first time an issue gets
+// it, but if it doesn't for this token, the label has to be made once by hand.
+const NO_FIRST_LABEL = ` If the label "${FIRST}" doesn't exist in the repository yet, create it once on GitHub ` +
+                       "(Issues → Labels → New label) and try again.";
 // Labels that park an issue: agents don't build it until the label is removed (DEVELOPMENT.md §4).
 // needs-triage parks it too; its reason is written in devCycle(), because it says what to choose.
 const PARKED = { "needs-decision": "waiting for your decision", "needs-spec": "needs a spec (PRD)" };
@@ -210,7 +226,6 @@ const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle",
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
                 sort: { key: "default", dir: 1 }, token: readToken(),
                 loading: false,      // the lists are being read: no change can start meanwhile
-                loadAgain: false,    // Reload was asked for during a load: read once more after it
                 saves: new Set() };  // the changes on their way to GitHub (promises)
 
 const $ = (id) => document.getElementById(id);
@@ -261,7 +276,9 @@ async function github(path, options = {}) {
         : "GitHub's hourly limit for reading without a token (60 requests) is used up. " +
           "Press \"GitHub token…\" to add a token (5,000 an hour), or try again in an hour.");
     }
-    throw new Error(`GitHub answered ${response.status}: ${detail || response.statusText}`);
+    const refusal = new Error(`GitHub answered ${response.status}: ${detail || response.statusText}`);
+    refusal.status = response.status;
+    throw refusal;
   }
   if (!readable) throw unreadable();
   return data;
@@ -350,6 +367,7 @@ function toTask(issue) {
     author: login && login !== OWNER ? login : "",
     milestone: issue.milestone || null, priority: PRIORITIES.find((p) => labels.includes(p)) || "",
     status: open ? "open" : "done",
+    first: open && labels.includes(FIRST),   // marked "Start with this"
   };
   task.type = taskType(issue, labels);
   task.cycle = devCycle(task);
@@ -398,7 +416,7 @@ async function readLists() {
  * just before a change landed would put the old value back on the screen.
  */
 async function load() {
-  if (state.loading) { state.loadAgain = true; return; }
+  if (state.loading) return;
   state.loading = true;
   render();
   $("summary").textContent = "Loading…";
@@ -407,7 +425,6 @@ async function load() {
   let failure = null;
   try { await readLists(); } catch (error) { failure = error; }
   state.loading = false;
-  if (state.loadAgain) { state.loadAgain = false; return load(); }
   if (failure) {
     // Nothing half-loaded stays on the screen: the table is emptied and the message says why.
     state.issues = [];
@@ -442,7 +459,7 @@ function fillFilters() {
   fill("f-type", types.map((type) => [type, type]));
   fill("f-milestone", [...state.milestones.map((m) => [String(m.number), milestoneLabel(m)]), ["none", "No milestone"]]);
   fill("f-priority", [...PRIORITIES.map((p) => [p, p]), ["none", "No priority"]]);
-  fill("f-cycle", [["yes", "Yes"], ["no", "No"]]);
+  fill("f-cycle", [["yes", "Yes"], ["first", "Yes, start with this"], ["no", "No"]]);
   fill("f-release", [["yes", "Yes"], ["no", "No"]]);
   fill("f-status", [["open", "Open"], ["done", "Done"]]);
 }
@@ -456,10 +473,24 @@ function passesFilters(task) {
   if (milestone && (milestone === "none" ? task.milestone : String(task.milestone?.number) !== milestone)) return false;
   if (priority && (priority === "none" ? task.priority : task.priority !== priority)) return false;
   const yesNo = (value, flag) => !value || (value === "yes") === flag;
-  if (!yesNo($("f-cycle").value, task.cycle.yes)) return false;
+  const cycle = $("f-cycle").value;
+  if (cycle === "first" ? !startsCycle(task) : !yesNo(cycle, task.cycle.yes)) return false;
   if (!yesNo($("f-release").value, task.release)) return false;
   if ($("f-status").value && task.status !== $("f-status").value) return false;
   return true;
+}
+
+/**
+ * May this task be marked "Start with this"? A "Yes" row, except an untriaged S1: that one is
+ * built immediately whatever its labels, so the mark would change nothing (Yotam, 20 Dec).
+ */
+function canStartCycle(task) {
+  return task.status === "open" && task.cycle.yes && !task.labels.includes(TRIAGE);
+}
+
+/** Will the next cycle start with this task? Marked "Start with this", and a task that may be marked. */
+function startsCycle(task) {
+  return task.first && canStartCycle(task);
 }
 
 const SORT_VALUE = {
@@ -468,11 +499,12 @@ const SORT_VALUE = {
   type: (t) => t.type,
   milestone: (t) => t.milestone ? t.milestone.number : 9999,
   priority: (t) => t.priority || "P9",
-  cycle: (t) => t.cycle.yes ? 0 : 1,
+  cycle: (t) => startsCycle(t) ? 0 : (t.cycle.yes ? 1 : 2),
   release: (t) => t.release ? 0 : 1,
   status: (t) => t.status === "open" ? 0 : 1,
 };
-// Default order: open first, what the agents build next on top, then milestone, priority, newest.
+// Default order: open first, what the agents build next on top (what the cycle starts with above
+// the rest), then milestone, priority, newest.
 const DEFAULT_ORDER = ["status", "cycle", "milestone", "priority"];
 
 function compare(a, b) {
@@ -504,6 +536,52 @@ function small(className, text) {
   return span;
 }
 
+/** A button that looks like a link, under a row's "This dev cycle" ("Mark as triaged", "Remove the mark"). */
+function linkButton(text, title, field, onClick) {
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "link"; button.textContent = text;
+  button.dataset.field = field; button.title = title;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+/**
+ * The "This dev cycle" cell of a row: Yes or No with the reason, then what can be done there:
+ *   - "Mark as triaged", where a task has a milestone and a priority but still waits for triage;
+ *   - the "Start with this" switch, where the task may be marked (canStartCycle());
+ *   - on a task that carries the mark but can't be marked here: what the mark does there, and
+ *     "Remove the mark".
+ * `shownFirst` is the switch's value to show (the chosen one while a change is on its way).
+ */
+function cycleCellFor(task, canEdit, shownFirst) {
+  const td = cell("", pill(task.cycle.yes));
+  if (task.cycle.why) td.append(small("why", task.cycle.why));
+  if (canEdit && task.labels.includes(TRIAGE) && task.milestone && task.priority) {
+    td.append(linkButton("Mark as triaged", "Removes the needs-triage label, so the agents may build it",
+                         "triaged", () => save(task, { triaged: true }, "triaged")));
+  }
+  if (canStartCycle(task)) {
+    if (shownFirst) td.append(small("why first", "Starts the next cycle"));
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = shownFirst; box.disabled = !canEdit; box.dataset.field = "first";
+    box.addEventListener("change", () => save(task, { first: box.checked }, "first"));   // saved at once
+    const label = document.createElement("label");
+    label.className = "first";
+    label.title = state.token ? "The next dev cycle builds this task first (label do-first)" : NEEDS_TOKEN;
+    label.append(box, "Start with this");
+    td.append(label);
+  } else if (task.first) {
+    td.append(small("why", task.cycle.yes
+      ? "Marked to start the next cycle; an S1 is fixed immediately anyway"
+      : "Marked to start the next cycle, but the agents skip it while this is No"));
+    if (canEdit) {
+      td.append(linkButton("Remove the mark", "Removes the do-first label",
+                           "first", () => save(task, { first: false }, "first")));
+    }
+  }
+  return td;
+}
+
 /**
  * The table row of one task. Everything from GitHub is put in as text (textContent), never as HTML.
  * While the task's change is on its way (task.saving) the row is grey, its controls are off and it
@@ -514,10 +592,11 @@ function rowFor(task) {
   tr.dataset.number = task.number;
   tr.className = [task.status === "done" ? "done" : "", task.saving ? "saving" : ""].join(" ").trim();
   const canEdit = Boolean(state.token) && task.status === "open" && !task.saving && !state.loading;
-  const editHint = state.token ? "" : "Add a GitHub token to change this";
+  const editHint = state.token ? "" : NEEDS_TOKEN;
   const pending = task.pending || {};
   const shownMilestone = "milestone" in pending ? pending.milestone : (task.milestone ? task.milestone.number : null);
   const shownPriority = "priority" in pending ? pending.priority : task.priority;
+  const shownFirst = "first" in pending ? pending.first : task.first;
 
   let name;
   if (task.url) {
@@ -553,22 +632,10 @@ function rowFor(task) {
   prioritySelect.disabled = !canEdit; prioritySelect.title = editHint;
   prioritySelect.addEventListener("change", () => save(task, { priority: prioritySelect.value }, "priority"));
 
-  const cycleCell = cell("", pill(task.cycle.yes));
-  if (task.cycle.why) cycleCell.append(small("why", task.cycle.why));
-  // A task that already has a milestone and a priority but still waits for triage: one click.
-  if (canEdit && task.labels.includes(TRIAGE) && task.milestone && task.priority) {
-    const button = document.createElement("button");
-    button.type = "button"; button.className = "link"; button.textContent = "Mark as triaged";
-    button.dataset.field = "triaged";
-    button.title = "Removes the needs-triage label, so the agents may build it";
-    button.addEventListener("click", () => save(task, { triaged: true }, "triaged"));
-    cycleCell.append(button);
-  }
-
   const typeSpan = small("type " + task.type, task.type);
   tr.append(
     cell("num", `#${task.number}`), nameCell, cell("", typeSpan), cell("milestone", milestoneSelect), cell("", prioritySelect),
-    cycleCell, cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
+    cycleCellFor(task, canEdit, shownFirst), cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
   );
   return tr;
 }
@@ -578,7 +645,9 @@ function renderSummary(shownCount) {
   const open = state.issues.filter((t) => t.status === "open");
   const parts = [`Showing ${shownCount} of ${state.issues.length} tasks`, `${open.length} open`];
   if (state.currentMilestone) parts.push(`current milestone ${milestoneLabel(state.currentMilestone)}`);
-  parts.push(`${state.issues.filter((t) => t.cycle.yes).length} planned for this dev cycle`);
+  const first = state.issues.filter(startsCycle).length;
+  parts.push(`${state.issues.filter((t) => t.cycle.yes).length} planned for this dev cycle` +
+             (first ? ` (${first} to start with)` : ""));
   if (state.lastRelease) {
     parts.push(`${state.issues.filter((t) => t.release).length} finished since ${state.lastRelease.name} ` +
                `(${state.lastRelease.date.slice(0, 10)})`);
@@ -620,8 +689,9 @@ function redraw(task) {
 }
 
 /**
- * Change one task on GitHub. `change` is { milestone: number or null }, { priority: "P2" or "" }
- * or { triaged: true }; `field` names the control that was used, to give it the focus back.
+ * Change one task on GitHub. `change` is { milestone: number or null }, { priority: "P2" or "" },
+ * { triaged: true } or { first: true or false } ("Start with this"); `field` names the control
+ * that was used, to give it the focus back.
  * While it runs the row is grey and off (rowFor()). Afterwards the row shows what GitHub answered;
  * if GitHub refused, a message says why and the row shows what the issue has on GitHub.
  */
@@ -647,9 +717,13 @@ async function save(task, change, field) {
   delete task.pending;
   redraw(task);
   // The control was switched off while saving, which drops the focus: give it back (keyboard use),
-  // unless Yotam has moved on to something else meanwhile.
+  // unless Yotam has moved on to something else meanwhile. "Mark as triaged" and "Remove the mark"
+  // are gone once they worked: then the focus goes to what is left in that cell, else to the priority.
   if (hadFocus && (document.activeElement === document.body || !document.activeElement)) {
-    $("rows").querySelector(`tr[data-number="${task.number}"] [data-field="${field}"]`)?.focus();
+    const row = $("rows").querySelector(`tr[data-number="${task.number}"]`);
+    const next = [field, "first", "triaged", "priority"]
+      .map((name) => row?.querySelector(`[data-field="${name}"]`)).find(Boolean);
+    next?.focus();
   }
 }
 
@@ -661,7 +735,8 @@ async function save(task, change, field) {
  *   2. work out the new milestone and labels. A priority replaces the other priority labels.
  *      A task that ends up with a milestone AND a priority is triaged, so needs-triage is
  *      removed with the same request (Yotam, 20 Dec: giving a priority is the triage).
- *      Choosing "— none —" never puts needs-triage back. No other label is touched;
+ *      Choosing "— none —" never puts needs-triage back. No other label is touched.
+ *      "Start with this" adds or removes only its own label: it never triages;
  *   3. send it, show what GitHub answers, and check that the answer has what was asked for.
  * Between 1 and 3 a label added on GitHub by someone else would be lost: GitHub has no "change
  * only if unchanged" for issues, and the gap is under a second (accepted, Yotam, 20 Dec).
@@ -683,7 +758,21 @@ async function changeTask(task, change) {
     newLabels = labels.filter((label) => !PRIORITIES.includes(label));
     if (priority) newLabels.push(priority);
   }
-  if (milestone && priority) newLabels = newLabels.filter((label) => label !== TRIAGE);
+  if ("first" in change) {
+    // "Start with this" adds or removes its own label and nothing else: it never triages, even on a
+    // task that has a milestone and a priority (that is what the `else` below is for).
+    // Step 1 just showed the issue as it is on GitHub now: mark it only if it still may be marked.
+    if (change.first && !canStartCycle(task)) {
+      throw new Error(task.cycle.yes
+        ? "On GitHub it is now an untriaged S1, which is fixed immediately anyway, so it was not marked to start with."
+        : "On GitHub it is no longer planned for this dev cycle" +
+          (task.cycle.why ? ` (${task.cycle.why})` : "") + ", so it was not marked to start with.");
+    }
+    newLabels = labels.filter((label) => label !== FIRST);
+    if (change.first) newLabels.push(FIRST);
+  } else if (milestone && priority) {
+    newLabels = newLabels.filter((label) => label !== TRIAGE);
+  }
 
   const sameLabels = (a, b) => [...a].sort().join("\n") === [...b].sort().join("\n");
   const body = {};
@@ -702,6 +791,7 @@ async function changeTask(task, change) {
                       "Press Reload to see what the issue has now.";
       error.afterWrite = true;
     }
+    if (error.status === 422 && change.first) error.message = error.message.replace(/\.?$/, ".") + NO_FIRST_LABEL;
     throw error;
   }
   Object.assign(task, toTask(updated));
@@ -711,7 +801,8 @@ async function changeTask(task, change) {
     && (!body.labels || sameLabels(updated.labels.map((label) => label.name), newLabels));
   if (!applied) {
     throw new Error("GitHub accepted the request but did not make the change. " +
-                    "Check that the token has \"Issues: Read and write\" for this repository.");
+                    "Check that the token has \"Issues: Read and write\" for this repository." +
+                    (change.first ? NO_FIRST_LABEL : ""));
   }
 }
 
