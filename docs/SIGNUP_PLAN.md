@@ -34,7 +34,7 @@ Family screen → **Invite consultant** (email + end date) → consultant opens 
 
 ## Data model changes (migration 0003)
 
-- `users`: `auth_id` (Supabase user id, unique), `account_type` (`parent` | `consultant`); `password_hash` becomes optional (legacy, unused).
+- `users`: `auth_id` (Supabase user id, unique), `account_type` (`parent` | `consultant`). The old `password_hash` column became optional here and was dropped later (#132).
 - `babies`: `created_by_id`.
 - `baby_members`: `access_until` (consultants only), `added_by_id`.
 - `invitations` (new): baby, email, role, `token_hash` (SHA-256; the raw token only goes into the link), `access_until`, `invited_by_id`, `expires_at`, `accepted_at`, `accepted_by_id`, `revoked_at`.

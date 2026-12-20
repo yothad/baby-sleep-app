@@ -760,3 +760,56 @@ def test_end_reason_check_backfill_and_round_trip(
             command.upgrade(cfg, CHECK_REV)
     finally:
         engine.dispose()
+
+
+DROP_HASH_REV, BEFORE_DROP_HASH = "d5a8e9370f6e", "8a1ea4885878"
+
+
+def test_password_hash_is_dropped_and_comes_back_empty(db_url: str) -> None:
+    """d5a8e9370f6e (#132) drops users.password_hash, left over from the old built-in login
+    (sign-in is Supabase Auth). Up removes the column and keeps every user, the unique
+    email index and the unique auth_id; down adds the column back, nullable and empty: a
+    dropped value can't come back. Down and up twice, the second time with a value written
+    at the old revision, so the drop is shown to take it.
+
+    Rows are read through explicit columns, never the ORM model, which no longer has it."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        users = _counts(engine)["users"]
+        assert users >= 3
+
+        def columns() -> dict[str, bool]:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("users")}
+
+        def email_index_and_auth_id_are_unique() -> bool:
+            indexes = inspect(engine).get_indexes("users")
+            email = [i for i in indexes if i["column_names"] == ["email"] and i["unique"]]
+            uniques = inspect(engine).get_unique_constraints("users")
+            auth = [u for u in uniques if u["column_names"] == ["auth_id"]]
+            return bool(email) and bool(auth)
+
+        hashes = table("users", column("password_hash", String(255)))
+        for write_a_value in (False, True):
+            assert "password_hash" not in columns()
+            assert _counts(engine)["users"] == users
+            assert email_index_and_auth_id_are_unique()
+
+            command.downgrade(cfg, BEFORE_DROP_HASH)
+            assert columns()["password_hash"] is True  # back, nullable
+            with engine.connect() as c:
+                assert set(c.execute(select(hashes.c.password_hash)).scalars()) == {None}
+            assert _counts(engine)["users"] == users
+            assert email_index_and_auth_id_are_unique()
+            if write_a_value:
+                with engine.begin() as c:
+                    c.execute(update(hashes).values(password_hash="legacy"))
+            command.upgrade(cfg, DROP_HASH_REV)
+
+        command.downgrade(cfg, BEFORE_DROP_HASH)  # the value written above is gone for good
+        with engine.connect() as c:
+            assert set(c.execute(select(hashes.c.password_hash)).scalars()) == {None}
+    finally:
+        engine.dispose()
