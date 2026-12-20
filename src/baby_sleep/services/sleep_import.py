@@ -64,7 +64,7 @@ COLUMNS = {
     "fell asleep how": "fell_asleep_how",
 }
 REQUIRED = ("fell asleep", "woke up")
-NOTES_MAX = 2000  # the same as every other way of writing a note (schemas.SleepManualCreate)
+NOTES_MAX = tuning.NOTES_MAX  # the same for every way of writing a note (#152)
 TEXT_SHOWN_MAX = 40  # a cell that couldn't be read is shown back, cut to this many characters
 
 # Fixed English texts; the app shows its own translation of each ``type``.

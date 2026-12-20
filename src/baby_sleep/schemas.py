@@ -349,7 +349,7 @@ class SleepStart(BaseModel):
     """Body for the big red button. ``at`` defaults to now (server time)."""
 
     at: SleepTime | None = None
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
 
 class SleepTags(BaseModel):
@@ -399,7 +399,7 @@ class SleepStop(SleepTags):
 class SleepManualCreate(SleepTags):
     start_at: SleepTime
     end_at: SleepTime
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
@@ -415,7 +415,7 @@ class SleepManualCreate(SleepTags):
 class SleepUpdate(SleepTags):
     start_at: SleepTime | None = None
     end_at: SleepTime | None = None
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
 
 # The 409 for a new Supabase account whose email is on a row linked to another one (#289).
@@ -469,12 +469,10 @@ class SleepLogOut(SleepOut):
 
 # ---------- add several sleeps at once (#38) ----------
 
-# The most rows one "Add several" request may carry. Enough for a month of a paper log at
-# 6 sleeps a day (about 180 rows), the largest gap the feature is meant to fill; the whole
-# batch is still checked and saved in one transaction in well under a second, and the
-# answer stays short enough to read row by row. The app's "+ Add row" stops at the same
-# number (BULK_MAX_ROWS in static/app.js; tests/test_bulk_screen.py keeps them equal).
-BULK_MAX_ROWS = 200
+# The most rows one "Add several" request may carry: tuning.BULK_MAX_ROWS (why 200, and what
+# is safe to change, is said there; #152). Kept under this name, so
+# ``from baby_sleep.schemas import BULK_MAX_ROWS`` keeps working.
+BULK_MAX_ROWS = tuning.BULK_MAX_ROWS
 
 
 class SleepBulkRow(SleepTags):
@@ -495,7 +493,7 @@ class SleepBulkRow(SleepTags):
     # past year 9999 in UTC) overflows when the service converts it to UTC.
     start_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
     end_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
 
 class SleepBulkCreate(BaseModel):

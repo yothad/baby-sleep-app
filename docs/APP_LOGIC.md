@@ -145,7 +145,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 ## 7. The sleep day and sleep numbers
 
-Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepstats/rules.py`):
+Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepstats/rules.py`, numbers in `tuning.py`):
 
 - **A sleep day** = the naps of day D plus the night that starts on the evening of D. A moment **before 07:00** belongs to the previous sleep day. Clock times use the baby's timezone; durations are real minutes (a DST night can last 11 or 13 hours). Never group by calendar date.
 - **The night window is 19:00–07:00.** `sleepstats.daily.label_sleeps` is the one place that decides night or nap; the log, exports, stats, chat and demo all use it:
@@ -160,7 +160,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Windows** of 1, 2, 3, 7, 14 and 30 days end at the **last completed night** (searched up to 33 days back). Clock times use medians on a circle (23:50 and 00:10 average to 00:00); durations use means.
 - **"Stable" thresholds** for week comparisons: night and total sleep **30 min**; naps **15 min and 10%**; bedtime and wake time **15 min**; wakings **0.5**; at least half the days complete (4 of 7).
 
-**Code:** `sleepstats/` (`rules.py`, `daily.py`, `windows.py`, `store.py`, `compare.py`), `services/sleep.py`, `cli.py` · **Tests:** `test_sleepstats.py`, `test_stats_writes.py`, `test_sleep_day_log.py`, `test_week_compare.py`
+**Code:** `sleepstats/` (`rules.py`, `daily.py`, `windows.py`, `store.py`, `compare.py`), `tuning.py`, `services/sleep.py`, `cli.py` · **Tests:** `test_sleepstats.py`, `test_stats_writes.py`, `test_sleep_day_log.py`, `test_week_compare.py`
 
 ## 8. Dashboards
 
@@ -288,4 +288,4 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Health:** `GET /api/health` → `{"status":"ok","database":"ok","version":…}`, or 503.
 - **Backups:** none automatic; Yotam backs up production by hand before each release from January 2027 ([decision 0011](decisions/0011-backups-by-hand.md), [SETUP.md](SETUP.md) §4).
 
-**Code:** `render.yaml`, `Dockerfile`, `.github/workflows/`, `migrations/`, `cli.py`, `services/demo.py`, `services/usage.py`, `main.py` · **Tests:** `test_migrations.py`, `test_cli.py`, `test_demo.py`, `test_usage.py`, `test_production.py`, `test_smoke.py` · **More:** [SETUP.md](SETUP.md), [DEVELOPMENT.md](DEVELOPMENT.md) §3–4
+**Code:** `render.yaml`, `Dockerfile`, `.github/workflows/`, `migrations/`, `cli.py`, `services/demo.py`, `services/usage.py` (limits in `tuning.py`), `main.py` · **Tests:** `test_migrations.py`, `test_cli.py`, `test_demo.py`, `test_usage.py`, `test_production.py`, `test_smoke.py` · **More:** [SETUP.md](SETUP.md), [DEVELOPMENT.md](DEVELOPMENT.md) §3–4
