@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baby Sleep Log: tasks</title>
+<!--
+  The task table: every GitHub issue of the project in one table, with filters,
+  and dropdowns that set an issue's milestone and priority on GitHub.
+
+  A single file with no build step and no server: open it in a browser.
+  It talks to GitHub's REST API directly. Reading works without signing in
+  (the repo is public); changing a milestone or priority needs a GitHub token,
+  which stays in this browser only (localStorage) and is sent only to api.github.com.
+
+  The rules behind the two yes/no columns are in docs/DEVELOPMENT.md §4
+  ("What gets worked on, in order") and §3 ("Releases").
+-->
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1c2330; --muted: #667085; --line: #e2e5ea;
+    --accent: #2f5bd0; --yes-bg: #dcf5e3; --yes: #136c33; --no-bg: #eef0f3; --no: #555e6c;
+    --warn-bg: #fff3d6; --warn: #7a5400; --err: #b42318;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12151b; --card: #1b2029; --text: #e6e9ef; --muted: #98a2b3; --line: #2c3340;
+      --accent: #8fb0ff; --yes-bg: #173d26; --yes: #8ee0a6; --no-bg: #262c37; --no: #aab3c0;
+      --warn-bg: #3d3113; --warn: #f0cf7a; --err: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 16px 20px 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
+  h1 { font-size: 20px; margin: 0; }
+  #summary { color: var(--muted); flex: 1 1 300px; }
+  header .actions { display: flex; gap: 8px; align-items: center; }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+  select, input[type=text], input[type=password] {
+    background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
+  #notice { margin: 0 20px 8px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+  #notice.error { color: var(--err); }
+  #notice:empty { display: none; }
+  .wrap { margin: 0 20px 32px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 980px; }
+  th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+  thead th { position: sticky; top: 0; background: var(--card); white-space: nowrap; }
+  thead tr.titles th { cursor: pointer; user-select: none; border-bottom: 0; padding-bottom: 2px; }
+  thead tr.titles th:hover { color: var(--accent); }
+  thead tr.filters th { top: 30px; padding-top: 2px; font-weight: normal; }
+  thead tr.filters select, thead tr.filters input { width: 100%; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr.done td.name a { color: var(--muted); text-decoration: line-through; }
+  td.num { white-space: nowrap; color: var(--muted); }
+  td.name a { color: inherit; text-decoration: none; }
+  td.name a:hover { color: var(--accent); text-decoration: underline; }
+  td.name .tags { display: block; color: var(--muted); font-size: 12px; }
+  td select { width: 100%; min-width: 90px; }
+  td.milestone select { min-width: 250px; }
+  td select:disabled { opacity: .75; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: 12px; }
+  .pill.yes { background: var(--yes-bg); color: var(--yes); }
+  .pill.no { background: var(--no-bg); color: var(--no); }
+  .why { display: block; color: var(--muted); font-size: 12px; }
+  .type { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--no-bg); font-size: 12px; }
+  .type.bug { background: #fde3e1; color: #9c1c12; } .type.feature { background: #dfe8ff; color: #1f3f99; }
+  @media (prefers-color-scheme: dark) {
+    .type.bug { background: #4a1f1b; color: #ffb4ab; } .type.feature { background: #1f2f5c; color: #b6c8ff; }
+  }
+  tr.saving { opacity: .55; }
+  #empty { padding: 24px; text-align: center; color: var(--muted); }
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--text); max-width: 520px; padding: 20px; }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  dialog h2 { margin: 0 0 8px; font-size: 17px; }
+  dialog input { width: 100%; margin: 8px 0 12px; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  details { margin: 0 20px 12px; color: var(--muted); }
+  details p { margin: 6px 0; max-width: 900px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Tasks</h1>
+  <div id="summary">Loading…</div>
+  <div class="actions">
+    <span id="tokenState"></span>
+    <button id="tokenBtn" type="button">GitHub token…</button>
+    <button id="clearBtn" type="button">Clear filters</button>
+    <button id="reloadBtn" type="button">Reload</button>
+  </div>
+</header>
+
+<div id="notice" role="status"></div>
+
+<details>
+  <summary>What the two yes/no columns mean</summary>
+  <p><b>This dev cycle: yes</b> = the agents may pick it up in the next cycle: it is open, in the current milestone
+     (the open milestone with the lowest number), has a priority (P1/P2/P3), and isn't waiting for triage, a decision
+     or a spec. An untriaged S1 bug is also "yes" (fixed immediately). Under a "no" the table says why.</p>
+  <p><b>This release: yes</b> = it is already finished on <code>dev</code> since the last release, so the next weekly
+     release ships it. An open task is "no" until it is finished.</p>
+</details>
+
+<div class="wrap">
+  <table>
+    <thead>
+      <tr class="titles">
+        <th data-sort="number">#</th>
+        <th data-sort="title">Task</th>
+        <th data-sort="type">Type</th>
+        <th data-sort="milestone">Milestone</th>
+        <th data-sort="priority">Priority</th>
+        <th data-sort="cycle">This dev cycle</th>
+        <th data-sort="release">This release</th>
+        <th data-sort="status">Status</th>
+      </tr>
+      <tr class="filters">
+        <th></th>
+        <th><input type="text" id="f-title" placeholder="Search name or #" aria-label="Filter by task name"></th>
+        <th><select id="f-type" aria-label="Filter by type"></select></th>
+        <th><select id="f-milestone" aria-label="Filter by milestone"></select></th>
+        <th><select id="f-priority" aria-label="Filter by priority"></select></th>
+        <th><select id="f-cycle" aria-label="Filter by this dev cycle"></select></th>
+        <th><select id="f-release" aria-label="Filter by this release"></select></th>
+        <th><select id="f-status" aria-label="Filter by status"></select></th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="empty" hidden>No tasks match these filters.</div>
+</div>
+
+<dialog id="tokenDialog">
+  <h2>GitHub token</h2>
+  <p>Viewing needs no token. To change a milestone or a priority from this page, paste a GitHub
+     <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
+     limited to the <code>baby-sleep-app</code> repository with <b>Issues: Read and write</b>.
+     It is kept in this browser only and sent only to GitHub.</p>
+  <input type="password" id="tokenInput" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub token">
+  <div class="row">
+    <button type="button" id="tokenForget">Forget token</button>
+    <button type="button" id="tokenCancel">Cancel</button>
+    <button type="button" id="tokenSave">Save</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+
+const REPO = "yothad/baby-sleep-app";
+const API = "https://api.github.com/repos/" + REPO;
+const TOKEN_KEY = "baby-sleep-tasks.github-token";
+const PRIORITIES = ["P1", "P2", "P3"];
+// Labels that park an issue: agents don't build it until the label is removed (DEVELOPMENT.md §4).
+const PARKED = { "needs-triage": "waiting for triage", "needs-decision": "waiting for your decision", "needs-spec": "needs a spec (PRD)" };
+// Title prefixes ("docs: …", "refactor(x): …") that name the kind of a task with no bug/feature label.
+const PREFIX_TYPES = { fix: "bug", bug: "bug", feat: "feature", feature: "feature", docs: "docs", refactor: "refactor",
+                       test: "test", ci: "ci", chore: "chore", analysis: "analysis", research: "analysis", ui: "ui" };
+
+const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
+                sort: { key: "default", dir: 1 }, token: readToken() };
+
+const $ = (id) => document.getElementById(id);
+
+function readToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
+}
+
+/** Call GitHub's REST API; throws an Error with a readable message when GitHub refuses. */
+async function github(path, options = {}) {
+  const headers = { Accept: "application/vnd.github+json" };
+  if (state.token) headers.Authorization = "Bearer " + state.token;
+  if (options.body) headers["Content-Type"] = "application/json";
+  const response = await fetch(path.startsWith("http") ? path : API + path, { ...options, headers });
+  if (!response.ok) {
+    let detail = "";
+    try { detail = (await response.json()).message || ""; } catch { /* no JSON body */ }
+    if (response.status === 401) detail = "the token was not accepted";
+    if (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0") {
+      detail = "GitHub's hourly limit for anonymous reads is used up; add a token or try later";
+    }
+    throw new Error(`GitHub ${response.status}: ${detail || response.statusText}`);
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+/** Every page of a list endpoint (GitHub returns at most 100 per page). */
+async function githubAll(path) {
+  const all = [];
+  for (let page = 1; page <= 20; page++) {
+    const batch = await github(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    all.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return all;
+}
+
+/** "Milestone 3: a sleep consultant…" → "3: a sleep consultant…"; other titles get GitHub's number in front. */
+function milestoneLabel(milestone) {
+  const match = /^Milestone\s+(\d+)\s*[:.\-–]\s*(.*)$/i.exec(milestone.title);
+  return match ? `${match[1]}: ${match[2]}` : `${milestone.number}: ${milestone.title}`;
+}
+
+function taskType(issue, labels) {
+  if (labels.includes("bug")) return "bug";
+  if (labels.includes("feature")) return "feature";
+  const title = issue.title.replace(/^\[[^\]]*\]\s*/, "");          // drop "[S3] "
+  const prefix = /^([A-Za-z]+)(\([^)]*\))?:/.exec(title);            // "docs(development): …"
+  if (prefix && PREFIX_TYPES[prefix[1].toLowerCase()]) return PREFIX_TYPES[prefix[1].toLowerCase()];
+  const firstWord = /^([A-Za-z]+)/.exec(title);
+  if (firstWord && ["analysis", "research"].includes(firstWord[1].toLowerCase())) return "analysis";
+  return "chore";   // decision 0017: everything that is not a bug or a feature is a chore
+}
+
+/** Is this issue something the next agent cycle may build? Returns {yes, why}. Rules: DEVELOPMENT.md §4. */
+function devCycle(task) {
+  if (task.status === "done") return { yes: false, why: "already done" };
+  const parked = Object.keys(PARKED).filter((label) => task.labels.includes(label));
+  if (task.labels.includes("S1") && !task.priority && task.labels.includes("needs-triage")) {
+    return { yes: true, why: "S1: fixed immediately" };
+  }
+  if (task.labels.includes("backlog")) return { yes: false, why: "backlog" };
+  if (!task.milestone) return { yes: false, why: "no milestone" };
+  if (state.currentMilestone && task.milestone.number !== state.currentMilestone.number) {
+    return { yes: false, why: "not the current milestone" };
+  }
+  if (parked.length) return { yes: false, why: parked.map((label) => PARKED[label]).join(", ") };
+  if (!task.priority) return { yes: false, why: "no priority" };
+  if (task.labels.includes("track:chatbot")) return { yes: false, why: "chatbot: yours, not the agents'" };
+  return { yes: true, why: "" };
+}
+
+function toTask(issue) {
+  const labels = issue.labels.map((label) => label.name);
+  const task = {
+    number: issue.number, title: issue.title, url: issue.html_url, labels,
+    milestone: issue.milestone, priority: PRIORITIES.find((p) => labels.includes(p)) || "",
+    status: issue.state === "open" ? "open" : "done",
+  };
+  task.type = taskType(issue, labels);
+  task.cycle = devCycle(task);
+  // Finished on dev since the last release = the next release ships it.
+  task.release = task.status === "done";
+  return task;
+}
+
+async function load() {
+  $("summary").textContent = "Loading…";
+  setNotice("");
+  try {
+    const [milestones, open, tags] = await Promise.all([
+      githubAll("/milestones?state=all&sort=due_on"),
+      githubAll("/issues?state=open"),
+      github("/tags?per_page=100"),
+    ]);
+    state.milestones = milestones.sort((a, b) => a.number - b.number);
+    state.currentMilestone = state.milestones.find((m) => m.state === "open") || null;
+
+    // The last release = the highest vX.Y.Z tag; its commit time is when dev last went to main.
+    const versions = tags.filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag.name))
+      .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+    let closed = [];
+    state.lastRelease = null;
+    if (versions.length) {
+      const commit = await github("/commits/" + versions[0].commit.sha);
+      const date = commit.commit.committer.date;
+      state.lastRelease = { name: versions[0].name, date };
+      closed = (await githubAll("/issues?state=closed&since=" + encodeURIComponent(date)))
+        .filter((issue) => issue.closed_at > date && issue.state_reason !== "not_planned");
+    }
+    // The issues endpoint also returns pull requests; a task is an issue.
+    state.issues = [...open, ...closed].filter((issue) => !issue.pull_request).map(toTask);
+    fillFilters();
+    render();
+  } catch (error) {
+    $("summary").textContent = "Could not load the tasks.";
+    setNotice(error.message, true);
+  }
+}
+
+function setNotice(text, isError = false) {
+  $("notice").textContent = text;
+  $("notice").classList.toggle("error", isError);
+}
+
+function option(value, text, selected = false) {
+  const element = document.createElement("option");
+  element.value = value; element.textContent = text; element.selected = selected;
+  return element;
+}
+
+/** Fill the filter dropdowns, keeping what was chosen. */
+function fillFilters() {
+  const fill = (id, entries) => {
+    const select = $(id), previous = select.value;
+    select.replaceChildren(option("", "All"), ...entries.map(([value, text]) => option(value, text)));
+    if ([...select.options].some((o) => o.value === previous)) select.value = previous;
+  };
+  const types = [...new Set(state.issues.map((task) => task.type))].sort();
+  fill("f-type", types.map((type) => [type, type]));
+  fill("f-milestone", [...state.milestones.map((m) => [String(m.number), milestoneLabel(m)]), ["none", "No milestone"]]);
+  fill("f-priority", [...PRIORITIES.map((p) => [p, p]), ["none", "No priority"]]);
+  fill("f-cycle", [["yes", "Yes"], ["no", "No"]]);
+  fill("f-release", [["yes", "Yes"], ["no", "No"]]);
+  fill("f-status", [["open", "Open"], ["done", "Done"]]);
+}
+
+function passesFilters(task) {
+  const text = $("f-title").value.trim().toLowerCase();
+  if (text && !(`#${task.number} ${task.title} ${task.labels.join(" ")}`.toLowerCase().includes(text))) return false;
+  const type = $("f-type").value, milestone = $("f-milestone").value, priority = $("f-priority").value;
+  if (type && task.type !== type) return false;
+  if (milestone && (milestone === "none" ? task.milestone : String(task.milestone?.number) !== milestone)) return false;
+  if (priority && (priority === "none" ? task.priority : task.priority !== priority)) return false;
+  const yesNo = (value, flag) => !value || (value === "yes") === flag;
+  if (!yesNo($("f-cycle").value, task.cycle.yes)) return false;
+  if (!yesNo($("f-release").value, task.release)) return false;
+  if ($("f-status").value && task.status !== $("f-status").value) return false;
+  return true;
+}
+
+const SORT_VALUE = {
+  number: (t) => t.number,
+  title: (t) => t.title.toLowerCase(),
+  type: (t) => t.type,
+  milestone: (t) => t.milestone ? t.milestone.number : 9999,
+  priority: (t) => t.priority || "P9",
+  cycle: (t) => t.cycle.yes ? 0 : 1,
+  release: (t) => t.release ? 0 : 1,
+  status: (t) => t.status === "open" ? 0 : 1,
+};
+// Default order: open first, what the agents build next on top, then milestone, priority, newest.
+const DEFAULT_ORDER = ["status", "cycle", "milestone", "priority"];
+
+function compare(a, b) {
+  const keys = state.sort.key === "default" ? DEFAULT_ORDER : [state.sort.key];
+  for (const key of keys) {
+    const x = SORT_VALUE[key](a), y = SORT_VALUE[key](b);
+    if (x !== y) return (x < y ? -1 : 1) * (state.sort.key === "default" ? 1 : state.sort.dir);
+  }
+  return b.number - a.number;
+}
+
+function pill(yes) {
+  const span = document.createElement("span");
+  span.className = "pill " + (yes ? "yes" : "no");
+  span.textContent = yes ? "Yes" : "No";
+  return span;
+}
+
+function cell(className, ...children) {
+  const td = document.createElement("td");
+  if (className) td.className = className;
+  td.append(...children);
+  return td;
+}
+
+function small(className, text) {
+  const span = document.createElement("span");
+  span.className = className; span.textContent = text;
+  return span;
+}
+
+function rowFor(task) {
+  const tr = document.createElement("tr");
+  tr.dataset.number = task.number;
+  if (task.status === "done") tr.className = "done";
+  const canEdit = Boolean(state.token) && task.status === "open";
+  const editHint = state.token ? "" : "Add a GitHub token to change this";
+
+  const link = document.createElement("a");
+  link.href = task.url; link.target = "_blank"; link.rel = "noopener"; link.textContent = task.title;
+  const otherLabels = task.labels.filter((l) => !PRIORITIES.includes(l) && !["bug", "feature"].includes(l));
+  const nameCell = cell("name", link);
+  if (otherLabels.length) nameCell.append(small("tags", otherLabels.join(" · ")));
+
+  const milestoneSelect = document.createElement("select");
+  milestoneSelect.setAttribute("aria-label", `Milestone of #${task.number}`);
+  milestoneSelect.append(option("", "— none —", !task.milestone));
+  for (const m of state.milestones) {
+    // A closed milestone is offered only where the task is already in it.
+    if (m.state !== "open" && task.milestone?.number !== m.number) continue;
+    milestoneSelect.append(option(String(m.number), milestoneLabel(m), task.milestone?.number === m.number));
+  }
+  milestoneSelect.disabled = !canEdit; milestoneSelect.title = editHint;
+  milestoneSelect.addEventListener("change", () => save(task, tr, () => setMilestone(task, milestoneSelect.value)));
+
+  const prioritySelect = document.createElement("select");
+  prioritySelect.setAttribute("aria-label", `Priority of #${task.number}`);
+  prioritySelect.append(option("", "— none —", !task.priority),
+                        ...PRIORITIES.map((p) => option(p, p, task.priority === p)));
+  prioritySelect.disabled = !canEdit; prioritySelect.title = editHint;
+  prioritySelect.addEventListener("change", () => save(task, tr, () => setPriority(task, prioritySelect.value)));
+
+  const cycleCell = cell("", pill(task.cycle.yes));
+  if (task.cycle.why && task.status === "open") cycleCell.append(small("why", task.cycle.why));
+  if (canEdit && task.labels.includes("needs-triage")) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "link"; button.textContent = "Mark as triaged";
+    button.title = "Removes the needs-triage label";
+    button.addEventListener("click", () => save(task, tr, () => removeLabel(task, "needs-triage")));
+    cycleCell.append(button);
+  }
+
+  const typeSpan = small("type " + task.type, task.type);
+  tr.append(
+    cell("num", `#${task.number}`), nameCell, cell("", typeSpan), cell("milestone", milestoneSelect), cell("", prioritySelect),
+    cycleCell, cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
+  );
+  return tr;
+}
+
+function render() {
+  const shown = state.issues.filter(passesFilters).sort(compare);
+  $("rows").replaceChildren(...shown.map(rowFor));
+  $("empty").hidden = shown.length > 0;
+
+  const open = state.issues.filter((t) => t.status === "open");
+  const parts = [`Showing ${shown.length} of ${state.issues.length} tasks`, `${open.length} open`];
+  if (state.currentMilestone) parts.push(`current milestone ${milestoneLabel(state.currentMilestone)}`);
+  parts.push(`${state.issues.filter((t) => t.cycle.yes).length} planned for this dev cycle`);
+  if (state.lastRelease) {
+    parts.push(`${state.issues.filter((t) => t.release).length} finished since ${state.lastRelease.name} ` +
+               `(${state.lastRelease.date.slice(0, 10)})`);
+  }
+  $("summary").textContent = parts.join(" · ");
+  $("tokenState").textContent = state.token ? "Editing on" : "View only";
+
+  for (const th of document.querySelectorAll("tr.titles th")) {
+    const active = th.dataset.sort === state.sort.key;
+    th.setAttribute("aria-sort", active ? (state.sort.dir === 1 ? "ascending" : "descending") : "none");
+    th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (active ? (state.sort.dir === 1 ? " ▲" : " ▼") : "");
+  }
+}
+
+/** Run one change on GitHub, then recompute and redraw; on failure say why and put the old value back. */
+async function save(task, tr, change) {
+  tr.classList.add("saving");
+  setNotice("");
+  try {
+    await change();
+    task.cycle = devCycle(task);
+  } catch (error) {
+    setNotice(`#${task.number} was not changed. ${error.message}`, true);
+  }
+  render();
+}
+
+async function setMilestone(task, value) {
+  const updated = await github(`/issues/${task.number}`, {
+    method: "PATCH", body: JSON.stringify({ milestone: value ? Number(value) : null }),
+  });
+  task.milestone = updated.milestone;
+}
+
+async function removeLabel(task, label) {
+  await github(`/issues/${task.number}/labels/${encodeURIComponent(label)}`, { method: "DELETE" });
+  task.labels = task.labels.filter((l) => l !== label);
+}
+
+/** One priority at a time: add the new label first, then take the old ones off. */
+async function setPriority(task, value) {
+  if (value) {
+    await github(`/issues/${task.number}/labels`, { method: "POST", body: JSON.stringify({ labels: [value] }) });
+    task.labels.push(value);
+    task.priority = value;
+  }
+  for (const old of PRIORITIES.filter((p) => p !== value && task.labels.includes(p))) {
+    await removeLabel(task, old);
+  }
+  task.priority = value;
+}
+
+// ---- wiring ----
+for (const id of ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status"]) {
+  $(id).addEventListener("input", render);
+}
+for (const th of document.querySelectorAll("tr.titles th")) {
+  th.addEventListener("click", () => {
+    state.sort = state.sort.key === th.dataset.sort
+      ? { key: th.dataset.sort, dir: -state.sort.dir } : { key: th.dataset.sort, dir: 1 };
+    render();
+  });
+}
+$("clearBtn").addEventListener("click", () => {
+  for (const id of ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status"]) $(id).value = "";
+  state.sort = { key: "default", dir: 1 };
+  render();
+});
+$("reloadBtn").addEventListener("click", load);
+$("tokenBtn").addEventListener("click", () => { $("tokenInput").value = state.token; $("tokenDialog").showModal(); });
+$("tokenCancel").addEventListener("click", () => $("tokenDialog").close());
+function storeToken(value) {
+  state.token = value;
+  try { value ? localStorage.setItem(TOKEN_KEY, value) : localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ }
+  $("tokenDialog").close();
+  load();
+}
+$("tokenSave").addEventListener("click", () => storeToken($("tokenInput").value.trim()));
+$("tokenForget").addEventListener("click", () => storeToken(""));
+
+load();
+</script>
+</body>
+</html>
