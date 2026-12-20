@@ -1668,6 +1668,20 @@ def test_start_with_this_that_github_drops_or_that_no_longer_applies(board: Boar
     assert board.first_switch(10).count() == 0
     assert board.github.labels(10) == {"bug", "P1", "needs-decision"}
 
+    # A task that became an untriaged S1 on GitHub since the load: still "Yes" (fixed
+    # immediately), but the mark would change nothing for it, so it isn't sent either.
+    board.github.issues[26]["labels"] = [{"name": "S1"}, {"name": "needs-triage"}]
+    writes_before = len(board.github.writes)
+    board.first_switch(26).click()
+    board.settled()
+    message = board.notice().inner_text()
+    assert "#26 was not changed" in message
+    assert "now an untriaged S1, which is fixed immediately anyway" in message
+    assert len(board.github.writes) == writes_before
+    assert board.cycle(26).startswith("Yes")
+    assert board.first_switch(26).count() == 0
+    assert board.github.labels(26) == {"S1", "needs-triage"}
+
 
 def test_start_with_this_while_saving_and_by_keyboard(board: Board) -> None:
     """#385: like the dropdowns, the switch is off and shows the choice while its change is on
