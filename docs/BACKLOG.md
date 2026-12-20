@@ -2,12 +2,14 @@
 
 **The backlog lives in GitHub Issues** (labels: [DEVELOPMENT.md §1, Labels](DEVELOPMENT.md#labels)). This file keeps only the **order of open work** that Yotam set in priorities sessions, and the one-time setup tasks still open. Where the app is going, and which milestone each priority serves: [product/ROADMAP.md](product/ROADMAP.md). What's already built: [APP_LOGIC.md](APP_LOGIC.md); what was released when: [../CHANGELOG.md](../CHANGELOG.md).
 
-The agents work on **one milestone at a time** ([decision 0015](decisions/0015-one-milestone-at-a-time.md)): only issues in the current [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), the open one with the lowest number. Inside it they follow the queue below: P1 before P2 before P3; within a priority, top to bottom, a bug, a feature and a chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)). Finished items are removed (GitHub keeps the history). Last priorities session: **10 Dec 2026**; milestones attached 15 Dec 2026. Issues still `needs-triage` have no priority yet (the ones filed before 15 Dec already have a milestone): the next priorities session gives them both.
+The agents work on **one milestone at a time** ([decision 0015](decisions/0015-one-milestone-at-a-time.md)): only issues in the current [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), the open one with the lowest number. Inside it they follow the queue below: P1 before P2 before P3; within a priority, top to bottom, a bug, a feature and a chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)). Finished items are removed (GitHub keeps the history). Last priorities session: **10 Dec 2026**; milestones attached 15 Dec 2026, reordered 20 Dec 2026. Issues still `needs-triage` have no priority yet (the ones filed before 15 Dec already have a milestone): the next priorities session gives them both.
 
 ## Work queue
 
 ### Do first
 Nothing.
+
+The label `do-first` on an issue does the same without a PR: Yotam sets it with "Start with this" in the task table (`tools/tasks.html`), and the agents build those issues first ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order), [decision 0019](decisions/0019-do-first-label.md)).
 
 ### Current: Milestone 1, our family and a few friends
 Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
@@ -23,9 +25,10 @@ Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit ch
 
 ### Later milestones (not worked on until the one before is closed)
 - **Milestone 2, chatbot (Track B, Yotam):** #276 emergency reply for harmless questions (S2, to triage) · #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
-- **Milestone 3, consultant:** #8 consultant undoes "End access now" (S1; fix chosen in [decision 0014](decisions/0014-parent-end-access-is-final.md)) · #15 consultants invite only the first parent ([decision 0012](decisions/0012-consultants-invite-first-parent-only.md)) · #22 reminder before access ends · #35 consultant overview · #27 automatic weekly email · #183 CLI `add-member --until` uses UTC · #225 consultant's log edges · #256 previous family's card · #262 unread comments per family · #275 consultant can't cancel an invitation
-- **Milestone 4, sleep plans** and **Milestone 5, charging money:** no issues yet
-- **Milestone 6, Google Play:** #283 account deletion web link (slice 5) · #41 own domain ([decision 0013](decisions/0013-own-domain.md))
+- **Milestone 3, prediction and reminders (Yotam):** no issues yet
+- **Milestone 4, Google Play, free:** #283 account deletion web link (slice 5) · #41 own domain ([decision 0013](decisions/0013-own-domain.md))
+- **Milestone 5, sleep plans** and **Milestone 6, charging money:** no issues yet
+- **Milestone 7, consultant:** #8 consultant undoes "End access now" (S1; fix chosen in [decision 0014](decisions/0014-parent-end-access-is-final.md)) · #15 consultants invite only the first parent ([decision 0012](decisions/0012-consultants-invite-first-parent-only.md)) · #22 reminder before access ends · #35 consultant overview · #27 automatic weekly email · #183 CLI `add-member --until` uses UTC · #225 consultant's log edges · #256 previous family's card · #262 unread comments per family · #275 consultant can't cancel an invitation
 
 ### Backlog (no milestone; Yotam decides when)
 #37 analysis: "stable" thresholds from real data (when there's enough data) · #24 per-baby night window (after #37) · #260 usage analytics · an invitation email fallback when Supabase isn't available (since [decision 0010](decisions/0010-invitations-through-supabase.md), there's only the copy link)

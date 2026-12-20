@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The browser itself enforces what the comment below promises: the page may talk to api.github.com
+     and to nothing else, and may load no script, style, font or image from any address. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://api.github.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <title>Baby Sleep Log: tasks</title>
 <!--
   The task table: every GitHub issue of the project in one table, with filters,
@@ -11,7 +14,10 @@
   A single file with no build step and no server: open it in a browser.
   It talks to GitHub's REST API directly. Reading works without signing in
   (the repo is public); changing a milestone or priority needs a GitHub token,
-  which stays in this browser only (localStorage) and is sent only to api.github.com.
+  which is saved in this browser (localStorage) until "Forget token" is pressed and is
+  sent only to api.github.com. Any other HTML file opened from this computer in the same
+  browser can read a token saved this way; Yotam accepted that on 20 Dec while the page is
+  a local file only he uses (to be looked at again if it is ever hosted or shared).
   The page loads nothing else: no scripts, fonts or images from any address.
 
   English only and made for a desktop screen: it is a tool for running the project,
@@ -35,7 +41,10 @@
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
+  /* The page itself doesn't scroll: the table scrolls inside its frame (.wrap), so the column
+     names and the filters stay in view however long the list is. */
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column;
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   header { padding: 16px 20px 8px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; }
   h1 { font-size: 20px; margin: 0; }
@@ -44,22 +53,32 @@
   button, select, input { font: inherit; color: inherit; }
   button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
+  button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; display: block; text-align: left; }
+  /* A column name is a button, so the keyboard can sort too (Tab, then Enter). */
+  button.sort { all: unset; display: block; width: 100%; cursor: pointer; font-weight: 600; }
+  button.sort:hover { color: var(--accent); }
+  button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
   select, input[type=text], input[type=password] {
     background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
   #notice { margin: 0 20px 8px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
   #notice.error { color: var(--err); }
   #notice:empty { display: none; }
-  .wrap { margin: 0 20px 32px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+  .wrap { flex: 1 1 auto; min-height: 220px; margin: 0 20px 16px; background: var(--card);
+          border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
   table { border-collapse: collapse; width: 100%; min-width: 980px; }
   th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
-  thead th { position: sticky; top: 0; background: var(--card); white-space: nowrap; }
-  thead tr.titles th { cursor: pointer; user-select: none; border-bottom: 0; padding-bottom: 2px; }
-  thead tr.titles th:hover { color: var(--accent); }
-  thead tr.filters th { top: 30px; padding-top: 2px; font-weight: normal; }
+  thead { position: sticky; top: 0; z-index: 1; }
+  thead th { background: var(--card); white-space: nowrap; }
+  thead tr.titles th { user-select: none; border-bottom: 0; padding-bottom: 2px; }
+  /* A line under the header that stays with it (a collapsed border scrolls away). */
+  thead tr.filters th { padding-top: 2px; font-weight: normal; border-bottom: 0; box-shadow: 0 1px 0 var(--line); }
   thead tr.filters select, thead tr.filters input { width: 100%; }
   tbody tr:last-child td { border-bottom: 0; }
+  a { color: var(--accent); }   /* readable in dark mode too; the task names override it below */
   tbody tr.done td.name a { color: var(--muted); text-decoration: line-through; }
   td.num { white-space: nowrap; color: var(--muted); }
+  /* A very long word (an address, a file path) breaks instead of widening the whole table. */
+  td.name { min-width: 220px; overflow-wrap: anywhere; }
   td.name a { color: inherit; text-decoration: none; }
   td.name a:hover { color: var(--accent); text-decoration: underline; }
   td.name .tags { display: block; color: var(--muted); font-size: 12px; }
@@ -70,6 +89,10 @@
   .pill.yes { background: var(--yes-bg); color: var(--yes); }
   .pill.no { background: var(--no-bg); color: var(--no); }
   .why { display: block; color: var(--muted); font-size: 12px; }
+  .why.first { color: var(--yes); font-weight: 600; }
+  /* fit-content: only the box and its words switch, not the empty space beside them. */
+  label.first { display: block; width: fit-content; font-size: 12px; white-space: nowrap; cursor: pointer; }
+  label.first input { margin: 0 4px 0 0; vertical-align: -2px; }
   .type { display: inline-block; padding: 1px 8px; border-radius: 4px; background: var(--no-bg); font-size: 12px; }
   .type.bug { background: #fde3e1; color: #9c1c12; } .type.feature { background: #dfe8ff; color: #1f3f99; }
   .type.ui { background: #efe2fb; color: #5b2a91; }
@@ -84,6 +107,8 @@
   dialog h2 { margin: 0 0 8px; font-size: 17px; }
   dialog input { width: 100%; margin: 8px 0 12px; }
   dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog #tokenError { color: var(--err); }
+  dialog #tokenError:empty, dialog #tokenInUse:empty { display: none; }
   details { margin: 0 20px 12px; color: var(--muted); }
   details p { margin: 6px 0; max-width: 900px; }
 </style>
@@ -107,9 +132,15 @@
   <summary>What the two yes/no columns mean</summary>
   <p><b>This dev cycle: yes</b> = the agents may pick it up in the next cycle: it is open, in the current milestone
      (the open milestone with the lowest number), has a priority (P1/P2/P3), and isn't waiting for triage, a decision
-     or a spec. An untriaged S1 bug is also "yes" (fixed immediately). Under a "no" the table says why.
+     or a spec. An untriaged S1 bug is also "yes" (fixed immediately) unless it waits for a decision or a spec, is in
+     the backlog or is the chatbot's. Under a "no" the table says why.
      Giving a task both a milestone and a priority here is the triage: the page then also removes the
-     <code>needs-triage</code> label.</p>
+     <code>needs-triage</code> label. A task that already has both shows "Mark as triaged".</p>
+  <p><b>Start with this</b> (on a "yes" row) = the next cycle builds this task before the others: it puts the label
+     <code>do-first</code> on the issue. Several may be marked; they are built in priority order, then the usual order
+     goes on. The mark comes off when its PR is merged, or when the agents park it. A marked task that is "no" is
+     skipped by the agents. An untriaged S1 has no switch: it is fixed immediately anyway.
+     The mark counts once the agents' rules include it (PR #390).</p>
   <p><b>This release: yes</b> = it is already finished on <code>dev</code> since the last release, so the next weekly
      release ships it. An open task is "no" until it is finished.</p>
 </details>
@@ -118,14 +149,14 @@
   <table>
     <thead>
       <tr class="titles">
-        <th data-sort="number">#</th>
-        <th data-sort="title">Task</th>
-        <th data-sort="type">Type</th>
-        <th data-sort="milestone">Milestone</th>
-        <th data-sort="priority">Priority</th>
-        <th data-sort="cycle">This dev cycle</th>
-        <th data-sort="release">This release</th>
-        <th data-sort="status">Status</th>
+        <th data-sort="number"><button type="button" class="sort">#</button></th>
+        <th data-sort="title"><button type="button" class="sort">Task</button></th>
+        <th data-sort="type"><button type="button" class="sort">Type</button></th>
+        <th data-sort="milestone"><button type="button" class="sort">Milestone</button></th>
+        <th data-sort="priority"><button type="button" class="sort">Priority</button></th>
+        <th data-sort="cycle"><button type="button" class="sort">This dev cycle</button></th>
+        <th data-sort="release"><button type="button" class="sort">This release</button></th>
+        <th data-sort="status"><button type="button" class="sort">Status</button></th>
       </tr>
       <tr class="filters">
         <th colspan="2"><input type="text" id="f-title" placeholder="Search name, #number or label" aria-label="Filter by task name, number or label"></th>
@@ -146,9 +177,15 @@
   <h2>GitHub token</h2>
   <p>Viewing needs no token. To change a milestone or a priority from this page, paste a GitHub
      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
-     limited to the <code>baby-sleep-app</code> repository only, with <b>Issues: Read and write</b> and nothing else.
-     It is kept in this browser only and sent only to GitHub (api.github.com).</p>
-  <input type="password" id="tokenInput" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub token">
+     limited to the <code>baby-sleep-app</code> repository only, with <b>Issues: Read and write</b> and nothing else,
+     and a short expiration (30 days).</p>
+  <p>The token is saved in this browser until you press "Forget token", and is sent only to GitHub (api.github.com).
+     Any other HTML file opened from this computer in this browser can read it. Whoever holds the token can open,
+     edit, label and close issues and write, edit and delete comments in your name: if it may have leaked, delete
+     it on GitHub first.</p>
+  <p id="tokenInUse"></p>
+  <input type="password" id="tokenInput" placeholder="github_pat_…" autocomplete="off" aria-label="GitHub token" autofocus>
+  <p id="tokenError" role="alert"></p>
   <div class="row">
     <button type="button" id="tokenForget">Forget token</button>
     <button type="button" id="tokenCancel">Cancel</button>
@@ -159,33 +196,57 @@
 <script>
 "use strict";
 
-const REPO = "yothad/baby-sleep-app";
+const OWNER = "yothad";
+const REPO = OWNER + "/baby-sleep-app";
 const API = "https://api.github.com/repos/" + REPO;
 const TOKEN_KEY = "baby-sleep-tasks.github-token";
+// Only fine-grained tokens are accepted: a classic one ("ghp_…") reaches every repository of the account.
+const TOKEN_PREFIX = "github_pat_";
 const PRIORITIES = ["P1", "P2", "P3"];
 const TRIAGE = "needs-triage";
+// "Start with this": the agents build an issue with this label before the others (DEVELOPMENT.md §4, #385).
+const FIRST = "do-first";
+const NEEDS_TOKEN = "Add a GitHub token to change this";   // the tooltip on a control that is off
+// Added to a refusal of "Start with this": GitHub should create a label the first time an issue gets
+// it, but if it doesn't for this token, the label has to be made once by hand.
+const NO_FIRST_LABEL = ` If the label "${FIRST}" doesn't exist in the repository yet, create it once on GitHub ` +
+                       "(Issues → Labels → New label) and try again.";
 // Labels that park an issue: agents don't build it until the label is removed (DEVELOPMENT.md §4).
 // needs-triage parks it too; its reason is written in devCycle(), because it says what to choose.
 const PARKED = { "needs-decision": "waiting for your decision", "needs-spec": "needs a spec (PRD)" };
 // Labels that name the type of a task. "ui" comes first: a UI task is usually also a bug or a feature.
 const TYPE_LABELS = ["ui", "bug", "feature"];
-// Title prefixes ("docs: …", "refactor(x): …") that name the type of a task with none of those labels.
-// A prefix that isn't here ("fix: …", "feat: …") is a chore: only the label makes a bug or a feature.
-const PREFIX_TYPES = ["docs", "refactor", "test", "ci", "chore", "analysis", "ui"];
+// Title prefixes ("docs: …", "fix(log): …") that name the type of a task with none of those labels.
+const PREFIX_TYPES = { fix: "bug", feat: "feature", docs: "docs", refactor: "refactor", test: "test",
+                       ci: "ci", chore: "chore", analysis: "analysis", ui: "ui" };
+// Ways GitHub closes an issue that don't mean "finished": such an issue is not in the table.
+const NOT_COMPLETED = ["not_planned", "duplicate"];
+const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status"];
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
-                sort: { key: "default", dir: 1 }, token: readToken() };
+                sort: { key: "default", dir: 1 }, token: readToken(),
+                loading: false,      // the lists are being read: no change can start meanwhile
+                saves: new Set() };  // the changes on their way to GitHub (promises)
 
 const $ = (id) => document.getElementById(id);
 
+/** The token saved in this browser, if any. */
 function readToken() {
   try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
 }
 
+/** An error for an answer from GitHub that isn't what the page expects (not JSON, or another shape). */
+function unreadable() {
+  const error = new Error("GitHub's answer could not be read (it was not in the expected form). Press Reload to try again.");
+  error.unreadable = true;
+  return error;
+}
+
 /**
  * Call GitHub's REST API for this repository; throws an Error with a readable message when
- * GitHub refuses or can't be reached. `path` is always a path inside the repository ("/issues/5"),
- * so the token can't be sent to any other address.
+ * GitHub refuses, can't be reached or answers something unreadable. `path` is always a path
+ * inside the repository ("/issues/5"), so the token can't be sent to any other address, and
+ * a redirect is refused rather than followed.
  */
 async function github(path, options = {}) {
   const headers = { Accept: "application/vnd.github+json" };
@@ -193,38 +254,59 @@ async function github(path, options = {}) {
   if (options.body) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(API + path, { ...options, headers });
+    response = await fetch(API + path, { ...options, headers, redirect: "error" });
   } catch {
     throw new Error("The page could not reach GitHub: check the internet connection and try again.");
   }
+  let data = null, readable = true;
+  try { data = await response.json(); } catch { readable = false; }
   if (!response.ok) {
-    let detail = "";
-    try { detail = (await response.json()).message || ""; } catch { /* no JSON body */ }
-    const limitUsedUp = response.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(detail);
+    const detail = data && typeof data.message === "string" ? data.message : "";
     if (response.status === 401) {
       throw new Error("GitHub says the token was not accepted (mistyped, expired or deleted). " +
                       "Open \"GitHub token…\" and paste a new one, or press \"Forget token\" to go on viewing without it.");
     }
+    if ([403, 429].includes(response.status) && /secondary rate limit/i.test(detail)) {
+      throw new Error("GitHub asks to slow down: too many requests in a short time. Wait a few minutes and try again.");
+    }
+    const limitUsedUp = response.headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(detail);
     if ([403, 429].includes(response.status) && limitUsedUp) {
       throw new Error(state.token
         ? "GitHub's hourly limit of requests for this token is used up. Try again in an hour."
         : "GitHub's hourly limit for reading without a token (60 requests) is used up. " +
           "Press \"GitHub token…\" to add a token (5,000 an hour), or try again in an hour.");
     }
-    throw new Error(`GitHub answered ${response.status}: ${detail || response.statusText}`);
+    const refusal = new Error(`GitHub answered ${response.status}: ${detail || response.statusText}`);
+    refusal.status = response.status;
+    throw refusal;
   }
-  return response.status === 204 ? null : response.json();
+  if (!readable) throw unreadable();
+  return data;
 }
 
 /** Every page of a list endpoint (GitHub returns at most 100 per page). */
 async function githubAll(path) {
   const all = [];
+  // Stops after 20 pages (2,000 items), so a wrong answer can never make the page ask forever.
   for (let page = 1; page <= 20; page++) {
     const batch = await github(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) throw unreadable();
     all.push(...batch);
     if (batch.length < 100) break;
   }
   return all;
+}
+
+/** Does this answer have the fields the page reads from an issue, in the form it expects? */
+function isIssue(issue) {
+  return Boolean(issue) && Number.isInteger(issue.number) && issue.number > 0
+    && typeof issue.title === "string"
+    && Array.isArray(issue.labels) && issue.labels.every((label) => label && typeof label.name === "string")
+    && (issue.milestone == null || isMilestone(issue.milestone));
+}
+
+function isMilestone(milestone) {
+  return Boolean(milestone) && Number.isInteger(milestone.number) && typeof milestone.title === "string";
 }
 
 /** "Milestone 3: a sleep consultant…" → "3: a sleep consultant…"; other titles get GitHub's number in front. */
@@ -239,89 +321,120 @@ function taskType(issue, labels) {
   if (fromLabel) return fromLabel;
   const title = issue.title.replace(/^\[[^\]]*\]\s*/, "");          // drop "[S3] "
   const prefix = /^([A-Za-z]+)(\([^)]*\))?:/.exec(title);            // "docs(development): …"
-  if (prefix && PREFIX_TYPES.includes(prefix[1].toLowerCase())) return prefix[1].toLowerCase();
+  // hasOwn: a title like "constructor: …" must not find something on the object itself.
+  if (prefix && Object.hasOwn(PREFIX_TYPES, prefix[1].toLowerCase())) return PREFIX_TYPES[prefix[1].toLowerCase()];
   if (/^analysis\b/i.test(title)) return "analysis";                // "Analysis of …"
   return "chore";   // decision 0017: everything that is not a bug or a feature is a chore
 }
 
 /** Is this issue something the next agent cycle may build? Returns {yes, why}. Rules: DEVELOPMENT.md §4. */
 function devCycle(task) {
-  if (task.status === "done") return { yes: false, why: "already done" };
+  const no = (why) => ({ yes: false, why });
+  if (task.status === "done") return no("");
+  // What parks a task parks an S1 too: only triage, milestone and priority are skipped for an S1.
+  if (task.labels.includes("backlog")) return no("backlog");
   const parked = Object.keys(PARKED).filter((label) => task.labels.includes(label));
+  if (parked.length) return no(parked.map((label) => PARKED[label]).join(", "));
+  if (task.labels.includes("track:chatbot")) return no("chatbot: yours, not the agents'");
   const untriaged = task.labels.includes(TRIAGE);
   if (task.labels.includes("S1") && !task.priority && untriaged) {
     return { yes: true, why: "S1: fixed immediately" };
   }
-  if (task.labels.includes("backlog")) return { yes: false, why: "backlog" };
   if (untriaged) {
-    // Triage = giving a milestone and a priority (changeTask() then removes the label), so say what is missing.
+    // Triage = giving a milestone and a priority (changeTask() then removes the label), so say what is
+    // missing. A task that has both gets the "Mark as triaged" link (rowFor()).
     const missing = [task.milestone ? "" : "a milestone", task.priority ? "" : "a priority"].filter(Boolean);
-    return { yes: false, why: "waiting for triage: " + (missing.length
-      ? "choose " + missing.join(" and ")
-      : "it has a milestone and a priority; change either of them here (and back) to mark it as triaged") };
+    return no("waiting for triage" + (missing.length ? ": choose " + missing.join(" and ") : ""));
   }
-  if (!task.milestone) return { yes: false, why: "no milestone" };
-  if (state.currentMilestone && task.milestone.number !== state.currentMilestone.number) {
-    return { yes: false, why: "not the current milestone" };
-  }
-  if (parked.length) return { yes: false, why: parked.map((label) => PARKED[label]).join(", ") };
-  if (!task.priority) return { yes: false, why: "no priority" };
-  if (task.labels.includes("track:chatbot")) return { yes: false, why: "chatbot: yours, not the agents'" };
+  if (!task.milestone) return no("no milestone");
+  if (!state.currentMilestone) return no("no current milestone");
+  if (task.milestone.number !== state.currentMilestone.number) return no("not the current milestone");
+  if (!task.priority) return no("no priority");
   return { yes: true, why: "" };
 }
 
-/** The row's data for one issue as GitHub returns it. */
+/** The row's data for one issue as GitHub returns it (checked with isIssue() first). */
 function toTask(issue) {
   const labels = issue.labels.map((label) => label.name);
+  const open = issue.state === "open";
+  const login = issue.user && typeof issue.user.login === "string" ? issue.user.login : "";
+  const url = typeof issue.html_url === "string" ? issue.html_url : "";
   const task = {
-    number: issue.number, title: issue.title, url: issue.html_url, labels,
-    milestone: issue.milestone, priority: PRIORITIES.find((p) => labels.includes(p)) || "",
-    status: issue.state === "open" ? "open" : "done",
+    number: issue.number, title: issue.title, labels,
+    // Only an address on github.com becomes a link (never "javascript:…", whatever an answer holds).
+    url: url.startsWith("https://github.com/") ? url : "",
+    // Anyone can open an issue in a public repository: say so before it is triaged with one click.
+    author: login && login !== OWNER ? login : "",
+    milestone: issue.milestone || null, priority: PRIORITIES.find((p) => labels.includes(p)) || "",
+    status: open ? "open" : "done",
+    first: open && labels.includes(FIRST),   // marked "Start with this"
   };
   task.type = taskType(issue, labels);
   task.cycle = devCycle(task);
   // Finished on dev since the last release = the next release ships it.
-  task.release = task.status === "done";
+  task.release = !open && !NOT_COMPLETED.includes(issue.state_reason);
   return task;
 }
 
+/** Read the milestones, the open issues and what was finished since the last release into `state`. */
+async function readLists() {
+  const [milestones, open, tags] = await Promise.all([
+    githubAll("/milestones?state=all"),
+    githubAll("/issues?state=open"),
+    githubAll("/tags"),
+  ]);
+  if (!milestones.every(isMilestone)) throw unreadable();
+
+  // The last release = the highest vX.Y.Z tag; its commit time is when dev last went to main.
+  // The commit's id goes into an address, so it must look like one (hex digits only).
+  const versions = tags
+    .filter((tag) => tag && typeof tag.name === "string" && /^v\d+\.\d+\.\d+$/.test(tag.name)
+                     && tag.commit && /^[0-9a-f]{40,64}$/.test(tag.commit.sha))
+    .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+  let closed = [], lastRelease = null;
+  if (versions.length) {
+    const commit = await github("/commits/" + versions[0].commit.sha);
+    const date = commit && commit.commit && commit.commit.committer && commit.commit.committer.date;
+    if (typeof date !== "string") throw unreadable();
+    lastRelease = { name: versions[0].name, date };
+    closed = (await githubAll("/issues?state=closed&since=" + encodeURIComponent(date)))
+      .filter((issue) => issue && issue.closed_at > date && !NOT_COMPLETED.includes(issue.state_reason));
+  }
+  // The issues endpoint also returns pull requests; a task is an issue.
+  const issues = [...open, ...closed].filter((issue) => issue && !issue.pull_request);
+  if (!issues.every(isIssue)) throw unreadable();
+
+  state.milestones = milestones.sort((a, b) => a.number - b.number);
+  state.currentMilestone = state.milestones.find((m) => m.state === "open") || null;
+  state.lastRelease = lastRelease;
+  state.issues = issues.map(toTask);   // after currentMilestone: "This dev cycle" needs it
+}
+
+/**
+ * Load (or reload) the table. It first waits for the changes that are on their way to GitHub,
+ * and no change can start while it runs (the rows' dropdowns are off): otherwise a list read
+ * just before a change landed would put the old value back on the screen.
+ */
 async function load() {
+  if (state.loading) return;
+  state.loading = true;
+  render();
   $("summary").textContent = "Loading…";
   setNotice("");
-  try {
-    const [milestones, open, tags] = await Promise.all([
-      githubAll("/milestones?state=all&sort=due_on"),
-      githubAll("/issues?state=open"),
-      github("/tags?per_page=100"),
-    ]);
-    state.milestones = milestones.sort((a, b) => a.number - b.number);
-    state.currentMilestone = state.milestones.find((m) => m.state === "open") || null;
-
-    // The last release = the highest vX.Y.Z tag; its commit time is when dev last went to main.
-    const versions = tags.filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag.name))
-      .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
-    let closed = [];
-    state.lastRelease = null;
-    if (versions.length) {
-      const commit = await github("/commits/" + versions[0].commit.sha);
-      const date = commit.commit.committer.date;
-      state.lastRelease = { name: versions[0].name, date };
-      closed = (await githubAll("/issues?state=closed&since=" + encodeURIComponent(date)))
-        .filter((issue) => issue.closed_at > date && issue.state_reason !== "not_planned");
-    }
-    // The issues endpoint also returns pull requests; a task is an issue.
-    state.issues = [...open, ...closed].filter((issue) => !issue.pull_request).map(toTask);
-    fillFilters();   // keeps the filters that were chosen
-    render();
-  } catch (error) {
+  await Promise.allSettled([...state.saves]);
+  let failure = null;
+  try { await readLists(); } catch (error) { failure = error; }
+  state.loading = false;
+  if (failure) {
     // Nothing half-loaded stays on the screen: the table is emptied and the message says why.
     state.issues = [];
-    $("rows").replaceChildren();
-    $("empty").hidden = true;
+    render();
     $("summary").textContent = "Could not load the tasks.";
-    $("tokenState").textContent = state.token ? "Editing on" : "View only";
-    setNotice(error.message, true);
+    setNotice(failure.message, true);
+    return;
   }
+  fillFilters();   // keeps the filters that were chosen
+  render();
 }
 
 function setNotice(text, isError = false) {
@@ -346,23 +459,38 @@ function fillFilters() {
   fill("f-type", types.map((type) => [type, type]));
   fill("f-milestone", [...state.milestones.map((m) => [String(m.number), milestoneLabel(m)]), ["none", "No milestone"]]);
   fill("f-priority", [...PRIORITIES.map((p) => [p, p]), ["none", "No priority"]]);
-  fill("f-cycle", [["yes", "Yes"], ["no", "No"]]);
+  fill("f-cycle", [["yes", "Yes"], ["first", "Yes, start with this"], ["no", "No"]]);
   fill("f-release", [["yes", "Yes"], ["no", "No"]]);
   fill("f-status", [["open", "Open"], ["done", "Done"]]);
 }
 
 function passesFilters(task) {
   const text = $("f-title").value.trim().toLowerCase();
-  if (text && !(`#${task.number} ${task.title} ${task.labels.join(" ")}`.toLowerCase().includes(text))) return false;
+  const searched = `#${task.number} ${task.title} ${task.labels.join(" ")} ${task.author ? "by " + task.author : ""}`;
+  if (text && !searched.toLowerCase().includes(text)) return false;
   const type = $("f-type").value, milestone = $("f-milestone").value, priority = $("f-priority").value;
   if (type && task.type !== type) return false;
   if (milestone && (milestone === "none" ? task.milestone : String(task.milestone?.number) !== milestone)) return false;
   if (priority && (priority === "none" ? task.priority : task.priority !== priority)) return false;
   const yesNo = (value, flag) => !value || (value === "yes") === flag;
-  if (!yesNo($("f-cycle").value, task.cycle.yes)) return false;
+  const cycle = $("f-cycle").value;
+  if (cycle === "first" ? !startsCycle(task) : !yesNo(cycle, task.cycle.yes)) return false;
   if (!yesNo($("f-release").value, task.release)) return false;
   if ($("f-status").value && task.status !== $("f-status").value) return false;
   return true;
+}
+
+/**
+ * May this task be marked "Start with this"? A "Yes" row, except an untriaged S1: that one is
+ * built immediately whatever its labels, so the mark would change nothing (Yotam, 20 Dec).
+ */
+function canStartCycle(task) {
+  return task.status === "open" && task.cycle.yes && !task.labels.includes(TRIAGE);
+}
+
+/** Will the next cycle start with this task? Marked "Start with this", and a task that may be marked. */
+function startsCycle(task) {
+  return task.first && canStartCycle(task);
 }
 
 const SORT_VALUE = {
@@ -371,11 +499,12 @@ const SORT_VALUE = {
   type: (t) => t.type,
   milestone: (t) => t.milestone ? t.milestone.number : 9999,
   priority: (t) => t.priority || "P9",
-  cycle: (t) => t.cycle.yes ? 0 : 1,
+  cycle: (t) => startsCycle(t) ? 0 : (t.cycle.yes ? 1 : 2),
   release: (t) => t.release ? 0 : 1,
   status: (t) => t.status === "open" ? 0 : 1,
 };
-// Default order: open first, what the agents build next on top, then milestone, priority, newest.
+// Default order: open first, what the agents build next on top (what the cycle starts with above
+// the rest), then milestone, priority, newest.
 const DEFAULT_ORDER = ["status", "cycle", "milestone", "priority"];
 
 function compare(a, b) {
@@ -407,58 +536,118 @@ function small(className, text) {
   return span;
 }
 
+/** A button that looks like a link, under a row's "This dev cycle" ("Mark as triaged", "Remove the mark"). */
+function linkButton(text, title, field, onClick) {
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "link"; button.textContent = text;
+  button.dataset.field = field; button.title = title;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+/**
+ * The "This dev cycle" cell of a row: Yes or No with the reason, then what can be done there:
+ *   - "Mark as triaged", where a task has a milestone and a priority but still waits for triage;
+ *   - the "Start with this" switch, where the task may be marked (canStartCycle());
+ *   - on a task that carries the mark but can't be marked here: what the mark does there, and
+ *     "Remove the mark".
+ * `shownFirst` is the switch's value to show (the chosen one while a change is on its way).
+ */
+function cycleCellFor(task, canEdit, shownFirst) {
+  const td = cell("", pill(task.cycle.yes));
+  if (task.cycle.why) td.append(small("why", task.cycle.why));
+  if (canEdit && task.labels.includes(TRIAGE) && task.milestone && task.priority) {
+    td.append(linkButton("Mark as triaged", "Removes the needs-triage label, so the agents may build it",
+                         "triaged", () => save(task, { triaged: true }, "triaged")));
+  }
+  if (canStartCycle(task)) {
+    if (shownFirst) td.append(small("why first", "Starts the next cycle"));
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = shownFirst; box.disabled = !canEdit; box.dataset.field = "first";
+    box.addEventListener("change", () => save(task, { first: box.checked }, "first"));   // saved at once
+    const label = document.createElement("label");
+    label.className = "first";
+    label.title = state.token ? "The next dev cycle builds this task first (label do-first)" : NEEDS_TOKEN;
+    label.append(box, "Start with this");
+    td.append(label);
+  } else if (task.first) {
+    td.append(small("why", task.cycle.yes
+      ? "Marked to start the next cycle; an S1 is fixed immediately anyway"
+      : "Marked to start the next cycle, but the agents skip it while this is No"));
+    if (canEdit) {
+      td.append(linkButton("Remove the mark", "Removes the do-first label",
+                           "first", () => save(task, { first: false }, "first")));
+    }
+  }
+  return td;
+}
+
+/**
+ * The table row of one task. Everything from GitHub is put in as text (textContent), never as HTML.
+ * While the task's change is on its way (task.saving) the row is grey, its controls are off and it
+ * shows the value that was chosen (task.pending), however often the table is drawn meanwhile.
+ */
 function rowFor(task) {
   const tr = document.createElement("tr");
   tr.dataset.number = task.number;
-  if (task.status === "done") tr.className = "done";
-  const canEdit = Boolean(state.token) && task.status === "open";
-  const editHint = state.token ? "" : "Add a GitHub token to change this";
+  tr.className = [task.status === "done" ? "done" : "", task.saving ? "saving" : ""].join(" ").trim();
+  const canEdit = Boolean(state.token) && task.status === "open" && !task.saving && !state.loading;
+  const editHint = state.token ? "" : NEEDS_TOKEN;
+  const pending = task.pending || {};
+  const shownMilestone = "milestone" in pending ? pending.milestone : (task.milestone ? task.milestone.number : null);
+  const shownPriority = "priority" in pending ? pending.priority : task.priority;
+  const shownFirst = "first" in pending ? pending.first : task.first;
 
-  const link = document.createElement("a");
-  link.href = task.url; link.target = "_blank"; link.rel = "noopener"; link.textContent = task.title;
-  const otherLabels = task.labels.filter((l) => !PRIORITIES.includes(l) && !TYPE_LABELS.includes(l));
-  const nameCell = cell("name", link);
-  if (otherLabels.length) nameCell.append(small("tags", otherLabels.join(" · ")));
+  let name;
+  if (task.url) {
+    name = document.createElement("a");
+    name.href = task.url; name.target = "_blank"; name.rel = "noopener";
+  } else {
+    name = document.createElement("span");
+  }
+  name.textContent = task.title;
+  const notes = task.labels.filter((l) => !PRIORITIES.includes(l) && !TYPE_LABELS.includes(l));
+  if (task.author) notes.unshift("by " + task.author);
+  const nameCell = cell("name", name);
+  if (notes.length) nameCell.append(small("tags", notes.join(" · ")));
 
   const milestoneSelect = document.createElement("select");
+  milestoneSelect.dataset.field = "milestone";
   milestoneSelect.setAttribute("aria-label", `Milestone of #${task.number}`);
-  milestoneSelect.append(option("", "— none —", !task.milestone));
+  milestoneSelect.append(option("", "— none —", shownMilestone === null));
   for (const m of state.milestones) {
     // A closed milestone is offered only where the task is already in it.
     if (m.state !== "open" && task.milestone?.number !== m.number) continue;
-    milestoneSelect.append(option(String(m.number), milestoneLabel(m), task.milestone?.number === m.number));
+    milestoneSelect.append(option(String(m.number), milestoneLabel(m), shownMilestone === m.number));
   }
   milestoneSelect.disabled = !canEdit; milestoneSelect.title = editHint;
   milestoneSelect.addEventListener("change", () =>
-    save(task, tr, { milestone: milestoneSelect.value ? Number(milestoneSelect.value) : null }));
+    save(task, { milestone: milestoneSelect.value ? Number(milestoneSelect.value) : null }, "milestone"));
 
   const prioritySelect = document.createElement("select");
+  prioritySelect.dataset.field = "priority";
   prioritySelect.setAttribute("aria-label", `Priority of #${task.number}`);
-  prioritySelect.append(option("", "— none —", !task.priority),
-                        ...PRIORITIES.map((p) => option(p, p, task.priority === p)));
+  prioritySelect.append(option("", "— none —", !shownPriority),
+                        ...PRIORITIES.map((p) => option(p, p, shownPriority === p)));
   prioritySelect.disabled = !canEdit; prioritySelect.title = editHint;
-  prioritySelect.addEventListener("change", () => save(task, tr, { priority: prioritySelect.value }));
-
-  const cycleCell = cell("", pill(task.cycle.yes));
-  if (task.cycle.why && task.status === "open") cycleCell.append(small("why", task.cycle.why));
+  prioritySelect.addEventListener("change", () => save(task, { priority: prioritySelect.value }, "priority"));
 
   const typeSpan = small("type " + task.type, task.type);
   tr.append(
     cell("num", `#${task.number}`), nameCell, cell("", typeSpan), cell("milestone", milestoneSelect), cell("", prioritySelect),
-    cycleCell, cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
+    cycleCellFor(task, canEdit, shownFirst), cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
   );
   return tr;
 }
 
-function render() {
-  const shown = state.issues.filter(passesFilters).sort(compare);
-  $("rows").replaceChildren(...shown.map(rowFor));
-  $("empty").hidden = shown.length > 0;
-
+/** The top line and the arrows on the column names. */
+function renderSummary(shownCount) {
   const open = state.issues.filter((t) => t.status === "open");
-  const parts = [`Showing ${shown.length} of ${state.issues.length} tasks`, `${open.length} open`];
+  const parts = [`Showing ${shownCount} of ${state.issues.length} tasks`, `${open.length} open`];
   if (state.currentMilestone) parts.push(`current milestone ${milestoneLabel(state.currentMilestone)}`);
-  parts.push(`${state.issues.filter((t) => t.cycle.yes).length} planned for this dev cycle`);
+  const first = state.issues.filter(startsCycle).length;
+  parts.push(`${state.issues.filter((t) => t.cycle.yes).length} planned for this dev cycle` +
+             (first ? ` (${first} to start with)` : ""));
   if (state.lastRelease) {
     parts.push(`${state.issues.filter((t) => t.release).length} finished since ${state.lastRelease.name} ` +
                `(${state.lastRelease.date.slice(0, 10)})`);
@@ -467,92 +656,207 @@ function render() {
   $("tokenState").textContent = state.token ? "Editing on" : "View only";
 
   for (const th of document.querySelectorAll("tr.titles th")) {
-    const active = th.dataset.sort === state.sort.key;
+    const active = th.dataset.sort === state.sort.key, button = th.querySelector("button");
     th.setAttribute("aria-sort", active ? (state.sort.dir === 1 ? "ascending" : "descending") : "none");
-    th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (active ? (state.sort.dir === 1 ? " ▲" : " ▼") : "");
+    button.textContent = button.textContent.replace(/ [▲▼]$/, "") + (active ? (state.sort.dir === 1 ? " ▲" : " ▼") : "");
+  }
+}
+
+/** Draw the whole table: the rows that pass the filters, in order. */
+function render() {
+  const shown = state.issues.filter(passesFilters).sort(compare);
+  $("rows").replaceChildren(...shown.map(rowFor));
+  $("empty").hidden = shown.length > 0 || state.issues.length === 0;
+  renderSummary(shown.length);
+}
+
+/**
+ * Draw one task again after its change started or ended. Usually the whole table (the row may
+ * have to move, or leave the filtered list). But when the keyboard or an open dropdown is on
+ * another row, only this row is replaced where it stands, so that row isn't pulled away from
+ * under Yotam's hands; the order is put right at the next full draw.
+ */
+function redraw(task) {
+  const row = $("rows").querySelector(`tr[data-number="${task.number}"]`);
+  const busyElsewhere = $("rows").contains(document.activeElement) && !(row && row.contains(document.activeElement));
+  if (busyElsewhere && row) {
+    row.replaceWith(rowFor(task));
+    renderSummary($("rows").children.length);
+  } else {
+    fillFilters();   // the Type list may change; the chosen filters stay
+    render();
   }
 }
 
 /**
- * Change one task on GitHub: `change` is { milestone: number or null } or { priority: "P2" or "" }.
- * While it runs the row is greyed and its dropdowns are off. Afterwards the table is drawn again
- * from what GitHub answered; if GitHub refused, a message says why and the row shows the old values.
+ * Change one task on GitHub. `change` is { milestone: number or null }, { priority: "P2" or "" },
+ * { triaged: true } or { first: true or false } ("Start with this"); `field` names the control
+ * that was used, to give it the focus back.
+ * While it runs the row is grey and off (rowFor()). Afterwards the row shows what GitHub answered;
+ * if GitHub refused, a message says why and the row shows what the issue has on GitHub.
  */
-async function save(task, tr, change) {
-  tr.classList.add("saving");
-  for (const control of tr.querySelectorAll("select")) control.disabled = true;
+async function save(task, change, field) {
+  if (task.saving || state.loading) return;
+  const active = document.activeElement;
+  const hadFocus = Boolean(active) && active.dataset.field === field
+    && active.closest("tr")?.dataset.number === String(task.number);
+  task.saving = true;
+  task.pending = change;
   setNotice("");
+  redraw(task);
+  const work = changeTask(task, change);
+  state.saves.add(work);
   try {
-    await changeTask(task, change);
+    await work;
   } catch (error) {
-    setNotice(`#${task.number} was not changed. ${error.message}`, true);
+    // afterWrite: the request was sent but its answer couldn't be read, so "not changed" might be untrue.
+    setNotice(error.afterWrite ? `#${task.number}: ${error.message}` : `#${task.number} was not changed. ${error.message}`, true);
   }
-  fillFilters();   // the Type list may change; the chosen filters stay
-  render();
+  state.saves.delete(work);
+  task.saving = false;
+  delete task.pending;
+  redraw(task);
+  // The control was switched off while saving, which drops the focus: give it back (keyboard use),
+  // unless Yotam has moved on to something else meanwhile. "Mark as triaged" and "Remove the mark"
+  // are gone once they worked: then the focus goes to what is left in that cell, else to the priority.
+  if (hadFocus && (document.activeElement === document.body || !document.activeElement)) {
+    const row = $("rows").querySelector(`tr[data-number="${task.number}"]`);
+    const next = [field, "first", "triaged", "priority"]
+      .map((name) => row?.querySelector(`[data-field="${name}"]`)).find(Boolean);
+    next?.focus();
+  }
 }
 
 /**
  * The change itself, as ONE request to GitHub, so it can't stop half-way (for example with two
  * priority labels, or a new priority while needs-triage is still there):
- *   1. read the issue again, so labels added on GitHub since the table was loaded are kept;
+ *   1. read the issue again, so labels added on GitHub since the table was loaded are kept, and
+ *      show it (if a later step fails, the row then shows what GitHub has now);
  *   2. work out the new milestone and labels. A priority replaces the other priority labels.
  *      A task that ends up with a milestone AND a priority is triaged, so needs-triage is
  *      removed with the same request (Yotam, 20 Dec: giving a priority is the triage).
- *      Choosing "— none —" never puts needs-triage back. No other label is touched;
- *   3. send it, and show what GitHub answers (the issue as it now is).
- * If step 1 or 3 fails, nothing was changed on GitHub and the row keeps what it showed.
+ *      Choosing "— none —" never puts needs-triage back. No other label is touched.
+ *      "Start with this" adds or removes only its own label: it never triages;
+ *   3. send it, show what GitHub answers, and check that the answer has what was asked for.
+ * Between 1 and 3 a label added on GitHub by someone else would be lost: GitHub has no "change
+ * only if unchanged" for issues, and the gap is under a second (accepted, Yotam, 20 Dec).
  */
 async function changeTask(task, change) {
   const fresh = await github(`/issues/${task.number}`);
-  const labels = fresh.labels.map((label) => label.name);
-  const chosePriority = "priority" in change;
-  const milestone = chosePriority ? (fresh.milestone ? fresh.milestone.number : null) : change.milestone;
-  const priority = chosePriority ? change.priority : (PRIORITIES.find((p) => labels.includes(p)) || "");
+  if (!isIssue(fresh) || fresh.number !== task.number) throw unreadable();
+  Object.assign(task, toTask(fresh));
+  if (fresh.state !== "open") throw new Error("It was closed on GitHub since the table was loaded.");
 
+  const labels = fresh.labels.map((label) => label.name);
+  const milestone = "milestone" in change ? change.milestone : (fresh.milestone ? fresh.milestone.number : null);
+  const priority = "priority" in change ? change.priority : (PRIORITIES.find((p) => labels.includes(p)) || "");
+  if (change.triaged && !(milestone && priority)) {
+    throw new Error("On GitHub it no longer has both a milestone and a priority, so it can't be marked as triaged.");
+  }
   let newLabels = labels;
-  if (chosePriority) {
+  if ("priority" in change) {
     newLabels = labels.filter((label) => !PRIORITIES.includes(label));
     if (priority) newLabels.push(priority);
   }
-  const choseValue = chosePriority ? priority : milestone;   // not "— none —"
-  if (choseValue && milestone && priority) newLabels = newLabels.filter((label) => label !== TRIAGE);
+  if ("first" in change) {
+    // "Start with this" adds or removes its own label and nothing else: it never triages, even on a
+    // task that has a milestone and a priority (that is what the `else` below is for).
+    // Step 1 just showed the issue as it is on GitHub now: mark it only if it still may be marked.
+    if (change.first && !canStartCycle(task)) {
+      throw new Error(task.cycle.yes
+        ? "On GitHub it is now an untriaged S1, which is fixed immediately anyway, so it was not marked to start with."
+        : "On GitHub it is no longer planned for this dev cycle" +
+          (task.cycle.why ? ` (${task.cycle.why})` : "") + ", so it was not marked to start with.");
+    }
+    newLabels = labels.filter((label) => label !== FIRST);
+    if (change.first) newLabels.push(FIRST);
+  } else if (milestone && priority) {
+    newLabels = newLabels.filter((label) => label !== TRIAGE);
+  }
 
+  const sameLabels = (a, b) => [...a].sort().join("\n") === [...b].sort().join("\n");
   const body = {};
-  if (!chosePriority) body.milestone = milestone;
-  if (newLabels.join("\n") !== labels.join("\n")) body.labels = newLabels;
-  // Nothing to send (the priority chosen is the one the issue already has on GitHub): just show it.
-  const updated = Object.keys(body).length
-    ? await github(`/issues/${task.number}`, { method: "PATCH", body: JSON.stringify(body) })
-    : fresh;
+  if ("milestone" in change) body.milestone = milestone;
+  if (!sameLabels(newLabels, labels)) body.labels = newLabels;
+  // Nothing to send (the priority chosen is the one the issue already has on GitHub): step 1 showed it.
+  if (!Object.keys(body).length) return;
+
+  let updated;
+  try {
+    updated = await github(`/issues/${task.number}`, { method: "PATCH", body: JSON.stringify(body) });
+    if (!isIssue(updated)) throw unreadable();
+  } catch (error) {
+    if (error.unreadable) {
+      error.message = "GitHub's answer could not be read, so the page can't tell whether the change was made. " +
+                      "Press Reload to see what the issue has now.";
+      error.afterWrite = true;
+    }
+    if (error.status === 422 && change.first) error.message = error.message.replace(/\.?$/, ".") + NO_FIRST_LABEL;
+    throw error;
+  }
   Object.assign(task, toTask(updated));
+  // GitHub answers "OK" and silently leaves out a milestone or labels the token may not set.
+  const gotMilestone = updated.milestone ? updated.milestone.number : null;
+  const applied = (!("milestone" in body) || gotMilestone === milestone)
+    && (!body.labels || sameLabels(updated.labels.map((label) => label.name), newLabels));
+  if (!applied) {
+    throw new Error("GitHub accepted the request but did not make the change. " +
+                    "Check that the token has \"Issues: Read and write\" for this repository." +
+                    (change.first ? NO_FIRST_LABEL : ""));
+  }
+}
+
+// ---- the token window ----
+function openTokenDialog() {
+  // The box always opens empty: a token in use is never put back on the screen.
+  $("tokenInput").value = "";
+  $("tokenError").textContent = "";
+  $("tokenInUse").textContent = state.token ? "A token is saved. Paste another one to replace it." : "";
+  $("tokenDialog").showModal();
+  $("tokenInput").focus();
+}
+
+function storeToken(value) {
+  state.token = value;
+  try { value ? localStorage.setItem(TOKEN_KEY, value) : localStorage.removeItem(TOKEN_KEY); } catch { /* storage is blocked: the token lasts until the page is closed or reloaded */ }
+  $("tokenInput").value = "";
+  $("tokenDialog").close();
+  load();
+}
+
+function saveToken() {
+  const value = $("tokenInput").value.trim();
+  if (!value.startsWith(TOKEN_PREFIX)) {
+    $("tokenError").textContent = value
+      ? "This is not a fine-grained token (those start with \"github_pat_\"), so it was not saved. " +
+        "A classic token (\"ghp_…\") would reach every repository of your account: don't use one here."
+      : "Paste a token first, or press Cancel.";
+    return;
+  }
+  storeToken(value);
 }
 
 // ---- wiring ----
-for (const id of ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status"]) {
-  $(id).addEventListener("input", render);
-}
+for (const id of FILTER_IDS) $(id).addEventListener("input", render);
 for (const th of document.querySelectorAll("tr.titles th")) {
-  th.addEventListener("click", () => {
+  th.querySelector("button").addEventListener("click", () => {
     state.sort = state.sort.key === th.dataset.sort
       ? { key: th.dataset.sort, dir: -state.sort.dir } : { key: th.dataset.sort, dir: 1 };
     render();
   });
 }
 $("clearBtn").addEventListener("click", () => {
-  for (const id of ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status"]) $(id).value = "";
+  for (const id of FILTER_IDS) $(id).value = "";
   state.sort = { key: "default", dir: 1 };
   render();
 });
 $("reloadBtn").addEventListener("click", load);
-$("tokenBtn").addEventListener("click", () => { $("tokenInput").value = state.token; $("tokenDialog").showModal(); });
-$("tokenCancel").addEventListener("click", () => $("tokenDialog").close());
-function storeToken(value) {
-  state.token = value;
-  try { value ? localStorage.setItem(TOKEN_KEY, value) : localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ }
-  $("tokenDialog").close();
-  load();
-}
-$("tokenSave").addEventListener("click", () => storeToken($("tokenInput").value.trim()));
+$("tokenBtn").addEventListener("click", openTokenDialog);
+$("tokenCancel").addEventListener("click", () => { $("tokenInput").value = ""; $("tokenDialog").close(); });
+$("tokenSave").addEventListener("click", saveToken);
+$("tokenInput").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); saveToken(); }
+});
 $("tokenForget").addEventListener("click", () => storeToken(""));
 
 load();

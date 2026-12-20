@@ -1,4 +1,4 @@
-# 0019: Agents may see production's daily counts, through staging's `metrics` schema
+# 0020: Agents may see production's daily counts, through staging's `metrics` schema
 
 - **Date:** 2026-12-20 · **Decided by:** Yotam
 - **Track:** app

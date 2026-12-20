@@ -35,7 +35,7 @@ GitHub API    ─┘                                                            
 
 ## 2. Where the numbers live
 
-- **Staging database, schema `metrics`** (never production, [decision 0019](decisions/0019-agents-see-production-counts.md)). Created by [`src/baby_sleep/project_metrics/schema.sql`](../src/baby_sleep/project_metrics/schema.sql), outside Alembic: no app model, no migration. The collector applies it at the start of each run ("create if missing").
+- **Staging database, schema `metrics`** (never production, [decision 0020](decisions/0020-agents-see-production-counts.md)). Created by [`src/baby_sleep/project_metrics/schema.sql`](../src/baby_sleep/project_metrics/schema.sql), outside Alembic: no app model, no migration. The collector applies it at the start of each run ("create if missing").
 - **Logins** (set up once by Yotam, [SETUP.md "Project dashboards"](SETUP.md#project-dashboards-grafana)):
   - `metrics_collector` owns `metrics`: creates its tables and writes them. No right on the app's tables.
   - `metrics_grafana` may only read `metrics`, nothing else, never write. It is the login of Grafana's data source `baby-sleep-metrics`, through Supabase's session pooler.

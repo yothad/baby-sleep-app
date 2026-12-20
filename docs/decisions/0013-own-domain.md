@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-15 (proposed 5 Dec) · **Decided by:** Yotam
 - **Track:** app
-- **Status:** accepted; to be done in #41 (Milestone 6)
+- **Status:** accepted; to be done in #41 (Milestone 4, Google Play)
 - **Came from:** #41 (priorities session, 5 Dec)
 
 ## Context

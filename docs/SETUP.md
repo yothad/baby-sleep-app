@@ -496,26 +496,35 @@ This **replaces** the current data with the backup's. Only do it if the data is 
 The backup includes the migration version, so the next deploy carries on from the right place.
 
 ### Task table (`tools/tasks.html`)
-Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub (PRD 0003 in `docs/prd/`, #374).
+Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
 
-**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 6).
+**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 5, one more for every 100 open issues above the first 100).
 
 **Make the token** (once, 2 min; needed only to change milestones and priorities):
 1. GitHub → your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token (the "fine-grained token" link in the page's token window opens this form).
-2. Name: `task table`. Expiration: your choice (after it expires the page says the token was not accepted; make a new one).
+2. Name: `task table`. Expiration: **30 days**, so a token that was copied somewhere stops working by itself (after it expires the page says the token was not accepted; make a new one the same way).
 3. Repository access: **Only select repositories** → `baby-sleep-app`.
 4. Permissions → Repository permissions → **Issues: Read and write**. Nothing else (GitHub adds "Metadata: Read-only" by itself).
-5. Generate, copy the token, and in the page press **GitHub token…**, paste, **Save**. The top line now says "Editing on".
+5. Generate, copy the token, and in the page press **GitHub token…**, paste, **Save** (or Enter). The top line now says "Editing on". The page accepts only fine-grained tokens (they start with `github_pat_`): a classic token (`ghp_…`) would reach every repository of your account.
 
-The token is kept in that browser only (not in the repository, not in a password manager row of its own unless you want one) and is sent only to `api.github.com`. The worst someone holding it could do is edit, label or close issues of this repository. **Forget token** in the same window removes it from the browser; to cancel it everywhere, delete it on GitHub's token page.
+**Where the token is, and what it is worth.**
+- It is saved in that browser (its `localStorage`) until you press **Forget token** in the same window, and the page sends it only to `api.github.com`. It is not in the repository.
+- **Any other HTML file you open from this computer in the same browser can read it** (an email attachment, a downloaded report, a saved web page): Chrome and Edge keep one storage for all files opened from disk. You accepted this risk on 20 Dec, while the page is a local file that only you use; it is looked at again if the page is ever hosted or shared. Until then: the 30-day expiration, and don't open HTML files you don't trust in that browser.
+- **The worst someone holding it could do:** open, edit, label and close issues of this repository, and write, edit and delete comments on its issues and pull requests, all under your name. That matters here because the agents build what the issues say and act on your comments, so a stranger could give them work in your name, and mark it to be built first. It can't read or change code, settings, secrets or the app's data.
+- **If it may have leaked**, in this order: (1) delete the token on [GitHub's token page](https://github.com/settings/personal-access-tokens) (it stops working at once); (2) look through the recent issues, edits and comments made under your name in this repository, and undo what isn't yours; (3) make a new token and paste it in the page.
 
 **The two yes/no columns** are calculated, not set by hand:
 - **This dev cycle: Yes** = the agents may build it in the next cycle: open, in the current milestone (the open one with the lowest number), with P1/P2/P3, and not waiting for triage, a decision or a spec ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)). Under a No the row says why.
 - **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished.
 
-**Triage from the table.** Giving a task a milestone and a priority is the triage: when a task has both after your choice, the page also removes its `needs-triage` label in the same change, so the agents may start it. A row that waits for triage says what is still missing ("choose a priority"). Choosing "— none —" never puts the label back.
+**Triage from the table.** Giving a task a milestone and a priority is the triage: when a task has both after your choice, the page also removes its `needs-triage` label in the same change, so the agents may start it. A row that waits for triage says what is still missing ("choose a priority"); one that already has both shows **Mark as triaged**, one click that removes only that label. Choosing "— none —" never puts the label back. A task that someone else opened says "by <their name>" under its title: anyone can open an issue in a public repository, so look at it on GitHub before you triage it.
 
-**Types.** `ui`, `bug` or `feature` from the label (a task with the label `ui` shows as ui even if it is also a bug); otherwise from the title ("docs: …", "refactor(x): …", "test: …", "ci: …", "ui: …", "Analysis …"); anything else is a chore. The label `ui` doesn't exist on GitHub yet: create it there the first time you want it.
+**Start with this** (#385). A row that says "This dev cycle: Yes" has a "Start with this" switch. On, it puts the label `do-first` on the issue and the row says "Starts the next cycle"; off, it removes the label. Nothing else on the issue changes. An untriaged S1 bug ("Yes, S1: fixed immediately") has no switch: the agents fix it immediately anyway.
+- Several tasks may be marked: the next cycle builds them first, highest priority first, then goes on in its usual order. The agents take the label off when the task's PR is merged (or when they have to park the task). This counts for the agents only once the rules change of #385 is merged ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)); before that the label does nothing.
+- The marked rows are on top of the table, and the "This dev cycle" filter has "Yes, start with this". A marked task that is "No" (for example, moved to a later milestone) says the agents skip it and offers "Remove the mark".
+- The label `do-first` should be created on GitHub the first time you switch a task on (not confirmed). If GitHub refuses, the page says so: create the label once (Issues → Labels → New label, name `do-first`) and switch again.
+
+**Types.** `ui`, `bug` or `feature` from the label (a task with the label `ui` shows as ui even if it is also a bug); otherwise from the title ("fix: …" is a bug, "feat: …" a feature, and "docs: …", "refactor(x): …", "test: …", "ci: …", "chore: …", "ui: …", "Analysis …" are what they say); anything else is a chore. The label `ui` doesn't exist on GitHub yet: create it there the first time you want it.
 
 This page is a tool for running the project, not part of the phone app: it is in English only and made for a desktop screen, so the app's rules "English and Hebrew together" and "360 px first" don't apply to `tools/`. Its tests (`tests/e2e/test_task_table.py`) run against a simulated GitHub; agents never use a real token.
 
@@ -561,7 +570,7 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
 | `SENTRY_DSN` | optional | ✅ | – | – |
 | Supabase access token for the agents' MCP (`claude-agents-mcp`, [MCP.md](MCP.md)) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
-| GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write) | optional | – | – | the browser you open `tools/tasks.html` in |
+| GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write, 30 days) | optional | – | – | the browser you open `tools/tasks.html` in (readable by other local HTML files; if leaked, delete it on GitHub first) |
 | Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ from #380 (the collector) | – |
 | Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |
 | Grafana token for the agents (`claude-dashboards`, Editor) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
