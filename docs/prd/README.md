@@ -20,4 +20,4 @@ Agents never build an issue labelled `needs-spec`.
 ## Index
 - [0001: Account deletion](0001-39-account-deletion.md) · #39 · Milestone 1 · approved
 - [0002: "Quiet night" redesign](0002-306-quiet-night-redesign.md) · #306 · Milestone 1 · approved
-- [0003: Task table](0003-374-task-table.md) · #374 · no milestone yet (project tool) · draft
+- [0003: Task table](0003-374-task-table.md) · #374 · Milestone 1 · draft (questions answered 20 Dec)

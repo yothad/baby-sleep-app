@@ -1,7 +1,7 @@
 # 0003: Task table
 
-- **Issue:** #374 · **Milestone:** none yet: a tool for running the project, not part of the phone app (open question 4; Yotam sets it)
-- **Status:** draft
+- **Issue:** #374 · **Milestone:** Milestone 1: our family and a few friends ([ROADMAP](../product/ROADMAP.md)); a tool for running the project, not part of the phone app
+- **Status:** draft (questions answered by Yotam on 20 Dec 2026; approved when he merges this PR)
 - **Flagged areas** (DEVELOPMENT.md §2): an outside service (GitHub's API, with a GitHub token kept in the browser). If the page is hosted (open question 2): deploy settings, which only Yotam changes.
 - **Starting point:** `tools/tasks.html` on the branch `claude/task-board`, a first version that isn't tested or documented yet.
 
@@ -15,13 +15,13 @@ Yotam runs the project from the GitHub Issues list and `docs/BACKLOG.md`. Neithe
 - As the **owner**, I want to see why a task is not planned for this dev cycle, so that I know what to change to get it built.
 
 ## Acceptance criteria
-Each line becomes a browser test in which the page talks to a **simulated GitHub** (fixed issues, milestones and tags), never the real one. They are written for the recommended options in "Open questions"; an answer that differs changes the lines marked (Q*n*).
+Each line becomes a browser test in which the page talks to a **simulated GitHub** (fixed issues, milestones and tags), never the real one. They follow Yotam's answers in "Questions and answers"; (Q*n*) marks the lines an answer decided.
 
 **The table**
 - **Given** open issues, closed issues and pull requests, **when** the page opens with no token, **then** there is one row per issue and none per pull request, with the columns #, Task, Type, Milestone, Priority, This dev cycle, This release, Status; the task name links to the issue on GitHub; the dropdowns are disabled; and no request carries a token.
 - **Given** more than 100 open issues, **then** all of them are shown.
 - **Given** a milestone titled "Milestone 1: our family and a few friends", **then** it is shown as "1: our family and a few friends" in the row and in the filter; a title in another form gets GitHub's milestone number in front.
-- **Given** an issue with the label `bug` (or `feature`), **then** its type is bug (feature). **Given** neither label, **then** the type comes from the title: "docs: …" docs, "refactor(x): …" refactor, "test: …" test, "ci: …" ci, "chore: …" chore, a title that starts with "Analysis" analysis, anything else chore; a leading "[S3] " is ignored. (Q6)
+- **Given** an issue with the label `ui`, or a title that starts with "ui: …" or "ui(x): …", **then** its type is ui (the label wins over `bug` and `feature`). **Given** an issue with the label `bug` (or `feature`), **then** its type is bug (feature). **Given** none of these, **then** the type comes from the title: "docs: …" docs, "refactor(x): …" refactor, "test: …" test, "ci: …" ci, "chore: …" chore, a title that starts with "Analysis" analysis, anything else chore; a leading "[S3] " is ignored. (Q6)
 - **Given** a task's title or label contains HTML (for example `<img onerror=…>`), **then** it is shown as text and nothing runs.
 
 **This dev cycle** (calculated from DEVELOPMENT.md §4, "What gets worked on, in order") (Q1)
@@ -43,8 +43,8 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 
 **Changing a task** (needs a token)
 - **Given** a saved token, **when** I choose another milestone in a row, **then** GitHub gets one change for that issue with that milestone, the row shows it, and This dev cycle is recalculated without a reload; "— none —" removes the milestone.
-- **Given** a task with P1, **when** I choose P2, **then** the issue ends with the label `P2` and without `P1`; "— none —" removes every priority label. No other label changes. (Q3)
-- **Given** a task with `needs-triage`, **when** I press "Mark as triaged", **then** only that label is removed. Choosing a priority does not remove it. (Q3)
+- **Given** a task with P1, **when** I choose P2, **then** the issue ends with the label `P2` and without `P1`; "— none —" removes every priority label. No other label changes, except `needs-triage` (next line).
+- **Given** a task with `needs-triage` and a milestone, **when** I choose a priority (or it has a priority and I choose a milestone), **then** `needs-triage` is removed too: a task with a milestone and a priority is triaged. Choosing "— none —" never puts the label back. There is no separate "Mark as triaged" step. (Q3)
 - **Given** GitHub refuses a change (wrong or expired token, no permission, no connection), **then** a message says "#374 was not changed" and why, and the row shows what the issue has on GitHub.
 - **Given** a closed task, or no token, **then** its dropdowns are disabled.
 
@@ -74,18 +74,21 @@ One screen. **This is a desktop tool in English only**: the rules "English and H
 
 ## Slices
 One PR each; each works on its own.
-1. **The table as a file, tested.** `tools/tasks.html` from `claude/task-board` with the recommended options (calculated yes/no columns, "Mark as triaged" as its own step, English, opened as a local file), plus the browser tests for every criterion above against a simulated GitHub, the fixes those tests bring up, and a short "Task table" section in `docs/SETUP.md`: how to open it and how to make the token. The PR's "How to try it" asks Yotam to change one real issue and change it back, because agents never use a real token.
-2. **A link that opens from any device** (after question 2): the page served by GitHub Pages or the option Yotam chooses. The PR says exactly what Yotam switches on in the repository settings; agents don't.
-3. **Only if the answers ask for it,** one PR per answer: switches set by hand for the two yes/no columns (new labels, question 1); a `ui` type (question 6); a priority that also marks the task as triaged (question 3).
+1. **The table as a file, tested.** `tools/tasks.html` from `claude/task-board` with Yotam's answers (calculated yes/no columns, a priority plus a milestone marks the task as triaged, a `ui` type, English, opened as a local file), plus the browser tests for every criterion above against a simulated GitHub, the fixes those tests bring up, and a short "Task table" section in `docs/SETUP.md`: how to open it and how to make the token. The PR's "How to try it" asks Yotam to change one real issue and change it back, because agents never use a real token.
+2. **A link that opens from any device** (only if Yotam asks for it; a local file is enough for now): the page served by GitHub Pages or the option Yotam chooses. The PR says exactly what Yotam switches on in the repository settings; agents don't.
+
+## Questions and answers
+Answered by Yotam on 20 Dec 2026, in a session.
+1. **Are "This dev cycle" and "This release" calculated, or set by hand?** **Calculated.** The price: "This release" is only Yes once a task is finished; an open task you hope to ship this week shows No.
+2. **Where does the page live?** **A file Yotam opens on his computer.** GitHub Pages stays a possible later slice.
+3. **Should choosing a priority also remove `needs-triage`?** **Yes:** giving a priority is the triage. The page removes `needs-triage` once a task has both a milestone and a priority (every triaged issue has a milestone, DEVELOPMENT.md §4). A priorities session still writes a "Done when" first; the page doesn't check for one.
+4. **Does this get a milestone?** **Milestone 1.**
+5. **English only, desktop first?** **Yes.**
+6. **The `ui` type.** Yotam: there were UI tasks before and there may be again; Claude's call. **Added:** a task is type ui when it has a label `ui` or a title that starts with "ui:". The label isn't created until a task needs it.
 
 ## Open questions
-Each with the recommended option. Yotam answers on the PRD's PR.
-1. **Are "This dev cycle" and "This release" calculated, or set by hand?** Recommended: **calculated**, as in the first version. The agents choose their work from the milestone, the priority and the labels, so a calculated Yes is what will really happen, and you still control it: give a task the current milestone and a priority, mark it as triaged, and it turns to Yes. A switch set by hand would be new labels the agents don't read, so it could say Yes while the agents skip the task, unless their rules change too (a larger change, and yours to merge). The price of calculating: "This release" is only Yes once a task is finished; an open task you hope to ship this week shows No. Alternative: hand-set labels (for example `this-cycle`, `this-release`), either for both columns or only for "This release".
-2. **Where does the page live?** Recommended: **start as a file you open on your computer** (slice 1, works today, nothing to set up), then **GitHub Pages** (free for a public repository) so one link opens it on any device; you switch Pages on once in the repository settings. Alternatives: keep it a local file only; or serve it from the staging app (it would then ship inside the phone app and wait for Render's free plan to wake up). Not recommended: third-party "preview this HTML" sites, because your token would be typed into a page on someone else's address.
-3. **Should choosing a priority also remove `needs-triage`?** Recommended: **no, keep "Mark as triaged" a separate click.** A priorities session gives a priority only to an issue that has a "Done when", and removing `needs-triage` is what lets the agents start; one slip in a dropdown shouldn't start a build. The row already says "No: waiting for triage" with the link beside it. Alternative: remove it automatically once the task has both a milestone and a priority (one click fewer per task).
-4. **Does this get a milestone?** Recommended: **no milestone**: it serves none of the roadmap's goals, and you build it with Claude in a session, as now. By the rules the agent loop then never picks up its slices. Alternative: Milestone 1 with P3, so the loop builds the slices after the app work (it adds tasks to Milestone 1 that its exit criteria don't need).
-5. **English only, desktop first: OK?** Recommended: **yes**, with one line in the page's own section of `docs/SETUP.md` saying the Hebrew and 360 px rules don't apply to `tools/`. Alternative: also make it comfortable on a phone (cards instead of a table under about 700 px), as a later slice.
-6. **The `ui` type you listed.** No label or title prefix marks a UI task today, and a UI task is also a bug or a feature. Recommended: **leave it out for now**; the types are bug, feature, docs, refactor, test, ci, analysis, chore. Alternative: a new label `ui`, shown as a second tag next to the type and offered in the Type filter (someone has to add it to issues from then on).
+- **Does a change save at once, or on a "Save" button?** Yotam described "open, save and close, and then it updates the tasks in GitHub". The first version saves each choice to GitHub the moment it is made. Recommended: **keep saving at once** (nothing is lost if the page is closed, and the yes/no columns are always true); alternative: collect the changes and send them on "Save".
+- **The priority of #374 itself** (P1, P2 or P3 inside Milestone 1): Yotam sets it.
 
 ## How we'll know it worked
 - Yotam runs the next two priorities sessions from this page instead of the Issues list, and changes milestones and priorities there.
@@ -94,3 +97,4 @@ Each with the recommended option. Yotam answers on the PRD's PR.
 
 ## Change log
 - 20 Dec 2026: draft, from Yotam's request and the first version on `claude/task-board`.
+- 20 Dec 2026: Yotam's answers: calculated columns; a local file; a priority plus a milestone marks a task as triaged (no separate step); Milestone 1; English, desktop first; a `ui` type added.
