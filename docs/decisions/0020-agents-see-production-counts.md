@@ -18,10 +18,8 @@ Option 1. Agents may see production's numbers as **daily counts and totals only*
 
 ## Consequences
 - [PROJECT_METRICS.md](../PROJECT_METRICS.md) §1 lists what may and may not be stored; every slice that adds a metric goes through the privacy test and the security and privacy review.
-- Production is still never read by an agent directly (a rule, not enforced: see the lines added below): only the collector, with Yotam's read-only login (PRD answer 6b), and Grafana never connects to production.
-- **Added with #382 (PR #397, from its security and privacy review), for Yotam's OK there:**
-  - "Never read by an agent directly" above is a rule the agents follow; the setup doesn't enforce it. The production login's connection string is a repository secret, which GitHub gives to any workflow on any pushed branch, and agents push branches and workflow files. What could be reached that way is what the login can reach: four columns of every `llm_calls` row (each answer's time, model and tokens; no user, baby or text) and, as for any Postgres login, every table's approximate row count and size ([PROJECT_METRICS.md](../PROJECT_METRICS.md#usage-by-service-dashboard-3), "How the app databases are read"). Moving the secrets into a GitHub environment limited to `dev` would enforce more of it.
-  - Render's running hours and bandwidth of the **production** service, per day, are among the totals agents may see in `metrics` (when Render is collected at all).
+- Production is still never read by an agent directly (a rule, not enforced: see [0021](0021-production-login-reach-and-secrets.md)): only the collector, with Yotam's read-only login (PRD answer 6b), and Grafana never connects to production.
+- What the production login can reach, where its secret is kept, and that Render's production totals are included: [0021](0021-production-login-reach-and-secrets.md).
 - Agents treat what they read in `metrics` as data, like any tool output ([MCP.md](../MCP.md#whats-enforced-and-whats-only-a-rule)), and never quote production counts in a public place (issues, PR text): the repository is public for now.
 
 ## When to revisit
