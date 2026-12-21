@@ -11,9 +11,12 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from fastapi import APIRouter, FastAPI
+from fastapi.staticfiles import StaticFiles
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 
+from baby_sleep.main import create_app
 from baby_sleep.models import BabyMember
 from tests.conftest import World
 from tests.helpers import (
@@ -27,6 +30,7 @@ from tests.helpers import (
     page_section,
     page_sheet,
     run_node_test,
+    served_api_routes,
     set_access_until,
     sleep_row,
     static_text,
@@ -185,3 +189,35 @@ def test_run_node_test_passes_the_environment(tmp_path: Path) -> None:
 def test_js_helpers_in_node() -> None:
     """``topLevel`` and ``constLine`` in tests/js/helpers.cjs (tests/js/helpers.test.cjs)."""
     run_node_test(JS_HELPERS_TEST)
+
+
+def test_served_api_routes_walks_into_included_routers() -> None:
+    """A route on the app, a router's route, and a router included in a router with a
+    prefix of its own: each comes back with its full path, the static mount is left out."""
+    app = FastAPI()
+    outer = APIRouter(prefix="/api/outer")
+    inner = APIRouter()
+
+    @app.get("/api/on-app")
+    def on_app() -> None: ...
+
+    @outer.get("/here")
+    def here() -> None: ...
+
+    @inner.post("/{baby_id}/deep")
+    def deep() -> None: ...
+
+    outer.include_router(inner, prefix="/inner")
+    app.include_router(outer, prefix="/v1")
+    app.mount("/", StaticFiles(directory=STATIC), name="static")
+    paths = {(path, route.name) for path, route in served_api_routes(app)}
+    assert paths == {
+        ("/api/on-app", "on_app"),
+        ("/v1/api/outer/here", "here"),
+        ("/v1/api/outer/inner/{baby_id}/deep", "deep"),
+    }
+
+
+def test_served_api_routes_reads_the_real_app() -> None:
+    paths = {path for path, _ in served_api_routes(create_app())}
+    assert {"/api/health", "/api/babies/{baby_id}/sleep/status", "/api/me"} <= paths
