@@ -1,7 +1,8 @@
 """Read-only calls to GitHub's REST API for the daily collector (#380, PRD 0004).
 
 The collector reads this repository's merged PRs, their comments and the issues they
-close, and the usage records posted as comments on the records issue (#381). In the
+close, the usage records posted as comments on the records issue (#381) and the runs of
+the repository's workflows (#382). In the
 scheduled workflow it signs in with the workflow's own short-lived token
 (``GITHUB_TOKEN``, read-only permissions); without a token it asks anonymously, which is
 enough for a quick local ``--dry-run`` on the public repository (60 requests an hour).
@@ -12,7 +13,7 @@ rest of GitHub's JSON is dropped at the boundary. Nothing here writes to GitHub.
 
 import os
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import httpx
@@ -68,6 +69,18 @@ class Issue(_GitHubModel):
     body: str | None = None
 
 
+class WorkflowRun(_GitHubModel):
+    """One run of a workflow (#382). ``path`` is the workflow's file, such as
+    ``.github/workflows/ci.yml``; ``run_started_at`` is when its last attempt started and
+    ``updated_at`` when the run last changed (for a finished run: when it finished)."""
+
+    path: str | None = None
+    status: str | None = None
+    created_at: datetime
+    run_started_at: datetime | None = None
+    updated_at: datetime
+
+
 class GitHubClient:
     """The few read-only GET calls the collector needs, for one repository."""
 
@@ -103,8 +116,14 @@ class GitHubClient:
             raise GitHubError(f"GET {path}: {response.status_code}")
         return response
 
-    def _pages(self, path: str, params: dict[str, Any]) -> Iterator[list[Any]]:
-        """Each page of a list, following GitHub's ``Link: rel="next"`` header."""
+    def _pages(
+        self, path: str, params: dict[str, Any], key: str | None = None
+    ) -> Iterator[list[Any]]:
+        """Each page of a list, following GitHub's ``Link: rel="next"`` header.
+
+        Some lists come wrapped in an object (``{"total_count": 3, "workflow_runs":
+        [...]}``); ``key`` names the field that holds the list.
+        """
         url: str | None = f"/repos/{self.repository}{path}"
         page_params: dict[str, Any] | None = {**params, "per_page": PAGE_SIZE}
         while url:
@@ -112,6 +131,8 @@ class GitHubClient:
             if response is None:
                 raise GitHubError(f"GET {path}: 404")
             items = response.json()
+            if key is not None and isinstance(items, dict):
+                items = items.get(key)
             if not isinstance(items, list):
                 raise GitHubError(f"GET {path}: expected a list")
             yield items
@@ -151,6 +172,15 @@ class GitHubClient:
         """The files PR ``number`` changed (GitHub lists up to 3,000)."""
         path = f"/pulls/{number}/files"
         return [_parse(ChangedFile, f, path) for page in self._pages(path, {}) for f in page]
+
+    def workflow_runs(self, day: date) -> list[WorkflowRun]:
+        """Every workflow run created on UTC ``day``, of any workflow and state.
+
+        Asked one day at a time: GitHub returns at most 1,000 runs for one filter.
+        """
+        path = "/actions/runs"
+        pages = self._pages(path, {"created": day.isoformat()}, key="workflow_runs")
+        return [_parse(WorkflowRun, run, path) for page in pages for run in page]
 
     def issue(self, number: int) -> Issue | None:
         """Issue ``number``, or None if it doesn't exist (any more)."""

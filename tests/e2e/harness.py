@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.sync_api import Browser, BrowserContext, Locator, Page
+from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route
 
 from tests.conftest import make_token
 
@@ -169,6 +169,42 @@ def show_log_sleep(page: Page, sleep_id: str) -> None:
         page.click("#log-prev-week")
         page.locator(f'#log-week .log-day[data-day="{_day_before(first)}"]').wait_for()
     raise AssertionError(f"sleep {sleep_id} is not in the log")
+
+
+class HeldRequests:
+    """The page's requests to ``url`` (a glob), held back until the test lets them go: to make
+    an answer arrive late, or out of order with another one (#108, #257).
+
+    ``release()`` lets them reach the server; ``fail(status)`` answers them with that error
+    status instead, or as a network error with ``status=None``. Either one stops holding
+    the URL, so later requests to it go through at once."""
+
+    def __init__(self, page: Page, url: str) -> None:
+        self.page = page
+        self.url = url
+        self.routes: list[Route] = []
+        page.route(url, self._hold)
+
+    def _hold(self, route: Route) -> None:
+        """Keep the request waiting (Playwright needs a plain function as the handler)."""
+        self.routes.append(route)
+
+    def release(self) -> None:
+        """Send the held requests on to the server."""
+        for route in self.routes:
+            route.continue_()
+        # Only after they are handled: unrouting first lets Playwright handle them itself.
+        self.page.unroute(self.url)
+
+    def fail(self, status: int | None) -> None:
+        """Answer the held requests with an error: ``status`` (e.g. 404), or a network
+        error (no answer at all) when ``status`` is None."""
+        for route in self.routes:
+            if status is None:
+                route.abort()
+            else:
+                route.fulfill(status=status, json={"detail": "Not found"})
+        self.page.unroute(self.url)
 
 
 @dataclass

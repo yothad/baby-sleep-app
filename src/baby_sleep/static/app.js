@@ -1046,9 +1046,11 @@ async function openMain() {
   for (const id of PARENT_ONLY_TODAY) $(id).hidden = !parent;
   drawBigLinks(state.status?.is_sleeping);
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
+  // Before the status, not after it: from the first moment on a newly selected baby, the
+  // previous baby's card must be out of sight and out of reach (#257).
+  refreshInviteCard(); // parents only (it checks)
   await refreshStatus();
   if (parent) syncTaps(); // taps kept on the phone while offline go now (#26)
-  refreshInviteCard(); // parents only (it checks)
   refreshUnread(); // "n new comments" (#20)
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30); parents only (it checks)
 }
@@ -2101,17 +2103,27 @@ function onPromptAdd() {
   openManual(null, p);
 }
 
+/** The invite card on Today, from the selected baby's members (parents only). Only the
+ *  newest call for the baby still selected may touch the card, its "pending" state or
+ *  state.members: a late answer (or error) for the baby shown before a switch, or from an
+ *  older call, changes nothing (#257, like startRequest's other answers, #88/#89). */
 async function refreshInviteCard() {
   const card = $("invite-card");
-  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) { card.hidden = true; return; }
+  const stale = startRequest("inviteCard");
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) {
+    card.classList.remove("pending"); card.hidden = true; return;
+  }
   // While this baby's members load, a card on screen stays invisible but keeps its space
   // (CSS: `.nudge.pending`): hiding it for that moment moved the big button down and back
   // up on a baby switch (#108). It can't be tapped while invisible.
   card.classList.add("pending");
-  try { state.members = await api(babyPath("/members")); } catch { card.hidden = true; return; }
-  finally { card.classList.remove("pending"); }
+  let m;
+  try { m = await api(babyPath("/members")); }
+  catch { if (!stale()) { card.classList.remove("pending"); card.hidden = true; } return; }
+  if (stale()) return;
+  state.members = m;
+  card.classList.remove("pending");
   card.hidden = true;
-  const m = state.members;
   const parents = m.members.filter((x) => x.role === "parent").length;
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
   const partnerInvited = m.invitations.some((i) => i.role === "parent");

@@ -43,10 +43,10 @@ import enum
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import case, func, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
@@ -245,6 +245,105 @@ def rate_limits_in(error: str) -> Counter[str]:
     return Counter(name.lower() for name in RATE_LIMIT_ERROR.findall(error))
 
 
+@dataclass(frozen=True)
+class ModelUse:
+    """One model's LLM use in a period: answers that used it, and their tokens."""
+
+    model: str
+    calls: int
+    input_tokens: int
+    output_tokens: int
+
+    @property
+    def tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+
+def llm_use_by_model(db: Session, since: datetime, until: datetime) -> list[ModelUse]:
+    """LLM calls and tokens per model, from ``since`` up to but not including ``until``.
+
+    The one place that says what an LLM call is: a row of ``llm_calls`` **with a model**
+    (rows without one are FAQ, cache and data answers, which called no LLM). Shared by
+    this report and by the daily collector of the project dashboards (#382), so the two
+    can't count differently. It reads four columns only (``created_at``, ``model``,
+    ``input_tokens``, ``output_tokens``) and returns totals per model, never a row: the
+    collector runs it on production with a login that may read nothing else.
+    """
+    rows = db.execute(
+        select(
+            LLMCall.model,
+            func.count(LLMCall.model),
+            func.coalesce(func.sum(LLMCall.input_tokens), 0),
+            func.coalesce(func.sum(LLMCall.output_tokens), 0),
+        )
+        .where(
+            LLMCall.model.is_not(None),  # no model = no LLM call (FAQ, cache, data)
+            LLMCall.created_at >= since,
+            LLMCall.created_at < until,
+        )
+        .group_by(LLMCall.model)
+        .order_by(LLMCall.model)
+    ).all()
+    return [ModelUse(str(model), int(calls), int(i), int(o)) for model, calls, i, o in rows]
+
+
+# RATE_LIMIT_ERROR as Postgres writes it (the same pattern; ``regexp_matches`` returns the
+# provider name of each refusal). tests/test_usage.py compares the two on the same texts.
+RATE_LIMIT_ERROR_SQL = text(
+    "SELECT t.created_at, lower(m.found[1]), count(*)"
+    " FROM chat_traces AS t,"
+    " regexp_matches(t.error, :pattern, 'g') AS m (found)"
+    " WHERE t.error LIKE '%(429)%' AND t.created_at >= :since AND t.created_at < :until"
+    " GROUP BY t.created_at, lower(m.found[1])"
+    " ORDER BY t.created_at"
+)
+
+
+def rate_limit_errors(
+    db: Session, since: datetime, until: datetime
+) -> list[tuple[datetime, Counter[str]]]:
+    """The 429 refusals in ``chat_traces.error`` from ``since`` up to, not including, ``until``.
+
+    One entry per moment a trace with at least one was written: that time and the
+    refusals per provider. Shared with the collector (#382), which runs it on **staging
+    only**: the table holds parents' chat text, and the production login gets no right
+    on it.
+
+    On Postgres the text is matched **in the database** and only the provider's name and
+    a count come back, so an error text (which may quote a provider's answer) never
+    leaves the database (#382, security review). On SQLite, which has no such function,
+    the few texts are read and matched here with the same pattern (``rate_limits_in``).
+    """
+    found: dict[datetime, Counter[str]] = {}
+    if db.get_bind().dialect.name == "postgresql":
+        rows = db.execute(
+            RATE_LIMIT_ERROR_SQL,
+            {"pattern": RATE_LIMIT_ERROR.pattern, "since": since, "until": until},
+        ).all()
+        for created_at, provider, refusals in rows:
+            found.setdefault(created_at.astimezone(UTC), Counter())[provider] += int(refusals)
+        return sorted(found.items())
+    texts = db.execute(
+        select(ChatTrace.created_at, ChatTrace.error)
+        .where(
+            ChatTrace.error.contains("(429)"),
+            ChatTrace.created_at >= since,
+            ChatTrace.created_at < until,
+        )
+        .order_by(ChatTrace.created_at)
+    ).all()
+    for created_at, error in texts:
+        counts = rate_limits_in(error or "")
+        if counts:
+            found.setdefault(created_at, Counter()).update(counts)
+    return sorted(found.items())
+
+
+def postgres_database_size(db: Session) -> int:
+    """The size of the connected Postgres database in bytes (what Supabase counts)."""
+    return int(db.scalar(text("SELECT pg_database_size(current_database())")) or 0)
+
+
 class UsageService:
     """Builds the usage report from one database session. Read-only."""
 
@@ -266,9 +365,12 @@ class UsageService:
         size on SQLite (a local stand-in; 0 for an in-memory database)."""
         bind = self.db.get_bind()
         if bind.dialect.name == "postgresql":
-            size = self.db.scalar(text("SELECT pg_database_size(current_database())"))
             return UsageLine(
-                "Database", "size (Postgres)", int(size or 0), DATABASE_LIMIT_BYTES, "bytes"
+                "Database",
+                "size (Postgres)",
+                postgres_database_size(self.db),
+                DATABASE_LIMIT_BYTES,
+                "bytes",
             )
         path = bind.engine.url.database
         size = Path(path).stat().st_size if path and path != ":memory:" else 0
@@ -280,42 +382,20 @@ class UsageService:
         """Calls, tokens and rate-limit errors per provider, today and this month (UTC)."""
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         month_start = day_start.replace(day=1)
-        is_today = LLMCall.created_at >= day_start
-        tokens = LLMCall.input_tokens + LLMCall.output_tokens
-        rows = self.db.execute(
-            select(
-                LLMCall.model,
-                func.count(),
-                func.coalesce(func.sum(tokens), 0),
-                func.coalesce(func.sum(case((is_today, 1), else_=0)), 0),
-                func.coalesce(func.sum(case((is_today, tokens), else_=0)), 0),
-            )
-            .where(
-                LLMCall.model.is_not(None),  # no model = no LLM call (FAQ, cache, data)
-                LLMCall.created_at >= month_start,
-                LLMCall.created_at <= now,
-            )
-            .group_by(LLMCall.model)
-        ).all()
+        # "Up to now", the row written this very microsecond included.
+        until = now + timedelta(microseconds=1)
 
         # provider → [calls today, tokens today, calls month, tokens month,
         #             429s today, 429s month]
         totals: dict[str, list[int]] = {p: [0] * 6 for p in self._configured_providers()}
-        for model, calls_m, tokens_m, calls_d, tokens_d in rows:
-            t = totals.setdefault(provider_for(model, self.settings), [0] * 6)
-            for i, n in enumerate((calls_d, tokens_d, calls_m, tokens_m)):
-                t[i] += int(n)
+        for first_index, since in ((0, day_start), (2, month_start)):
+            for use in llm_use_by_model(self.db, since, until):
+                t = totals.setdefault(provider_for(use.model, self.settings), [0] * 6)
+                t[first_index] += use.calls
+                t[first_index + 1] += use.tokens
 
-        # Rate-limit errors: few rows, so the text is matched here rather than in SQL.
-        errors = self.db.execute(
-            select(ChatTrace.created_at, ChatTrace.error).where(
-                ChatTrace.error.contains("(429)"),
-                ChatTrace.created_at >= month_start,
-                ChatTrace.created_at <= now,
-            )
-        ).all()
-        for created_at, error in errors:
-            for provider, n in rate_limits_in(error or "").items():
+        for created_at, counts in rate_limit_errors(self.db, month_start, until):
+            for provider, n in counts.items():
                 t = totals.setdefault(provider, [0] * 6)
                 t[5] += n
                 if created_at >= day_start:
