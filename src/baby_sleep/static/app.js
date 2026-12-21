@@ -3,7 +3,7 @@
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
-import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
+import { TapQueue, DroppedTaps, projectStatus, statusAfterSync, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings } from "/todaybars.js";
 import { noonUtc, typicalLine } from "/shared.js";
@@ -1064,15 +1064,16 @@ function drawBigLinks(asleep) {
 // for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
 const STATUS_RETRY_MS = 5000;
 /** Load the selected baby's status, then draw the button, and load the bars. ``auto``: this
- *  is the automatic retry, which doesn't schedule another one. */
-async function refreshStatus({ auto = false } = {}) {
+ *  is the automatic retry, which doesn't schedule another one. ``quiet``: a failure (and its
+ *  retry's) shows no error toast, so the caller's own toast stays (a dropped tap's, #263). */
+async function refreshStatus({ auto = false, quiet = false } = {}) {
   stopStatusRetry();
   const stale = startRequest("status");
   let status;
   try { status = await api(babyPath("/sleep/status")); }
   catch (e) {
     if (stale()) return;
-    toast(e.message);
+    if (!quiet) toast(e.message);
     // Offline or failing: no bars (#311). The button still works: it queues the tap (#26).
     state.todayBars = null;
     drawTodayBars();
@@ -1087,7 +1088,7 @@ async function refreshStatus({ auto = false } = {}) {
     showStatusFailed();
     // Only while the main screen is shown: show() for another screen cancels the retry,
     // but it may have run before this answer arrived (review on #107).
-    if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
+    if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true, quiet }); }, STATUS_RETRY_MS);
     return;
   }
   // Never keep another baby's status: the big button acts on state.status (#89).
@@ -1739,9 +1740,14 @@ async function syncTaps() {
   renderSyncStatus();
   if (result.waiting) scheduleSync(); else sync.delayMs = 0;
   if (!result.sent.length && !result.dropped.length) return;
-  if (state.baby && !$("view-main").hidden) await refreshStatus();
-  // After the reload, whose own error toast would otherwise replace this one.
+  // The status on screen may come from a tap just dropped: never kept, also when the reload
+  // fails (#263; access ended: 404, or no connection).
+  if (state.baby) state.status = statusAfterSync(state.status, state.baby.id, result);
   const dropped = result.dropped.at(-1);
+  // Quiet: the drop toast below says what happened; a "Baby not found" from the reload, or
+  // from its retry 5 s later, would replace it.
+  if (state.baby && !$("view-main").hidden) await refreshStatus({ quiet: Boolean(dropped) });
+  // After the reload, whose own error toast would otherwise replace this one.
   if (dropped) toast(t(`sync.dropped.${dropped.kind}`), null, 8000);
   else if (!result.waiting) toast(t("sync.done"));
 }
