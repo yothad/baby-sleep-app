@@ -169,9 +169,10 @@ class InteractionRow(_Row):
 class InteractionSource:
     """New sign-ups, active people and interactions of one environment, per UTC day.
 
-    Every day of the window gets a row, zeros included: the database always answers, so
-    a day with nothing is a real zero, and the 7-day count needs a point on a day when
-    nobody did anything.
+    Every finished day of the window gets a row, zeros included (today, UTC, gets none:
+    the functions return finished days only): the database always answers, so a day with
+    nothing is a real zero, and the 7-day count needs a point on a day when nobody did
+    anything.
     """
 
     table = "interaction_daily"
