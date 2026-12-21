@@ -52,6 +52,12 @@ def admin_fixture() -> Iterator[psycopg.Connection]:
     """A superuser connection to a test database with no ``metrics`` schema."""
     with psycopg.connect(libpq_url(), autocommit=True) as conn:
         conn.execute(f"DROP SCHEMA IF EXISTS {METRICS_SCHEMA} CASCADE")
+        # As in a real database (and on Supabase), every login may look inside `public`;
+        # what it can read there is decided table by table. Set here so that the login
+        # tests don't depend on what an earlier test of this worker did to the schema
+        # (a `public` recreated by CREATE SCHEMA has no such right, and then "refused on
+        # public" would pass for the wrong reason, and a granted read would fail).
+        conn.execute("GRANT USAGE ON SCHEMA public TO PUBLIC")
         yield conn
         conn.execute(f"DROP SCHEMA IF EXISTS {METRICS_SCHEMA} CASCADE")
 

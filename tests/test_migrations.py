@@ -75,6 +75,12 @@ def db_url(tmp_path: Path) -> Iterator[str]:
     def wipe() -> None:
         with engine.begin() as c:
             c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+            # A schema made by CREATE SCHEMA has no rights for anyone but its owner, while
+            # the `public` schema of a real database (and of Supabase) lets every login
+            # look inside it. Without this line the database is left unlike a real one
+            # for every later test of this worker: the tests of the project-metrics logins
+            # (non-superusers) were then refused on `public` itself (#382).
+            c.execute(text("GRANT USAGE ON SCHEMA public TO PUBLIC"))
 
     wipe()
     yield url
