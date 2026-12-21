@@ -98,41 +98,5 @@ WHERE n.nspname NOT LIKE 'pg\_%' AND has_schema_privilege('metrics_reader', n.oi
 UNION ALL
 SELECT current_database(), '(any new schema)', '', 'CREATE'
 WHERE has_database_privilege('metrics_reader', current_database(), 'CREATE')
--- (#383) A function that runs with its owner's rights (SECURITY DEFINER) and that the
--- login may call can read what its owner can. Expected: only the three of
--- `metrics_counts`, which return counts.
-UNION ALL
-SELECT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), 'EXECUTE (runs as its owner)'
-FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE p.prosecdef
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-  AND has_schema_privilege('metrics_reader', n.oid, 'USAGE')
-  AND has_function_privilege('metrics_reader', p.oid, 'EXECUTE')
-  AND NOT (n.nspname = 'metrics_counts'
-           AND p.proname IN ('version', 'interaction_daily', 'chat_answers'))
--- (#383) Anyone but their owner and the login who may call the counting functions (PUBLIC
--- is every login, and so Supabase's `anon` and `authenticated`).
-UNION ALL
-SELECT 'metrics_counts', p.proname,
-       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END,
-       'EXECUTE (someone else may call it)'
-FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a
-WHERE n.nspname = 'metrics_counts' AND a.privilege_type = 'EXECUTE'
-  AND a.grantee <> p.proowner
-  AND a.grantee <> (SELECT oid FROM pg_roles WHERE rolname = 'metrics_reader')
--- (#383) A counting function that is missing, doesn't run as its owner or has no empty
--- search_path.
-UNION ALL
-SELECT 'metrics_counts', f.name, '', 'MISSING or not as created'
-FROM (VALUES ('version'), ('interaction_daily'), ('chat_answers')) AS f (name)
-WHERE NOT EXISTS (
-    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'metrics_counts' AND p.proname = f.name AND p.prosecdef
-      AND p.proconfig @> ARRAY['search_path=""'])
--- (#383) A group the login is a member of: it could take that group's rights.
-UNION ALL
-SELECT '(role)', g.rolname::text, '', 'MEMBER OF'
-FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
-WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = 'metrics_reader')
+-- COUNTS CHECK FILE: the command inserts reader_check_counts.sql here.
 ORDER BY 1, 2, 3, 4;

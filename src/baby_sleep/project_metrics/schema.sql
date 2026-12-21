@@ -163,7 +163,8 @@ INSERT INTO metrics.schema_version (version) VALUES (4) ON CONFLICT (version) DO
 
 -- Version 5 (#383): how the app is used, the "4. User interaction" dashboard
 -- (docs/PROJECT_METRICS.md, "User interaction"). Counted inside each app database; only
--- these counts leave it. No id of a user or a baby, no time of day, no text.
+-- these counts leave it, for finished UTC days only. No id of a user or a baby, no time
+-- of day, no text.
 
 -- One row per UTC day and environment, days with nothing included (all zeros). A count
 -- of people is named for what it counts, never "users" (the privacy test).

@@ -29,9 +29,8 @@ from baby_sleep.project_metrics.app_usage import AppDatabase
 from baby_sleep.project_metrics.logins import (
     COLLECTOR_ROLE,
     GRAFANA_ROLE,
-    READER_CHECK_MARKER,
     READER_ROLE,
-    READER_SQL,
+    reader_check_sql,
     reader_setup_sql,
     scram_sha256_verifier,
     staging_setup_sql,
@@ -176,8 +175,8 @@ class Readers:
         return AppDatabase(environment, url)  # type: ignore[arg-type]
 
     def check_query(self, environment: str) -> str:
-        sql = READER_SQL[environment].read_text()  # type: ignore[index]
-        return sql[sql.index(READER_CHECK_MARKER) :].replace(READER_ROLE, self.role(environment))
+        sql = reader_check_sql(environment)  # type: ignore[arg-type]
+        return sql.replace(READER_ROLE, self.role(environment))
 
     def beyond_the_list(self, conn: psycopg.Connection, environment: str) -> list[tuple[Any, ...]]:
         """The check query's rows for one login. Production and staging are one database

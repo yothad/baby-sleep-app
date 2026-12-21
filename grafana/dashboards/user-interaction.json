@@ -1,7 +1,7 @@
 {
   "uid": "bsp-user-interaction",
   "title": "4. User interaction",
-  "description": "How the app is used per UTC day: new sign-ups, active people, interactions by kind and chat use (#383). Production first; the Environment switch at the top shows staging (dev). Definitions: docs/PROJECT_METRICS.md, User interaction. Data: staging's metrics schema, written daily at about 06:10 UTC by the Project metrics workflow; only counts are stored. Small numbers describe known people: for Yotam only, never shared.",
+  "description": "How the app is used per UTC day: new sign-ups, active people, interactions by kind and chat use (#383). Production first; the Environment switch at the top shows staging (dev). Definitions: docs/PROJECT_METRICS.md, User interaction. Data: staging's metrics schema, written daily at about 06:10 UTC by the Project metrics workflow; only counts are stored. Finished days only: the last day shown is yesterday (UTC). Small numbers describe known people: for Yotam only, never shared.",
   "tags": [
     "baby-sleep",
     "project-metrics"
@@ -529,7 +529,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Chat answers per day, by step",
-      "description": "The chatbot's answers per UTC day, by the step that gave them (llm_calls.step, as the chatbot's code names it). An emergency answer is counted under chat, never shown by itself. A day with no answer has no bar.",
+      "description": "The chatbot's answers per UTC day, by the step that gave them (llm_calls.step, as the chatbot's code names it). An emergency answer is counted under chat, not as a step of its own. A day with no answer has no bar.",
       "gridPos": {
         "h": 9,
         "w": 12,

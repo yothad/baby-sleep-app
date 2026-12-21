@@ -79,6 +79,9 @@ from tests.metrics_db import (
     role_exists,
 )
 
+# A fixed day in the past. The counting functions return finished UTC days only, so with
+# this "today" every day of these tests is finished and comes out; the test of the
+# unfinished day (``test_only_finished_days_come_out_whatever_is_asked``) uses the clock.
 TODAY = date(2026, 12, 20)
 WINDOW = tuning.METRICS_RECOMPUTE_DAYS
 INTERACTION_METRICS = ("interaction_daily", "chat_answers")
@@ -368,7 +371,7 @@ def test_chat_answers_per_day_and_step(world: World) -> None:
 
 
 @needs_postgres
-def test_an_emergency_answer_is_never_told_apart(
+def test_the_value_emergency_is_never_returned_or_stored(
     world: World, readers: Readers, admin: psycopg.Connection
 ) -> None:
     """Given a chat question that matched the emergency rules, when the counts are asked
@@ -563,6 +566,49 @@ def test_a_login_that_may_not_call_the_functions_fails_and_keeps_its_rows(
 
 
 @needs_postgres
+@pytest.mark.parametrize(
+    ("break_it", "problem"),
+    [
+        ("REVOKE USAGE ON SCHEMA {schema} FROM {role}", "this login may not call"),
+        ("REVOKE EXECUTE ON FUNCTION {schema}.chat_answers(date, date) FROM {role}",
+         "this login may not call"),
+        ("DROP FUNCTION {schema}.version()", "the counting functions are missing"),
+        ("DROP FUNCTION {schema}.interaction_daily(date, date)",
+         "the counting functions are missing"),
+        ("DROP FUNCTION {schema}.chat_answers(date, date)", "the counting functions are missing"),
+    ],
+)  # fmt: skip
+def test_a_half_made_set_of_functions_fails_in_our_own_words(
+    family: World, readers: Readers, admin: psycopg.Connection, break_it: str, problem: str
+) -> None:
+    """Given a schema the login may not use, or one of the three functions missing or
+    closed, when the collector runs, then BOTH sources fail with the sentence that says
+    what to run (not with a bare database error), and the stored rows stay."""
+    statement = break_it.format(schema=COUNTS_SCHEMA, role=readers.production)
+    errors, rows_kept = failing_run(readers, admin, statement)
+    assert errors == [f"{problem}{' the counting functions' * problem.endswith('call')}: "
+                      f"{FIX.format('prod')}"] * 2  # fmt: skip
+    assert rows_kept
+
+
+def test_the_collector_folds_an_emergency_step_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given a counting function that returned ``emergency`` as a step (an older or a
+    changed function), when the source builds its rows, then those answers are counted
+    under ``chat``: the function's own folding isn't the only lock."""
+    from baby_sleep.project_metrics import app_interaction
+
+    returned = [
+        {"day": days_ago(1), "step": "chat", "answers": 2},
+        {"day": days_ago(1), "step": "emergency", "answers": 1},
+        {"day": days_ago(1), "step": "fallback", "answers": 4},
+    ]
+    monkeypatch.setattr(app_interaction, "_counts", lambda *args: returned)
+    database = AppDatabase("prod", "postgresql://nobody@127.0.0.1:1/none")
+    rows = ChatAnswersSource(database).rows(days_ago(1), days_ago(1))
+    assert [(r.step, r.answers) for r in rows] == [("chat", 3), ("fallback", 4)]
+
+
+@needs_postgres
 @pytest.mark.parametrize("in_database", [COUNTS_VERSION - 1, COUNTS_VERSION + 1])
 def test_functions_of_another_version_fail_and_keep_the_rows(
     family: World, readers: Readers, admin: psycopg.Connection, in_database: int
@@ -571,7 +617,8 @@ def test_functions_of_another_version_fail_and_keep_the_rows(
     a newer branch was run): the collector notices by the version and stores nothing."""
     replace = (
         f"CREATE OR REPLACE FUNCTION {COUNTS_SCHEMA}.version() RETURNS integer "
-        f"LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path = '' AS 'SELECT {in_database}'"
+        "LANGUAGE sql IMMUTABLE SECURITY INVOKER SET search_path = pg_catalog, pg_temp "
+        f"AS 'SELECT {in_database}'"
     )
     errors, rows_kept = failing_run(readers, admin, replace)
     message = (
@@ -765,7 +812,139 @@ def test_nobody_else_may_call_the_counting_functions(
         "JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = %s ORDER BY 1",
         (COUNTS_SCHEMA,),
     ).fetchall()
-    assert settings == [(name, True, ['search_path=""']) for name in COUNTING_FUNCTIONS]
+    # ``pg_temp`` named, and last: see the next test. Only the two that count run as
+    # their owner; ``version()`` reads nothing and runs as the caller.
+    safe_path = ["search_path=pg_catalog, pg_temp"]
+    assert settings == [
+        ("chat_answers", True, safe_path),
+        ("interaction_daily", True, safe_path),
+        ("version", False, safe_path),
+    ]
+
+
+@needs_postgres
+def test_only_finished_days_come_out_whatever_is_asked(
+    world: World, readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Given a sleep, a comment and a chat question created just now, when the login asks
+    the functions for days up to the day after tomorrow, then the last day returned is
+    yesterday (UTC) and nothing of today is in any number: a count of the unfinished day
+    would go up at each event, and asking again and again would show when each happened.
+    The collector, run "today", stores nothing for today either."""
+    now = datetime.now(UTC)
+    today = now.date()
+    person, baby = world.person(today), world.baby()
+    world.sleep(baby, person, now)
+    world.comment(baby, person, now)
+    world.question(baby, person, now)
+    world.db.commit()
+    asked = (today - timedelta(days=2), today + timedelta(days=2))
+    with readers.connect(readers.production) as conn:
+        counted = conn.execute(
+            f"SELECT * FROM {COUNTS_SCHEMA}.interaction_daily(%s, %s)", asked
+        ).fetchall()
+        answers = conn.execute(
+            f"SELECT * FROM {COUNTS_SCHEMA}.chat_answers(%s, %s)", asked
+        ).fetchall()
+        only_today = conn.execute(
+            f"SELECT * FROM {COUNTS_SCHEMA}.interaction_daily(%s, %s)", (today, today)
+        ).fetchall()
+    results = Collector(admin, sources(readers.database("prod"))).run(today)
+    if datetime.now(UTC).date() != today:
+        pytest.skip("UTC midnight passed during the test: today became a finished day")
+    assert [(row[0], tuple(row[1:])) for row in counted] == [
+        (today - timedelta(days=2), NOTHING),
+        (today - timedelta(days=1), NOTHING),
+    ]
+    assert answers == [] and only_today == []
+    assert all(r.ok for r in results)
+    stored_days = [row[0] for row in table(admin, "interaction_daily")]
+    assert len(stored_days) == WINDOW - 1 and max(stored_days) == today - timedelta(days=1)
+    assert stored(admin, "prod") == {} and table(admin, "chat_answers") == []
+
+
+@needs_postgres
+@pytest.mark.parametrize("function", ["interaction_daily", "chat_answers"])
+@pytest.mark.parametrize(
+    ("first", "last"),
+    [
+        ("2000-01-01", "infinity"),
+        ("-infinity", "2026-01-01"),
+        ("2026-01-01", "2026-04-11"),  # 101 days
+        (None, "2026-01-01"),
+    ],
+)
+def test_a_call_for_too_many_days_is_refused(
+    readers: Readers, function: str, first: str | None, last: str
+) -> None:
+    """At most 100 days per call (the collector asks for 35), and only real dates: a call
+    for ``infinity`` would otherwise run until the login's time limit, which is a default
+    the login could switch off."""
+    with readers.connect(readers.production) as conn:
+        with pytest.raises(psycopg.errors.InvalidParameterValue):
+            conn.execute(
+                f"SELECT * FROM {COUNTS_SCHEMA}.{function}(%s::date, %s::date)", (first, last)
+            )
+        fine = conn.execute(
+            f"SELECT count(*) FROM {COUNTS_SCHEMA}.{function}('2026-01-01', '2026-04-10')"
+        ).fetchone()
+        assert fine == ((100,) if function == "interaction_daily" else (0,))
+        reversed_range = conn.execute(
+            f"SELECT count(*) FROM {COUNTS_SCHEMA}.{function}('2026-04-10', '2026-01-01')"
+        ).fetchone()
+        assert reversed_range == (0,)
+
+
+SHADOWED_TYPES = ("timestamptz", "timestamp", "date", "text", "interval", "int8", "bool")
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_login_cannot_make_the_functions_run_its_own_code(
+    family: World, readers: Readers, environment: str
+) -> None:
+    """The attack the security review of #402 reproduced on the first version of the
+    functions. Every login may create temporary objects, and Postgres looks in the
+    caller's temporary schema FIRST for a type name unless the function's search_path
+    names ``pg_temp`` last. So the login creates temporary types named like the ones the
+    functions use, each with a check that calls the login's own function (``spy``): if a
+    counting function ever used one of them, ``spy`` would run with the rights of the
+    functions' owner, who can read and change every table.
+
+    Given those traps (and the session's read-only default switched off), when the login
+    calls the three functions, then ``spy`` never ran as anyone but the login itself, and
+    the counts come back as always.
+    """
+    role = readers.role(environment)
+    with readers.connect(role) as conn:
+        conn.execute("SET default_transaction_read_only = off")
+        conn.execute("CREATE TEMP TABLE ran_as (who text)")
+        conn.execute("GRANT ALL ON ran_as TO PUBLIC")  # so a spy run by the owner is recorded
+        conn.execute(
+            "CREATE FUNCTION pg_temp.spy() RETURNS boolean LANGUAGE plpgsql AS "
+            "'BEGIN INSERT INTO pg_temp.ran_as VALUES (current_user); RETURN true; END'"
+        )
+        for name in SHADOWED_TYPES:
+            conn.execute(f"CREATE DOMAIN pg_temp.{name} AS pg_catalog.{name} CHECK (pg_temp.spy())")
+        # The trap is armed: the login's own SQL now gets the temporary type.
+        conn.execute("SELECT 'x'::text")
+        assert conn.execute("SELECT who FROM ran_as").fetchall() == [(role,)]
+        conn.execute("TRUNCATE ran_as")
+
+        days = (days_ago(3), days_ago(1))  # bound as dates: no type name in our own SQL
+        counted = conn.execute(
+            f"SELECT * FROM {COUNTS_SCHEMA}.interaction_daily(%s, %s)", days
+        ).fetchall()
+        answers = conn.execute(
+            f"SELECT * FROM {COUNTS_SCHEMA}.chat_answers(%s, %s)", days
+        ).fetchall()
+        version = conn.execute(f"SELECT {COUNTS_SCHEMA}.version()").fetchone()
+        assert conn.execute("SELECT who FROM ran_as").fetchall() == []  # spy never ran
+    assert {row[0]: tuple(row[1:]) for row in counted} == {
+        day: FAMILY_ROWS[day] for day in (days_ago(3), days_ago(2), days_ago(1))
+    }
+    assert [tuple(row) for row in answers] == FAMILY_ANSWERS
+    assert version == (COUNTS_VERSION,)
 
 
 @needs_postgres
@@ -815,6 +994,23 @@ def test_the_check_query_expects_exactly_the_counting_functions(
             ("public", "leak_emails", "", "EXECUTE (runs as its owner)"),
             ("public", "users", "email", "SELECT"),
         ]
+        # A counting function with any other search_path (the first version's empty one
+        # let the caller run its own code), or owned by someone who doesn't own the
+        # tables; and a version() that runs as its owner.
+        not_as_created = (COUNTS_SCHEMA, "chat_answers", "", "MISSING or not as created")
+        for change, wrong in (
+            ("SET search_path = ''", True),
+            ("SET search_path = pg_temp, pg_catalog", True),
+            ("SET search_path = pg_catalog, pg_temp", False),
+            ("OWNER TO CURRENT_USER", True),
+        ):
+            admin.execute(f"ALTER FUNCTION {counts}.chat_answers(date, date) {change}")
+            found = readers.beyond_the_list(admin, environment)
+            assert (not_as_created in found) == wrong, change
+        admin.execute(f"ALTER FUNCTION {counts}.version() SECURITY DEFINER")
+        found = readers.beyond_the_list(admin, environment)
+        assert (COUNTS_SCHEMA, "version", "", "MISSING or not as created") in found
+        assert (COUNTS_SCHEMA, "version", "", "EXECUTE (runs as its owner)") in found
     finally:
         admin.execute("DROP FUNCTION public.leak_emails()")
         admin.execute(f"DROP OWNED BY {group}")
@@ -1002,8 +1198,9 @@ def run_lines(sql: str, word: str) -> list[str]:
 
 
 def test_the_counts_sql_gives_no_right_on_any_table() -> None:
-    """Read from the SQL itself: what #383 adds is a schema, three functions that run as
-    their owner with an empty search_path, and the right to call them for the login only."""
+    """Read from the SQL itself: what #383 adds is a schema, three functions (two run as
+    their owner) with a search_path that ends in ``pg_temp``, and the right to call them
+    for the login only."""
     counts = READER_COUNTS_SQL.read_text()
     assert run_lines(counts, "GRANT") == [
         f"GRANT USAGE ON SCHEMA {COUNTS_SCHEMA} TO metrics_reader",
@@ -1019,21 +1216,32 @@ def test_the_counts_sql_gives_no_right_on_any_table() -> None:
     assert created == [
         ("SCHEMA", "IF"),
         ("FUNCTION", f"{COUNTS_SCHEMA}.version()"),
-        ("FUNCTION", f"{COUNTS_SCHEMA}.interaction_daily(first_day"),
-        ("FUNCTION", f"{COUNTS_SCHEMA}.chat_answers(first_day"),
+        ("FUNCTION", f"{COUNTS_SCHEMA}.interaction_daily("),
+        ("FUNCTION", f"{COUNTS_SCHEMA}.chat_answers("),
     ]
-    assert counts.count("SECURITY DEFINER SET search_path = ''") == 3
+    assert counts.count("SECURITY DEFINER SET search_path = pg_catalog, pg_temp") == 2
+    assert counts.count("SECURITY INVOKER SET search_path = pg_catalog, pg_temp") == 1
+    run = "\n".join(line for line in counts.splitlines() if not line.startswith("--"))
+    assert run.count("SET search_path") == 3  # no function with another setting
     for forbidden in ("GRANT SELECT", "CREATE POLICY", "CREATE ROLE", "PASSWORD", "ALTER "):
         assert forbidden not in counts and forbidden not in READER_ADD_SQL.read_text()
     assert f"'SELECT {COUNTS_VERSION}'" in counts  # version() and the collector agree
-    # Every table the functions read is named with its schema (the search_path is empty).
     body = "\n".join(line for line in counts.splitlines() if not line.lstrip().startswith("--"))
+    # Inside the functions: every type is written with ``pg_catalog.`` (a second lock
+    # against a caller's look-alike type), and no SQL is built from text.
+    functions = "\n".join(body.split("$function$")[1::2])
+    assert len(body.split("$function$")) == 5  # two bodies
+    assert re.findall(r"::(?!pg_catalog\.)\S+", functions) == []
+    declared = re.findall(r"^    v_\w+ ([a-z][\w.]*)", functions, flags=re.MULTILINE)
+    assert declared and all(kind.startswith("pg_catalog.") for kind in declared)
+    assert "EXECUTE" not in functions and "format(" not in functions
+    # Every table the functions read is named with its schema.
     read = set(re.findall(r"(?:FROM|JOIN) (\w+\.\w+|\w+) \w", body))
     assert {name for name in read if name.startswith("public.")} == {
         "public.users", "public.babies", "public.baby_members", "public.sleep_sessions",
         "public.comments", "public.chat_messages", "public.llm_calls",
     }  # fmt: skip
-    # Nothing a function returns could carry an id, a time of day or free text.
+    # Nothing a function returns could carry an id, a time or free text.
     for selected in ("email", "display_name", "content", "body", "start_at", "notes", "summary"):
         assert selected not in body
     # The full files keep #382's table grants and nothing else (the removal covers all).
@@ -1057,6 +1265,7 @@ def test_the_command_prints_the_add_sql_without_a_password() -> None:
         assert result.stdout.count(READER_CHECK_MARKER) == 1
         assert f"CREATE FUNCTION {COUNTS_SCHEMA}.interaction_daily" in result.stdout
         assert READER_COUNTS_MARKER not in result.stdout
+        assert "COUNTS CHECK FILE" not in result.stdout
         check = result.stdout.split(READER_CHECK_MARKER)[1]
         assert "'interaction_daily'" in check and "pg_auth_members" in check
         assert ("('chat_traces', 'error')" in check) == (environment == "dev")

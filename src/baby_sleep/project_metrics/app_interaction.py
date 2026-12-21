@@ -8,9 +8,10 @@ Per UTC day and environment (definitions: ``docs/PROJECT_METRICS.md``, "User int
 - **chat answers by step** (``metrics.chat_answers``, one row per day and step).
 
 **Only counts can leave an app database, and the database enforces it.** The counting is
-done by three functions that Yotam creates in each app database, in a schema of their own
+done by functions that Yotam creates in each app database, in a schema of their own
 (``metrics_counts``, SQL in ``reader_counts.sql``). They run with their owner's rights and
-return one line of counts per day. The collector's read-only login (``metrics_reader``,
+return one line of counts per finished UTC day (never today's, so that asking again and
+again can't show when each event happened). The collector's read-only login (``metrics_reader``,
 ``app_usage.AppDatabase``) may call them and has **no right on the tables they read**:
 it can't read a user, a baby, a sleep row, a comment or a chat message, whatever SQL it
 is given. User and baby ids exist only inside the functions.
@@ -50,16 +51,28 @@ COUNTS_VERSION = 1
 # What to run when a database's functions aren't the ones this code expects.
 _HOW_TO_FIX = "run the SQL of `baby-sleep metrics-reader-sql {environment} --add` in that project"
 
-_VERSION_SQL = text(
-    # ``to_regprocedure`` gives NULL for a function (or schema) that doesn't exist, where
-    # calling it would fail with a database message; so each case gets its own sentence.
+# The three functions, as ``to_regprocedure`` names them.
+_FUNCTIONS = ("version()", "interaction_daily(date, date)", "chat_answers(date, date)")
+# Asked in this order, so that no step can fail with a database message of its own:
+# asking about a function in a schema this login may not use, or about a function that
+# isn't there, is an error in Postgres rather than "no".
+_SCHEMA_SQL = text(
     f"""
-    SELECT to_regprocedure('{COUNTS_SCHEMA}.version()') IS NOT NULL AS found,
-           COALESCE(has_schema_privilege(current_user, '{COUNTS_SCHEMA}', 'USAGE')
-                    AND has_function_privilege(current_user, '{COUNTS_SCHEMA}.version()',
-                                               'EXECUTE'), false) AS allowed
-    WHERE to_regnamespace('{COUNTS_SCHEMA}') IS NOT NULL
+    SELECT to_regnamespace('{COUNTS_SCHEMA}') IS NOT NULL AS found,
+           COALESCE(has_schema_privilege(
+               current_user, to_regnamespace('{COUNTS_SCHEMA}')::oid, 'USAGE'), false) AS open
     """
+)
+_FUNCTIONS_SQL = text(
+    # ``to_regprocedure`` gives NULL for a function that doesn't exist, and
+    # ``has_function_privilege`` NULL for that NULL.
+    f"""
+    SELECT bool_and(f.id IS NOT NULL) AS found,
+           COALESCE(bool_and(has_function_privilege(current_user, f.id, 'EXECUTE')), false)
+               AS allowed
+    FROM (SELECT to_regprocedure('{COUNTS_SCHEMA}.' || name)::oid AS id
+          FROM unnest(CAST(:names AS text[])) AS name) AS f
+    """  # noqa: S608
 )
 INTERACTION_SQL = text(
     f"SELECT * FROM {COUNTS_SCHEMA}.interaction_daily("  # noqa: S608
@@ -78,17 +91,25 @@ class CountingFunctionsError(SourceError):
 def require_counting_functions(db: Session, environment: Environment) -> None:
     """Fail, in our own words, unless ``db`` has the counting functions this code expects.
 
-    Three cases, each a short message that is safe for the public log: the functions
-    aren't there (Yotam hasn't run the SQL in that project yet), this login may not call
-    them, or they are another version than ``COUNTS_VERSION`` (a definition changed in
-    the repository and the SQL wasn't run again, or the other way round).
+    Three cases, each a short message that is safe for the public log: the schema or
+    one of the three functions isn't there (Yotam hasn't run the SQL in that project
+    yet), this login may not use the schema or call one of them, or they are another
+    version than ``COUNTS_VERSION`` (a definition changed in the repository and the SQL
+    wasn't run again, or the other way round).
     """
     fix = _HOW_TO_FIX.format(environment=environment)
-    state = db.execute(_VERSION_SQL).one_or_none()
-    if state is None or not state.found:
-        raise CountingFunctionsError(f"the counting functions are missing: {fix}")
-    if not state.allowed:
-        raise CountingFunctionsError(f"this login may not call the counting functions: {fix}")
+    missing = CountingFunctionsError(f"the counting functions are missing: {fix}")
+    closed = CountingFunctionsError(f"this login may not call the counting functions: {fix}")
+    schema = db.execute(_SCHEMA_SQL).one()
+    if not schema.found:
+        raise missing
+    if not schema.open:
+        raise closed
+    functions = db.execute(_FUNCTIONS_SQL, {"names": list(_FUNCTIONS)}).one()
+    if not functions.found:
+        raise missing
+    if not functions.allowed:
+        raise closed
     version = db.execute(text(f"SELECT {COUNTS_SCHEMA}.version()")).scalar()
     if version != COUNTS_VERSION:
         raise CountingFunctionsError(
@@ -172,7 +193,10 @@ class InteractionSource:
 
 # Never stored as its own step: with two or three families, "one emergency answer on this
 # day" would be a health event of a known family (security review of #402). Counted as an
-# ordinary chat answer, by the function and again here.
+# ordinary chat answer, by the function and again here. This keeps the label out, not the
+# number: an emergency reply uses no LLM, so a day's chat answers minus its LLM calls
+# (``metrics.llm_usage``, #382) is still "emergency answers or all providers failed"
+# (docs/PROJECT_METRICS.md, "Chat answers by step").
 HIDDEN_STEP = "emergency"
 FOLDED_INTO = "chat"
 
