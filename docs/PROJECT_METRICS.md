@@ -7,7 +7,7 @@ The project dashboards in Grafana show how the **project** is running (agent tok
 Feature: #376, [PRD 0004](prd/0004-376-project-dashboards.md). Built in six slices; this page grows with each one.
 
 ```
-production DB ─┐  read-only login, totals per day only (#382; slice 5 adds more)
+production DB ─┐  read-only login, totals and counts per day only (#382, #383)
 staging DB    ─┤  read-only login (#382)
 Render API    ─┼─► daily collector (GitHub Actions, ~06:10 UTC, #380) ─► staging DB, schema `metrics`
 GitHub API    ─┘                                                               │ read-only login
@@ -51,7 +51,7 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
-- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), 5 since #383 (the user-interaction tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
 
 ### Code changes (dashboard 2)
 
@@ -166,7 +166,7 @@ How much of each **free tier** is used per UTC day, so none runs out by surprise
 
 **How the app databases are read** (PRD answer 6b, [decision 0020](decisions/0020-agents-see-production-counts.md)):
 
-- **Production:** the login `metrics_reader` may `SELECT` four columns of `llm_calls`: `created_at`, `model`, `input_tokens`, `output_tokens`. No other column (so never `user_id`, `baby_id` or `sources`), no other table, no write. Its SQL (`project_metrics/reader_production.sql`) adds the login, that grant, and one row-level-security policy on `llm_calls` for this login alone: the app's tables have row level security on with no policy, which hides every row from every login but the owner, so without the policy the grant would read nothing. No table, view or function is added.
+- **Production** (for the usage numbers; the user-interaction counts add more columns, listed under [User interaction](#user-interaction-dashboard-4)): the login `metrics_reader` may `SELECT` four columns of `llm_calls`: `created_at`, `model`, `input_tokens`, `output_tokens`. No other column (so never `user_id`, `baby_id` or `sources`), no other table, no write. Its SQL (`project_metrics/reader_production.sql`) adds the login, that grant, and one row-level-security policy on `llm_calls` for this login alone: the app's tables have row level security on with no policy, which hides every row from every login but the owner, so without the policy the grant would read nothing. No table, view or function is added.
 - **What is asked of production:** totals per day and model (`llm_use_by_model`), the database's size, and whether the login's policy is there. Never a row. A database's size needs no right on any table.
 - **What the production login could read, beyond what is asked** (the grant list is the limit, not the collector's code):
   - **Rows, not only totals.** The four columns of **every** `llm_calls` row: one line per chatbot answer with its time to the microsecond, its model and its token counts. No user, no baby, no text. With two or three families, the times show when someone used the chatbot, without saying who. Only the collector's code keeps to daily totals; the database doesn't enforce it.
@@ -180,7 +180,59 @@ How much of each **free tier** is used per UTC day, so none runs out by surprise
 - **Before production's counts are on a dashboard**, sharing is off in Grafana (snapshots and public links; Yotam's answer on #388).
 
 ### User interaction (dashboard 4)
-_Slice 5 (#383)._
+
+Are the first families using the app? Per UTC day and environment, `prod` shown first (the **Environment** switch at the top of the dashboard shows `dev`). Added in #383; the definitions were accepted by Yotam on 20 Dec 2026 and are his to change here. Code: `project_metrics/app_interaction.py`. Counted **inside** each app database by one query that returns a line of counts per day; user and baby ids are used only inside that query (to count distinct people and to leave the demo out) and are never returned, printed or stored.
+
+**The app records what people write, not what they look at.** There is no "last seen" time, so **someone who only opens the app is counted nowhere**: not as active, not as an interaction.
+
+Stored in `metrics.interaction_daily`, **one row per day and environment, days with nothing included** (all zeros): the database always answers, so a day with nothing is a real zero.
+
+- **New sign-ups** (`new_signups`) · accounts **created** that day (`users.created_at`) that **have signed in** (`users.auth_id` is set). An invited person whose row exists but who never signed in isn't counted. If they sign in later, they appear on the day the account was **created**, from the next run on, as long as that day is within the 35 recomputed days; a first sign-in more than 35 days after the account was made is never counted.
+- **Active people** (`active_people`) · distinct people who that day did at least one of:
+  - created a sleep row: started a sleep or added one (`sleep_sessions.created_by_id`, on the day of `created_at`);
+  - wrote a comment (`comments.author_id`);
+  - asked the chatbot (`chat_messages.user_id` where `role = 'user'`).
+- **Active people, 7 days** (`active_people_7d`) · distinct people active on that day **or on the 6 UTC days before it**, each counted once. Someone active on day 1 only is counted on days 1 to 7 and not on day 8.
+- **Sleeps logged** (`sleeps_logged`) · rows of `sleep_sessions` created that day, by the day the row was **created**, not the day of the sleep. **Not counted:** ending a sleep (WAKE UP), editing or deleting one. **A file import counts every imported sleep as logged on the day of the import**, so an import shows as a spike. A sleep logged and deleted before the next run is gone from the count.
+- **Comments written** (`comments_written`) · rows of `comments` created that day.
+- **Chat questions** (`chat_questions`) · rows of `chat_messages` with `role = 'user'` created that day.
+- **People who asked** (`chat_askers`) · distinct people who asked at least one chat question that day.
+
+Stored in `metrics.chat_answers`, one row per day, environment and **step**:
+
+- **Chat answers by step** (`answers`, `step`) · rows of `llm_calls` created that day, by `llm_calls.step`: the name the chatbot's code gives the step that answered. Today the chatbot writes `chat` (an answer), `fallback` and `emergency`; the ladder's steps (`data`, `faq`, `cache`, `rag`, `no_sources`) appear by themselves when the chatbot writes them. A step that hasn't the shape of a label (§1) is stored as `other`. A day with no answer has no row.
+
+Rules for all of them:
+
+- **A day is the UTC day** of the row's `created_at` (§1): 23:59 UTC and 00:01 UTC are different days. Not the sleep day.
+- **The demo is left out.** The app marks the demo by `babies.is_demo` (`services/demo.py`); nothing marks its **accounts** except their email, which the collector may not read. So: every sleep, comment, chat question and chat answer on a baby with `is_demo` is in no count, and **an account that ever created a sleep, a comment or a chat question on a demo baby is treated as a demo account**: it is not a new sign-up and not an active person, even for what it does on another baby (its rows there still count as interactions). Two limits: a demo account that never wrote anything on the demo baby (the demo consultant, until it comments or asks) is counted as one new sign-up on the day it was created; and a real person who writes on the demo baby stops being counted as a person. Production has no demo baby today.
+- **A row whose user link is empty** (the person deleted their account; the link is set to empty, the row stays) counts as an interaction and not toward active people or people who asked.
+- **Deleted accounts and babies.** The counts are recomputed from the rows that exist at each run. After an account is deleted, the recomputed 35 days no longer count that person (as new or as active), and rows deleted with them (their chat questions; a baby that leaves with all its data) drop out of those days. **Days older than 35 days keep the numbers stored at the time**, which still include that person as "1 of the active people that day": a count, with no id, name or text. Whether that fits the account-deletion promise ([PRD 0001](prd/0001-39-account-deletion.md), [decision 0001](decisions/0001-keep-baby-logs-for-research.md)) is a question in #383's PR.
+- **Not here:** per-person or per-family numbers; "families still logging after 2 weeks" as a number of its own (read it from the 7-day line); sleep numbers; tokens (dashboard 3).
+
+On the dashboard (30 days): new sign-ups per day; active people that day and in 7 days; interactions by kind, each its own line; chat questions and people who asked; chat answers by step; and four totals for the period shown.
+
+**What the collector reads for these** ([decision 0021](decisions/0021-production-login-reach-and-secrets.md) asks that any wider grant be listed): the same `metrics_reader` login, on production and on staging alike, also reads
+
+| Table | Columns | Why |
+|---|---|---|
+| `users` | `id`, `created_at`, `auth_id` | new sign-ups; telling the demo accounts |
+| `babies` | `id`, `is_demo` | leaving the demo out |
+| `sleep_sessions` | `created_at`, `created_by_id`, `baby_id` | sleeps logged, active people |
+| `comments` | `created_at`, `author_id`, `baby_id` | comments written, active people |
+| `chat_messages` | `created_at`, `user_id`, `baby_id`, `role` | chat questions, people who asked |
+| `llm_calls` | `step`, `baby_id` (besides #382's four) | chat answers by step, without the demo |
+
+with one row-level-security policy per table for this login alone (five new ones; `llm_calls` has its own since #382). **Not granted:** emails, names, birth dates, sleep start and end times, notes, comment text, chat text and summaries, `llm_calls.user_id`, `baby_members`, `chat_traces` (production), any write.
+
+**What the login could read with this, beyond what is asked.** The grant is on columns, and a column grant can't be limited to counts: the login can read those columns of **every row**. That is:
+  - every account's internal id, when it was created, and its Supabase sign-in id (`auth_id`; the email it belongs to is in Supabase's own `auth` schema, which the login can't read);
+  - every baby's id and whether it is the demo;
+  - for every sleep row, comment and chat message: **which user id** created it for **which baby id**, and **when**, to the microsecond; and for every chatbot answer, which baby id it was about.
+
+  No name, email or text. But the ids are stable, so they say which accounts belong with which baby (the shape of each family), and how often and at what hours each person uses the app. And **the time a sleep row was created is, for a sleep logged as it starts, the time the baby fell asleep**: the login is refused `start_at` and `end_at`, yet `created_at` gives away bedtimes of sleeps logged live. With two or three families, Yotam (or anyone with the connection string, see "Who can use it" above) could tell who is who from the times alone. Only the collector's code keeps to counts per day; the database doesn't enforce it. The stricter alternative (a function in production that returns only the daily counts, so the login reads no row at all) is a question in #383's PR.
+
+The SQL: `reader_production.sql` and `reader_staging.sql` hold everything for a database where the login doesn't exist yet; `reader_add_interaction.sql` (`uv run baby-sleep metrics-reader-sql prod --add`, or `dev --add`) adds only the rights above to a login that #382's SQL already made, without touching its password, and may be run twice. Each ends with the same check query ("everything the login can reach beyond the list": expect no rows). `--remove` takes away these rights too.
 
 ## 4. Changing a definition
 

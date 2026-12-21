@@ -1,4 +1,4 @@
--- PRODUCTION: take the collector's read-only login away again (#382).
+-- PRODUCTION: take the collector's read-only login away again (#382, #383).
 --
 -- Run by Yotam in the PRODUCTION project's SQL editor (`uv run baby-sleep
 -- metrics-reader-sql prod --remove` prints this file), for example when its password may
@@ -11,6 +11,18 @@
 ALTER ROLE metrics_reader NOLOGIN;  -- closes the door at once
 DROP POLICY metrics_reader_reads ON public.llm_calls;
 REVOKE ALL ON public.llm_calls FROM metrics_reader;
+-- The five tables of #383. IF EXISTS: the file also works where #383's rights were never
+-- added.
+DROP POLICY IF EXISTS metrics_reader_reads ON public.users;
+REVOKE ALL ON public.users FROM metrics_reader;
+DROP POLICY IF EXISTS metrics_reader_reads ON public.babies;
+REVOKE ALL ON public.babies FROM metrics_reader;
+DROP POLICY IF EXISTS metrics_reader_reads ON public.sleep_sessions;
+REVOKE ALL ON public.sleep_sessions FROM metrics_reader;
+DROP POLICY IF EXISTS metrics_reader_reads ON public.comments;
+REVOKE ALL ON public.comments FROM metrics_reader;
+DROP POLICY IF EXISTS metrics_reader_reads ON public.chat_messages;
+REVOKE ALL ON public.chat_messages FROM metrics_reader;
 REVOKE ALL ON SCHEMA public FROM metrics_reader;
 DROP ROLE metrics_reader;
 

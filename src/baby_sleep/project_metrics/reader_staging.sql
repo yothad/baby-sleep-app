@@ -1,8 +1,11 @@
--- Staging: the read-only login of the project dashboards' collector (#382).
+-- Staging: the read-only login of the project dashboards' collector (#382; the
+-- user-interaction columns added in #383).
 --
--- Run ONCE, by Yotam, in the STAGING project's SQL editor. Don't paste this file as it
--- is: `uv run baby-sleep metrics-reader-sql dev` prints it ready to run, with the
--- password's verifier filled in.
+-- Run ONCE, by Yotam, in the STAGING project's SQL editor, where the login doesn't exist
+-- yet. Don't paste this file as it is: `uv run baby-sleep metrics-reader-sql dev` prints
+-- it ready to run, with the password's verifier filled in.
+-- (Where the login already exists from #382: `metrics-reader-sql dev --add` prints only
+-- what #383 adds, `reader_add_interaction.sql`.)
 --
 -- A login of its own, NOT `metrics_collector`: the collector owns the `metrics` schema
 -- Grafana reads, and a view it created there would run with its rights. So the collector
@@ -14,7 +17,10 @@
 --   2. it may read four columns of `llm_calls` (created_at, model, input_tokens,
 --      output_tokens), as on production, and two of `chat_traces` (created_at, error):
 --      the 429 refusals can only be counted from `error`. Staging holds no real family;
---      production's login never gets this;
+--      production's login never gets this. Since #383 also, exactly as on production:
+--      `llm_calls` step, baby_id; `users` id, created_at, auth_id; `babies` id, is_demo;
+--      `sleep_sessions` created_at, created_by_id, baby_id; `comments` created_at,
+--      author_id, baby_id; `chat_messages` created_at, user_id, baby_id, role;
 --   3. one row-level-security policy per table, for this login only (the app's tables
 --      hide every row from any login but their owner otherwise).
 -- The last query lists whatever the login can reach beyond that: expect no rows.
@@ -38,11 +44,28 @@ GRANT USAGE ON SCHEMA public TO metrics_reader;
 GRANT SELECT (created_at, model, input_tokens, output_tokens)
     ON public.llm_calls TO metrics_reader;
 GRANT SELECT (created_at, error) ON public.chat_traces TO metrics_reader;
+-- #383's columns (the same lines as reader_add_interaction.sql; a test compares them).
+GRANT SELECT (id, created_at, auth_id) ON public.users TO metrics_reader;
+GRANT SELECT (id, is_demo) ON public.babies TO metrics_reader;
+GRANT SELECT (created_at, created_by_id, baby_id) ON public.sleep_sessions TO metrics_reader;
+GRANT SELECT (created_at, author_id, baby_id) ON public.comments TO metrics_reader;
+GRANT SELECT (created_at, user_id, baby_id, role) ON public.chat_messages TO metrics_reader;
+GRANT SELECT (step, baby_id) ON public.llm_calls TO metrics_reader;
 
--- 3. Let this login, and only it, see the rows of the two tables (the columns above only).
+-- 3. Let this login, and only it, see the rows of these tables (the columns above only).
 CREATE POLICY metrics_reader_reads ON public.llm_calls
     FOR SELECT TO metrics_reader USING (true);
 CREATE POLICY metrics_reader_reads ON public.chat_traces
+    FOR SELECT TO metrics_reader USING (true);
+CREATE POLICY metrics_reader_reads ON public.users
+    FOR SELECT TO metrics_reader USING (true);
+CREATE POLICY metrics_reader_reads ON public.babies
+    FOR SELECT TO metrics_reader USING (true);
+CREATE POLICY metrics_reader_reads ON public.sleep_sessions
+    FOR SELECT TO metrics_reader USING (true);
+CREATE POLICY metrics_reader_reads ON public.comments
+    FOR SELECT TO metrics_reader USING (true);
+CREATE POLICY metrics_reader_reads ON public.chat_messages
     FOR SELECT TO metrics_reader USING (true);
 
 COMMIT;
@@ -56,7 +79,16 @@ COMMIT;
 WITH allowed (table_name, column_name) AS (VALUES
     ('llm_calls', 'created_at'), ('llm_calls', 'model'),
     ('llm_calls', 'input_tokens'), ('llm_calls', 'output_tokens'),
-    ('chat_traces', 'created_at'), ('chat_traces', 'error')
+    ('chat_traces', 'created_at'), ('chat_traces', 'error'),
+    -- #383, the user-interaction counts
+    ('llm_calls', 'step'), ('llm_calls', 'baby_id'),
+    ('users', 'id'), ('users', 'created_at'), ('users', 'auth_id'),
+    ('babies', 'id'), ('babies', 'is_demo'),
+    ('sleep_sessions', 'created_at'), ('sleep_sessions', 'created_by_id'),
+    ('sleep_sessions', 'baby_id'),
+    ('comments', 'created_at'), ('comments', 'author_id'), ('comments', 'baby_id'),
+    ('chat_messages', 'created_at'), ('chat_messages', 'user_id'),
+    ('chat_messages', 'baby_id'), ('chat_messages', 'role')
 ),
 objects AS (
     SELECT n.oid AS schema_oid, n.nspname AS schema_name, c.oid AS object_oid, c.relname

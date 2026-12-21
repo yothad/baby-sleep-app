@@ -27,7 +27,8 @@ COLLECTOR_ROLE = "metrics_collector"
 GRAFANA_ROLE = "metrics_grafana"
 
 # The read-only login of each app database (#382), one file per environment: production's
-# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``.
+# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``. Both also
+# read the columns the user-interaction counts need (#383).
 READER_ROLE = "metrics_reader"
 READER_SQL: dict[Literal["prod", "dev"], Path] = {
     "prod": Path(__file__).with_name("reader_production.sql"),
@@ -39,6 +40,13 @@ READER_REMOVE_SQL: dict[Literal["prod", "dev"], Path] = {
     "prod": Path(__file__).with_name("reader_remove_production.sql"),
     "dev": Path(__file__).with_name("reader_remove_staging.sql"),
 }
+
+# What #383 adds to a login that #382's SQL already created: the same file for both
+# environments (grants and policies only, no login, no password).
+READER_ADD_SQL = Path(__file__).with_name("reader_add_interaction.sql")
+# Where each reader file's check query starts ("everything the login can reach beyond the
+# list": expected no rows).
+READER_CHECK_MARKER = "-- CHECK:"
 
 COLLECTOR_PLACEHOLDER = "<collector-password-verifier>"
 GRAFANA_PLACEHOLDER = "<grafana-password-verifier>"
@@ -105,3 +113,14 @@ def reader_setup_sql(environment: Literal["prod", "dev"], *, verifier: str) -> s
         raise ValueError("expected a SCRAM-SHA-256 verifier, not a password")
     template = READER_SQL[environment].read_text(encoding="utf-8")
     return template.replace(READER_PLACEHOLDER, verifier)
+
+
+def reader_add_sql(environment: Literal["prod", "dev"]) -> str:
+    """The SQL that adds #383's read rights to an existing ``metrics_reader`` login.
+
+    ``reader_add_interaction.sql`` followed by the check query of that environment's full
+    file, so there is one check query per environment and it knows the whole list.
+    """
+    full = READER_SQL[environment].read_text(encoding="utf-8")
+    check = full[full.index(READER_CHECK_MARKER) :]
+    return READER_ADD_SQL.read_text(encoding="utf-8").rstrip() + "\n\n" + check
