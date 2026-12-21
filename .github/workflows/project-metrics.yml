@@ -4,17 +4,32 @@
 # `metrics` schema of the STAGING database, which Grafana reads (docs/PROJECT_METRICS.md).
 # Today: code changes (PRs merged into dev) and agent tokens (the usage records posted as
 # comments on issue #344), both read from GitHub's API with this workflow's own read-only
-# token. Later slices add service use and user interaction.
+# token; and, from #382, free-tier use: LLM calls and tokens and the database size of
+# staging and of PRODUCTION (totals per day, through a read-only login of each), GitHub
+# Actions run time, and Render's bandwidth and running hours. A later slice adds user
+# interaction.
 # Running it twice changes nothing; a missed day is filled by the next run.
 #
-# Needs one repository secret (Settings -> Secrets and variables -> Actions):
-#   METRICS_COLLECTOR_DB_URL   the staging connection string of the `metrics_collector`
-#                              login, through Supabase's session pooler (docs/SETUP.md,
-#                              "Project dashboards")
-# Until it is set, every run fails at once and changes nothing.
+# Repository secrets (Settings -> Secrets and variables -> Actions; docs/SETUP.md,
+# "Project dashboards"), all connection strings through Supabase's session pooler:
+#   METRICS_COLLECTOR_DB_URL     staging, the `metrics_collector` login: writes `metrics`.
+#                                Until it is set, every run fails at once and changes nothing.
+#   METRICS_STAGING_READ_DB_URL  staging, the `metrics_reader` login: reads the columns it
+#                                counts from (#382).
+#   METRICS_PROD_READ_DB_URL     PRODUCTION, the `metrics_reader` login: may read four
+#                                columns of `llm_calls` and nothing else (#382).
+#   RENDER_API_KEY               optional: a Render API key with "Monitoring: Read" only
+#                                (#382). Without it, or without the two service ids, the
+#                                two Render sources are skipped and the run stays green.
+#   RENDER_PRODUCTION_SERVICE_ID, RENDER_STAGING_SERVICE_ID
+#                                the ids (srv-...) of `baby-sleep` and `baby-sleep-staging`.
+# A source whose connection string is missing or wrong fails by itself: the others are
+# still written, its earlier rows stay, and the run ends red.
 #
 # The repository is public, so this log is too: the command prints row counts per source
-# only, never a row, a URL or a secret.
+# only, never a row, a URL or a secret; for the sources that read an app database not even
+# the count (#382). Never run `collect-metrics --dry-run` here: it prints rows (the command
+# refuses it in GitHub Actions).
 name: Project metrics (daily, staging)
 
 on:
@@ -25,7 +40,7 @@ on:
   workflow_dispatch: # "Run workflow" by hand, e.g. right after setting the secret
 
 # Read-only: the collector only reads PRs, their comments, the issues they close and the
-# comments of the records issue (and, from #382, Actions usage). It never writes to GitHub.
+# comments of the records issue, and the workflow runs (#382). It never writes to GitHub.
 permissions:
   contents: read
   pull-requests: read
@@ -58,10 +73,15 @@ jobs:
       - name: Install the app (no dev tools)
         run: uv sync --frozen --no-dev
 
-      # The database secret is given to this step only.
+      # The secrets are given to this step only.
       - name: Collect the daily counts
         env:
           METRICS_DATABASE_URL: ${{ secrets.METRICS_COLLECTOR_DB_URL }}
+          METRICS_STAGING_READ_DATABASE_URL: ${{ secrets.METRICS_STAGING_READ_DB_URL }}
+          METRICS_PROD_READ_DATABASE_URL: ${{ secrets.METRICS_PROD_READ_DB_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_PRODUCTION_SERVICE_ID: ${{ secrets.RENDER_PRODUCTION_SERVICE_ID }}
+          RENDER_STAGING_SERVICE_ID: ${{ secrets.RENDER_STAGING_SERVICE_ID }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           if [ -z "$METRICS_DATABASE_URL" ]; then

@@ -3,13 +3,14 @@
 ``FakeGitHub`` is an ``httpx.MockTransport`` handler that answers the few read-only calls
 the collector makes (``project_metrics/github.py``): the list of PRs (filtered by base,
 newest update first, in pages with a ``Link`` header like GitHub's), a PR's comments and
-files, an issue, and the comments of an issue that isn't a PR (the usage records, #381).
+files, an issue, the comments of an issue that isn't a PR (the usage records, #381) and
+the workflow runs created on a day (#382).
 Its PRs, comments and issues are synthetic.
 """
 
 import json
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -51,6 +52,39 @@ class FakePR:
         }
 
 
+@dataclass
+class FakeRun:
+    """A synthetic workflow run (#382): its workflow file, when it was created, how long
+    its last attempt ran and whether it has finished."""
+
+    path: str | None
+    created_at: datetime
+    minutes: float = 0
+    status: str = "completed"
+    name: str = "Display Name (free text)"
+    queued_seconds: int = 0  # between being created and starting
+
+    def listed(self) -> dict[str, Any]:
+        """The run as ``GET /actions/runs`` lists it (with fields the collector ignores)."""
+
+        def stamp(at: datetime) -> str:
+            return at.isoformat().replace("+00:00", "Z")
+
+        started = self.created_at + timedelta(seconds=self.queued_seconds)
+        return {
+            "id": 123456789,
+            "name": self.name,
+            "path": self.path,
+            "status": self.status,
+            "conclusion": "success" if self.status == "completed" else None,
+            "head_branch": "some-branch",
+            "actor": {"login": "someone"},
+            "created_at": stamp(self.created_at),
+            "run_started_at": stamp(started),
+            "updated_at": stamp(started + timedelta(minutes=self.minutes)),
+        }
+
+
 class FakeGitHub:
     """GitHub's API for one repository, in memory. ``fail_with`` makes every call fail."""
 
@@ -60,6 +94,7 @@ class FakeGitHub:
         # The comments of an issue that isn't a PR: number -> texts, or (text, GitHub's
         # author_association), as for a PR's comments. An unknown number has none.
         self.issue_comments: dict[int, list[str | tuple[str, str]]] = {}
+        self.runs: list[FakeRun] = []  # workflow runs (#382)
         self.page_size = page_size  # small, so the tests go through several pages
         self.requests: list[httpx.Request] = []
         self.fail_with: int | None = None
@@ -79,6 +114,8 @@ class FakeGitHub:
         parts = path.strip("/").split("/")
         if parts == ["pulls"]:
             return self._list_pulls(request)
+        if parts == ["actions", "runs"]:
+            return self._list_runs(request)
         if len(parts) == 3 and parts[0] == "issues" and parts[2] == "comments":
             number = int(parts[1])
             is_pr = any(pr.number == number for pr in self.prs)
@@ -115,6 +152,21 @@ class FakeGitHub:
                 next_url = next_url.copy_with(host=self.next_page_host)
             headers["Link"] = f'<{next_url}>; rel="next"'
         return httpx.Response(200, content=json.dumps(chunk), headers=headers)
+
+    def _list_runs(self, request: httpx.Request) -> httpx.Response:
+        """The runs created on the UTC day asked for, wrapped in an object like GitHub's."""
+        params = request.url.params
+        runs = [
+            r.listed() for r in self.runs if r.created_at.date().isoformat() == params["created"]
+        ]
+        page = int(params.get("page", "1"))
+        chunk = runs[(page - 1) * self.page_size : page * self.page_size]
+        headers = {}
+        if page * self.page_size < len(runs):
+            next_url = request.url.copy_merge_params({"page": str(page + 1)})
+            headers["Link"] = f'<{next_url}>; rel="next"'
+        body = {"total_count": len(runs), "workflow_runs": chunk}
+        return httpx.Response(200, content=json.dumps(body), headers=headers)
 
     @staticmethod
     def _json(data: Any) -> httpx.Response:
