@@ -67,4 +67,4 @@ uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/
 | Analyses (the analyst agent's full write-ups) | `docs/analysis/` |
 | Open decisions | GitHub issues labelled `needs-decision`, "Needs your OK" in PRs |
 | Decisions made (and why) | `docs/decisions/` (app, process and chatbot; agents never change `chatbot` records) |
-| MCP servers for agents (Playwright, Supabase staging, Render) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |
+| MCP servers for agents (Playwright, Supabase staging, Render, Grafana read-only) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |
