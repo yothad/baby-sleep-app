@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 -- STAGING: take the collector's read-only login away again (#382, #383).
-=======
--- STAGING: take the collector's read-only login away again (#382).
->>>>>>> origin/dev
 --
 -- Run by Yotam in the STAGING project's SQL editor (`uv run baby-sleep
 -- metrics-reader-sql dev --remove` prints this file), for example when its password may
@@ -17,7 +13,6 @@ DROP POLICY metrics_reader_reads ON public.llm_calls;
 REVOKE ALL ON public.llm_calls FROM metrics_reader;
 DROP POLICY metrics_reader_reads ON public.chat_traces;
 REVOKE ALL ON public.chat_traces FROM metrics_reader;
-<<<<<<< HEAD
 -- The five tables of #383. IF EXISTS: the file also works where #383's rights were never
 -- added.
 DROP POLICY IF EXISTS metrics_reader_reads ON public.users;
@@ -30,8 +25,6 @@ DROP POLICY IF EXISTS metrics_reader_reads ON public.comments;
 REVOKE ALL ON public.comments FROM metrics_reader;
 DROP POLICY IF EXISTS metrics_reader_reads ON public.chat_messages;
 REVOKE ALL ON public.chat_messages FROM metrics_reader;
-=======
->>>>>>> origin/dev
 REVOKE ALL ON SCHEMA public FROM metrics_reader;
 DROP ROLE metrics_reader;
 

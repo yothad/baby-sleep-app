@@ -31,11 +31,8 @@ Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
     uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
     uv run baby-sleep metrics-reader-sql prod        # Yotam, once each (prod, dev): the read-only
                                                      # login that counts LLM use in that database
-<<<<<<< HEAD
     uv run baby-sleep metrics-reader-sql prod --add  # ...the login exists: only the rights the
                                                      # user-interaction counts add (#383)
-=======
->>>>>>> origin/dev
     uv run baby-sleep metrics-reader-sql prod --remove   # the SQL that takes that login away
     uv run baby-sleep grafana-dashboards --dry-run   # what copying the files would change
     uv run baby-sleep grafana-dashboards             # copy grafana/dashboards/ to Grafana
@@ -82,10 +79,7 @@ from baby_sleep.models import AccountType, Baby, BabyMember, Role, User
 from baby_sleep.ops_mcp import McpBridge, McpError
 from baby_sleep.project_metrics.actions_minutes import ActionsMinutesSource
 from baby_sleep.project_metrics.agent_tokens import AgentTokensSource
-<<<<<<< HEAD
 from baby_sleep.project_metrics.app_interaction import ChatAnswersSource, InteractionSource
-=======
->>>>>>> origin/dev
 from baby_sleep.project_metrics.app_usage import (
     READ_URL_VARIABLES,
     AppDatabase,
@@ -118,10 +112,7 @@ from baby_sleep.project_metrics.logins import (
     READER_REMOVE_SQL,
     READER_ROLE,
     new_login_password,
-<<<<<<< HEAD
     reader_add_sql,
-=======
->>>>>>> origin/dev
     reader_setup_sql,
     scram_sha256_verifier,
     staging_setup_sql,
@@ -559,7 +550,6 @@ def metrics_reader_sql(
     remove: Annotated[
         bool, typer.Option("--remove", help="Print the SQL that takes the login away instead")
     ] = False,
-<<<<<<< HEAD
     add: Annotated[
         bool,
         typer.Option(
@@ -567,8 +557,6 @@ def metrics_reader_sql(
             help="The login already exists (from #382): print only the rights #383 adds",
         ),
     ] = False,
-=======
->>>>>>> origin/dev
 ) -> None:
     """Print the SQL that creates one app database's read-only login, with a new password.
 
@@ -578,7 +566,6 @@ def metrics_reader_sql(
     of an Actions secret. The SQL (to stdout) holds only its SCRAM verifier. Nothing is
     sent anywhere and nothing is saved.
 
-<<<<<<< HEAD
     With ``--add`` it prints only the read rights the user-interaction counts need
     (#383), for a database whose login was already created by #382's SQL: no new login,
     no password, safe to run twice. With ``--remove`` it prints the SQL that takes that
@@ -593,11 +580,6 @@ def metrics_reader_sql(
         typer.echo("The login and its secret stay as they are.\n", err=True)
         typer.echo(reader_add_sql(environment.value))
         return
-=======
-    With ``--remove`` it prints the SQL that takes that login away again (no password).
-    """
-    project = "PRODUCTION" if environment is ReaderEnvironment.PROD else "STAGING"
->>>>>>> origin/dev
     if remove:
         typer.echo(f"Run everything below in the {project} project's SQL editor.\n", err=True)
         typer.echo(READER_REMOVE_SQL[environment.value].read_text(encoding="utf-8"))
@@ -684,17 +666,12 @@ def metrics_sources() -> list[MetricsSource]:
         LlmUsageSource(staging),
         RateLimitSource(staging),
         DatabaseSizeSource(staging),
-<<<<<<< HEAD
         InteractionSource(staging),
         ChatAnswersSource(staging),
         LlmUsageSource(production),
         DatabaseSizeSource(production),
         InteractionSource(production),
         ChatAnswersSource(production),
-=======
-        LlmUsageSource(production),
-        DatabaseSizeSource(production),
->>>>>>> origin/dev
         ActionsMinutesSource(github),
         RenderBandwidthSource(render),
         RenderHoursSource(render),
