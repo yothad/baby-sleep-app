@@ -29,7 +29,7 @@ GitHub API    ─┘                                                            
   - its name contains `user`, `baby`, `email`, `name`, `text`, `content`, `note`, `person`, `parent`, `consultant`, `member`, `family`, `account`, `phone` or `token`. The one exception is the whole word `tokens` (a count of LLM tokens, as in `input_tokens`).
 
   A count of people is named for what it counts (`active_people`, `new_signups`), never with one of the words above.
-- **Labels hold only their fixed list** (#380): each label column has a database CHECK listing its values (`kind IN ('bug', 'feature', 'chore', 'analysis')`), and every `environment` column has `CHECK (environment IN ('prod', 'dev'))` (the test fails on a table without it). The collector's tests also read the **values** stored in every label column and fail on one that looks like an email, a UUID, a long number or free text (`label_value_problems` in `project_metrics/schema.py`).
+- **Labels hold only their fixed list** (#380): each label column has a database CHECK listing its values (`kind IN ('bug', 'feature', 'chore', 'analysis')`), and every `environment` column has `CHECK (environment IN ('prod', 'dev'))` (the test fails on a table without it). Two labels have no fixed list, because a new agent or model appears by itself: the agent **role** and the **model** of `agent_tokens` (#381). Their CHECK holds them to the shape of a label instead (letters, digits and `. _ : / + -`, at most 40 characters, never a space, `@`, a line break or 8 digits in a row), and anything else is written as `other`: by the script before a record is published, and again by the collector before a row is stored. The collector's tests also read the **values** stored in every label column and fail on one that looks like an email, a UUID, a long number or free text (`label_value_problems` in `project_metrics/schema.py`).
 - **Small numbers:** with two or three families, "2 active" still says something about known people. So only Yotam's Grafana account sees the dashboards; none is shared by public link or snapshot.
 - **A missing day** is a gap on a chart, not a zero, unless the definition says the source always answers (then a day with nothing is a real zero).
 - **Recomputed, not added up:** each collector run replaces the last 35 days it can recompute, so running twice gives the same rows and a missed day is filled the next day (#380; `tuning.METRICS_RECOMPUTE_DAYS`).
@@ -48,7 +48,7 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
-- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
 
 ### Code changes (dashboard 2)
 
@@ -76,7 +76,45 @@ The numbers (per day, kind and from a PRD):
 Rounds are read again at every run for the last 35 days, so a review comment written after the merge counts from the next run on.
 
 ### Agent tokens (dashboard 1)
-_Slice 3 (#381)._
+
+How many tokens Claude Code used on this repository per UTC day, per **agent role** and per **model**, and what they would cost at list price: to judge whether the model and effort chosen per agent are worth it. Source: the **usage records** posted as comments on issue [#344](https://github.com/yothad/baby-sleep-app/issues/344), read by the collector through GitHub's REST API. Stored in `metrics.agent_tokens`, one row per day, **session kind**, **role** and **model**. Added in #381. Code: `scripts/night_usage.py` (writes the records), `project_metrics/agent_tokens.py` (reads them).
+
+**A usage record** is a block of JSON in a comment, written by `scripts/night_usage.py` from the session's own transcript files. It holds, per agent role and model: the number of API messages, the token counts, the list-price cost and the effort; and for the whole record its start and end time and a session label. It holds **counts and labels only**: never a prompt, an answer, a file's content or a transcript line. The role and the model are held to the label rule of §1 before the record is written (anything else becomes `other`), and the effort to its known values (`low`, `medium`, `high`, `xhigh`, `max`, `not recorded`, else `other`). Two kinds:
+
+- **nightly** (`kind: night_usage`): one agent cycle, from the cycle's start to its last message. Posted by the cycle itself (`.claude/commands/agent-cycle.md` step 7), with a table and the comparison with the night before. This kind also lists the task label the orchestrator gave each agent ("Build #12"), for the nightly report; the collector doesn't read them.
+- **interactive** (`kind: session_usage`): one other Claude Code session, whole, from its first message to its last. No task labels. **Not posted automatically yet** (see "Which sessions leave a record" below).
+
+How a record is counted:
+
+- **Day** (`day`): the UTC day the session or cycle **started** (the record's `since`). All of it is counted on that day: a cycle that starts at 23:42 UTC and runs until 03:00 is on the day of 23:42.
+- **Session kind** (`session_kind`): `nightly` or `interactive`, from the record's kind.
+- **Role** (`role`): the agent that sent the messages: `orchestrator` is the main session (in an interactive session, the Claude that Yotam talks to); the others are the subagents by their type (`developer`, `qa`, `reviewer`, `spec`, `general-purpose`, …).
+- **Model** (`model`): the model id the API reported (`claude-opus-5-5`); a release date at the end of an id (`-20250929`) is dropped.
+- **Counted once.** The same interactive session posted again (it was resumed and ended again) or the same cycle posted twice (same start time) is one: the record that ends last is used. A cycle is told by its start time; two nightly records with different start times that overlap in time and share a session (step 7 run twice with a different `--since`) are one cycle too, and the one that ends last is used. A session that ran a nightly cycle is already in the cycle's record (which lists its sessions' labels), so that session's own record is left out **whole**: whatever happened in that session outside the cycle's window is never counted.
+- **Whose records count:** only comments by the repository's owner, members and collaborators, as for the review rounds above. The nightly script reads "last night" from #344 under the same rule, and copies nothing of an earlier record into tonight's comment as it is (times are parsed and written again, names go through the label rule).
+- **What a record's comment looks like:** it starts with the record's marker (`<!-- night-usage v1 -->` or `<!-- session-usage v1 -->`) and holds exactly one fenced block, the `json` record, at its end. Any other comment is skipped, and so is a record that is malformed: broken JSON, a second block, a missing or negative count, a count above 10^12 or a cost above $100,000 for one role and model, a time without a zone or outside 2026 to 2100, a session label that isn't 16 hex characters. The run doesn't fail.
+- **Session label:** the first 16 characters of the SHA-256 of Claude Code's session id. It tells two records of one session from two sessions without publishing the id. It is in the record on GitHub only; it is never stored in `metrics`.
+- **A day with no record has no row**, and the charts show a gap, not zero: no record means "not recorded", not "no tokens". On a day that has a record, a role or model that isn't in it is a real zero.
+
+The numbers (per day, session kind, role and model; each a sum over that day's records):
+
+- **Messages** · API messages (one per answer of the model; a message Claude Code logs twice is counted once) · `agent_tokens.messages`.
+- **Input tokens** · tokens sent that were not read from or written to the cache · `agent_tokens.input_tokens`.
+- **Cache read tokens** · tokens of the prompt read from the cache (the largest count by far, and the cheapest) · `agent_tokens.cache_read_tokens`.
+- **Cache write tokens** · tokens written to the cache, 5-minute and 1-hour writes together · `agent_tokens.cache_write_tokens`.
+- **Output tokens** · tokens the model wrote, **thinking included** · `agent_tokens.output_tokens`.
+- **Thinking tokens** · the part of the output that was thinking. Already inside output tokens: never added to it again · `agent_tokens.thinking_tokens`.
+- **Total tokens** · input + cache read + cache write + output · `agent_tokens.total_tokens`. This is the number on the token charts.
+- **List-price cost** · what those tokens would cost in US dollars at the public price per million tokens of each model (the table `PRICES` in `scripts/night_usage.py`, from the pricing page on 17 Dec 2026; a 1-hour cache write costs more than a 5-minute one). **Not what is paid**: a subscription pays a flat fee. It is the way to compare roles and models on one scale. Messages on a model with no known price count in tokens and add 0 to the cost · `agent_tokens.list_cost_usd`.
+
+On the dashboard: total tokens per day by role and by model, the same pair for list-price cost, and nightly against interactive; the **Sessions** switch at the top limits the first two pairs to nightly, interactive or both.
+
+**Which sessions leave a record** (#381):
+
+- **Nightly cycles: yes**, from the first cycle that runs after #381's merge and posts on #344 (it has no comment yet, so the dashboard starts empty).
+- **Interactive sessions: not by themselves yet.** The record can be made and posted by hand at the end of a session: `python3 scripts/night_usage.py --session-transcript ~/.claude/projects/<project>/<session>.jsonl --comment comment.md`, then `gh api repos/yothad/baby-sleep-app/issues/344/comments -F body=@comment.md`. Posting it automatically when a session ends (a session-end hook in `.claude/settings.json`) is the second half of #381, issue #394, in its own PR because it changes the agents' rules.
+- **Never:** a cloud session that ended before its record was posted (its files are wiped); the claude.ai chat and any Claude outside Claude Code; sessions on other repositories; everything from before the records started; a session or cycle that started more than 35 days before its record was posted.
+- A session that runs over several days is counted whole on its first day.
 
 ### Usage by service (dashboard 3)
 _Slice 4 (#382)._

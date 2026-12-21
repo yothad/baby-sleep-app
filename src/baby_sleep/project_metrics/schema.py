@@ -17,9 +17,9 @@ from psycopg import sql
 METRICS_SCHEMA = "metrics"
 SCHEMA_SQL = Path(__file__).with_name("schema.sql")
 # The highest version ``schema.sql`` inserts into ``metrics.schema_version``: 1 for the
-# schema itself (#379), 2 with ``code_changes`` (#380). Each slice that adds a table
-# raises it, in the file and here (a test checks they agree).
-SCHEMA_VERSION = 2
+# schema itself (#379), 2 with ``code_changes`` (#380), 3 with ``agent_tokens`` (#381).
+# Each slice that adds a table raises it, in the file and here (a test checks they agree).
+SCHEMA_VERSION = 3
 
 # The only values an ``environment`` column may hold (docs/PROJECT_METRICS.md §1). Every
 # table with that column enforces them with a CHECK constraint (``environment_problems``).

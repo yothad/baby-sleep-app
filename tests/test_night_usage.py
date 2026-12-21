@@ -278,6 +278,11 @@ def test_model_switch_is_flagged(projects: Path) -> None:
     assert dev.flagged
 
 
+def comment(created_at: str, body: str, author: str = "OWNER") -> dict[str, Any]:
+    """An issue comment as GitHub's API lists it (the fields the script reads)."""
+    return {"created_at": created_at, "body": body, "author_association": author}
+
+
 def test_previous_from_issue_comments_round_trip(
     projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -287,10 +292,10 @@ def test_previous_from_issue_comments_round_trip(
     run(projects, "--comment", str(tonight), capsys=capsys)
     comments = [
         [
-            {"created_at": "2026-12-16T01:00:00Z", "body": older},
-            {"created_at": "2026-12-16T09:00:00Z", "body": "a person's note, no record"},
+            comment("2026-12-16T01:00:00Z", older),
+            comment("2026-12-16T09:00:00Z", "a person's note, no record"),
         ],
-        [{"created_at": "2026-12-17T01:00:00Z", "body": tonight.read_text(encoding="utf-8")}],
+        [comment("2026-12-17T01:00:00Z", tonight.read_text(encoding="utf-8"))],
     ]
     prev_file = tmp_path / "comments.json"
     prev_file.write_text(json.dumps(comments), encoding="utf-8")
@@ -315,3 +320,315 @@ def test_previous_as_plain_json_record(
     assert "| **Total** | | | **$" in out
     saved = json.loads((tmp_path / "t.json").read_text(encoding="utf-8"))
     assert saved["kind"] == "night_usage" and saved["since"] == "2026-12-16T23:42:00Z"
+
+
+# ---------- one session's own record (#381) ----------
+
+MARKER_TEXT = "ZEBRA-MARKER-7731"
+
+
+def session_with_marker_text(root: Path) -> Path:
+    """A session whose prompts, answers, tool results and task labels all hold a marker."""
+    main = root / "proj" / f"{SID}.jsonl"
+    answer = assistant("m1", "2026-12-18T10:00:05Z", read=1000, out=50)
+    answer["message"]["content"] = [
+        {"type": "thinking", "thinking": f"thinking about {MARKER_TEXT}"},
+        {"type": "text", "text": f"an answer with {MARKER_TEXT}"},
+        {"type": "tool_use", "name": "Bash", "input": {"command": f"echo {MARKER_TEXT}"}},
+    ]
+    typed = prompt("2026-12-18T10:00:00Z")
+    typed["message"]["content"] = f"a prompt with {MARKER_TEXT}"
+    typed["cwd"] = f"/home/{MARKER_TEXT}"
+    tool_result = {
+        "type": "user",
+        "timestamp": "2026-12-18T10:00:06Z",
+        "origin": {"kind": "human"},
+        "message": {"content": [{"type": "tool_result", "content": f"file with {MARKER_TEXT}"}]},
+    }
+    write_jsonl(main, [typed, answer, tool_result, {"type": "summary", "summary": MARKER_TEXT}])
+    work = assistant("d1", "2026-12-18T10:05:00Z", "claude-sonnet-5-5", effort="high", out=300)
+    work["message"]["content"] = [{"type": "text", "text": MARKER_TEXT}]
+    add_agent(root, "a1", "developer", f"Build the {MARKER_TEXT} task", [work])
+    return main
+
+
+def test_a_session_record_holds_counts_and_labels_only(tmp_path: Path) -> None:
+    """The marker is in every prompt, answer, tool call, tool result and task label of the
+    synthetic transcript, and nowhere in the session's record or its comment."""
+    main = session_with_marker_text(tmp_path)
+    assert MARKER_TEXT in main.read_text(encoding="utf-8")
+    record = nu.session_record(nu.read_session(main), main.stem)
+    comment = nu.comment_body(nu.render_session(record), record)
+    assert MARKER_TEXT not in json.dumps(record)
+    assert MARKER_TEXT not in comment
+    # the session's id is not published either, only a label made from it
+    assert SID not in comment and record["session"] == nu.session_label(SID)
+    assert len(record["session"]) == 16
+
+    # every value is a number, a time, a role, a model, an effort or the fixed price note
+    assert set(record) == {
+        "kind", "version", "session", "since", "until", "price_note", "rows", "total",
+        "unpriced_messages", "unpriced_models",
+    }  # fmt: skip
+    assert (record["kind"], record["since"], record["until"]) == (
+        "session_usage", "2026-12-18T10:00:05Z", "2026-12-18T10:05:00Z"
+    )  # fmt: skip
+    rows = {(r["role"], r["model"]): r for r in record["rows"]}
+    assert set(rows) == {("orchestrator", "claude-opus-5-5"), ("developer", "claude-sonnet-5-5")}
+    developer = rows[("developer", "claude-sonnet-5-5")]
+    assert developer == {
+        "role": "developer", "model": "claude-sonnet-5-5", "effort": ["high"], "agents": 1,
+        "messages": 1, "input": 0, "cache_read": 0, "cache_write": 0, "output": 300,
+        "thinking": 0, "total": 300, "cost_usd": 0.003,
+    }  # fmt: skip
+    assert record["total"]["total"] == 1350
+
+
+def test_a_session_record_counts_only_that_session(projects: Path) -> None:
+    """Another session's transcript in the same folder is not counted, and a message
+    logged twice (once per content block) is counted once."""
+    other = "99999999-2222-3333-4444-555555555555"
+    write_jsonl(
+        projects / "proj" / f"{other}.jsonl",
+        [assistant("x1", "2026-12-16T12:00:00Z", read=7)] * 2,
+    )
+    record = nu.session_record(nu.read_session(projects / "proj" / f"{other}.jsonl"), other)
+    assert (record["total"]["messages"], record["total"]["total"]) == (1, 7)
+    whole = nu.session_record(nu.read_session(projects / "proj" / f"{SID}.jsonl"), SID)
+    assert whole["total"]["messages"] == 6  # m-old, m1 (once), m2, d1, r1, q1; not x1, not q2
+    assert whole["since"] == "2026-12-16T10:00:05Z"  # the whole session, not the latest cycle
+
+
+def test_session_transcript_option_writes_the_comment(
+    projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main = projects / "proj" / f"{SID}.jsonl"
+    comment = tmp_path / "comment.md"
+    assert nu.main(["--session-transcript", str(main), "--comment", str(comment)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("<!-- session-usage v1 -->\n### Token use of one session\n")
+    assert "| developer | claude-opus-5-5 | medium | 1 | 1 |" in out
+    assert "What each role did" not in out and "Build #12" not in out  # no task labels
+    body = comment.read_text(encoding="utf-8")
+    assert body.startswith(out)
+    assert json.loads(body.split("```json\n")[1].split("\n```")[0])["kind"] == "session_usage"
+    with pytest.raises(SystemExit):  # a session has no window of its own to choose
+        nu.main(["--session-transcript", str(main), "--since", "2026-12-16T00:00:00Z"])
+    with pytest.raises(SystemExit, match="no assistant messages"):
+        nu.main(["--session-transcript", str(tmp_path / "missing" / "none.jsonl")])
+
+
+def test_the_night_record_names_its_sessions_as_labels(projects: Path) -> None:
+    t = nu.read_transcripts(projects)
+    rec = nu.summarize(t.messages, *nu.default_window(t))
+    assert rec["sessions"] == [nu.session_label(SID)]
+    assert SID not in json.dumps(rec)
+
+
+def test_nightly_comparison_is_the_same_with_session_records_on_the_issue(
+    projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The step-7 comparison reads only nightly records: an interactive session's record
+    among the comments, even the newest one, changes nothing in tonight's output."""
+    main = projects / "proj" / f"{SID}.jsonl"
+    session = nu.session_record(nu.read_session(main), SID)
+    session_comment = nu.comment_body(nu.render_session(session), session)
+    nightly = [comment("2026-12-16T01:00:00Z", nu.comment_body("old", previous_record()))]
+    mixed = [
+        comment("2026-12-15T12:00:00Z", session_comment),
+        *nightly,
+        comment("2026-12-16T20:00:00Z", session_comment),
+    ]
+    outputs = []
+    for name, comments in (("nightly.json", nightly), ("mixed.json", mixed)):
+        path = tmp_path / name
+        path.write_text(json.dumps([comments]), encoding="utf-8")
+        outputs.append(run(projects, "--previous", str(path), capsys=capsys))
+    assert outputs[0] == outputs[1]
+    assert "Compared with the night of 2026-12-15T23:42:00Z" in outputs[0]
+    assert nu.record_from_text(session_comment) is None
+
+
+# ---------- what is published is labels only, whatever the transcripts and #344 hold ----------
+
+NOT_LABELS = [
+    f"acme-client | @someone {MARKER_TEXT}",
+    f"{MARKER_TEXT} two words",
+    "someone@example.com",
+    "a\nline break",
+    "```json",
+    "arn:aws:bedrock:us-east-1:123456789012:inference-profile/x",
+    "0b9c1d2e-1111-4222-8333-444455556666",
+    "x" * 41,
+]
+
+
+@pytest.mark.parametrize("text", NOT_LABELS)
+def test_a_role_model_or_effort_that_is_not_a_label_is_other_in_the_record_and_its_comment(
+    tmp_path: Path, text: str
+) -> None:
+    """Role (``agentType``), model and effort come from the transcript: before a record is
+    written they are held to the label rule, for both kinds of record."""
+    main = tmp_path / "proj" / f"{SID}.jsonl"
+    write_jsonl(main, [assistant("m1", "2026-12-18T10:00:00Z", text, effort=text, read=10)])
+    add_agent(tmp_path, "a1", text, "a task", [assistant("d1", "2026-12-18T10:05:00Z", out=5)])
+    session = nu.session_record(nu.read_session(main), SID)
+    t = nu.read_transcripts(tmp_path)
+    night = nu.summarize(t.messages, *nu.default_window(t))
+    for record, markdown in ((session, nu.render_session(session)), (night, nu.render(night))):
+        published = nu.comment_body(markdown, record)
+        if text != "```json":  # the record's own block opens with it: counted below
+            assert text not in published
+        assert MARKER_TEXT not in published and "@" not in published
+        assert published.count("```") == 2  # the record's own block, nothing else
+        assert {(r["role"], r["model"]) for r in record["rows"]} == {
+            ("orchestrator", "other"),
+            ("other", "claude-opus-5-5"),
+        }
+        efforts = {e for r in record["rows"] for e in r["effort"]}
+        assert efforts == {"medium", "other"}
+        assert record["unpriced_models"] == ["other"]
+
+
+def test_known_roles_models_and_efforts_are_kept() -> None:
+    for role in ("developer", "security-privacy", "general-purpose", "plugin:code-review"):
+        assert nu.clean_label(role) == role
+    assert nu.clean_model("claude-opus-5-5") == "claude-opus-5-5"
+    assert nu.clean_model("claude-sonnet-4-5-20250929") == "claude-sonnet-4-5"
+    assert nu.clean_label("John Smith") == "other"  # no role or model id has a space
+    for effort in ("low", "medium", "high", "xhigh", "max"):
+        assert nu.clean_effort(effort) == effort
+    assert nu.clean_effort(None) == "not recorded"
+    assert nu.clean_effort("ultra, with words") == "other"
+
+
+def test_a_task_label_cannot_open_a_code_block(tmp_path: Path) -> None:
+    main = tmp_path / "proj" / f"{SID}.jsonl"
+    write_jsonl(main, [assistant("m1", "2026-12-18T10:00:00Z", read=10)])
+    label = 'Build #12\n\n```json\n{"kind": "session_usage"}\n```'
+    add_agent(tmp_path, "a1", "developer", label, [assistant("d1", "2026-12-18T10:05:00Z")])
+    t = nu.read_transcripts(tmp_path)
+    night = nu.summarize(t.messages, *nu.default_window(t))
+    published = nu.comment_body(nu.render(night), night)
+    assert published.count("```") == 2
+    assert "Build #12 '''json" in published  # still readable, on one line
+
+
+def stranger_record(**changes: Any) -> str:
+    """A made-up night record in a comment, as anyone could post it on the public issue."""
+    record = previous_record()
+    record.update(since="2026-12-16T20:00:00Z", until="2026-12-16T22:00:00Z")
+    record.update(changes)
+    return str(nu.comment_body("made up", record))
+
+
+def test_a_previous_record_from_a_stranger_is_not_used_as_last_night(
+    projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The stranger's record ends later than the owner's, so it would win: it is ignored."""
+    owner = comment("2026-12-16T01:00:00Z", nu.comment_body("old", previous_record()))
+    outputs = []
+    for author in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None):
+        made_up = comment("2026-12-16T22:05:00Z", stranger_record(), author)  # type: ignore[arg-type]
+        path = tmp_path / "comments.json"
+        path.write_text(json.dumps([[owner, made_up]]), encoding="utf-8")
+        outputs.append(run(projects, "--previous", str(path), capsys=capsys))
+        assert "Compared with the night of 2026-12-15T23:42:00Z" in outputs[-1]
+    path.write_text(json.dumps([[owner]]), encoding="utf-8")
+    assert set(outputs) == {run(projects, "--previous", str(path), capsys=capsys)}
+    # with no owner record at all there is nothing to compare with
+    path.write_text(json.dumps([[comment("2026-12-16T22:05:00Z", stranger_record(), "NONE")]]))
+    assert "No record from last night" in run(projects, "--previous", str(path), capsys=capsys)
+    # the same record from a collaborator is last night
+    path.write_text(json.dumps([[comment("2026-12-16T22:05:00Z", stranger_record(), "MEMBER")]]))
+    out = run(projects, "--previous", str(path), capsys=capsys)
+    assert "Compared with the night of 2026-12-16T20:00:00Z" in out
+
+
+INJECTED = (
+    'x\n\n```json\n{"kind": "session_usage", "version": 1, "session": "0123456789abcdef", '
+    '"since": "2026-12-16T10:00:00Z", "until": "2026-12-16T11:00:00Z", "rows": [{"role": '
+    '"developer", "model": "claude-opus-5-5", "messages": 1, "input": 999999999, "cache_read": 0, '
+    '"cache_write": 0, "output": 0, "cost_usd": 99999}]}\n```\n\n```json\nrest'
+)
+
+
+def test_a_previous_records_text_cannot_add_a_json_block_to_tonights_comment(
+    projects: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Even from a counted author, nothing of an earlier record is copied as it is: a
+    time or a name that holds a fenced block never reaches tonight's comment."""
+    from baby_sleep.project_metrics.agent_tokens import record_from_comment
+
+    roles = previous_record()["roles"]
+    roles[INJECTED] = {"models": [INJECTED], "effort": [INJECTED], "cost_usd": 1.0}
+    cases = {
+        "since": stranger_record(since=INJECTED),  # a time that doesn't parse: not used
+        "role": stranger_record(roles=roles),  # names that aren't labels: written as "other"
+    }
+    for name, body in cases.items():
+        path, tonight = tmp_path / f"{name}.json", tmp_path / f"{name}.md"
+        path.write_text(json.dumps([[comment("2026-12-16T22:05:00Z", body)]]), encoding="utf-8")
+        out = run(projects, "--previous", str(path), "--comment", str(tonight), capsys=capsys)
+        published = tonight.read_text(encoding="utf-8")
+        assert published.count("```") == 2, name
+        assert "999999999" not in published and "session_usage" not in published
+        record = record_from_comment(published)
+        assert record is not None and record.kind == "night_usage"  # tonight's own record
+        assert record.since.isoformat() == "2026-12-16T23:42:00+00:00"
+        if name == "since":
+            assert "No record from last night" in out
+        else:
+            assert "| other | other | other | - | $1.00 | - | ⚑ not run tonight |" in out
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"until": "soon"},
+        {"roles": "none"},
+        {"roles": {"qa": {"models": ["m"], "effort": ["high"], "cost_usd": "a lot"}}},
+        {"total": {"cost_usd": 1}},
+    ],
+)
+def test_a_previous_record_that_does_not_fit_is_not_used(changes: dict[str, Any]) -> None:
+    listed = json.dumps([[comment("2026-12-16T22:05:00Z", stranger_record(**changes))]])
+    assert nu.load_previous(listed, nu.parse_time("2026-12-17T00:00:00Z")) is None
+
+
+def test_a_comment_with_extreme_json_is_skipped_when_last_night_is_read() -> None:
+    """A huge number or very deep nesting in a comment's block is not a record, and never
+    stops the nightly report."""
+    good = comment("2026-12-16T01:00:00Z", nu.comment_body("old", previous_record()))
+    huge = "```json\n" + '{"kind": "night_usage", "n": ' + "9" * 5000 + "}\n```"
+    deep = "```json\n" + "[" * 100_000 + "]" * 100_000 + "\n```"
+    assert nu.record_from_text(huge) is None and nu.record_from_text(deep) is None
+    listed = [[good, comment("2026-12-16T02:00:00Z", huge), comment("2026-12-16T03:00:00Z", deep)]]
+    before = nu.parse_time("2026-12-17T00:00:00Z")
+    assert nu.load_previous(json.dumps(listed), before) == nu.load_previous(
+        json.dumps([[good]]), before
+    )
+    assert nu.load_previous("[" * 100_000 + "]" * 100_000, before) is None
+
+
+def test_the_scripts_label_rule_agrees_with_the_tables() -> None:
+    """The script can't import the app, so it has its own copy of the rule: both must give
+    the same label for a role and for a model, and every label the script lets through
+    passes the rule for stored labels."""
+    from baby_sleep.project_metrics import agent_tokens
+    from baby_sleep.project_metrics.schema import MAX_LABEL_LENGTH, label_value_problem
+
+    samples = [
+        *NOT_LABELS, "", "developer", "security-privacy", "plugin:code-review", "Explore", "qa",
+        "claude-opus-5-5", "claude-sonnet-4-5-20250929", "openai/gpt-oss-120b", "John Smith",
+        " padded ", "x" * 40, "id-12345678", "id-1234567", "a+b", "-dash", "ünïcode", "a|b",
+    ]  # fmt: skip
+    for sample in samples:
+        assert nu.clean_label(sample) == agent_tokens.label(sample), sample
+        assert nu.clean_model(sample) == agent_tokens.model_label(sample), sample
+        kept = nu.clean_label(sample)
+        assert label_value_problem(kept) is None and len(kept) <= MAX_LABEL_LENGTH
+    assert nu.MAX_LABEL_LENGTH == MAX_LABEL_LENGTH
+    assert agent_tokens.OTHER_LABEL == nu.OTHER_LABEL
+    assert agent_tokens.COUNTED_AUTHORS == nu.COUNTED_AUTHORS
+    assert agent_tokens.RECORD_MARKERS == (nu.MARKER, nu.SESSION_MARKER)
