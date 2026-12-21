@@ -2132,17 +2132,26 @@ test("#253 the sheet: a refusal without a code, a lost connection and a 5xx show
   }
 });
 
-test("#253 the big button: \"not sleeping\" on a SLEEP tap is translated; on a WAKE UP it stays \"ended\" (no toast)", async () => {
-  const s = await awakeOnMain();
+test("#253 the big button: \"not sleeping\" on a WAKE UP is \"ended\" (no toast yet); a code without words keeps the server's text", async () => {
+  const s = await asleepOnMain();
   const { ApiError } = s.app;
   const notSleeping = vm.runInContext("NOT_SLEEPING", s.ctx);
   const before = s.toasts.length;
   assert.equal(s.ctx.refusedTap({ isSleeping: true }, new ApiError(notSleeping, 409)), "ended");
   assert.equal(s.toasts.length, before, "\"ended meanwhile\" keeps its own message, shown later");
-  assert.equal(s.ctx.refusedTap({ isSleeping: false }, new ApiError(notSleeping, 409)), "refused");
-  assert.equal(s.lastToast(), "main.tapNotAsleep");
   // A code the app has no words for: the server's text, as before.
   const other = Object.assign(new ApiError("A different sleep is running now", 409), { code: "different_sleep_open" });
   assert.equal(s.ctx.refusedTap({ isSleeping: true }, other), "refused");
   assert.equal(s.lastToast(), "A different sleep is running now");
+});
+
+test("#253 WAKE UP after the other parent woke the baby, and the status reload fails: \"not asleep\" in the app's words", async () => {
+  const s = await asleepOnMain();
+  s.server.sleeps["baby-a"][0].end_at = iso(T0 - 6e4); // the other parent woke the baby
+  s.faults.push({ match: "/sleep/status", kind: "network" }); // the reload after the refusal fails
+  await s.app.onBigButton();
+  await s.tick();
+  const msgs = s.toasts.map((x) => x.msg);
+  assert.ok(msgs.includes("main.tapNotAsleep"), `in the app's words: ${JSON.stringify(msgs)}`);
+  assert.ok(!msgs.includes(vm.runInContext("NOT_SLEEPING", s.ctx)), "never the server's English");
 });

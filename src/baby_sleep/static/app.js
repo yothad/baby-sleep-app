@@ -1441,8 +1441,10 @@ async function onBigButton() {
     // look's read did): the button now reads SLEEP, so "Tap again" would start a new sleep
     // (QA on #29). Say when it ended instead.
     const ended = tap.isSleeping && state.status && !state.status.is_sleeping && state.status.last_woke_at;
+    // "ended" without a known end time (the status reload failed): "not asleep" in the
+    // app's words, never the server's English (#253).
     toast(ended ? t("main.tapNotSavedEnded", { time: fmtTime(ended) })
-      : result === "ended" ? NOT_SLEEPING : t("main.tapNotSaved"), null, 6000);
+      : result === "ended" ? t("main.tapNotAsleep") : t("main.tapNotSaved"), null, 6000);
   }
   // A request that timed out may still be saved later: say so instead of "Not saved", show
   // what the server has now (the reload above), and look once more a little later.
@@ -3313,9 +3315,10 @@ async function postComment(form, el, params, errEl) {
     form.reset();
     await loadThread(el, params);
   } catch (e) {
-    // A comment on a sleep deleted meanwhile (the other parent, another tab) gets a 404: say so
-    // in the app's words, not the server's "Sleep entry not found" (#253). On a sleep's thread
-    // a 404 can only mean that (or the whole baby gone, and its sleeps with it).
+    // A comment on a sleep's thread gets a 404 when the sleep was deleted meanwhile (the other
+    // parent, another tab), and also when this user lost access to the baby (a consultant past
+    // access_until, a parent removed from the family: "Baby not found"). One wording fits all of
+    // them, in the app's words rather than the server's English (#253).
     const sleepGone = params.sleep_session_id && e instanceof ApiError && e.status === 404;
     errEl.textContent = sleepGone ? t("comments.sleepGone") : e.message;
   }
