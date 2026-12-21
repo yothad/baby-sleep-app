@@ -359,3 +359,15 @@ NEAR_LIMIT_SHARE = 0.8
 # within this many days. 35 covers the dashboards' 30 days plus a few days of missed runs.
 # Unit: days. Safe range: 31-90 (more days = more GitHub requests per run).
 METRICS_RECOMPUTE_DAYS = 35
+
+# How many UTC days of Render's metrics each run recomputes, today included (#382).
+# Render keeps a service's metrics for a short time only (how long on the free plan isn't
+# confirmed: the collector was built without access to Render's API), so asking for all
+# 35 days could fail or, worse, replace days Render no longer has with nothing.
+# Unit: days. Safe range: 2-7 (2 = today and yesterday, which is whole only on the next run).
+RENDER_RECOMPUTE_DAYS = 7
+# The length of one sample of Render's instance count, from which running hours are added
+# up (#382): each sample counts as "instances x this long". Shorter = closer to the real
+# running time of a service that sleeps after 15 idle minutes, and more points per request.
+# Unit: seconds. Safe range: 60-3600.
+RENDER_SAMPLE_SECONDS = 300
