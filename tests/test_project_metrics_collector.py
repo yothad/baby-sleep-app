@@ -289,7 +289,11 @@ def test_command_writes_and_prints_row_counts_only(
     monkeypatch.setenv("METRICS_DATABASE_URL", libpq_url())
     result = CliRunner().invoke(cli.app, ["collect-metrics"])
     assert result.exit_code == 0, result.output
-    assert result.output.strip() == "code changes: 3 rows written"
+    # No usage record on the fake's records issue: the agent tokens source writes nothing.
+    assert result.output.split("\n")[:2] == [
+        "code changes: 3 rows written",
+        "agent tokens: 0 rows written",
+    ]
     assert len(table_rows(admin)) == 3
 
 

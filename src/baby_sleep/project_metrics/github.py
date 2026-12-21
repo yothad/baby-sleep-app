@@ -1,7 +1,8 @@
 """Read-only calls to GitHub's REST API for the daily collector (#380, PRD 0004).
 
 The collector reads this repository's merged PRs, their comments and the issues they
-close. In the scheduled workflow it signs in with the workflow's own short-lived token
+close, and the usage records posted as comments on the records issue (#381). In the
+scheduled workflow it signs in with the workflow's own short-lived token
 (``GITHUB_TOKEN``, read-only permissions); without a token it asks anonymously, which is
 enough for a quick local ``--dry-run`` on the public repository (60 requests an hour).
 
@@ -137,10 +138,14 @@ class GitHubClient:
         # The list was asked for one base; checked again so another branch never counts.
         return [p for p in found if p.base.ref == base]
 
-    def comments(self, number: int) -> list[Comment]:
-        """Every comment of PR (or issue) ``number``, oldest first."""
+    def comments(self, number: int, since: datetime | None = None) -> list[Comment]:
+        """The comments of PR (or issue) ``number``, oldest first.
+
+        With ``since``, only those written or last edited at that time or later.
+        """
         path = f"/issues/{number}/comments"
-        return [_parse(Comment, c, path) for page in self._pages(path, {}) for c in page]
+        params = {"since": since.strftime("%Y-%m-%dT%H:%M:%SZ")} if since else {}
+        return [_parse(Comment, c, path) for page in self._pages(path, params) for c in page]
 
     def changed_files(self, number: int) -> list[ChangedFile]:
         """The files PR ``number`` changed (GitHub lists up to 3,000)."""
