@@ -163,6 +163,23 @@ def test_app_messages_match_the_service_constants() -> None:
     assert set(_js_strings("FUTURE_REFUSALS")) == {svc.START_IN_FUTURE, svc.END_IN_FUTURE}
 
 
+def test_tap_refusals_have_the_apps_words_in_both_languages() -> None:
+    """#253: the two start/stop refusals without a code ("already sleeping" / "not
+    sleeping") are told apart by the service's own texts, and each has its words in
+    en.json and he.json (the translation check only sees keys passed to ``t(...)``)."""
+    from baby_sleep.services import sleep as svc
+
+    m = re.search(r"^const TAP_REFUSAL_KEYS = new Map\(\[(.*)\]\);$", APP_JS, flags=re.M)
+    assert m, "TAP_REFUSAL_KEYS"
+    pairs = dict(re.findall(r'\[(\w+), "([\w.]+)"\]', m.group(1)))
+    assert set(pairs) == {"ALREADY_SLEEPING", "NOT_SLEEPING"}
+    assert {_js_const(n) for n in pairs} == {svc.ALREADY_SLEEPING, svc.NOT_SLEEPING}
+    for lang in ("en", "he"):
+        strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        for key in pairs.values():
+            assert strings.get(key), (lang, key)
+
+
 def test_page_has_the_overdue_question() -> None:
     """The sheet WAKE UP opens on a sleep past its automatic-stop limit (#29), with its strings
     in English and Hebrew."""

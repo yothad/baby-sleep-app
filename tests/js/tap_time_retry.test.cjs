@@ -45,6 +45,10 @@
 //     not-saved list); a sync running meanwhile adds nothing back.
 //   - #194: a question about the log (#30) whose answer arrives after a tap on this phone
 //     (saved, or kept offline) or an Undo doesn't open, and isn't counted as shown.
+//   - #253: the big button's toast and the "Earlier…" sheet show a refusal in the app's words
+//     (the four codes as the Add / Edit sheet says them, "already sleeping" / "not sleeping"
+//     by their text); a refusal without a code, a lost connection and a 5xx as before. The
+//     fake server sends the same codes as services/sleep.py.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -67,22 +71,25 @@ function topLevel(name, kind = "function") {
   const end = /^\}/m.exec(APP_JS.slice(start.index));
   return APP_JS.slice(start.index, start.index + end.index + 1);
 }
-const { constLine } = require("./helpers.cjs");
+const { constLine, constDecl } = require("./helpers.cjs");
 
 const CODE = [
   QUEUE_JS,
   "function hideUnread() {} // the unread-comments badge (#20) has its own test",
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
-    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when",
+    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "TAP_REFUSAL_KEYS", "when",
     "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync",
     // The questions about the log (#30), for a question that arrives after a tap (#194).
     "ALREADY_ANSWERED", "promptKey", "promptPath"].map(constLine),
+  constDecl("BULK_PROBLEM_KEYS"),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
     "onWhenSubmit", "saveWhen", "endedMeanwhile",
+    // A refusal in the app's words (#253): the Add / Edit sheet's words for its code.
+    "startStopRefusalText", "sleepRefusalText",
     // The offline queue (#26).
     "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap",
     "renderDroppedTaps", "dismissDroppedTaps",
@@ -170,10 +177,10 @@ function fakeServer(clock, ApiError) {
     const at = body?.at ? new Date(body.at).toISOString().replace("Z", "000+00:00") : null;
     if (tail === "start") {
       if (open(baby)) refuse("Baby is already sleeping");
-      if (at && Date.parse(at) > clock.server) refuse("Start time cannot be in the future");
+      if (at && Date.parse(at) > clock.server) refuse("Start time cannot be in the future", 409, "start_in_future");
       // _check_overlap: an open sleep from here on may not start inside a finished one.
       const start = Date.parse(at ?? now);
-      if (list.some((x) => x.end_at && Date.parse(x.end_at) > start)) refuse("Overlaps an existing sleep entry");
+      if (list.some((x) => x.end_at && Date.parse(x.end_at) > start)) refuse("Overlaps an existing sleep entry", 409, "overlaps_existing");
       const s = { id: `s${++n}`, baby_id: baby, start_at: at ?? now, end_at: null };
       list.push(s);
       return out(s);
@@ -184,9 +191,9 @@ function fakeServer(clock, ApiError) {
       if (!s) refuse("Baby is not sleeping");
       // A waiting WAKE UP names the sleep it saw (Yotam on #231): another open sleep is refused.
       if (body?.sleep_id && body.sleep_id !== s.id) refuse("A different sleep is running now", 409, "different_sleep_open");
-      if (at && Date.parse(at) > clock.server) refuse("Wake-up time cannot be in the future");
+      if (at && Date.parse(at) > clock.server) refuse("Wake-up time cannot be in the future", 409, "end_in_future");
       const end = at ?? now;
-      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start", 409, "end_before_start");
       s.end_at = end;
       // The popup's "At the automatic stop time" says so explicitly (#189); the server still
       // checks the time against the limit.
@@ -196,10 +203,10 @@ function fakeServer(clock, ApiError) {
     if (method === "PATCH") { // the edit (update_session), here only a new end time
       const s = list.find((x) => x.id === tail);
       const end = new Date(body.end_at).toISOString();
-      if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future");
-      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
+      if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future", 409, "end_in_future");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start", 409, "end_before_start");
       if (list.some((x) => x !== s && x.end_at && Date.parse(x.start_at) < Date.parse(end) && Date.parse(x.end_at) > Date.parse(s.start_at))) {
-        refuse("Overlaps an existing sleep entry");
+        refuse("Overlaps an existing sleep entry", 409, "overlaps_existing");
       }
       s.end_at = end;
       s.end_reason = "manual";
@@ -284,7 +291,9 @@ function sandbox({ store = null, userId = null } = {}) {
       return Promise.reject(Object.assign(new ApiError("common.err.network", 0), { timedOut: true }));
     }
     if (fault === "409x") return Promise.reject(new ApiError("Some other conflict", 409));
-    if (fault?.status) return Promise.reject(new ApiError(fault.message, fault.status)); // a given refusal
+    if (fault?.status) { // a given refusal, with its code if any
+      return Promise.reject(Object.assign(new ApiError(fault.message, fault.status), fault.code ? { code: fault.code } : {}));
+    }
     if (fault === "lost") {
       try { server.handle(method, url, opts.body); } catch { /* the answer is lost either way */ }
       return Promise.reject(new ApiError("common.err.network", 0));
@@ -399,7 +408,8 @@ test("no retry after a 409 (the other parent pressed first) or a 422", async () 
   await s.app.onBigButton(); await s.tick();
   assert.equal(s.posts("/start").length, 1);
   assert.equal(s.retryTimer(), undefined);
-  assert.ok(s.toasts.some((x) => x.msg === "Baby is already sleeping"));
+  assert.ok(s.toasts.some((x) => x.msg === "main.tapAlreadyAsleep"), "in the app's words (#253)");
+  assert.ok(!s.toasts.some((x) => x.msg === "Baby is already sleeping"), "never the server's English");
   assert.ok(!s.toasts.some((x) => x.msg === "main.tapRetrying"));
   assert.equal(s.$("big-text").textContent, "main.wakeUp", "the reloaded status shows the truth");
 
@@ -452,7 +462,7 @@ test("a retry's 409 for a sleep at another time (the other parent) is shown, not
   s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 + 1000), end_at: null });
   await s.fireRetry();
   await press;
-  assert.ok(s.toasts.some((x) => x.msg === "Baby is already sleeping"));
+  assert.ok(s.toasts.some((x) => x.msg === "main.tapAlreadyAsleep"), "in the app's words (#253)");
   assert.notEqual(s.lastToast(), "main.sleepStarted");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
 });
@@ -604,7 +614,7 @@ test("race: WAKE UP didn't land, the other parent stopped and started a new slee
   await s.fireRetry();
   await press;
   assert.equal(s.posts("/stop").length, 2);
-  assert.ok(s.toasts.some((x) => x.msg === "Wake-up time must be after the sleep start"));
+  assert.ok(s.toasts.some((x) => x.msg === "bulk.err.endBeforeStart"), "its code in the app's words (#253)");
   assert.notEqual(s.lastToast(), "main.wokeLogged");
   assert.equal(s.server.sleeps["baby-a"][1].end_at, null, "their sleep is not ended");
 });
@@ -633,7 +643,7 @@ test("race: SLEEP didn't land, the other parent logged a sleep over the tap time
   await s.fireRetry();
   await press;
   assert.equal(s.posts("/start").length, 2);
-  assert.ok(s.toasts.some((x) => x.msg === "Overlaps an existing sleep entry"));
+  assert.ok(s.toasts.some((x) => x.msg === "bulk.err.overlapsLog"), "its code in the app's words (#253)");
   assert.notEqual(s.lastToast(), "main.sleepStarted");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
 });
@@ -646,7 +656,7 @@ test("first send from a slow phone clock: \"before the start\" / \"overlaps\" ar
   s.clock.phone = T0 - 2 * 6e4;
   await s.app.onBigButton(); await s.tick();
   assert.equal(s.posts("/stop").length, 1);
-  assert.equal(s.lastToast(), "Wake-up time must be after the sleep start");
+  assert.equal(s.lastToast(), "bulk.err.endBeforeStart");
   assert.equal(s.server.sleeps["baby-a"][0].end_at, null);
 
   const u = sandbox();
@@ -655,7 +665,7 @@ test("first send from a slow phone clock: \"before the start\" / \"overlaps\" ar
   u.clock.phone = T0 - 2 * 6e4;
   await u.app.onBigButton(); await u.tick();
   assert.equal(u.posts("/start").length, 1);
-  assert.equal(u.lastToast(), "Overlaps an existing sleep entry");
+  assert.equal(u.lastToast(), "bulk.err.overlapsLog");
   assert.equal(u.server.sleeps["baby-a"].length, 1);
 });
 
@@ -1125,7 +1135,7 @@ test("the sheet's Save refused by the server: its message shows, the sheet stays
   s.server.sleeps["baby-a"].push({ id: "later", baby_id: "baby-a", start_at: iso(T0 - 3600e3), end_at: iso(T0 - 1800e3) });
   s.ctx.onWhenSubmit({ preventDefault() {} });
   await s.tick();
-  assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
+  assert.equal(s.$("when-error").textContent, "bulk.err.overlapsLog", "in the app's words (#253)");
   assert.equal(s.$("when-dialog").open, true);
   assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
 });
@@ -2060,4 +2070,79 @@ test("#194: an Undo while the question was on its way: it doesn't open", async (
   await arrive();
   assert.equal(s.$("prompt-dialog").open, false);
   assert.equal(asked(s, FORGOT), false);
+});
+
+// ---------- #253: refusals in the app's words (the "Earlier…" sheet, the big button's toast) ----------
+
+/** The "Earlier…" sheet open in ``mode`` ("start" / "stop"), as the link opens it. */
+function earlierSheet(s, mode) {
+  Object.assign(s.app.when, { mode, sleep: null, busy: false });
+  s.$("when-dialog").showModal();
+}
+
+test("#253 \"Woke up earlier…\" from a phone whose clock runs fast: the sheet says it in the app's words", async () => {
+  const s = await asleepOnMain();
+  s.clock.phone = T0 + 20 * 6e4; // the issue's steps: the phone runs 20 minutes fast
+  earlierSheet(s, "stop");
+  await s.ctx.saveWhen(iso(s.clock.phone - 5 * 6e4)); await s.tick(); // "5 min ago"
+  assert.equal(s.$("when-error").textContent, "bulk.err.endFuture");
+  assert.equal(s.$("when-dialog").open, true, "the sheet stays open");
+  assert.equal(s.server.sleeps["baby-a"][0].end_at, null, "the sleep keeps running");
+});
+
+test("#253 \"Woke up earlier…\" before the start (the start moved on the other phone): the app's words", async () => {
+  const s = await asleepOnMain();
+  s.server.sleeps["baby-a"][0].start_at = iso(T0 - 5 * 6e4); // the other parent fixed the start
+  earlierSheet(s, "stop");
+  await s.ctx.saveWhen(iso(T0 - 10 * 6e4)); await s.tick();
+  assert.equal(s.$("when-error").textContent, "bulk.err.endBeforeStart");
+  assert.equal(s.server.sleeps["baby-a"][0].end_at, null);
+});
+
+test("#253 \"Fell asleep earlier…\" over a sleep the other parent logged: the app's words", async () => {
+  const s = await awakeOnMain();
+  s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 - 30 * 6e4), end_at: iso(T0 - 10 * 6e4) });
+  earlierSheet(s, "start");
+  await s.ctx.saveWhen(iso(T0 - 20 * 6e4)); await s.tick();
+  assert.equal(s.$("when-error").textContent, "bulk.err.overlapsLog");
+  assert.equal(s.server.sleeps["baby-a"].length, 1, "nothing saved");
+});
+
+test("#253 the sheet after the other parent's SLEEP / WAKE UP: \"already asleep\" / \"not asleep\" in the app's words", async () => {
+  const s = await awakeOnMain();
+  s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 - 6e4), end_at: null });
+  earlierSheet(s, "start");
+  await s.ctx.saveWhen(iso(T0 - 20 * 6e4)); await s.tick();
+  assert.equal(s.$("when-error").textContent, "main.tapAlreadyAsleep");
+
+  const u = await asleepOnMain();
+  u.server.sleeps["baby-a"][0].end_at = iso(T0 - 6e4);
+  earlierSheet(u, "stop");
+  await u.ctx.saveWhen(iso(T0 - 2 * 6e4)); await u.tick();
+  assert.equal(u.$("when-error").textContent, "main.tapNotAsleep");
+});
+
+test("#253 the sheet: a refusal without a code, a lost connection and a 5xx show what they showed before", async () => {
+  for (const [kind, shown] of [["409x", "Some other conflict"], ["network", "common.err.network"], ["503", "common.err.server"]]) {
+    const s = await asleepOnMain();
+    earlierSheet(s, "stop");
+    s.faults.push({ match: "/sleep/stop", kind });
+    await s.ctx.saveWhen(iso(T0 - 6e4)); await s.tick();
+    assert.equal(s.$("when-error").textContent, shown, kind);
+  }
+});
+
+test("#253 the big button: \"not sleeping\" on a SLEEP tap is translated; on a WAKE UP it stays \"ended\" (no toast)", async () => {
+  const s = await awakeOnMain();
+  const { ApiError } = s.app;
+  const notSleeping = vm.runInContext("NOT_SLEEPING", s.ctx);
+  const before = s.toasts.length;
+  assert.equal(s.ctx.refusedTap({ isSleeping: true }, new ApiError(notSleeping, 409)), "ended");
+  assert.equal(s.toasts.length, before, "\"ended meanwhile\" keeps its own message, shown later");
+  assert.equal(s.ctx.refusedTap({ isSleeping: false }, new ApiError(notSleeping, 409)), "refused");
+  assert.equal(s.lastToast(), "main.tapNotAsleep");
+  // A code the app has no words for: the server's text, as before.
+  const other = Object.assign(new ApiError("A different sleep is running now", 409), { code: "different_sleep_open" });
+  assert.equal(s.ctx.refusedTap({ isSleeping: true }, other), "refused");
+  assert.equal(s.lastToast(), "A different sleep is running now");
 });
