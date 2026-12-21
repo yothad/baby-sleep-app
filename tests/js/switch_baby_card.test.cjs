@@ -32,7 +32,7 @@ const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sle
 const BARS_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "todaybars.js"), "utf8")
   .replace(/^export /gm, "");
 
-const { topLevel, constLine } = require("./helpers.cjs");
+const { topLevel, constLine, constDecl } = require("./helpers.cjs");
 
 const CODE = [
   BARS_JS,
@@ -44,8 +44,10 @@ const CODE = [
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "forgetCard", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "logChanged", "saveTap", "sendTap",
     "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "barSegmentsHtml", "yesterdayText",
-    "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
-  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
+    "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded",
+    "startStopRefusalText", "sleepRefusalText"].map(topLevel), // cancelTap also closes the #29 questions; a refusal's words (#253)
+  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "TAP_REFUSAL_KEYS", "when"].map(constLine),
+  constDecl("BULK_PROBLEM_KEYS"),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   constLine("MISTAP_MINUTES"),
   "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard };",

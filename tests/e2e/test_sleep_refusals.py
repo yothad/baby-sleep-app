@@ -14,7 +14,15 @@ import pytest
 from playwright.sync_api import Page, expect
 
 from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, START_IN_FUTURE, WAKE_BEFORE_START
-from tests.e2e.harness import STATIC, App, Family, days_ago_at, local_input, show_log_sleep
+from tests.e2e.harness import (
+    STATIC,
+    App,
+    Family,
+    assert_fits,
+    days_ago_at,
+    local_input,
+    show_log_sleep,
+)
 
 LOCALES = {
     lang: json.loads((STATIC / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
@@ -157,3 +165,51 @@ def test_edit_with_the_start_after_the_wake_up_is_stopped_before_sending(
     _save_expecting(page, lang, "bulk.err.endBeforeStart", sent=False)
     [saved] = family.api.sleeps(family.baby_id)
     assert _times(saved) == (start, end)  # unchanged
+
+
+# ---------- The big button and comments (#253) ----------
+
+
+@LANGS
+def test_big_button_after_the_other_parents_sleep_says_so_in_the_apps_words(
+    app: App, lang: str
+) -> None:
+    """#253: this phone still shows SLEEP when the other parent has already started a sleep.
+    The tap is refused, and the toast says so in the app's language, not the server's
+    "Baby is already sleeping"; the screen then shows the sleep running."""
+    family = app.new_family()
+    page = app.open(family.parent, lang=lang)
+    expect(page.locator("#big-text")).to_have_text(_text(lang, "main.sleep"))
+    family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=1))
+    with page.expect_response(re.compile(r"/sleep/start$")) as answer:
+        page.click("#big-btn")
+    assert answer.value.status == 409
+    expect(page.locator("#toast")).to_have_text(_text(lang, "main.tapAlreadyAsleep"))
+    assert_fits(page, "#toast", f"the refusal toast ({lang})")
+    expect(page.locator("#big-text")).to_have_text(_text(lang, "main.wakeUp"))
+    assert len(family.api.sleeps(family.baby_id)) == 1
+
+
+@LANGS
+def test_comment_on_a_sleep_deleted_meanwhile_says_so_in_the_apps_words(
+    app: App, lang: str
+) -> None:
+    """#253 (QA on #327): the sleep's sheet is open when the sleep is deleted elsewhere. The
+    comment is refused (404) with the app's own words, not "Sleep entry not found"."""
+    family = app.new_family()
+    day = days_ago_at(3, 0)
+    sid = _logged_sleep(family, day + timedelta(hours=9), day + timedelta(hours=10))
+    page = app.open(family.parent, lang=lang)
+    page.click("#log-btn")
+    expect(page.locator("#view-log")).to_be_visible()
+    show_log_sleep(page, sid)
+    page.locator(f'.entry[data-id="{sid}"]').click()
+    expect(page.locator("#sleep-comment-form")).to_be_visible()
+    # Deleted in another tab or by the other parent.
+    family.api.client.delete(f"/api/babies/{family.baby_id}/sleep/{sid}").raise_for_status()
+    page.fill("#sleep-comment-form textarea", "Was she fed?")
+    with page.expect_response(re.compile(r"/comments$")) as answer:
+        page.click("#sleep-comment-form button[type=submit]")
+    assert answer.value.status == 404
+    expect(page.locator("#sleep-error")).to_have_text(_text(lang, "comments.sleepGone"))
+    assert_fits(page, "#sleep-error", f"the refused comment ({lang})")
