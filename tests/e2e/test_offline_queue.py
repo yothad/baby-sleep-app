@@ -14,7 +14,7 @@ from typing import Any
 
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import App, en, new_person
+from tests.e2e.harness import Api, App, Family, Person, en, new_person
 
 API = "**/api/**"
 # A first tap is kept after its retry and last look: about 5 s (TAP_RETRY_MS + TAP_CHECK_WAIT_MS).
@@ -167,3 +167,105 @@ def test_a_waiting_wake_up_never_ends_the_other_parents_newer_sleep(app: App) ->
     page.locator("#dropped-dismiss").click()
     expect(notice).to_be_hidden()
     assert page.evaluate("localStorage.getItem('droppedTaps')") is None
+
+
+def _leave(family: Family, person: Person, api: Api) -> None:
+    """``person`` leaves the family's baby (their access ends) through the API."""
+    members = family.api.get(f"/api/babies/{family.baby_id}/members")["members"]
+    [mine] = [m for m in members if m["email"] == person.email]
+    assert (
+        api.client.delete(f"/api/babies/{family.baby_id}/members/{mine['id']}").status_code == 204
+    )
+
+
+def _shows_status_failed(page: Page) -> None:
+    """The "status didn't load" screen (#96): no Asleep/Awake, no timer, the button "Try again"."""
+    expect(page.locator("#status-label")).to_have_text(en("main.statusFailed"))
+    expect(page.locator("#big-text")).to_have_text(en("main.retry"))
+    expect(page.locator("#big-btn")).not_to_have_class("big-btn sleeping")
+    expect(page.locator("#status-since")).to_be_hidden()
+    assert page.locator("#status-timer").inner_text().strip() == ""
+
+
+def test_a_sleep_refused_for_access_is_not_shown_as_running(app: App) -> None:
+    """#263: a waiting SLEEP refused because the parent's access ended meanwhile is dropped,
+    and the screen no longer says "Asleep since …" for it: the status can't load (404), so
+    it says so, and still does after the automatic retry. The drop toast and card stay."""
+    family = app.new_family()
+    dad = app.auth.add(new_person("dad"))
+    dad_api = app.join(family, dad, "parent")
+    page = app.open(dad)
+    big = page.locator("#big-btn")
+    expect(big).to_be_enabled()
+    _offline(page)
+    big.click()
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    expect(big).to_have_class("big-btn sleeping")
+    _leave(family, dad, dad_api)
+
+    _back_online(page)
+    expect(page.locator("#toast")).to_have_text(en("sync.dropped.access"))
+    _shows_status_failed(page)
+    expect(page.locator("#dropped-list li")).to_contain_text(en("sync.why.access"))
+    # Past the automatic retry (5 s): still the same, and the drop toast wasn't replaced.
+    page.wait_for_timeout(6000)
+    expect(page.locator("#toast")).to_have_text(en("sync.dropped.access"))
+    _shows_status_failed(page)
+    assert family.api.sleeps(family.baby_id) == [], "nothing reached the server"
+    assert _waiting(page) == []
+
+
+def test_a_wake_up_refused_for_access_is_not_shown_as_awake(app: App) -> None:
+    """#263: the same for a waiting WAKE UP: no "Awake since <tap time>" after it's dropped."""
+    family = app.new_family()
+    family.api.post(
+        f"/api/babies/{family.baby_id}/sleep/start",
+        json={"at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()},
+    )
+    dad = app.auth.add(new_person("dad"))
+    dad_api = app.join(family, dad, "parent")
+    page = app.open(dad)
+    big = page.locator("#big-btn")
+    expect(big).to_have_class("big-btn sleeping")
+    _offline(page)
+    big.click()  # WAKE UP, kept after the retry
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    expect(page.locator("#status-label")).to_have_text(en("main.awake"))
+    _leave(family, dad, dad_api)
+
+    _back_online(page)
+    expect(page.locator("#toast")).to_have_text(en("sync.dropped.access"))
+    _shows_status_failed(page)
+    [sleep] = family.api.sleeps(family.baby_id)
+    assert sleep["end_at"] is None, "the WAKE UP never reached the server"
+
+
+def test_a_refused_tap_is_not_shown_when_the_status_fails_to_load(app: App) -> None:
+    """#263: a WAKE UP refused for another reason (the other parent's newer sleep is open),
+    with the status reload failing on the network: no "Awake since <tap time>" meanwhile;
+    once the status loads (Try again), the server's status shows (the newer sleep)."""
+    family = app.new_family()
+    dad = app.join(family, app.auth.add(new_person("dad")), "parent")
+    base = f"/api/babies/{family.baby_id}/sleep"
+    family.api.post(
+        f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
+    )
+    page = app.open(family.parent)
+    big = page.locator("#big-btn")
+    expect(big).to_have_class("big-btn sleeping")
+    _offline(page)
+    big.click()  # WAKE UP, kept after the retry
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    dad.post(f"{base}/stop", json={"at": (datetime.now(UTC) - timedelta(minutes=30)).isoformat()})
+    dad.post(f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(seconds=2)).isoformat()})
+
+    status = "**/sleep/status"
+    page.route(status, lambda route: route.abort())  # back online, but the status won't load
+    _back_online(page)
+    expect(page.locator("#toast")).to_have_text(en("sync.dropped.otherSleep"))
+    _shows_status_failed(page)
+
+    page.unroute(status)
+    big.click()  # Try again
+    expect(big).to_have_class("big-btn sleeping")  # dad's newer sleep, from the server
+    expect(page.locator("#status-label")).to_have_text(en("main.asleep"))

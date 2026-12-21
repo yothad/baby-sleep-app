@@ -117,6 +117,25 @@ test("the status on screen: the last waiting tap for the baby decides SLEEP / WA
   assert.deepEqual(mod.projectStatus(sleeping, [tap()]), sleeping);
 });
 
+test("after a sync that dropped a tap of this baby, nothing of the dropped tap stays on screen (#263)", () => {
+  const sleep = tap(); // SLEEP at 01:12
+  const wake = tap({ isSleeping: true, at: "2026-12-07T02:00:00.000Z" }); // WAKE UP at 02:00
+  const fromDropped = mod.projectStatus(null, [sleep]); // "Asleep since 01:12", from the waiting SLEEP
+  // The SLEEP was refused: no status is known any more (the caller shows "Couldn't load").
+  assert.equal(mod.statusAfterSync(fromDropped, "baby-a", { sent: [], dropped: [{ item: sleep, kind: "access" }] }), null);
+  // A dropped WAKE UP: no "Awake since 02:00" either.
+  const awakeFromDropped = mod.projectStatus(null, [sleep, wake]);
+  assert.equal(mod.statusAfterSync(awakeFromDropped, "baby-a", { sent: [], dropped: [{ item: wake, kind: "otherSleep" }] }), null);
+  // A tap saved in the same sync still shows: the SLEEP saved, its WAKE UP refused.
+  const saved = mod.statusAfterSync(awakeFromDropped, "baby-a", { sent: [sleep], dropped: [{ item: wake, kind: "refused" }] });
+  assert.equal(saved.is_sleeping, true);
+  assert.equal(saved.current.start_at, sleep.at);
+  // Nothing of this baby dropped (only another baby's, or nothing at all): the status as it was.
+  const other = tap({ babyId: "baby-b" });
+  assert.equal(mod.statusAfterSync(fromDropped, "baby-a", { sent: [], dropped: [{ item: other, kind: "access" }] }), fromDropped);
+  assert.equal(mod.statusAfterSync(fromDropped, "baby-a", { sent: [sleep], dropped: [] }), fromDropped);
+});
+
 test("sync sends the items in order, removes each one sent, and counts what is left", async () => {
   const q = new mod.TapQueue(memoryStore());
   q.add(tap());

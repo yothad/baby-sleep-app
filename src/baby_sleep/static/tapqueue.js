@@ -151,6 +151,18 @@ export function projectStatus(status, items) {
     : { ...base, is_sleeping: true, current: { id: null, start_at: last.at }, auto_stop_at: null };
 }
 
+/** The status to keep for ``babyId`` after a sync, until the server's status loads (#263).
+ *  ``status`` is the one on screen, projected from the waiting taps, so after a sync that
+ *  dropped one of this baby's taps it may come from that tap (a dropped SLEEP's "Asleep
+ *  since …"): it is forgotten, and only the taps this sync saved for the baby count (the last
+ *  one decides, like projectStatus), else null (the caller then says the status didn't load).
+ *  Taps still waiting are added by the caller (withQueued). No tap of this baby dropped:
+ *  ``status`` as it is. ``result`` is syncQueue's. */
+export function statusAfterSync(status, babyId, { sent, dropped }) {
+  if (!dropped.some(({ item }) => item.babyId === babyId)) return status;
+  return projectStatus(null, sent.filter((item) => item.babyId === babyId));
+}
+
 /** Why a refused item is dropped, for its message: "access" (403/404: access ended or the
  *  baby is gone), "otherSleep" (a WAKE UP that names a sleep while another one is open now:
  *  the server's code different_sleep_open), "future" (the server's clock says the tap time is still ahead: a phone clock
