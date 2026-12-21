@@ -573,26 +573,35 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
 6. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `llm use (dev)`, `llm rate limits (dev)`, `database size (dev)`, `llm use (prod)` and `database size (prod)`, each followed by `written` (no number: the log is public, and how many rows production has says how often its chatbot is used), then `actions minutes`, `render bandwidth` and `render hours` with a row count (or `skipped`). `FAILED … (METRICS_PROD_READ_DATABASE_URL is not set)` means step 4; `(OperationalError)` means the string of step 3; `(no row-level-security policy lets this login read llm_calls)` means step 1's SQL didn't run whole.
 7. **Look:** Grafana → Baby Sleep project → **3. Usage by service** (after the dashboard files are copied); **0. It works** shows **4**. For staging, the day's LLM calls and tokens equal `uv run baby-sleep usage` run with staging's settings that day. One difference is possible in the **provider**, not in the totals: the collector has no LLM settings, so it tells the provider from the model's name; a model whose name it doesn't know is `other` on the dashboard (and has no limit line) where `usage`, with the server's settings, shows it under Groq. Likewise a provider or model name that isn't a short label shows as `other`.
 
-**User interaction (once, after #383 is merged into `dev`, about 5 min; no new secret).** The collector also counts how the app is used per day: new sign-ups, active people, sleeps logged, comments, chat questions and chat answers by step ([PROJECT_METRICS.md](PROJECT_METRICS.md#user-interaction-dashboard-4)). For that the `metrics_reader` login of each database needs to read a few more columns. **Read "What the login could read with this" there first**: it is more than counts (which user id did what for which baby id, and when; no names, emails or text), and it is a question in #383's PR.
+**User interaction (once, after #383 is merged into `dev`, about 5 min; no new secret).** The collector also counts how the app is used per day: new sign-ups, active people, sleeps logged, comments, chat questions and chat answers by step ([PROJECT_METRICS.md](PROJECT_METRICS.md#user-interaction-dashboard-4)). The `metrics_reader` login gets **no new right on any table** for this. Instead the SQL below creates three small functions in each database, in a schema of their own (`metrics_counts`), that return only counts per day, and lets `metrics_reader` call them ([what the login can reach](PROJECT_METRICS.md#what-the-login-can-reach-for-these-counts)). Until you run it, the daily run is red for these sources only ("the counting functions are missing"); everything else is written as before.
 
 1. **Production.** Which command depends on whether you already ran step 1 of "Usage by service" above:
-   - **The login exists** (you ran it): `uv run baby-sleep metrics-reader-sql prod --add`. It prints no password; the login and the secret stay as they are. Supabase → the **production** project → SQL Editor → paste everything → Run. It adds the read right on the columns listed in PROJECT_METRICS.md and five row-level-security policies (one each on `users`, `babies`, `sleep_sessions`, `comments`, `chat_messages`, for this login only). Running it twice is harmless.
-   - **The login doesn't exist yet:** do step 1 of "Usage by service" as written (`metrics-reader-sql prod`, without `--add`): since #383 that SQL holds these rights too. Don't run both.
+   - **The login exists** (you ran it): `uv run baby-sleep metrics-reader-sql prod --add`. It prints no password; the login, its secret and its table rights stay as they are. Supabase → the **production** project → SQL Editor → paste everything → Run. Run it **in the SQL Editor** (as `postgres`, which owns the app's tables): the functions count with the rights of whoever creates them.
+   - **The login doesn't exist yet:** do step 1 of "Usage by service" as written (`metrics-reader-sql prod`, without `--add`): since #383 that SQL makes the functions too. Don't run both.
    - Not sure which? Run `--add`: where the login is missing it stops with "the login metrics_reader does not exist here" and changes nothing.
-   - The last result is the check ("everything the login can reach beyond the list") and should be **empty**.
+   - The last result is the check ("everything the login can reach beyond the list") and should be **empty**. A row there names what is wrong: another function the login may call that runs with its owner's rights, someone else who may call the counting functions, a counting function that is missing, a group the login belongs to. (On Supabase this check was not run before the merge; if it lists a function of Supabase's own, tell the agents: it is a finding, not something to ignore.)
+   - **Don't add `metrics_counts` to "Exposed schemas"** (Supabase → Settings → API): it must stay out of the Data API.
 2. **Staging.** The same with `dev`: `uv run baby-sleep metrics-reader-sql dev --add` (or the full `dev` SQL if the login doesn't exist), in the **staging** project's SQL Editor.
-3. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `user interaction (dev)`, `chat answers (dev)`, `user interaction (prod)` and `chat answers (prod)`, each followed by `written` (never a number). `FAILED … (no row-level-security policy lets this login read users)` or `(ProgrammingError)` means step 1 or 2 wasn't run in that project; the other sources are still written.
+3. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `user interaction (dev)`, `chat answers (dev)`, `user interaction (prod)` and `chat answers (prod)`, each followed by `written` (never a number). What a `FAILED` line means; in each case the other sources are still written and the earlier rows stay:
+   - `the counting functions are missing` or `this login may not call the counting functions`: step 1 or 2 wasn't run in that project.
+   - `the counting functions are version N, the collector expects M`: a definition changed in the code since you ran the SQL. Run the `--add` SQL of the current `dev` again in that project (it replaces the functions; nothing else changes).
+   - `the counting functions refused to count: row level security hides the app tables from their owner`: the functions were created by a login that can't read the app's tables. Run the `--add` SQL again in the SQL Editor.
 4. **Look:** Grafana → Baby Sleep project → **4. User interaction** (after the dashboard files are copied): production first, the **Environment** switch at the top shows staging. **0. It works** shows **5**. Staging's demo baby is in no count.
+5. **Later, when a definition changes** (a PR that changes `reader_counts.sql` says so under "What you need to do"): run `--add` again in both projects, as in the second point of step 3.
 
 **To take a login away again** (for example when its password may have leaked): `uv run baby-sleep metrics-reader-sql prod --remove` (or `dev`) prints the SQL; run it in that project's SQL Editor and delete the Actions secret. For production it is:
 
 ```sql
+BEGIN;
 ALTER ROLE metrics_reader NOLOGIN;  -- closes the door at once
-DROP POLICY metrics_reader_reads ON public.llm_calls;
+COMMIT;                             -- ...and for good, even if a line below fails
+DROP POLICY IF EXISTS metrics_reader_reads ON public.llm_calls;
 REVOKE ALL ON public.llm_calls FROM metrics_reader;
--- ...then the same two lines for each of users, babies, sleep_sessions, comments and
--- chat_messages (#383; with IF EXISTS, so it also works where those were never added)
 REVOKE ALL ON SCHEMA public FROM metrics_reader;
+DROP FUNCTION IF EXISTS metrics_counts.version();
+DROP FUNCTION IF EXISTS metrics_counts.interaction_daily(date, date);
+DROP FUNCTION IF EXISTS metrics_counts.chat_answers(date, date);
+DROP SCHEMA IF EXISTS metrics_counts;  -- (#383) the counting functions go with the login
 DROP ROLE metrics_reader;
 ```
 
@@ -621,7 +630,7 @@ Staging's has two more lines, for `chat_traces`. The last result is a check and 
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write, 30 days) | optional | – | – | the browser you open `tools/tasks.html` in (readable by other local HTML files; if leaked, delete it on GitHub first) |
 | Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ `METRICS_COLLECTOR_DB_URL`, the whole connection string (#380, the daily collector) | – |
-| Production `metrics_reader` password (#382: reads four columns of `llm_calls`; #383: the columns the user-interaction counts need, [listed here](PROJECT_METRICS.md#user-interaction-dashboard-4)) | ✅ | – | ✅ `METRICS_PROD_READ_DB_URL`, the whole connection string | – |
+| Production `metrics_reader` password (#382: reads four columns of `llm_calls`; #383: may also call the three counting functions, which return daily counts, [described here](PROJECT_METRICS.md#what-the-login-can-reach-for-these-counts)) | ✅ | – | ✅ `METRICS_PROD_READ_DB_URL`, the whole connection string | – |
 | Staging `metrics_reader` password (#382) | ✅ | – | ✅ `METRICS_STAGING_READ_DB_URL`, the whole connection string | – |
 | Render API key for the collector (#382, optional; a key of its own with Monitoring: Read only, not the agents' MCP key) | ✅ | – | ✅ `RENDER_API_KEY` (and the two service ids, `RENDER_PRODUCTION_SERVICE_ID`, `RENDER_STAGING_SERVICE_ID`) | – |
 | Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |

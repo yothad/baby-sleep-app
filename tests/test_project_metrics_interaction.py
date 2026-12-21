@@ -5,9 +5,12 @@ database of known people and events: never a real database, never a real family.
 ``TEST_DATABASE_URL`` the database tests are skipped; the checks of the SQL files, the
 command and the dashboard file still run.
 
-The app tables have row level security on, as on Supabase (``app_tables`` in
-``tests/metrics_db.py``), and the read-only logins are made from the PR's own SQL
-(``readers``).
+The counting is done by functions in the app database (``reader_counts.sql``), so every
+counting test goes the whole way: the app tables have row level security on, as on
+Supabase (``app_tables`` in ``tests/metrics_db.py``); the functions and the read-only
+logins are made from the PR's own SQL by a login that owns the tables and isn't a
+superuser, as Supabase's ``postgres`` (``readers``); and the counts are asked as the
+read-only login.
 """
 
 # S608: the SQL here is built from the test's own constants, never from outside input.
@@ -17,7 +20,6 @@ import json
 import re
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -28,10 +30,21 @@ from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import CliRunner
 
 from baby_sleep import cli, tuning
-from baby_sleep.models import Baby, ChatMessage, Comment, LLMCall, SleepSession, SleepSource, User
+from baby_sleep.models import (
+    Baby,
+    BabyMember,
+    ChatMessage,
+    Comment,
+    LLMCall,
+    Role,
+    SleepSession,
+    SleepSource,
+    User,
+)
 from baby_sleep.project_metrics.app_interaction import (
-    CHAT_ANSWER_TABLES,
-    INTERACTION_TABLES,
+    COUNTS_SCHEMA,
+    COUNTS_VERSION,
+    ChatAnswerRow,
     ChatAnswersSource,
     InteractionRow,
     InteractionSource,
@@ -42,10 +55,13 @@ from baby_sleep.project_metrics.grafana import DASHBOARDS_DIR
 from baby_sleep.project_metrics.logins import (
     READER_ADD_SQL,
     READER_CHECK_MARKER,
+    READER_COUNTS_MARKER,
+    READER_COUNTS_SQL,
     READER_REMOVE_SQL,
     READER_ROLE,
     READER_SQL,
     reader_add_sql,
+    reader_setup_sql,
     scram_sha256_verifier,
 )
 from baby_sleep.project_metrics.schema import (
@@ -58,7 +74,6 @@ from baby_sleep.project_metrics.schema import (
 from tests.metrics_db import (
     Readers,
     drop_readers,
-    libpq_url,
     needs_postgres,
     reader_names,
     role_exists,
@@ -67,9 +82,11 @@ from tests.metrics_db import (
 TODAY = date(2026, 12, 20)
 WINDOW = tuning.METRICS_RECOMPUTE_DAYS
 INTERACTION_METRICS = ("interaction_daily", "chat_answers")
+COUNTING_FUNCTIONS = ("chat_answers", "interaction_daily", "version")
 # The counts of one day, in the table's order after day and environment:
 # new sign-ups, active, active in 7 days, sleeps, comments, questions, people who asked.
 NOTHING = (0, 0, 0, 0, 0, 0, 0)
+FIX = "run the SQL of `baby-sleep metrics-reader-sql {} --add` in that project"
 
 
 def at(day: date, hour: int = 12, minute: int = 0) -> datetime:
@@ -81,10 +98,12 @@ def days_ago(n: int) -> date:
 
 
 class World:
-    """Adds synthetic people, babies and events to the app's tables."""
+    """Adds synthetic people, babies and events to the app's tables, and asks the counts
+    of them as the staging read-only login."""
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, database: AppDatabase) -> None:
         self.db = db
+        self.database = database
 
     def person(self, created: date, signed_in: bool = True) -> User:
         tag = uuid.uuid4().hex[:10]
@@ -103,6 +122,9 @@ class World:
         self.db.add(baby)
         self.db.flush()
         return baby
+
+    def member(self, baby: Baby, person: User, role: Role = Role.PARENT) -> None:
+        self.db.add(BabyMember(baby_id=baby.id, user_id=person.id, role=role))
 
     def sleep(self, baby: Baby, person: User | None, when: datetime) -> SleepSession:
         sleep = SleepSession(
@@ -144,27 +166,22 @@ class World:
             )
         )
 
+    def counts(self, day: date) -> tuple[int, ...]:
+        """The seven counts of one day, asked for that day only."""
+        self.db.commit()
+        (row,) = InteractionSource(self.database).rows(day, day)
+        return tuple(row.model_dump().values())[2:]
+
+    def answers(self, first: date, last: date) -> list[tuple[date, str, int]]:
+        self.db.commit()
+        rows = ChatAnswersSource(self.database).rows(first, last)
+        return [(r.day, r.step, r.answers) for r in rows]
+
 
 @pytest.fixture
-def world(app_tables: sessionmaker[Session]) -> Iterator[World]:
+def world(app_tables: sessionmaker[Session], readers: Readers) -> Iterator[World]:
     with app_tables() as db:
-        yield World(db)
-
-
-def superuser(environment: str = "dev") -> AppDatabase:
-    """The test database read as its superuser: the counting rules, without the logins."""
-    return AppDatabase(environment, libpq_url())  # type: ignore[arg-type]
-
-
-def counts(day: date, database: AppDatabase | None = None) -> tuple[int, ...]:
-    """The seven counts of one day, computed for that day only."""
-    (row,) = InteractionSource(database or superuser()).rows(day, day)
-    return tuple(row.model_dump().values())[2:]
-
-
-def answers(first: date, last: date) -> list[tuple[date, str, int]]:
-    rows = ChatAnswersSource(superuser()).rows(first, last)
-    return [(r.day, r.step, r.answers) for r in rows]
+        yield World(db, readers.database("dev"))
 
 
 def table(conn: psycopg.Connection, name: str) -> list[tuple[Any, ...]]:
@@ -188,13 +205,11 @@ def test_new_signups_count_only_accounts_that_signed_in_and_follow_a_later_sign_
     world.person(day1)
     never = world.person(day1, signed_in=False)
     later = world.person(day2, signed_in=False)
-    world.db.commit()
-    assert (counts(day1)[0], counts(day2)[0]) == (1, 0)
+    assert (world.counts(day1)[0], world.counts(day2)[0]) == (1, 0)
 
     later.auth_id = uuid.uuid4()  # signs in a few days after the account was made
-    world.db.commit()
     # It appears on the day the account was created, at the next run.
-    assert (counts(day1)[0], counts(day2)[0]) == (1, 1)
+    assert (world.counts(day1)[0], world.counts(day2)[0]) == (1, 1)
     assert never.auth_id is None
 
 
@@ -207,26 +222,25 @@ def test_three_sleeps_and_two_questions_are_one_active_person(world: World) -> N
         world.sleep(baby, busy, at(day, hour))
     world.question(baby, busy, at(day, 20))
     world.question(baby, busy, at(day, 21))
-    world.db.commit()
-    #                     new, active, 7d, sleeps, comments, questions, askers
-    assert counts(day) == (0, 1, 1, 3, 0, 2, 1)
+    #                           new, active, 7d, sleeps, comments, questions, askers
+    assert world.counts(day) == (0, 1, 1, 3, 0, 2, 1)
 
 
 @needs_postgres
 def test_two_people_and_every_kind_of_interaction(world: World) -> None:
     day = days_ago(3)
     parent, consultant, baby = world.person(day), world.person(days_ago(9)), world.baby()
+    world.member(baby, parent)
+    world.member(baby, consultant, Role.CONSULTANT)
     sleep = world.sleep(baby, parent, at(day, 8))
     world.comment(baby, consultant, at(day, 9))
     world.comment(baby, consultant, at(day, 10))
     world.question(baby, parent, at(day, 11))
-    world.db.commit()
-    assert counts(day) == (1, 2, 2, 1, 2, 1, 1)
+    assert world.counts(day) == (1, 2, 2, 1, 2, 1, 1)
     # Ending the sleep later isn't an interaction: only creating a row is counted.
     sleep.end_at = at(days_ago(2), 6)
     sleep.ended_by_id = consultant.id
-    world.db.commit()
-    assert counts(days_ago(2)) == (0, 0, 2, 0, 0, 0, 0)
+    assert world.counts(days_ago(2)) == (0, 0, 2, 0, 0, 0, 0)
 
 
 @needs_postgres
@@ -235,7 +249,9 @@ def test_the_seven_day_count_holds_a_person_for_seven_days(world: World) -> None
     day1 = days_ago(20)
     world.sleep(world.baby(), world.person(days_ago(30)), at(day1))
     world.db.commit()
-    rows = InteractionSource(superuser()).rows(day1 - timedelta(days=1), day1 + timedelta(days=8))
+    rows = InteractionSource(world.database).rows(
+        day1 - timedelta(days=1), day1 + timedelta(days=8)
+    )
     assert [(r.active_people, r.active_people_7d) for r in rows] == [
         (0, 0),  # the day before
         (1, 1),  # day 1
@@ -245,8 +261,8 @@ def test_the_seven_day_count_holds_a_person_for_seven_days(world: World) -> None
     ]
     # The same when a run starts in the middle of those days: the 6 days before the
     # first day asked are read too.
-    assert counts(day1 + timedelta(days=6))[2] == 1
-    assert counts(day1 + timedelta(days=7))[2] == 0
+    assert world.counts(day1 + timedelta(days=6))[2] == 1
+    assert world.counts(day1 + timedelta(days=7))[2] == 0
 
 
 @needs_postgres
@@ -255,8 +271,12 @@ def test_the_seven_day_count_counts_a_person_once(world: World) -> None:
     for n in (9, 8, 7):
         world.sleep(baby, one, at(days_ago(n)))
     world.comment(baby, other, at(days_ago(8)))
-    world.db.commit()
-    assert [counts(days_ago(n))[1:3] for n in (9, 8, 7, 6)] == [(1, 1), (2, 2), (1, 2), (0, 2)]
+    assert [world.counts(days_ago(n))[1:3] for n in (9, 8, 7, 6)] == [
+        (1, 1),
+        (2, 2),
+        (1, 2),
+        (0, 2),
+    ]
 
 
 @needs_postgres
@@ -267,60 +287,65 @@ def test_a_day_is_the_utc_day_not_the_sleep_day(world: World) -> None:
     world.sleep(baby, person, at(days_ago(5), 0, 1))
     world.question(baby, person, at(days_ago(6), 23, 59))
     world.question(baby, person, at(days_ago(5), 0, 1), step="fallback")
-    world.db.commit()
-    assert counts(days_ago(6)) == (0, 1, 1, 1, 0, 1, 1)
-    assert counts(days_ago(5)) == (0, 1, 1, 1, 0, 1, 1)
-    assert answers(days_ago(6), days_ago(5)) == [
+    assert world.counts(days_ago(6)) == (0, 1, 1, 1, 0, 1, 1)
+    assert world.counts(days_ago(5)) == (0, 1, 1, 1, 0, 1, 1)
+    assert world.answers(days_ago(6), days_ago(5)) == [
         (days_ago(6), "chat", 1),
         (days_ago(5), "fallback", 1),
     ]
 
 
 @needs_postgres
-def test_a_demo_baby_is_in_no_count_and_the_demo_account_is_nobody(world: World) -> None:
+def test_a_demo_baby_is_in_no_count_and_the_demo_accounts_are_nobody(world: World) -> None:
     day = days_ago(2)
-    demo_parent, demo_baby = world.person(day), world.baby(demo=True)
-    parent, baby = world.person(days_ago(30)), world.baby()
+    demo_baby, baby = world.baby(demo=True), world.baby()
+    demo_parent, demo_consultant, parent = (world.person(day) for _ in range(3))
+    world.member(demo_baby, demo_parent)
+    world.member(demo_baby, demo_consultant, Role.CONSULTANT)  # never writes anything
+    world.member(baby, parent)
     world.sleep(demo_baby, demo_parent, at(day, 8))
     world.comment(demo_baby, demo_parent, at(day, 9))
     world.question(demo_baby, demo_parent, at(day, 10))
     world.sleep(baby, parent, at(day, 11))
-    world.db.commit()
-    # Only the real family's sleep; the demo parent is neither new nor active.
-    assert counts(day) == (0, 1, 1, 1, 0, 0, 0)
-    assert answers(day, day) == []
-    # A real person who commented on the demo baby long ago stays out of the demo's
-    # events, and (the documented limit) counts as a demo account from then on.
-    world.comment(demo_baby, parent, at(days_ago(40)))
-    world.db.commit()
-    assert counts(day) == (0, 0, 0, 1, 0, 0, 0)
+    # Only the real family: one sign-up, one active person, one sleep. The demo's two
+    # accounts are neither new nor active, and nothing on the demo baby is counted.
+    assert world.counts(day) == (1, 1, 1, 1, 0, 0, 0)
+    assert world.answers(day, day) == []
+    # A demo account that writes on a real baby: the row is an interaction, the account
+    # still isn't a person.
+    world.member(baby, demo_parent)
+    world.comment(baby, demo_parent, at(day, 12))
+    assert world.counts(day) == (1, 1, 1, 1, 1, 0, 0)
 
 
 @needs_postgres
 def test_an_event_of_a_deleted_account_is_an_interaction_but_not_an_active_person(
     world: World,
 ) -> None:
+    """What deleting a user does today: every link to it is set to empty, the rows stay
+    (chat questions too: ``chat_messages.user_id`` is ``ON DELETE SET NULL``)."""
     day = days_ago(2)
     leaver, stayer, baby = world.person(day), world.person(days_ago(30)), world.baby()
     world.sleep(baby, leaver, at(day, 8))
     world.comment(baby, leaver, at(day, 9))
-    world.sleep(baby, stayer, at(day, 10))
-    world.db.commit()
-    assert counts(day) == (1, 2, 2, 2, 1, 0, 0)
+    world.question(baby, leaver, at(day, 10))
+    world.sleep(baby, stayer, at(day, 11))
+    assert world.counts(day) == (1, 2, 2, 2, 1, 1, 1)
     world.db.execute(delete(User).where(User.id == leaver.id))  # the links become empty
-    world.db.commit()
-    assert counts(day) == (0, 1, 1, 2, 1, 0, 0)
+    # Still 2 sleeps, 1 comment and 1 question; one person fewer, and nobody "asked".
+    assert world.counts(day) == (0, 1, 1, 2, 1, 1, 0)
+    assert world.answers(day, day) == [(day, "chat", 1)]
 
 
 @needs_postgres
 def test_an_empty_database_gives_zeros_not_an_error(
     world: World, admin: psycopg.Connection
 ) -> None:
-    rows = InteractionSource(superuser()).rows(days_ago(WINDOW - 1), TODAY)
+    rows = InteractionSource(world.database).rows(days_ago(WINDOW - 1), TODAY)
     assert len(rows) == WINDOW
     assert {tuple(r.model_dump().values())[2:] for r in rows} == {NOTHING}
-    assert answers(days_ago(WINDOW - 1), TODAY) == []
-    assert all(r.ok for r in Collector(admin, sources(superuser())).run(TODAY))
+    assert world.answers(days_ago(WINDOW - 1), TODAY) == []
+    assert all(r.ok for r in Collector(admin, sources(world.database)).run(TODAY))
     assert len(table(admin, "interaction_daily")) == WINDOW
     assert table(admin, "chat_answers") == []
 
@@ -330,17 +355,41 @@ def test_chat_answers_per_day_and_step(world: World) -> None:
     day, baby, person = days_ago(1), world.baby(), world.person(days_ago(30))
     world.question(baby, person, at(day, 8))
     world.question(baby, person, at(day, 9))
-    world.question(baby, person, at(day, 10), step="emergency")
+    world.question(baby, person, at(day, 10), step="fallback")
     world.answer(None, at(day, 11), "faq")  # its baby was deleted since: still an answer
     world.answer(baby, at(day, 12), "not a label!")
     world.answer(baby, at(day, 13), "a@example.test")
-    world.db.commit()
-    assert answers(days_ago(3), TODAY) == [
+    assert world.answers(days_ago(3), TODAY) == [
         (day, "chat", 2),
-        (day, "emergency", 1),
+        (day, "fallback", 1),
         (day, "faq", 1),
-        (day, "other", 2),  # text that isn't a label is never stored as it is
+        (day, "other", 2),  # text that isn't a label never leaves the database
     ]
+
+
+@needs_postgres
+def test_an_emergency_answer_is_never_told_apart(
+    world: World, readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Given a chat question that matched the emergency rules, when the counts are asked
+    and stored (for production and for staging), then it is one more ``chat`` answer: no
+    value ``emergency`` leaves the app database or is stored."""
+    day, baby, person = days_ago(1), world.baby(), world.person(days_ago(30))
+    world.question(baby, person, at(day, 8))
+    world.question(baby, person, at(day, 9), step="emergency")
+    assert world.answers(day, day) == [(day, "chat", 2)]
+    assert world.counts(day)[5] == 2  # still two questions asked
+    for environment in ("prod", "dev"):
+        with readers.connect(readers.role(environment)) as conn:  # the function itself
+            raw = conn.execute(
+                f"SELECT step, answers FROM {COUNTS_SCHEMA}.chat_answers(%s, %s)", (day, day)
+            ).fetchall()
+        assert raw == [("chat", 2)]
+        Collector(admin, sources(readers.database(environment))).run(TODAY)
+    assert {row[2] for row in table(admin, "chat_answers")} == {"chat"}
+    # And the row model refuses it, should an older function ever return it.
+    with pytest.raises(ValueError, match="emergency"):
+        ChatAnswerRow(day=day, environment="prod", step="emergency", answers=1)
 
 
 def test_a_row_whose_counts_of_people_contradict_each_other_is_refused() -> None:
@@ -362,6 +411,9 @@ def family(world: World) -> World:
     parent, consultant = world.person(days_ago(3)), world.person(days_ago(2))
     world.person(days_ago(2), signed_in=False)
     baby, demo_baby, demo_parent = world.baby(), world.baby(demo=True), world.person(days_ago(3))
+    world.member(baby, parent)
+    world.member(baby, consultant, Role.CONSULTANT)
+    world.member(demo_baby, demo_parent)
     world.sleep(demo_baby, demo_parent, at(days_ago(3)))
     world.question(demo_baby, demo_parent, at(days_ago(1)))
     world.sleep(baby, parent, at(days_ago(3), 8))
@@ -369,6 +421,7 @@ def family(world: World) -> World:
     world.comment(baby, consultant, at(days_ago(2), 9))
     world.question(baby, parent, at(days_ago(1), 10))
     world.question(baby, parent, at(days_ago(1), 11), step="fallback")
+    world.question(baby, parent, at(days_ago(1), 12), step="emergency")
     world.db.commit()
     return world
 
@@ -376,10 +429,10 @@ def family(world: World) -> World:
 FAMILY_ROWS = {
     days_ago(3): (1, 1, 1, 1, 0, 0, 0),
     days_ago(2): (1, 2, 2, 1, 1, 0, 0),
-    days_ago(1): (0, 1, 2, 0, 0, 2, 1),
+    days_ago(1): (0, 1, 2, 0, 0, 3, 1),
     TODAY: (0, 0, 2, 0, 0, 0, 0),
 }
-FAMILY_ANSWERS = [(days_ago(1), "chat", 1), (days_ago(1), "fallback", 1)]
+FAMILY_ANSWERS = [(days_ago(1), "chat", 2), (days_ago(1), "fallback", 1)]
 
 
 def stored(conn: psycopg.Connection, environment: str) -> dict[date, tuple[int, ...]]:
@@ -391,12 +444,17 @@ def stored(conn: psycopg.Connection, environment: str) -> dict[date, tuple[int, 
     }
 
 
+def snapshot(conn: psycopg.Connection) -> dict[str, list[tuple[Any, ...]]]:
+    return {name: table(conn, name) for name in INTERACTION_METRICS}
+
+
 @needs_postgres
 def test_logins_made_from_the_prs_sql_run_every_query(
     family: World, readers: Readers, admin: psycopg.Connection
 ) -> None:
-    """Done when: a login created from the PR's SQL can run every query. Row level
-    security is on, so this also shows each table's policy lets the login see its rows."""
+    """Done when: a login created from the PR's SQL can run every query. The functions
+    are owned by a login that isn't a superuser and the tables have row level security
+    on with no policy, so this also shows the counts aren't quiet zeros."""
     both = [*sources(readers.database("dev")), *sources(readers.database("prod"))]
     results = Collector(admin, both).run(TODAY)
     assert [(r.name, r.ok, r.private_count) for r in results] == [
@@ -421,9 +479,9 @@ def test_two_runs_give_identical_rows(
 ) -> None:
     both = [*sources(readers.database("dev")), *sources(readers.database("prod"))]
     assert all(r.ok for r in Collector(admin, both).run(TODAY))
-    first = {name: table(admin, name) for name in INTERACTION_METRICS}
+    first = snapshot(admin)
     assert all(r.ok for r in Collector(admin, both).run(TODAY))
-    assert {name: table(admin, name) for name in INTERACTION_METRICS} == first
+    assert snapshot(admin) == first
     assert first["chat_answers"]
 
 
@@ -445,11 +503,10 @@ def test_only_counts_are_stored_and_the_privacy_rules_pass(
             assert isinstance(day, date) and environment == "prod"
             assert all(isinstance(v, int) or v in ("chat", "fallback") for v in rest), row
     # No id of the app's rows anywhere in what was stored.
-    everything = json.dumps([table(admin, n) for n in INTERACTION_METRICS], default=str)
-    with admin.cursor() as cursor:
-        ids = cursor.execute(
-            "SELECT id::text FROM users UNION ALL SELECT id::text FROM babies"
-        ).fetchall()
+    everything = json.dumps(list(snapshot(admin).values()), default=str)
+    ids = admin.execute(
+        "SELECT id::text FROM users UNION ALL SELECT id::text FROM babies"
+    ).fetchall()
     assert ids and not any(value in everything for (value,) in ids)
 
 
@@ -467,58 +524,131 @@ def test_production_unreachable_keeps_its_rows_and_writes_stagings(
     assert stored(admin, "prod") == FAMILY_ROWS == stored(admin, "dev")
 
 
-@needs_postgres
-@pytest.mark.parametrize("missing", sorted({*INTERACTION_TABLES, *CHAT_ANSWER_TABLES}))
-def test_without_a_tables_policy_the_source_fails_and_keeps_its_rows(
-    family: World, readers: Readers, admin: psycopg.Connection, missing: str
-) -> None:
-    """With row level security on and no policy, a grant reads zero rows without any
-    error. The source must not take that for a quiet month: it fails, its rows stay."""
+# ---------- a database whose functions are missing, closed, old or blind ----------
+
+
+def failing_run(
+    readers: Readers, admin: psycopg.Connection, break_it: str
+) -> tuple[list[str | None], bool]:
+    """Store production's rows, break the database with ``break_it``, run again: each
+    source's error, and whether the stored rows stayed exactly as they were."""
     production = readers.database("prod")
-    Collector(admin, sources(production)).run(TODAY)
-    before = {name: table(admin, name) for name in INTERACTION_METRICS}
-    admin.execute(f"DROP POLICY {readers.production}_reads ON public.{missing}")
+    assert all(r.ok for r in Collector(admin, sources(production)).run(TODAY))
+    before = snapshot(admin)
+    assert before["chat_answers"]
+    admin.execute(break_it)
     results = Collector(admin, sources(production)).run(TODAY)
-    message = f"no row-level-security policy lets this login read {missing}"
-    failed = {r.name for r in results if r.error == message}
-    assert failed == {
-        name
-        for name, tables in (
-            ("user interaction (prod)", INTERACTION_TABLES),
-            ("chat answers (prod)", CHAT_ANSWER_TABLES),
-        )
-        if missing in tables
-    }
-    assert {name: table(admin, name) for name in INTERACTION_METRICS} == before
+    return [r.error for r in results], snapshot(admin) == before
 
 
-# ---------- the read-only logins: what they may and may not read ----------
+@needs_postgres
+def test_without_the_functions_the_sources_fail_and_say_what_to_run(
+    family: World, readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Between the merge and Yotam's SQL (or after the functions were dropped): the
+    sources fail in our own words, their rows stay, nothing is replaced by zeros."""
+    errors, rows_kept = failing_run(readers, admin, f"DROP SCHEMA {COUNTS_SCHEMA} CASCADE")
+    assert errors == [f"the counting functions are missing: {FIX.format('prod')}"] * 2
+    assert rows_kept
 
-# The columns #383 lets the login read, and the ones next to them it must not.
-GRANTED = {
-    "users": ("id", "created_at", "auth_id"),
-    "babies": ("id", "is_demo"),
-    "sleep_sessions": ("created_at", "created_by_id", "baby_id"),
-    "comments": ("created_at", "author_id", "baby_id"),
-    "chat_messages": ("created_at", "user_id", "baby_id", "role"),
-    "llm_calls": ("step", "baby_id"),
+
+@needs_postgres
+def test_a_login_that_may_not_call_the_functions_fails_and_keeps_its_rows(
+    family: World, readers: Readers, admin: psycopg.Connection
+) -> None:
+    revoke = f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {COUNTS_SCHEMA} FROM {readers.production}"
+    errors, rows_kept = failing_run(readers, admin, revoke)
+    assert errors == [f"this login may not call the counting functions: {FIX.format('prod')}"] * 2
+    assert rows_kept
+
+
+@needs_postgres
+@pytest.mark.parametrize("in_database", [COUNTS_VERSION - 1, COUNTS_VERSION + 1])
+def test_functions_of_another_version_fail_and_keep_the_rows(
+    family: World, readers: Readers, admin: psycopg.Connection, in_database: int
+) -> None:
+    """A definition changed in the repository and the SQL wasn't run again (or the SQL of
+    a newer branch was run): the collector notices by the version and stores nothing."""
+    replace = (
+        f"CREATE OR REPLACE FUNCTION {COUNTS_SCHEMA}.version() RETURNS integer "
+        f"LANGUAGE sql IMMUTABLE SECURITY DEFINER SET search_path = '' AS 'SELECT {in_database}'"
+    )
+    errors, rows_kept = failing_run(readers, admin, replace)
+    message = (
+        f"the counting functions are version {in_database}, the collector expects "
+        f"{COUNTS_VERSION}: {FIX.format('prod')}"
+    )
+    assert errors == [message, message]
+    assert rows_kept
+
+
+@needs_postgres
+@pytest.mark.parametrize(
+    ("hidden", "failed"),
+    [
+        ("users", [True, False]),
+        ("baby_members", [True, False]),
+        ("sleep_sessions", [True, False]),
+        ("comments", [True, False]),
+        ("chat_messages", [True, False]),
+        ("llm_calls", [False, True]),
+        ("babies", [True, True]),
+    ],
+)
+def test_functions_whose_owner_cannot_see_the_rows_refuse_instead_of_counting_zero(
+    family: World, readers: Readers, admin: psycopg.Connection, hidden: str, failed: list[bool]
+) -> None:
+    """The tables have row level security on and no policy. Their owner reads them all the
+    same, which is why the functions work; were that ever not so (here: the table forces
+    row security on its owner too), every count would be a silent zero. The functions
+    refuse to count instead, and the stored rows stay."""
+    force = f"ALTER TABLE public.{hidden} FORCE ROW LEVEL SECURITY"
+    errors, rows_kept = failing_run(readers, admin, force)
+    refused = (
+        "the counting functions refused to count: row level security hides the app "
+        "tables from their owner"
+    )
+    assert errors == [refused if fails else None for fails in failed]
+    assert rows_kept  # the source that still ran wrote the same rows again
+
+
+# ---------- the read-only logins: what they may and may not reach ----------
+
+# Decision 0021's grant, unchanged by this slice: the only columns production's login
+# reads. Staging's has two more, of ``chat_traces`` (#382).
+SLICE_4_COLUMNS = {
+    "prod": [("llm_calls", c) for c in ("created_at", "input_tokens", "model", "output_tokens")],
 }
+SLICE_4_COLUMNS["dev"] = sorted(
+    [*SLICE_4_COLUMNS["prod"], ("chat_traces", "created_at"), ("chat_traces", "error")]
+)
+# Issue #383's "Done when" names emails, names, chat and comment text and sleep times.
+# With the counting functions the login is refused every column of those tables.
 REFUSED = [
     "SELECT email FROM users",
     "SELECT display_name FROM users",
-    "SELECT * FROM users",
+    "SELECT id FROM users",
+    "SELECT auth_id FROM users",
+    "SELECT created_at FROM users",
+    "SELECT count(*) FROM users",
     "SELECT name FROM babies",
-    "SELECT birth_date FROM babies",
-    "SELECT created_by_id FROM babies",
+    "SELECT id, is_demo FROM babies",
+    "SELECT count(*) FROM babies",
     "SELECT start_at FROM sleep_sessions",
     "SELECT end_at FROM sleep_sessions",
     "SELECT notes FROM sleep_sessions",
-    "SELECT id FROM sleep_sessions",
+    "SELECT created_at, created_by_id, baby_id FROM sleep_sessions",
+    "SELECT count(*) FROM sleep_sessions",
     "SELECT body FROM comments",
-    "SELECT * FROM comments",
+    "SELECT created_at, author_id, baby_id FROM comments",
+    "SELECT count(*) FROM comments",
     "SELECT content FROM chat_messages",
     "SELECT summary FROM chat_messages",
+    "SELECT created_at, user_id, baby_id, role FROM chat_messages",
+    "SELECT count(*) FROM chat_messages",
     "SELECT user_id FROM llm_calls",
+    "SELECT baby_id FROM llm_calls",
+    "SELECT step FROM llm_calls",
     "SELECT count(*) FROM baby_members",
     "SELECT count(*) FROM invitations",
     "SELECT count(*) FROM sleep_daily_stats",
@@ -529,26 +659,74 @@ REFUSED = [
     "DELETE FROM comments",
     "TRUNCATE chat_messages",
     "CREATE TABLE public.leak (x int)",
+    f"CREATE TABLE {COUNTS_SCHEMA}.leak (x int)",
+    f"CREATE FUNCTION {COUNTS_SCHEMA}.leak() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+    f"CREATE OR REPLACE FUNCTION {COUNTS_SCHEMA}.version() RETURNS integer "
+    "LANGUAGE sql AS 'SELECT 1'",
+    f"DROP FUNCTION {COUNTS_SCHEMA}.version()",
+    f"ALTER FUNCTION {COUNTS_SCHEMA}.chat_answers(date, date) SECURITY INVOKER",
     "CREATE VIEW public.leak AS SELECT id FROM users",
     "ALTER TABLE users DISABLE ROW LEVEL SECURITY",
 ]
 
 
+def table_rights(admin: psycopg.Connection, role: str) -> list[tuple[str, str]]:
+    """Every column of every table the login may read, write or reference."""
+    rows = admin.execute(
+        "SELECT DISTINCT table_name, column_name FROM information_schema.column_privileges "
+        "WHERE grantee = %s ORDER BY 1, 2",
+        (role,),
+    ).fetchall()
+    return [(name, column) for name, column in rows]
+
+
+def functions_callable(admin: psycopg.Connection, role: str) -> list[str]:
+    """The functions outside Postgres's own that were granted to the login by name."""
+    rows = admin.execute(
+        "SELECT routine_schema || '.' || routine_name FROM information_schema.routine_privileges "
+        "WHERE grantee = %s ORDER BY 1",
+        (role,),
+    ).fetchall()
+    return [name for (name,) in rows]
+
+
 @needs_postgres
 @pytest.mark.parametrize("environment", ["prod", "dev"])
-def test_the_logins_read_the_granted_columns_and_see_the_rows(
-    family: World, readers: Readers, environment: str
+def test_the_logins_table_rights_are_still_exactly_slice_4s(
+    family: World, readers: Readers, admin: psycopg.Connection, environment: str
 ) -> None:
-    with readers.connect(readers.role(environment)) as conn:
-        for name, columns in GRANTED.items():
-            row = conn.execute(f"SELECT count(*) FROM (SELECT {', '.join(columns)} FROM {name}) t")
-            assert row.fetchone() != (0,), name
+    """Decision 0021 stays true: no column and no policy was added for this slice. What
+    the login gained is the right to call three functions that return counts."""
+    role = readers.role(environment)
+    assert table_rights(admin, role) == SLICE_4_COLUMNS[environment]
+    policies = admin.execute(
+        "SELECT tablename FROM pg_policies WHERE %s = ANY (roles) ORDER BY 1", (role,)
+    ).fetchall()
+    assert policies == [(name,) for name in sorted({t for t, _ in SLICE_4_COLUMNS[environment]})]
+    assert functions_callable(admin, role) == [f"{COUNTS_SCHEMA}.{f}" for f in COUNTING_FUNCTIONS]
+    with readers.connect(role) as conn:
+        counted = conn.execute(
+            f"SELECT sum(sleeps_logged), sum(new_signups) "
+            f"FROM {COUNTS_SCHEMA}.interaction_daily(%s, %s)",
+            (days_ago(34), TODAY),
+        ).fetchone()
+        assert counted == (2, 2)
+        # Only a day and numbers come back: no column could carry an id or text.
+        described = conn.execute(
+            f"SELECT * FROM {COUNTS_SCHEMA}.interaction_daily(%s, %s)", (TODAY, TODAY)
+        ).description
+        assert described is not None
+        assert [(c.name, c.type_code) for c in described][:2] == [
+            ("day", 1082),
+            ("new_signups", 20),
+        ]
+        assert {c.type_code for c in described[1:]} == {20}  # bigint
 
 
 @needs_postgres
 @pytest.mark.parametrize("environment", ["prod", "dev"])
 @pytest.mark.parametrize("statement", REFUSED)
-def test_the_logins_are_refused_names_text_sleep_times_and_any_write(
+def test_the_logins_are_refused_every_column_of_the_tables_counted_and_any_write(
     readers: Readers, environment: str, statement: str
 ) -> None:
     with readers.connect(readers.role(environment)) as conn:
@@ -556,6 +734,38 @@ def test_the_logins_are_refused_names_text_sleep_times_and_any_write(
         conn.execute("SET default_transaction_read_only = off")
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute(statement)
+
+
+@needs_postgres
+def test_nobody_else_may_call_the_counting_functions(
+    family: World, readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Given the functions made by the PR's SQL, when another login without any special
+    right (as Supabase's ``anon`` would be, were the schema ever served) calls one, then
+    it is refused: the right was taken from PUBLIC and given to ``metrics_reader`` only."""
+    stranger = f"test_stranger_{uuid.uuid4().hex[:8]}"
+    admin.execute(f"CREATE ROLE {stranger} LOGIN PASSWORD '{readers.password}'")
+    try:
+        with readers.connect(stranger) as conn:
+            for call in ("version()", "interaction_daily(current_date, current_date)"):
+                with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                    conn.execute(f"SELECT * FROM {COUNTS_SCHEMA}.{call}")
+        # Even with the schema opened to it, the functions stay closed.
+        admin.execute(f"GRANT USAGE ON SCHEMA {COUNTS_SCHEMA} TO {stranger}")
+        with (
+            readers.connect(stranger) as conn,
+            pytest.raises(psycopg.errors.InsufficientPrivilege),
+        ):
+            conn.execute(f"SELECT * FROM {COUNTS_SCHEMA}.chat_answers(current_date, current_date)")
+    finally:
+        admin.execute(f"DROP OWNED BY {stranger}")
+        admin.execute(f"DROP ROLE {stranger}")
+    settings = admin.execute(
+        "SELECT p.proname, p.prosecdef, p.proconfig FROM pg_proc p "
+        "JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = %s ORDER BY 1",
+        (COUNTS_SCHEMA,),
+    ).fetchall()
+    assert settings == [(name, True, ['search_path=""']) for name in COUNTING_FUNCTIONS]
 
 
 @needs_postgres
@@ -574,27 +784,47 @@ def test_production_still_reads_nothing_of_chat_traces_and_neither_reads_metrics
 
 @needs_postgres
 @pytest.mark.parametrize("environment", ["prod", "dev"])
-def test_the_check_query_knows_the_new_columns_and_still_finds_a_leak(
+def test_the_check_query_expects_exactly_the_counting_functions(
     readers: Readers, admin: psycopg.Connection, environment: str
 ) -> None:
+    """The check at the end of the SQL returns no rows as made, and names each thing that
+    would let the login (or anyone else) reach more: a function that runs as its owner,
+    someone else allowed to call a counting function, a counting function changed or
+    gone, a group the login belongs to, a table column."""
     Collector(admin, []).run(TODAY)
     with readers.connect(readers.owner) as conn:
-        assert conn.execute(readers.check_query(environment)).fetchall() == []
-    role = readers.role(environment)
-    admin.execute(f"GRANT SELECT (email) ON public.users TO {role}")
-    admin.execute(f"GRANT SELECT (start_at) ON public.sleep_sessions TO {role}")
-    admin.execute(f"GRANT SELECT ON public.baby_members TO {role}")
-    found = admin.execute(readers.check_query(environment)).fetchall()
-    assert ("public", "users", "email", "SELECT") in found
-    assert ("public", "sleep_sessions", "start_at", "SELECT") in found
-    assert {row[2] for row in found if row[1] == "baby_members"} >= {"user_id", "baby_id"}
-    assert len(found) == 2 + len([r for r in found if r[1] == "baby_members"])
+        assert readers.beyond_the_list(conn, environment) == []
+    role, group = readers.role(environment), f"test_group_{uuid.uuid4().hex[:8]}"
+    admin.execute(
+        "CREATE FUNCTION public.leak_emails() RETURNS SETOF text LANGUAGE sql "
+        "SECURITY DEFINER AS 'SELECT email FROM public.users'"
+    )
+    admin.execute(f"CREATE ROLE {group}")
+    try:
+        admin.execute(f"GRANT {group} TO {role}")
+        admin.execute(f"GRANT EXECUTE ON FUNCTION {COUNTS_SCHEMA}.version() TO PUBLIC")
+        counts = COUNTS_SCHEMA
+        admin.execute(f"GRANT EXECUTE ON FUNCTION {counts}.chat_answers(date, date) TO {group}")
+        admin.execute(f"ALTER FUNCTION {counts}.interaction_daily(date, date) SECURITY INVOKER")
+        admin.execute(f"GRANT SELECT (email) ON public.users TO {role}")
+        assert readers.beyond_the_list(admin, environment) == [
+            ("(role)", group, "", "MEMBER OF"),
+            (COUNTS_SCHEMA, "chat_answers", group, "EXECUTE (someone else may call it)"),
+            (COUNTS_SCHEMA, "interaction_daily", "", "MISSING or not as created"),
+            (COUNTS_SCHEMA, "version", "PUBLIC", "EXECUTE (someone else may call it)"),
+            ("public", "leak_emails", "", "EXECUTE (runs as its owner)"),
+            ("public", "users", "email", "SELECT"),
+        ]
+    finally:
+        admin.execute("DROP FUNCTION public.leak_emails()")
+        admin.execute(f"DROP OWNED BY {group}")
+        admin.execute(f"DROP ROLE {group}")
 
 
-# ---------- adding the rights to a login that #382's SQL already made ----------
+# ---------- adding the functions where #382's SQL already made the login ----------
 
 # What #382's SQL ran (PR #397, as merged): the state of a project where Yotam already
-# ran it. Kept here as text because the files now hold #383's rights too.
+# ran it. Kept here as text because the files now hold #383's functions too.
 SLICE_4_SQL = {
     "prod": """
         CREATE ROLE metrics_reader WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT
@@ -618,152 +848,205 @@ SLICE_4_SQL["dev"] = (
 )
 
 
-@dataclass
-class OldReaders:
-    """Logins as #382 left them (``names``), next to logins made from today's full SQL."""
-
-    names: Readers
-    full: Readers
-
-
 @pytest.fixture
-def old_readers(readers: Readers, admin: psycopg.Connection) -> Iterator[OldReaders]:
-    names = reader_names(admin)  # a second owner; the tables become its own
+def old_readers(app_tables: sessionmaker[Session], admin: psycopg.Connection) -> Iterator[Readers]:
+    """Logins as #382's SQL left them: no counting function, no schema for them."""
+    names = reader_names(admin)
     verifier = scram_sha256_verifier(names.password)
     try:
         with names.connect(names.owner) as conn:
             for environment in ("prod", "dev"):
                 sql = SLICE_4_SQL[environment].replace("<verifier>", verifier)
                 conn.execute(sql.replace(READER_ROLE, names.role(environment)).encode())
-        yield OldReaders(names=names, full=readers)
+        yield names
     finally:
-        # The tables go back to the first owner, so that ``readers`` can tidy up after.
-        admin.execute(f"REASSIGN OWNED BY {names.owner} TO {readers.owner}")
         drop_readers(admin, names)
-
-
-def rights(admin: psycopg.Connection, role: str) -> dict[str, list[tuple[Any, ...]]]:
-    """Everything a login was given: column rights, table rights, policies, settings."""
-    queries = {
-        "columns": "SELECT table_name, column_name, privilege_type "
-        "FROM information_schema.column_privileges WHERE grantee = %s ORDER BY 1, 2, 3",
-        "tables": "SELECT table_name, privilege_type "
-        "FROM information_schema.table_privileges WHERE grantee = %s ORDER BY 1, 2",
-        "policies": "SELECT tablename, cmd, qual FROM pg_policies "
-        "WHERE %s = ANY (roles) ORDER BY 1",
-        "settings": "SELECT unnest(rolconfig) FROM pg_roles WHERE rolname = %s ORDER BY 1",
-    }
-    return {what: admin.execute(query, (role,)).fetchall() for what, query in queries.items()}
 
 
 def add_sql(environment: str, role: str) -> bytes:
     return reader_add_sql(environment).replace(READER_ROLE, role).encode()  # type: ignore[arg-type]
 
 
+def last_result(conn: psycopg.Connection, sql: bytes) -> list[tuple[Any, ...]]:
+    """Run several statements as one request; the rows of the last one (the check query)."""
+    with conn.cursor() as cursor:
+        cursor.execute(sql)
+        while cursor.nextset():
+            pass
+        return cursor.fetchall()
+
+
 @needs_postgres
 @pytest.mark.parametrize("environment", ["prod", "dev"])
-def test_the_add_sql_brings_an_existing_login_to_exactly_the_full_sqls_rights(
-    family: World, old_readers: OldReaders, admin: psycopg.Connection, environment: str
-) -> None:
+def test_the_add_sql_gives_an_existing_login_the_functions_and_nothing_else(
+    old_readers: Readers, app_tables: sessionmaker[Session], admin: psycopg.Connection,
+    environment: str,
+) -> None:  # fmt: skip
     """Given a project where #382's SQL was run, when Yotam runs the ``--add`` SQL (twice,
-    by mistake), then the login has exactly the rights of one made from the full SQL, its
-    password is unchanged, and the check query at the end returns no rows."""
-    old, full = old_readers.names.role(environment), old_readers.full.role(environment)
-    assert rights(admin, old) != rights(admin, full)
-    # Before the SQL is run the new sources fail (and say why); nothing is written.
-    database = old_readers.names.database(environment)
+    by mistake), then the login can call the counting functions, its rights on tables and
+    its password are exactly as before, and the check query at the end returns no rows."""
+    role, database = old_readers.role(environment), old_readers.database(environment)
+    with app_tables() as db:
+        World(db, database).sleep(World(db, database).baby(), None, at(days_ago(1)))
+        db.commit()
+    # Before the SQL is run the new sources fail and say what to run; nothing is written.
     before_add = Collector(admin, sources(database)).run(TODAY)
     assert [r.error for r in before_add] == [
-        "no row-level-security policy lets this login read users",
-        "no row-level-security policy lets this login read babies",
-    ]
+        f"the counting functions are missing: {FIX.format(environment)}"
+    ] * 2
     assert stored(admin, environment) == {}
-    (before,) = admin.execute("SELECT rolpassword FROM pg_authid WHERE rolname = %s", (old,))
-    with old_readers.names.connect(old_readers.names.owner) as conn:
+    password = "SELECT rolpassword FROM pg_authid WHERE rolname = %s"
+    before = (table_rights(admin, role), admin.execute(password, (role,)).fetchone())
+    assert before[0] == SLICE_4_COLUMNS[environment]
+
+    with old_readers.connect(old_readers.owner) as conn:
         for _ in range(2):
-            with conn.cursor() as cursor:
-                cursor.execute(add_sql(environment, old))
-                while cursor.nextset():  # the last result is the check query's
-                    pass
-                assert cursor.fetchall() == []
-    assert rights(admin, old) == rights(admin, full)
-    assert (
-        admin.execute("SELECT rolpassword FROM pg_authid WHERE rolname = %s", (old,)).fetchone()
-        == before
-    )
+            assert last_result(conn, add_sql(environment, role)) == []
+    assert (table_rights(admin, role), admin.execute(password, (role,)).fetchone()) == before
+    assert functions_callable(admin, role) == [f"{COUNTS_SCHEMA}.{f}" for f in COUNTING_FUNCTIONS]
     # ...and the collector's queries run with it.
     assert all(r.ok for r in Collector(admin, sources(database)).run(TODAY))
-    assert stored(admin, environment) == FAMILY_ROWS
+    assert stored(admin, environment) == {days_ago(1): (0, 0, 0, 1, 0, 0, 0)}
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_full_sql_and_the_add_sql_end_in_the_same_rights(
+    readers: Readers, admin: psycopg.Connection, environment: str
+) -> None:
+    """A login made in one go from the full SQL has what "#382's SQL, then ``--add``" gives
+    (the test above): the same table rights, the same three functions, no more."""
+    role = readers.role(environment)
+    assert table_rights(admin, role) == SLICE_4_COLUMNS[environment]
+    assert functions_callable(admin, role) == [f"{COUNTS_SCHEMA}.{f}" for f in COUNTING_FUNCTIONS]
+    # The full SQL holds the add SQL's statements word for word (one file inserted twice).
+    full = reader_setup_sql(environment, verifier=scram_sha256_verifier("x"))  # type: ignore[arg-type]
+    counts = READER_COUNTS_SQL.read_text().strip()
+    assert counts in full and counts in reader_add_sql(environment)  # type: ignore[arg-type]
+    assert READER_COUNTS_MARKER not in full + reader_add_sql(environment)  # type: ignore[arg-type]
 
 
 @needs_postgres
 def test_the_add_sql_stops_and_changes_nothing_where_the_login_is_missing(
-    readers: Readers, admin: psycopg.Connection
+    app_tables: sessionmaker[Session], admin: psycopg.Connection
 ) -> None:
+    names = reader_names(admin)
     missing = f"{READER_ROLE}_none_{uuid.uuid4().hex[:8]}"
-    with (
-        readers.connect(readers.owner) as conn,
-        pytest.raises(psycopg.errors.RaiseException, match="run the full SQL"),
-    ):
-        conn.execute(add_sql("prod", missing))
-    assert not role_exists(admin, missing)
-    assert admin.execute(
-        "SELECT count(*) FROM pg_policies WHERE policyname = %s", (f"{missing}_reads",)
-    ).fetchone() == (0,)
+    try:
+        with (
+            names.connect(names.owner) as conn,
+            pytest.raises(psycopg.errors.RaiseException, match="run the full SQL"),
+        ):
+            conn.execute(add_sql("prod", missing))
+        assert not role_exists(admin, missing)
+        assert admin.execute(
+            "SELECT count(*) FROM pg_namespace WHERE nspname = %s", (COUNTS_SCHEMA,)
+        ).fetchone() == (0,)
+    finally:
+        drop_readers(admin, names)
+
+
+def removal_parts(environment: str, role: str) -> tuple[str, str]:
+    """The removal SQL for a test login: the statements, and the check query after them."""
+    removal = READER_REMOVE_SQL[environment].read_text().replace(READER_ROLE, role)  # type: ignore[index]
+    cut = removal.index(READER_CHECK_MARKER)
+    return removal[:cut], removal[cut:]
 
 
 @needs_postgres
 @pytest.mark.parametrize("environment", ["prod", "dev"])
-def test_the_removal_sql_also_works_where_the_new_rights_were_never_added(
-    old_readers: OldReaders, admin: psycopg.Connection, environment: str
+@pytest.mark.parametrize("with_functions", [True, False])
+def test_the_removal_sql_takes_the_login_and_the_functions_away(
+    old_readers: Readers, admin: psycopg.Connection, environment: str, with_functions: bool
 ) -> None:
-    role = old_readers.names.role(environment)
-    removal = READER_REMOVE_SQL[environment].read_text().replace(READER_ROLE, role)  # type: ignore[index]
-    with old_readers.names.connect(old_readers.names.owner) as conn:
-        for statement in removal[: removal.index(READER_CHECK_MARKER)].split(";"):
-            lines = [x for x in statement.splitlines() if x.strip() and not x.startswith("--")]
-            if lines:
-                conn.execute("\n".join(lines).encode())
-        assert conn.execute(removal[removal.index(READER_CHECK_MARKER) :].encode()).fetchall() == []
+    """Run as one request by a creator that isn't a superuser: with the functions of #383
+    and, where ``--add`` was never run, without them."""
+    role = old_readers.role(environment)
+    statements, check = removal_parts(environment, role)
+    with old_readers.connect(old_readers.owner) as conn:
+        if with_functions:
+            conn.execute(add_sql(environment, role))
+        conn.execute(statements.encode())
+        assert conn.execute(check.encode()).fetchall() == []
     assert not role_exists(admin, role)
+    assert admin.execute(
+        "SELECT count(*) FROM pg_namespace WHERE nspname = %s", (COUNTS_SCHEMA,)
+    ).fetchone() == (0,)
+
+
+@needs_postgres
+def test_the_removal_sql_keeps_the_door_closed_when_a_later_line_fails(
+    old_readers: Readers, admin: psycopg.Connection
+) -> None:
+    """Given a login that holds a right the removal file doesn't know (so ``DROP ROLE``
+    fails), when the whole file is sent as one request, then the request fails and the
+    login is shut out all the same: the first three lines are a transaction of their own."""
+    role = old_readers.production
+    admin.execute(f"GRANT SELECT (id) ON public.users TO {role}")
+    old_readers.connect(role).close()  # it can log in now
+    statements, _ = removal_parts("prod", role)
+    with (
+        old_readers.connect(old_readers.owner) as conn,
+        pytest.raises(psycopg.errors.DependentObjectsStillExist),
+    ):
+        conn.execute(statements.encode())
+    assert role_exists(admin, role)
+    with pytest.raises(psycopg.OperationalError):
+        old_readers.connect(role)
 
 
 def run_lines(sql: str, word: str) -> list[str]:
-    """The statements of ``sql`` (before its check query) that start with ``word``."""
-    end = sql.index(READER_CHECK_MARKER) if READER_CHECK_MARKER in sql else len(sql)
-    body = "\n".join(line for line in sql[:end].splitlines() if not line.startswith("--"))
+    """The statements of ``sql`` that start with ``word``, comments left out."""
+    body = "\n".join(line for line in sql.splitlines() if not line.startswith("--"))
     return [" ".join(s.split()) for s in body.split(";") if s.strip().startswith(word)]
 
 
-def test_the_add_sql_grants_what_the_issue_lists_and_the_full_files_hold_the_same() -> None:
-    add = READER_ADD_SQL.read_text()
-    grants = run_lines(add, "GRANT")
-    assert grants == [
-        f"GRANT SELECT ({', '.join(columns)}) ON public.{name} TO metrics_reader"
-        for name, columns in GRANTED.items()
+def test_the_counts_sql_gives_no_right_on_any_table() -> None:
+    """Read from the SQL itself: what #383 adds is a schema, three functions that run as
+    their owner with an empty search_path, and the right to call them for the login only."""
+    counts = READER_COUNTS_SQL.read_text()
+    assert run_lines(counts, "GRANT") == [
+        f"GRANT USAGE ON SCHEMA {COUNTS_SCHEMA} TO metrics_reader",
+        f"GRANT EXECUTE ON FUNCTION {COUNTS_SCHEMA}.version() TO metrics_reader",
+        f"GRANT EXECUTE ON FUNCTION {COUNTS_SCHEMA}.interaction_daily(date, date) "
+        "TO metrics_reader",
+        f"GRANT EXECUTE ON FUNCTION {COUNTS_SCHEMA}.chat_answers(date, date) TO metrics_reader",
     ]
-    new_tables = [name for name in GRANTED if name != "llm_calls"]
-    policy = (
-        "CREATE POLICY metrics_reader_reads ON public.{} FOR SELECT TO metrics_reader USING (true)"
-    )
-    assert run_lines(add, "CREATE") == [policy.format(name) for name in new_tables]
-    assert run_lines(add, "DROP") == [
-        f"DROP POLICY IF EXISTS metrics_reader_reads ON public.{name}" for name in new_tables
+    assert f"REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {COUNTS_SCHEMA} FROM PUBLIC;" in counts
+    for name in ("anon", "authenticated", "service_role"):
+        assert f"'{name}'" in counts  # Supabase's API roles, by name, where they exist
+    created = re.findall(r"^CREATE (\w+) (\S+)", counts, flags=re.MULTILINE)
+    assert created == [
+        ("SCHEMA", "IF"),
+        ("FUNCTION", f"{COUNTS_SCHEMA}.version()"),
+        ("FUNCTION", f"{COUNTS_SCHEMA}.interaction_daily(first_day"),
+        ("FUNCTION", f"{COUNTS_SCHEMA}.chat_answers(first_day"),
     ]
-    # Nothing else runs: no login, no password, no other kind of statement.
-    assert "CREATE ROLE" not in add and "PASSWORD" not in add and "ALTER" not in add
+    assert counts.count("SECURITY DEFINER SET search_path = ''") == 3
+    for forbidden in ("GRANT SELECT", "CREATE POLICY", "CREATE ROLE", "PASSWORD", "ALTER "):
+        assert forbidden not in counts and forbidden not in READER_ADD_SQL.read_text()
+    assert f"'SELECT {COUNTS_VERSION}'" in counts  # version() and the collector agree
+    # Every table the functions read is named with its schema (the search_path is empty).
+    body = "\n".join(line for line in counts.splitlines() if not line.lstrip().startswith("--"))
+    read = set(re.findall(r"(?:FROM|JOIN) (\w+\.\w+|\w+) \w", body))
+    assert {name for name in read if name.startswith("public.")} == {
+        "public.users", "public.babies", "public.baby_members", "public.sleep_sessions",
+        "public.comments", "public.chat_messages", "public.llm_calls",
+    }  # fmt: skip
+    # Nothing a function returns could carry an id, a time of day or free text.
+    for selected in ("email", "display_name", "content", "body", "start_at", "notes", "summary"):
+        assert selected not in body
+    # The full files keep #382's table grants and nothing else (the removal covers all).
     for environment in ("prod", "dev"):
         full = READER_SQL[environment].read_text()  # type: ignore[index]
-        assert run_lines(full, "GRANT")[-len(grants) :] == grants
-        assert run_lines(full, "CREATE POLICY")[-len(new_tables) :] == [
-            policy.format(name) for name in new_tables
-        ]
-        # The removal SQL covers every table that has a policy or a grant.
+        tables = {t for t, _ in SLICE_4_COLUMNS[environment]}
+        assert {
+            g.split(" ON public.")[1].split()[0] for g in run_lines(full, "GRANT SELECT")
+        } == tables
         removal = READER_REMOVE_SQL[environment].read_text()  # type: ignore[index]
-        for name in GRANTED:
-            assert f"ON public.{name} FROM metrics_reader" in removal
-            drop = rf"DROP POLICY (IF EXISTS )?metrics_reader_reads ON public\.{name};"
-            assert re.search(drop, removal)
+        assert f"DROP SCHEMA IF EXISTS {COUNTS_SCHEMA};" in removal
+        for function in ("version()", "interaction_daily(date, date)", "chat_answers(date, date)"):
+            assert f"DROP FUNCTION IF EXISTS {COUNTS_SCHEMA}.{function};" in removal
 
 
 def test_the_command_prints_the_add_sql_without_a_password() -> None:
@@ -772,10 +1055,16 @@ def test_the_command_prints_the_add_sql_without_a_password() -> None:
         assert result.exit_code == 0
         assert result.stdout.strip() == reader_add_sql(environment).strip()  # type: ignore[arg-type]
         assert result.stdout.count(READER_CHECK_MARKER) == 1
-        assert "('users', 'auth_id')" in result.stdout.split(READER_CHECK_MARKER)[1]
-        assert ("('chat_traces', 'error')" in result.stdout) == (environment == "dev")
+        assert f"CREATE FUNCTION {COUNTS_SCHEMA}.interaction_daily" in result.stdout
+        assert READER_COUNTS_MARKER not in result.stdout
+        check = result.stdout.split(READER_CHECK_MARKER)[1]
+        assert "'interaction_daily'" in check and "pg_auth_members" in check
+        assert ("('chat_traces', 'error')" in check) == (environment == "dev")
         assert project in result.stderr
         assert "SCRAM-SHA-256" not in result.output and "Keep this password" not in result.output
+        full = CliRunner().invoke(cli.app, ["metrics-reader-sql", environment])
+        assert f"CREATE FUNCTION {COUNTS_SCHEMA}.interaction_daily" in full.stdout
+        assert READER_COUNTS_MARKER not in full.stdout
     both = CliRunner().invoke(cli.app, ["metrics-reader-sql", "prod", "--add", "--remove"])
     assert both.exit_code == 2 and both.stdout == ""
 
@@ -871,7 +1160,7 @@ def test_dashboard_queries_give_the_expected_numbers(
     assert prod["New sign-ups in this period"] == [(2,)]
     assert prod["Active people, last 7 days"] == [(2,)]
     assert prod["Sleeps logged in this period"] == [(2,)]
-    assert prod["Chat questions in this period"] == [(2,)]
+    assert prod["Chat questions in this period"] == [(3,)]
     title = "Active people: that day, and in the 7 days ending that day"
     assert len(prod[title]) == 30  # one point per day, zeros included
     assert last_days(prod[title]) == [
@@ -889,23 +1178,22 @@ def test_dashboard_queries_give_the_expected_numbers(
     assert last_days(prod["Interactions per day, by kind"]) == [
         (days_ago(3), 1, 0, 0),
         (days_ago(2), 1, 1, 0),
-        (days_ago(1), 0, 0, 2),
+        (days_ago(1), 0, 0, 3),
         (TODAY, 0, 0, 0),
     ]
     assert last_days(prod["Chat: questions and people who asked, per day"])[2] == (
         days_ago(1),
-        2,
+        3,
         1,
     )
     day = datetime.combine(days_ago(1), datetime.min.time())
-    assert prod["Chat answers per day, by step"] == [(day, "chat", 1), (day, "fallback", 1)]
+    # The emergency answer of that day is one of the two "chat" answers.
+    assert prod["Chat answers per day, by step"] == [(day, "chat", 2), (day, "fallback", 1)]
 
     dev = results("dev")
     assert dev["Chat questions in this period"] == [(0,)]
     assert dev["Chat answers per day, by step"] == []
     assert dev["Sleeps logged in this period"] == [(2,)]
-    # The parent's only activity on the last days was chat, so the 7-day count still
-    # holds them (the sleep of 3 days ago).
     assert dev["Active people, last 7 days"] == [(2,)]
 
 

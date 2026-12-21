@@ -7,123 +7,117 @@ Per UTC day and environment (definitions: ``docs/PROJECT_METRICS.md``, "User int
   (``metrics.interaction_daily``, one row per day);
 - **chat answers by step** (``metrics.chat_answers``, one row per day and step).
 
-**Only counts leave an app database.** Each number is counted by one SQL query *inside*
-the database, as its read-only ``metrics_reader`` login (``app_usage.AppDatabase``): the
-query returns one line of counts per day, never a row of a table. User and baby ids are
-used only inside the query, to count distinct people and to leave the demo baby out;
-none is returned, printed or stored. (The login itself could read those ids row by row;
-only this code keeps to counts. See ``docs/PROJECT_METRICS.md``, "How the app databases
-are read".)
+**Only counts can leave an app database, and the database enforces it.** The counting is
+done by three functions that Yotam creates in each app database, in a schema of their own
+(``metrics_counts``, SQL in ``reader_counts.sql``). They run with their owner's rights and
+return one line of counts per day. The collector's read-only login (``metrics_reader``,
+``app_usage.AppDatabase``) may call them and has **no right on the tables they read**:
+it can't read a user, a baby, a sleep row, a comment or a chat message, whatever SQL it
+is given. User and baby ids exist only inside the functions.
+
+The counting rules therefore live in ``reader_counts.sql``, not here. This module calls
+the functions with two dates, checks they are the version it expects (``COUNTS_VERSION``),
+and turns what they return into rows. A database whose functions are missing, older or
+newer makes its sources fail with a sentence that says what to run; nothing is guessed.
 
 **Deleted accounts.** The counts are recomputed from the rows that exist at each run.
 When a person deletes their account, the rows they wrote that stay (``SET NULL`` on the
 user link) still count as interactions but no longer as an active person; rows deleted
 with them drop out of every recomputed day. Days older than the recompute window keep
 the number stored at the time: a count, with nothing that says whose it was.
-
-Postgres only (``generate_series``, ``FILTER``): production and staging both are, and the
-tests run on a local Postgres.
 """
 
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date
+from typing import Any
 
+import psycopg
 from pydantic import BaseModel, ConfigDict, NonNegativeInt, PositiveInt, model_validator
-from sqlalchemy import text
+from sqlalchemy import TextClause, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from baby_sleep.project_metrics.agent_tokens import label
-from baby_sleep.project_metrics.app_usage import (
-    AppDatabase,
-    Environment,
-    day_bounds,
-    require_visible_rows,
+from baby_sleep.project_metrics.app_usage import AppDatabase, Environment
+from baby_sleep.project_metrics.collector import SourceError
+
+# The schema Yotam's SQL creates in each app database, and the version of its functions
+# this code expects: the number ``metrics_counts.version()`` returns in
+# ``reader_counts.sql``. Raise both together whenever a function's rules or columns change.
+COUNTS_SCHEMA = "metrics_counts"
+COUNTS_VERSION = 1
+
+# What to run when a database's functions aren't the ones this code expects.
+_HOW_TO_FIX = "run the SQL of `baby-sleep metrics-reader-sql {environment} --add` in that project"
+
+_VERSION_SQL = text(
+    # ``to_regprocedure`` gives NULL for a function (or schema) that doesn't exist, where
+    # calling it would fail with a database message; so each case gets its own sentence.
+    f"""
+    SELECT to_regprocedure('{COUNTS_SCHEMA}.version()') IS NOT NULL AS found,
+           COALESCE(has_schema_privilege(current_user, '{COUNTS_SCHEMA}', 'USAGE')
+                    AND has_function_privilege(current_user, '{COUNTS_SCHEMA}.version()',
+                                               'EXECUTE'), false) AS allowed
+    WHERE to_regnamespace('{COUNTS_SCHEMA}') IS NOT NULL
+    """
 )
-
-# "Active in the last 7 days" counts the people active on a day or on the 6 days before
-# it. Part of the definition (and of the column's name, ``active_people_7d``), so it is
-# not a tunable value: changing it means a new column and a new entry in the docs.
-ACTIVE_WINDOW_DAYS = 7
-
-# The app tables each source reads; each needs its row-level-security policy
-# (``require_visible_rows``), or the login would count nothing without any error.
-INTERACTION_TABLES = ("users", "babies", "sleep_sessions", "comments", "chat_messages")
-CHAT_ANSWER_TABLES = ("llm_calls", "babies")
-
-# One line of counts per UTC day from :first_day to :last_day, days with nothing included.
-#   events       every sleep row, comment and chat question, with who created it and
-#                whether its baby is the demo baby;
-#   demo_people  whoever wrote anything on a demo baby: the demo accounts. (The app marks
-#                the demo by ``babies.is_demo`` only; its accounts are told apart by their
-#                email, which this login may not read.)
-#   counted      the events of the days asked (and the 6 days before, for the 7-day
-#                count), demo babies left out; a demo account counts as nobody.
-# A day is the UTC calendar day of ``created_at`` (PROJECT_METRICS §1), not the sleep day.
 INTERACTION_SQL = text(
-    """
-    WITH events AS (
-        SELECT 'sleep' AS kind, s.created_at, s.created_by_id AS person, b.is_demo
-        FROM sleep_sessions s JOIN babies b ON b.id = s.baby_id
-        UNION ALL
-        SELECT 'comment', c.created_at, c.author_id, b.is_demo
-        FROM comments c JOIN babies b ON b.id = c.baby_id
-        UNION ALL
-        SELECT 'question', m.created_at, m.user_id, b.is_demo
-        FROM chat_messages m JOIN babies b ON b.id = m.baby_id
-        WHERE m.role = 'user'
-    ),
-    demo_people AS (
-        SELECT DISTINCT person FROM events WHERE is_demo AND person IS NOT NULL
-    ),
-    counted AS (
-        SELECT kind,
-               (created_at AT TIME ZONE 'UTC')::date AS day,
-               CASE WHEN person IN (SELECT person FROM demo_people) THEN NULL
-                    ELSE person END AS person
-        FROM events
-        WHERE NOT is_demo AND created_at >= :since AND created_at < :until
-    ),
-    signups AS (
-        SELECT (u.created_at AT TIME ZONE 'UTC')::date AS day, count(*) AS people
-        FROM users u
-        WHERE u.auth_id IS NOT NULL
-          AND u.created_at >= :since AND u.created_at < :until
-          AND u.id NOT IN (SELECT person FROM demo_people)
-        GROUP BY 1
-    ),
-    days AS (
-        SELECT generate_series(
-            CAST(:first_day AS date), CAST(:last_day AS date), interval '1 day'
-        )::date AS day
-    )
-    SELECT d.day,
-           COALESCE((SELECT s.people FROM signups s WHERE s.day = d.day), 0) AS new_signups,
-           count(DISTINCT e.person) FILTER (WHERE e.day = d.day) AS active_people,
-           count(DISTINCT e.person) AS active_people_7d,
-           count(e.kind) FILTER (WHERE e.day = d.day AND e.kind = 'sleep') AS sleeps_logged,
-           count(e.kind) FILTER (WHERE e.day = d.day AND e.kind = 'comment')
-               AS comments_written,
-           count(e.kind) FILTER (WHERE e.day = d.day AND e.kind = 'question')
-               AS chat_questions,
-           count(DISTINCT e.person) FILTER (WHERE e.day = d.day AND e.kind = 'question')
-               AS chat_askers
-    FROM days d
-    LEFT JOIN counted e ON e.day BETWEEN d.day - :days_before AND d.day
-    GROUP BY d.day
-    ORDER BY d.day
-    """
+    f"SELECT * FROM {COUNTS_SCHEMA}.interaction_daily("  # noqa: S608
+    "CAST(:first_day AS date), CAST(:last_day AS date))"
+)
+CHAT_ANSWERS_SQL = text(
+    f"SELECT * FROM {COUNTS_SCHEMA}.chat_answers("  # noqa: S608
+    "CAST(:first_day AS date), CAST(:last_day AS date))"
 )
 
-# Chat answers per UTC day and step. An answer whose baby was deleted since (the link is
-# empty) still counts; an answer about a demo baby doesn't.
-CHAT_ANSWERS_SQL = text(
+
+class CountingFunctionsError(SourceError):
+    """The app database's counting functions are missing, closed to us or another version."""
+
+
+def require_counting_functions(db: Session, environment: Environment) -> None:
+    """Fail, in our own words, unless ``db`` has the counting functions this code expects.
+
+    Three cases, each a short message that is safe for the public log: the functions
+    aren't there (Yotam hasn't run the SQL in that project yet), this login may not call
+    them, or they are another version than ``COUNTS_VERSION`` (a definition changed in
+    the repository and the SQL wasn't run again, or the other way round).
     """
-    SELECT (c.created_at AT TIME ZONE 'UTC')::date AS day, c.step, count(*) AS answers
-    FROM llm_calls c LEFT JOIN babies b ON b.id = c.baby_id
-    WHERE c.created_at >= :since AND c.created_at < :until
-      AND NOT COALESCE(b.is_demo, false)
-    GROUP BY 1, 2
+    fix = _HOW_TO_FIX.format(environment=environment)
+    state = db.execute(_VERSION_SQL).one_or_none()
+    if state is None or not state.found:
+        raise CountingFunctionsError(f"the counting functions are missing: {fix}")
+    if not state.allowed:
+        raise CountingFunctionsError(f"this login may not call the counting functions: {fix}")
+    version = db.execute(text(f"SELECT {COUNTS_SCHEMA}.version()")).scalar()
+    if version != COUNTS_VERSION:
+        raise CountingFunctionsError(
+            f"the counting functions are version {int(version or 0)}, "
+            f"the collector expects {COUNTS_VERSION}: {fix}"
+        )
+
+
+def _counts(
+    database: AppDatabase, query: TextClause, first_day: date, last_day: date
+) -> list[dict[str, Any]]:
+    """Call one counting function for the days asked; its lines as dictionaries.
+
+    The dates are bound parameters. A function that refuses to count (its owner can't see
+    the app tables' rows through row level security) is reported in our own words: the
+    database's message never reaches the log.
     """
-)
+    with database.session() as db:
+        require_counting_functions(db, database.environment)
+        try:
+            result = db.execute(query, {"first_day": first_day, "last_day": last_day})
+            return [dict(row) for row in result.mappings()]
+        except DBAPIError as e:
+            if isinstance(e.orig, psycopg.errors.RaiseException):
+                raise CountingFunctionsError(
+                    "the counting functions refused to count: row level security hides "
+                    "the app tables from their owner"
+                ) from None
+            raise
 
 
 class _Row(BaseModel):
@@ -171,24 +165,16 @@ class InteractionSource:
         self.scope = {"environment": database.environment}
 
     def rows(self, first_day: date, last_day: date) -> list[InteractionRow]:
-        """One query; it returns counts per day, never a row of an app table."""
-        days_before = ACTIVE_WINDOW_DAYS - 1
-        with self.database.session() as db:
-            for table in INTERACTION_TABLES:
-                require_visible_rows(db, table)
-            counts = db.execute(
-                INTERACTION_SQL,
-                {
-                    "first_day": first_day,
-                    "last_day": last_day,
-                    "days_before": days_before,
-                    # Sign-ups are read from the earlier start too; their extra days
-                    # match no day of the window and are dropped by the query.
-                    "since": day_bounds(first_day - timedelta(days=days_before))[0],
-                    "until": day_bounds(last_day)[1],
-                },
-            ).mappings()
-            return [InteractionRow(environment=self.database.environment, **row) for row in counts]
+        """One call of ``metrics_counts.interaction_daily``: a line of counts per day."""
+        counts = _counts(self.database, INTERACTION_SQL, first_day, last_day)
+        return [InteractionRow(environment=self.database.environment, **row) for row in counts]
+
+
+# Never stored as its own step: with two or three families, "one emergency answer on this
+# day" would be a health event of a known family (security review of #402). Counted as an
+# ordinary chat answer, by the function and again here.
+HIDDEN_STEP = "emergency"
+FOLDED_INTO = "chat"
 
 
 class ChatAnswerRow(_Row):
@@ -198,6 +184,12 @@ class ChatAnswerRow(_Row):
     environment: Environment
     step: str
     answers: PositiveInt
+
+    @model_validator(mode="after")
+    def _never_an_emergency(self) -> "ChatAnswerRow":
+        if self.step == HIDDEN_STEP:
+            raise ValueError("the emergency step is never stored as its own value")
+        return self
 
 
 class ChatAnswersSource:
@@ -213,19 +205,18 @@ class ChatAnswersSource:
         self.scope = {"environment": database.environment}
 
     def rows(self, first_day: date, last_day: date) -> list[ChatAnswerRow]:
-        """Totals per day and step; a step that isn't a label is counted as ``other``."""
+        """One call of ``metrics_counts.chat_answers``: a count per day and step.
+
+        The function already folds ``emergency`` into ``chat`` and anything that isn't a
+        label into ``other``; the label rule is applied here again all the same, so a row
+        can't be stored with a step this code wouldn't accept (an older function, say).
+        """
         totals: Counter[tuple[date, str]] = Counter()
-        with self.database.session() as db:
-            for table in CHAT_ANSWER_TABLES:
-                require_visible_rows(db, table)
-            counts = db.execute(
-                CHAT_ANSWERS_SQL,
-                {"since": day_bounds(first_day)[0], "until": day_bounds(last_day)[1]},
-            )
-            for day, step, answers in counts:
-                # The step is written by the chatbot's code, but it is text all the same:
-                # held to the label rule before it is stored.
-                totals[(day, label(step))] += answers
+        for row in _counts(self.database, CHAT_ANSWERS_SQL, first_day, last_day):
+            step = label(str(row["step"]))
+            if step == HIDDEN_STEP:
+                step = FOLDED_INTO
+            totals[(row["day"], step)] += int(row["answers"])
         return [
             ChatAnswerRow(day=day, environment=self.database.environment, step=step, answers=n)
             for (day, step), n in sorted(totals.items())

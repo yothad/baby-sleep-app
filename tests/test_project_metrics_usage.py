@@ -298,22 +298,20 @@ def test_the_production_login_runs_the_collectors_queries(
     assert [row[:2] for row in table(admin, "database_size")] == [(TODAY, "prod")]
 
 
-# Since #383 the login also reads a few columns of five more tables (their own refusals:
-# tests/test_project_metrics_interaction.py), so "refused the whole table" became
-# "refused every other column" here.
 REFUSED_ON_PRODUCTION = [
     "SELECT * FROM llm_calls",
     "SELECT id FROM llm_calls",
     "SELECT user_id FROM llm_calls",
+    "SELECT baby_id FROM llm_calls",
     "SELECT sources FROM llm_calls",
+    "SELECT count(*) FROM users",
     "SELECT email FROM users",
-    "SELECT content FROM chat_messages",
+    "SELECT count(*) FROM chat_messages",
     "SELECT count(*) FROM chat_traces",
     "SELECT error FROM chat_traces",
     "SELECT created_at FROM chat_traces",
-    "SELECT name FROM babies",
-    "SELECT start_at FROM sleep_sessions",
-    "SELECT count(*) FROM baby_members",
+    "SELECT count(*) FROM babies",
+    "SELECT count(*) FROM sleep_sessions",
     "INSERT INTO llm_calls (id, step, language) VALUES (gen_random_uuid(), 'x', 'en')",
     "UPDATE llm_calls SET model = 'x'",
     "DELETE FROM llm_calls",
@@ -371,8 +369,8 @@ def test_the_staging_login_also_reads_the_429_columns_and_nothing_more(
             "SELECT question FROM chat_traces",
             "SELECT answer FROM chat_traces",
             "SELECT baby_id FROM chat_traces",
-            "SELECT email FROM users",
-            "SELECT content FROM chat_messages",
+            "SELECT count(*) FROM users",
+            "SELECT count(*) FROM chat_messages",
             "SELECT user_id FROM llm_calls",
             "DELETE FROM chat_traces",
             f"SELECT * FROM {METRICS_SCHEMA}.llm_usage",
@@ -389,7 +387,7 @@ def test_the_check_query_finds_nothing_beyond_the_granted_columns(
 ) -> None:
     Collector(admin, []).run(TODAY)
     with readers.connect(f"test_supa_admin_{readers.production[-8:]}") as conn:
-        assert conn.execute(readers.check_query(environment)).fetchall() == []
+        assert readers.beyond_the_list(conn, environment) == []
 
 
 @needs_postgres
@@ -400,7 +398,7 @@ def test_the_check_query_lists_exactly_the_planted_leaks(
     admin.execute(f"GRANT SELECT (user_id) ON public.llm_calls TO {role}")
     admin.execute(f"GRANT SELECT (created_at) ON public.chat_traces TO {role}")
     admin.execute(f"GRANT DELETE ON public.users TO {role}")
-    found = admin.execute(readers.check_query("prod")).fetchall()
+    found = readers.beyond_the_list(admin, "prod")
     assert found == [
         ("public", "chat_traces", "created_at", "SELECT"),
         ("public", "llm_calls", "user_id", "SELECT"),
@@ -475,9 +473,15 @@ def test_the_removal_sql_closes_the_door_first_and_is_printed_by_the_command() -
     for environment, project in (("prod", "PRODUCTION"), ("dev", "STAGING")):
         sql = READER_REMOVE_SQL[environment].read_text()  # type: ignore[index]
         run = [x for x in sql.splitlines() if x.strip() and not x.startswith("--")]
-        assert run[0].startswith("ALTER ROLE metrics_reader NOLOGIN;")
-        assert "DROP OWNED" not in "\n".join(run) and "BEGIN" not in run
-        assert ("chat_traces" in "\n".join(run[:6])) == (environment == "dev")
+        # The door closes in a transaction of its own (#383): a later failing line can't
+        # undo it, however the SQL editor sends the text.
+        assert run[:3] == [
+            "BEGIN;",
+            "ALTER ROLE metrics_reader NOLOGIN;  -- closes the door at once",
+            "COMMIT;",
+        ]
+        assert "DROP OWNED" not in "\n".join(run) and run.count("BEGIN;") == 1
+        assert ("chat_traces" in "\n".join(run[:8])) == (environment == "dev")
         result = CliRunner().invoke(cli.app, ["metrics-reader-sql", environment, "--remove"])
         assert result.exit_code == 0 and result.stdout.strip() == sql.strip()
         assert project in result.stderr and "password" not in result.stderr.lower()
@@ -525,34 +529,19 @@ def test_the_reader_sql_grants_what_the_issue_lists_and_nothing_else() -> None:
         "GRANT SELECT (created_at, model, input_tokens, output_tokens) "
         "ON public.llm_calls TO metrics_reader"
     )
-    # #383's columns, the same on both: the user-interaction counts.
-    interaction = [
-        f"GRANT SELECT ({columns}) ON public.{name} TO metrics_reader"
-        for name, columns in (
-            ("users", "id, created_at, auth_id"),
-            ("babies", "id, is_demo"),
-            ("sleep_sessions", "created_at, created_by_id, baby_id"),
-            ("comments", "created_at, author_id, baby_id"),
-            ("chat_messages", "created_at, user_id, baby_id, role"),
-            ("llm_calls", "step, baby_id"),
-        )
-    ]
-    assert statements("prod", "GRANT") == [usage, llm, *interaction]
+    assert statements("prod", "GRANT") == [usage, llm]
     assert statements("dev", "GRANT") == [
         usage,
         llm,
         "GRANT SELECT (created_at, error) ON public.chat_traces TO metrics_reader",
-        *interaction,
     ]
     policy = (
         "CREATE POLICY metrics_reader_reads ON public.{} FOR SELECT TO metrics_reader USING (true)"
     )
-    new_tables = ("users", "babies", "sleep_sessions", "comments", "chat_messages")
-    assert statements("prod", "CREATE POLICY") == [
-        policy.format(name) for name in ("llm_calls", *new_tables)
-    ]
+    assert statements("prod", "CREATE POLICY") == [policy.format("llm_calls")]
     assert statements("dev", "CREATE POLICY") == [
-        policy.format(name) for name in ("llm_calls", "chat_traces", *new_tables)
+        policy.format("llm_calls"),
+        policy.format("chat_traces"),
     ]
     for environment in ("prod", "dev"):
         (role,) = statements(environment, "CREATE ROLE")
@@ -911,9 +900,11 @@ def test_a_source_only_replaces_its_own_environment(
 
 @needs_postgres
 def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
-    app_db: sessionmaker[Session], admin: psycopg.Connection, github: FakeGitHub,
+    readers: Readers, admin: psycopg.Connection, github: FakeGitHub,
     render: FakeRender, monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
+    # ``readers``: the counting functions of #383 exist, as in a project where the reader
+    # SQL was run (the connection strings here are still the test database's own).
     monkeypatch.setattr(cli, "github_transport", github.transport)
     monkeypatch.setattr(cli, "render_transport", render.transport)
     monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
@@ -960,7 +951,7 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
 
 @needs_postgres
 def test_dry_run_is_refused_in_github_actions(
-    app_db: sessionmaker[Session], github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    readers: Readers, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Given ``GITHUB_ACTIONS=true`` and the production string set, when ``collect-metrics
     --dry-run`` runs, then the output holds no row of ``llm use (prod)``: a dry run

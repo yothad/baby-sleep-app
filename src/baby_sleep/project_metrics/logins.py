@@ -27,8 +27,9 @@ COLLECTOR_ROLE = "metrics_collector"
 GRAFANA_ROLE = "metrics_grafana"
 
 # The read-only login of each app database (#382), one file per environment: production's
-# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``. Both also
-# read the columns the user-interaction counts need (#383).
+# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``. Both may
+# also call the counting functions of #383 (``READER_COUNTS_SQL``), with no further right
+# on any table.
 READER_ROLE = "metrics_reader"
 READER_SQL: dict[Literal["prod", "dev"], Path] = {
     "prod": Path(__file__).with_name("reader_production.sql"),
@@ -41,9 +42,14 @@ READER_REMOVE_SQL: dict[Literal["prod", "dev"], Path] = {
     "dev": Path(__file__).with_name("reader_remove_staging.sql"),
 }
 
-# What #383 adds to a login that #382's SQL already created: the same file for both
-# environments (grants and policies only, no login, no password).
-READER_ADD_SQL = Path(__file__).with_name("reader_add_interaction.sql")
+# The counting functions of the user-interaction dashboard (#383): three functions in a
+# schema of their own that return counts per day, and the right to call them. One file,
+# the same for both environments, inserted into the SQL that creates a login
+# (``reader_setup_sql``) and into the SQL for a login that already exists
+# (``reader_add_sql``, whose frame is ``READER_ADD_SQL``).
+READER_COUNTS_SQL = Path(__file__).with_name("reader_counts.sql")
+READER_ADD_SQL = Path(__file__).with_name("reader_add_counts.sql")
+READER_COUNTS_MARKER = "-- COUNTS FILE: the command inserts reader_counts.sql here."
 # Where each reader file's check query starts ("everything the login can reach beyond the
 # list": expected no rows).
 READER_CHECK_MARKER = "-- CHECK:"
@@ -112,15 +118,25 @@ def reader_setup_sql(environment: Literal["prod", "dev"], *, verifier: str) -> s
     if not verifier.startswith(SCRAM_PREFIX):
         raise ValueError("expected a SCRAM-SHA-256 verifier, not a password")
     template = READER_SQL[environment].read_text(encoding="utf-8")
-    return template.replace(READER_PLACEHOLDER, verifier)
+    return _with_counts(template).replace(READER_PLACEHOLDER, verifier)
+
+
+def _with_counts(template: str) -> str:
+    """``template`` with the counting functions' SQL in place of its marker line."""
+    if template.count(READER_COUNTS_MARKER) != 1:
+        raise ValueError("the SQL must hold the counts marker exactly once")
+    counts = READER_COUNTS_SQL.read_text(encoding="utf-8").strip()
+    return template.replace(READER_COUNTS_MARKER, counts)
 
 
 def reader_add_sql(environment: Literal["prod", "dev"]) -> str:
-    """The SQL that adds #383's read rights to an existing ``metrics_reader`` login.
+    """The SQL that adds #383's counting functions where ``metrics_reader`` already exists.
 
-    ``reader_add_interaction.sql`` followed by the check query of that environment's full
-    file, so there is one check query per environment and it knows the whole list.
+    ``reader_add_counts.sql`` with the functions filled in, followed by the check query of
+    that environment's full file: one check query per environment, and it knows the whole
+    list. No password, and safe to run again (after a definition changed, for example).
     """
     full = READER_SQL[environment].read_text(encoding="utf-8")
     check = full[full.index(READER_CHECK_MARKER) :]
-    return READER_ADD_SQL.read_text(encoding="utf-8").rstrip() + "\n\n" + check
+    add = _with_counts(READER_ADD_SQL.read_text(encoding="utf-8"))
+    return add.rstrip() + "\n\n" + check
