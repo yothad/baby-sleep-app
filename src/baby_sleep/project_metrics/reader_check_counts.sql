@@ -13,7 +13,10 @@ WHERE p.prosecdef
   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND has_schema_privilege('metrics_reader', n.oid, 'USAGE')
   AND has_function_privilege('metrics_reader', p.oid, 'EXECUTE')
-  AND NOT (n.nspname = 'metrics_counts' AND p.proname IN ('interaction_daily', 'chat_answers'))
+  -- By name AND argument types: a look-alike with other arguments is listed.
+  AND NOT (n.nspname = 'metrics_counts'
+           AND (p.proname::text, oidvectortypes(p.proargtypes)) IN (
+               ('interaction_daily', 'date, date'), ('chat_answers', 'date, date')))
 -- (#383) Anyone but their owner and the login who may call the counting functions (PUBLIC
 -- is every login, and so Supabase's `anon` and `authenticated`).
 UNION ALL
@@ -33,11 +36,12 @@ WHERE n.nspname = 'metrics_counts' AND a.privilege_type = 'EXECUTE'
 -- the caller's rights.
 UNION ALL
 SELECT 'metrics_counts', f.name, '', 'MISSING or not as created'
-FROM (VALUES ('version', false), ('interaction_daily', true), ('chat_answers', true))
-     AS f (name, runs_as_owner)
+FROM (VALUES ('version', '', false), ('interaction_daily', 'date, date', true),
+             ('chat_answers', 'date, date', true)) AS f (name, arguments, runs_as_owner)
 WHERE NOT EXISTS (
     SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
     WHERE n.nspname = 'metrics_counts' AND p.proname = f.name
+      AND oidvectortypes(p.proargtypes) = f.arguments
       AND p.prosecdef = f.runs_as_owner
       AND p.proconfig = ARRAY['search_path=pg_catalog, pg_temp']
       AND (NOT f.runs_as_owner OR p.proowner = (

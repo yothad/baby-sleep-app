@@ -1007,6 +1007,20 @@ def test_the_check_query_expects_exactly_the_counting_functions(
             admin.execute(f"ALTER FUNCTION {counts}.chat_answers(date, date) {change}")
             found = readers.beyond_the_list(admin, environment)
             assert (not_as_created in found) == wrong, change
+        # A look-alike of a counting function with other arguments, running as its
+        # owner and open to the login: matched by name and arguments, so it is listed.
+        admin.execute(
+            f"CREATE FUNCTION {counts}.interaction_daily(a int) RETURNS SETOF text LANGUAGE sql "
+            "SECURITY DEFINER AS 'SELECT email FROM public.users'"
+        )
+        admin.execute(f"GRANT EXECUTE ON FUNCTION {counts}.interaction_daily(int) TO {role}")
+        look_alike = (
+            COUNTS_SCHEMA,
+            "interaction_daily",
+            "a integer",
+            "EXECUTE (runs as its owner)",
+        )
+        assert look_alike in readers.beyond_the_list(admin, environment)
         admin.execute(f"ALTER FUNCTION {counts}.version() SECURITY DEFINER")
         found = readers.beyond_the_list(admin, environment)
         assert (COUNTS_SCHEMA, "version", "", "MISSING or not as created") in found
