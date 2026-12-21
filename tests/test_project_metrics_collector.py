@@ -361,6 +361,8 @@ def test_dry_run_prints_rows_without_a_database(
     fake_github_cli: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("METRICS_DATABASE_URL", raising=False)
+    # CI sets it, and a dry run is refused there (its rows would be in a public log).
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
     result = CliRunner().invoke(cli.app, ["collect-metrics", "--dry-run"])
     assert result.exit_code == 0, result.output
     assert "code changes: 3 rows" in result.output
