@@ -20,13 +20,12 @@ either. The checks below wait for the bars where they waited for the card.
 Synthetic family only: made-up baby names, sleeps logged through the API.
 """
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, Family, days_ago_at, en
+from tests.e2e.harness import App, Family, HeldRequests, days_ago_at, en
 
 # Nights and naps 4 to 6 days back: inside the card's 7 days, but older than what the main
 # screen's questions (#30) look at, so no sheet opens over the screen.
@@ -77,23 +76,6 @@ def _add_baby(family: Family, name: str, *, logged: bool) -> str:
     return str(baby["id"])
 
 
-def _hold(page: Page, url: str) -> Callable[[], None]:
-    """Hold the requests to ``url`` until the returned function is called."""
-    held: list[Route] = []
-
-    def hold(route: Route) -> None:
-        held.append(route)
-
-    page.route(url, hold)
-
-    def release() -> None:
-        for route in held:
-            route.continue_()
-        page.unroute(url)
-
-    return release
-
-
 def _switch_and_sample(page: Page, baby_id: str) -> tuple[int, list[int], int]:
     """Switch to ``baby_id`` with its status held back for a while; returns the button's
     top before the switch, every frame's top until the new baby's screen is drawn, and the
@@ -102,19 +84,19 @@ def _switch_and_sample(page: Page, baby_id: str) -> tuple[int, list[int], int]:
     The baby's members (for the invite card) are held until after its card has loaded: the
     order in which the invite card used to make the button move a second time (#108)."""
     before = _button_top(page)
-    release_status = _hold(page, f"**/api/babies/{baby_id}/sleep/status")
-    release_members = _hold(page, f"**/api/babies/{baby_id}/members")
+    status = HeldRequests(page, f"**/api/babies/{baby_id}/sleep/status")
+    members = HeldRequests(page, f"**/api/babies/{baby_id}/members")
     page.click("#tab-more")  # babies are switched on More (#310), which opens Today after
     page.evaluate(SAMPLE_TOPS_JS)
     page.locator(f'#baby-list [data-id="{baby_id}"]').click()
     # The status is still loading: long enough for many frames.
     expect(page.locator("#big-btn")).to_be_disabled()
     page.wait_for_timeout(600)
-    release_status()
+    status.release()
     expect(page.locator("#big-btn")).to_be_enabled()
     expect(page.locator("#today-bars")).to_be_visible()  # the bars have loaded (#311)
     page.wait_for_timeout(300)
-    release_members()
+    members.release()
     page.wait_for_load_state("networkidle")
     page.wait_for_timeout(300)  # a few frames after the last change
     tops: list[int] = page.evaluate("() => window.__stopTops()")

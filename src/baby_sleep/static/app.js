@@ -1046,9 +1046,11 @@ async function openMain() {
   for (const id of PARENT_ONLY_TODAY) $(id).hidden = !parent;
   drawBigLinks(state.status?.is_sleeping);
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
+  // Before the status, not after it: from the first moment on a newly selected baby, the
+  // previous baby's card must be out of sight and out of reach (#257).
+  refreshInviteCard(); // parents only (it checks)
   await refreshStatus();
   if (parent) syncTaps(); // taps kept on the phone while offline go now (#26)
-  refreshInviteCard(); // parents only (it checks)
   refreshUnread(); // "n new comments" (#20)
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30); parents only (it checks)
 }
@@ -1352,6 +1354,9 @@ const WAKE_BEFORE_START = "Wake-up time must be after the sleep start", OVERLAPS
 // An edit of a sleep's start refused because the sleep has ended meanwhile (an automatic stop
 // or the other parent's WAKE UP, #159): services/sleep.py's SLEEP_ENDED_MEANWHILE.
 const SLEEP_ENDED_MEANWHILE = "This sleep has already ended";
+// The app's words for the two start/stop refusals that have no code yet (#163 may add one), told
+// apart by their text like above: what the big button and the "Earlier…" sheet show (#253).
+const TAP_REFUSAL_KEYS = new Map([[ALREADY_SLEEPING, "main.tapAlreadyAsleep"], [NOT_SLEEPING, "main.tapNotAsleep"]]);
 
 async function onBigButton() {
   const btn = $("big-btn");
@@ -1438,8 +1443,10 @@ async function onBigButton() {
     // look's read did): the button now reads SLEEP, so "Tap again" would start a new sleep
     // (QA on #29). Say when it ended instead.
     const ended = tap.isSleeping && state.status && !state.status.is_sleeping && state.status.last_woke_at;
+    // "ended" without a known end time (the status reload failed): "not asleep" in the
+    // app's words, never the server's English (#253).
     toast(ended ? t("main.tapNotSavedEnded", { time: fmtTime(ended) })
-      : result === "ended" ? NOT_SLEEPING : t("main.tapNotSaved"), null, 6000);
+      : result === "ended" ? t("main.tapNotAsleep") : t("main.tapNotSaved"), null, 6000);
   }
   // A request that timed out may still be saved later: say so instead of "Not saved", show
   // what the server has now (the reload above), and look once more a little later.
@@ -1533,10 +1540,10 @@ function mayHaveLanded(tap, e) {
 }
 /** The server refused the tap. A WAKE UP refused as "not sleeping" is "ended" (no toast yet):
  *  the sleep has ended meanwhile, maybe stopped automatically (#29), and onBigButton says how
- *  after the status reload. Anything else: the server's message, "refused". */
+ *  after the status reload. Anything else: the refusal in the app's words (#253), "refused". */
 function refusedTap(tap, e) {
   if (tap.isSleeping && e instanceof ApiError && e.status === 409 && e.message === NOT_SLEEPING) return "ended";
-  toast(e.message);
+  toast(startStopRefusalText(e));
   return "refused";
 }
 /** Both tries failed for a temporary reason. A slow server may still have saved the first one
@@ -1942,7 +1949,8 @@ async function endedMeanwhile(sleep, e) {
     return st?.current?.id !== sleep.id;
   } catch { return false; }
 }
-/** Send the chosen time (ISO, or null for "now"); show the server's message if it refuses. */
+/** Send the chosen time (ISO, or null for "now"); say why in the app's words if the server
+ *  refuses it (startStopRefusalText, #253). */
 async function saveWhen(at) {
   if (when.busy) return; // a double tap must not log twice
   const sleep = when.sleep;
@@ -1970,7 +1978,7 @@ async function saveWhen(at) {
       $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
       return;
     }
-    $("when-error").textContent = e.message; return;
+    $("when-error").textContent = startStopRefusalText(e); return;
   }
   finally { when.busy = false; }
   $("when-dialog").close();
@@ -2095,17 +2103,27 @@ function onPromptAdd() {
   openManual(null, p);
 }
 
+/** The invite card on Today, from the selected baby's members (parents only). Only the
+ *  newest call for the baby still selected may touch the card, its "pending" state or
+ *  state.members: a late answer (or error) for the baby shown before a switch, or from an
+ *  older call, changes nothing (#257, like startRequest's other answers, #88/#89). */
 async function refreshInviteCard() {
   const card = $("invite-card");
-  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) { card.hidden = true; return; }
+  const stale = startRequest("inviteCard");
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) {
+    card.classList.remove("pending"); card.hidden = true; return;
+  }
   // While this baby's members load, a card on screen stays invisible but keeps its space
   // (CSS: `.nudge.pending`): hiding it for that moment moved the big button down and back
   // up on a baby switch (#108). It can't be tapped while invisible.
   card.classList.add("pending");
-  try { state.members = await api(babyPath("/members")); } catch { card.hidden = true; return; }
-  finally { card.classList.remove("pending"); }
+  let m;
+  try { m = await api(babyPath("/members")); }
+  catch { if (!stale()) { card.classList.remove("pending"); card.hidden = true; } return; }
+  if (stale()) return;
+  state.members = m;
+  card.classList.remove("pending");
   card.hidden = true;
-  const m = state.members;
   const parents = m.members.filter((x) => x.role === "parent").length;
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
   const partnerInvited = m.invitations.some((i) => i.role === "parent");
@@ -3308,7 +3326,14 @@ async function postComment(form, el, params, errEl) {
     await api(babyPath("/comments"), { method: "POST", body: { body, ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}) } });
     form.reset();
     await loadThread(el, params);
-  } catch (e) { errEl.textContent = e.message; }
+  } catch (e) {
+    // A comment on a sleep's thread gets a 404 when the sleep was deleted meanwhile (the other
+    // parent, another tab), and also when this user lost access to the baby (a consultant past
+    // access_until, a parent removed from the family: "Baby not found"). One wording fits all of
+    // them, in the app's words rather than the server's English (#253).
+    const sleepGone = params.sleep_session_id && e instanceof ApiError && e.status === 404;
+    errEl.textContent = sleepGone ? t("comments.sleepGone") : e.message;
+  }
   finally { busy(btn, false); }
 }
 
@@ -3569,6 +3594,17 @@ function sleepRefusalText(e) {
   const keys = codes.map((c) => BULK_PROBLEM_KEYS[c]);
   if (!keys.length || !keys.every(Boolean)) return e.message;
   return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
+}
+
+/** What the big button's toast and the "Earlier…" sheet say when the server refused a start, a
+ *  stop or an edit (#253): the Add / Edit sheet's words for a refusal code (sleepRefusalText),
+ *  the app's words for "already sleeping" / "not sleeping" (TAP_REFUSAL_KEYS), else the
+ *  error's message as before (another refusal, no connection, a 5xx). Only the text shown
+ *  changes: e.message stays the server's, which the retry, "did my tap land?" and the offline
+ *  queue still match. */
+function startStopRefusalText(e) {
+  const key = e instanceof ApiError && e.status === 409 && !e.code ? TAP_REFUSAL_KEYS.get(e.message) : null;
+  return key ? t(key) : sleepRefusalText(e);
 }
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */

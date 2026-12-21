@@ -9,9 +9,21 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import Api, App, Family, days_ago_at, en, isolated, local_input, new_person
+from tests.e2e.harness import (
+    Api,
+    App,
+    Family,
+    assert_fits,
+    days_ago_at,
+    en,
+    he,
+    isolated,
+    local_input,
+    new_person,
+)
 
 LEEWAY = timedelta(seconds=75)
 
@@ -278,8 +290,9 @@ def test_stale_screen_other_parent_stopped(app: App) -> None:
 
 def test_stale_sheet_other_parent_started(app: App) -> None:
     """Check 19: the fall-asleep sheet is open when the other parent starts a sleep. "Now"
-    is refused by the server: the sheet stays open and shows "Baby is already sleeping" in
-    red, and the other parent's sleep is the only one."""
+    is refused by the server: the sheet stays open and says the baby is already asleep in
+    the app's words (#253; it showed the server's "Baby is already sleeping") in red, and the
+    other parent's sleep is the only one."""
     family = app.new_family()
     other = _second_parent(app, family)
     # At midday: from 19:00 night mode (#305) shows the error in amber, and this checks the red.
@@ -297,7 +310,7 @@ def test_stale_sheet_other_parent_started(app: App) -> None:
         _option(page, 0).click()
     assert answer.value.status == 409
     error = page.locator("#when-error")
-    expect(error).to_have_text("Baby is already sleeping")
+    expect(error).to_have_text(en("main.tapAlreadyAsleep"))
     expect(page.locator("#when-dialog")).to_be_visible()
     red, green, blue = map(
         int, re.findall(r"\d+", error.evaluate("e => getComputedStyle(e).color"))[:3]
@@ -309,17 +322,20 @@ def test_stale_sheet_other_parent_started(app: App) -> None:
     assert only["end_at"] is None
 
 
-def test_fast_phone_clock_cannot_log_a_future_wake_up(app: App) -> None:
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_fast_phone_clock_cannot_log_a_future_wake_up(app: App, lang: str) -> None:
     """Check 20 (#11): the phone's clock runs 20 minutes fast, so "Woke up earlier… → 5 min
-    ago" is 15 minutes in the server's future. The server refuses it, the sheet says why,
-    and the sleep keeps running."""
+    ago" is 15 minutes in the server's future. The server refuses it, the sheet says why in
+    the app's words, in English and in Hebrew (#253: it showed the server's English), and the
+    sleep keeps running."""
+    text = en if lang == "en" else he
     family = app.new_family()
     family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=10))
-    page = app.open(family.parent, clock=True)
+    page = app.open(family.parent, clock=True, lang=lang)
     page.clock.set_system_time(datetime.now(UTC) + timedelta(minutes=20))
     _open_sheet(page)
     expect(page.locator("#when-title")).to_have_text(
-        en("when.stopTitle", baby=isolated("Test Baby"))
+        text("when.stopTitle", baby=isolated("Test Baby"))
     )
     # By the phone's own clock, 5 minutes ago is fine (after the start): only the server
     # can catch it.
@@ -327,8 +343,9 @@ def test_fast_phone_clock_cannot_log_a_future_wake_up(app: App) -> None:
     with page.expect_response(re.compile(r"/sleep/stop$")) as answer:
         _option(page, 5).click()
     assert answer.value.status in (409, 422)
-    expect(page.locator("#when-error")).to_have_text("Wake-up time cannot be in the future")
+    expect(page.locator("#when-error")).to_have_text(text("bulk.err.endFuture"))
     expect(page.locator("#when-dialog")).to_be_visible()
+    assert_fits(page, "#when-error", f"the refusal in the sheet ({lang})")
 
     status = _status(family)
     assert status["is_sleeping"]
