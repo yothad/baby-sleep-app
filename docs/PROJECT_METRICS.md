@@ -7,7 +7,11 @@ The project dashboards in Grafana show how the **project** is running (agent tok
 Feature: #376, [PRD 0004](prd/0004-376-project-dashboards.md). Built in six slices; this page grows with each one.
 
 ```
+<<<<<<< HEAD
 production DB ─┐  read-only login, totals and counts per day only (#382, #383)
+=======
+production DB ─┐  read-only login, totals per day only (#382; slice 5 adds more)
+>>>>>>> origin/dev
 staging DB    ─┤  read-only login (#382)
 Render API    ─┼─► daily collector (GitHub Actions, ~06:10 UTC, #380) ─► staging DB, schema `metrics`
 GitHub API    ─┘                                                               │ read-only login
@@ -51,7 +55,11 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
+<<<<<<< HEAD
 - **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), 5 since #383 (the user-interaction tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+=======
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+>>>>>>> origin/dev
 
 ### Code changes (dashboard 2)
 
@@ -166,7 +174,11 @@ How much of each **free tier** is used per UTC day, so none runs out by surprise
 
 **How the app databases are read** (PRD answer 6b, [decision 0020](decisions/0020-agents-see-production-counts.md)):
 
+<<<<<<< HEAD
 - **Production** (for the usage numbers; the user-interaction counts add more columns, listed under [User interaction](#user-interaction-dashboard-4)): the login `metrics_reader` may `SELECT` four columns of `llm_calls`: `created_at`, `model`, `input_tokens`, `output_tokens`. No other column (so never `user_id`, `baby_id` or `sources`), no other table, no write. Its SQL (`project_metrics/reader_production.sql`) adds the login, that grant, and one row-level-security policy on `llm_calls` for this login alone: the app's tables have row level security on with no policy, which hides every row from every login but the owner, so without the policy the grant would read nothing. No table, view or function is added.
+=======
+- **Production:** the login `metrics_reader` may `SELECT` four columns of `llm_calls`: `created_at`, `model`, `input_tokens`, `output_tokens`. No other column (so never `user_id`, `baby_id` or `sources`), no other table, no write. Its SQL (`project_metrics/reader_production.sql`) adds the login, that grant, and one row-level-security policy on `llm_calls` for this login alone: the app's tables have row level security on with no policy, which hides every row from every login but the owner, so without the policy the grant would read nothing. No table, view or function is added.
+>>>>>>> origin/dev
 - **What is asked of production:** totals per day and model (`llm_use_by_model`), the database's size, and whether the login's policy is there. Never a row. A database's size needs no right on any table.
 - **What the production login could read, beyond what is asked** (the grant list is the limit, not the collector's code):
   - **Rows, not only totals.** The four columns of **every** `llm_calls` row: one line per chatbot answer with its time to the microsecond, its model and its token counts. No user, no baby, no text. With two or three families, the times show when someone used the chatbot, without saying who. Only the collector's code keeps to daily totals; the database doesn't enforce it.

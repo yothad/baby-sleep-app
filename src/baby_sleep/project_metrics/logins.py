@@ -27,8 +27,12 @@ COLLECTOR_ROLE = "metrics_collector"
 GRAFANA_ROLE = "metrics_grafana"
 
 # The read-only login of each app database (#382), one file per environment: production's
+<<<<<<< HEAD
 # reads four columns of ``llm_calls``; staging's also two of ``chat_traces``. Both also
 # read the columns the user-interaction counts need (#383).
+=======
+# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``.
+>>>>>>> origin/dev
 READER_ROLE = "metrics_reader"
 READER_SQL: dict[Literal["prod", "dev"], Path] = {
     "prod": Path(__file__).with_name("reader_production.sql"),
@@ -41,6 +45,7 @@ READER_REMOVE_SQL: dict[Literal["prod", "dev"], Path] = {
     "dev": Path(__file__).with_name("reader_remove_staging.sql"),
 }
 
+<<<<<<< HEAD
 # What #383 adds to a login that #382's SQL already created: the same file for both
 # environments (grants and policies only, no login, no password).
 READER_ADD_SQL = Path(__file__).with_name("reader_add_interaction.sql")
@@ -48,6 +53,8 @@ READER_ADD_SQL = Path(__file__).with_name("reader_add_interaction.sql")
 # list": expected no rows).
 READER_CHECK_MARKER = "-- CHECK:"
 
+=======
+>>>>>>> origin/dev
 COLLECTOR_PLACEHOLDER = "<collector-password-verifier>"
 GRAFANA_PLACEHOLDER = "<grafana-password-verifier>"
 SCHEMA_MARKER = "-- SCHEMA FILE: the command inserts schema.sql here."
@@ -113,6 +120,7 @@ def reader_setup_sql(environment: Literal["prod", "dev"], *, verifier: str) -> s
         raise ValueError("expected a SCRAM-SHA-256 verifier, not a password")
     template = READER_SQL[environment].read_text(encoding="utf-8")
     return template.replace(READER_PLACEHOLDER, verifier)
+<<<<<<< HEAD
 
 
 def reader_add_sql(environment: Literal["prod", "dev"]) -> str:
@@ -124,3 +132,5 @@ def reader_add_sql(environment: Literal["prod", "dev"]) -> str:
     full = READER_SQL[environment].read_text(encoding="utf-8")
     check = full[full.index(READER_CHECK_MARKER) :]
     return READER_ADD_SQL.read_text(encoding="utf-8").rstrip() + "\n\n" + check
+=======
+>>>>>>> origin/dev

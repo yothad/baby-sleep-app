@@ -1,4 +1,5 @@
 -- Production: the read-only login of the project dashboards' collector (#382, PRD 0004
+<<<<<<< HEAD
 -- answer 6b; the user-interaction columns added in #383).
 --
 -- Run ONCE, by Yotam, in the PRODUCTION project's SQL editor, where the login doesn't
@@ -39,6 +40,31 @@
 --     baby id, and WHEN. No name, email or text, but the ids say who belongs with which
 --     baby, and the time a sleep row was created is, for a sleep logged as it starts, the
 --     time the baby fell asleep;
+=======
+-- answer 6b).
+--
+-- Run ONCE, by Yotam, in the PRODUCTION project's SQL editor. Don't paste this file as it
+-- is: `uv run baby-sleep metrics-reader-sql prod` prints it ready to run, with the
+-- password's verifier filled in (a one-way hash, so the password itself never reaches the
+-- SQL history or the logs).
+--
+-- What it does, all or nothing (one transaction):
+--   1. one login, `metrics_reader`;
+--   2. it may read FOUR columns of `llm_calls`: created_at, model, input_tokens,
+--      output_tokens. No other column (so never `user_id`, `baby_id` or `sources`), no
+--      other table, no write;
+--   3. one row-level-security policy on `llm_calls`, for this login only. The app's
+--      tables have row level security on with no policy, which hides every row from any
+--      login but the table's owner; without this policy the login would always count 0.
+-- It creates no table, no view and no function. The daily collector asks this login for
+-- totals per day and model, never for rows (src/baby_sleep/services/usage.py,
+-- `llm_use_by_model`).
+--
+-- What the login COULD read, whatever the collector asks (docs/PROJECT_METRICS.md, "How
+-- the app databases are read"):
+--   * those four columns of EVERY row of `llm_calls`: when each chatbot answer was given
+--     (to the microsecond), its model and its tokens. No user, no baby, no text;
+>>>>>>> origin/dev
 --   * like any Postgres login, Postgres's own catalogs, which show every table's
 --     approximate number of rows and its size (not its rows).
 -- To take the login away again: `uv run baby-sleep metrics-reader-sql prod --remove`.
@@ -57,6 +83,7 @@ CREATE ROLE metrics_reader WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHE
 ALTER ROLE metrics_reader SET default_transaction_read_only = on;
 ALTER ROLE metrics_reader SET statement_timeout = '30s';
 
+<<<<<<< HEAD
 -- 2. The columns, and the schema they are in. First #382's four, then #383's (the same
 -- lines as reader_add_interaction.sql; a test compares them).
 GRANT USAGE ON SCHEMA public TO metrics_reader;
@@ -82,6 +109,16 @@ CREATE POLICY metrics_reader_reads ON public.comments
     FOR SELECT TO metrics_reader USING (true);
 CREATE POLICY metrics_reader_reads ON public.chat_messages
     FOR SELECT TO metrics_reader USING (true);
+=======
+-- 2. The four columns, and the schema they are in.
+GRANT USAGE ON SCHEMA public TO metrics_reader;
+GRANT SELECT (created_at, model, input_tokens, output_tokens)
+    ON public.llm_calls TO metrics_reader;
+
+-- 3. Let this login, and only it, see the rows of `llm_calls` (the columns above only).
+CREATE POLICY metrics_reader_reads ON public.llm_calls
+    FOR SELECT TO metrics_reader USING (true);
+>>>>>>> origin/dev
 
 COMMIT;
 
@@ -93,6 +130,7 @@ COMMIT;
 -- they show each table's approximate row count and size, never its rows.)
 WITH allowed (table_name, column_name) AS (VALUES
     ('llm_calls', 'created_at'), ('llm_calls', 'model'),
+<<<<<<< HEAD
     ('llm_calls', 'input_tokens'), ('llm_calls', 'output_tokens'),
     -- #383, the user-interaction counts
     ('llm_calls', 'step'), ('llm_calls', 'baby_id'),
@@ -103,6 +141,9 @@ WITH allowed (table_name, column_name) AS (VALUES
     ('comments', 'created_at'), ('comments', 'author_id'), ('comments', 'baby_id'),
     ('chat_messages', 'created_at'), ('chat_messages', 'user_id'),
     ('chat_messages', 'baby_id'), ('chat_messages', 'role')
+=======
+    ('llm_calls', 'input_tokens'), ('llm_calls', 'output_tokens')
+>>>>>>> origin/dev
 ),
 objects AS (
     SELECT n.oid AS schema_oid, n.nspname AS schema_name, c.oid AS object_oid, c.relname

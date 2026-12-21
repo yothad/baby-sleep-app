@@ -573,6 +573,7 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
 6. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `llm use (dev)`, `llm rate limits (dev)`, `database size (dev)`, `llm use (prod)` and `database size (prod)`, each followed by `written` (no number: the log is public, and how many rows production has says how often its chatbot is used), then `actions minutes`, `render bandwidth` and `render hours` with a row count (or `skipped`). `FAILED … (METRICS_PROD_READ_DATABASE_URL is not set)` means step 4; `(OperationalError)` means the string of step 3; `(no row-level-security policy lets this login read llm_calls)` means step 1's SQL didn't run whole.
 7. **Look:** Grafana → Baby Sleep project → **3. Usage by service** (after the dashboard files are copied); **0. It works** shows **4**. For staging, the day's LLM calls and tokens equal `uv run baby-sleep usage` run with staging's settings that day. One difference is possible in the **provider**, not in the totals: the collector has no LLM settings, so it tells the provider from the model's name; a model whose name it doesn't know is `other` on the dashboard (and has no limit line) where `usage`, with the server's settings, shows it under Groq. Likewise a provider or model name that isn't a short label shows as `other`.
 
+<<<<<<< HEAD
 **User interaction (once, after #383 is merged into `dev`, about 5 min; no new secret).** The collector also counts how the app is used per day: new sign-ups, active people, sleeps logged, comments, chat questions and chat answers by step ([PROJECT_METRICS.md](PROJECT_METRICS.md#user-interaction-dashboard-4)). For that the `metrics_reader` login of each database needs to read a few more columns. **Read "What the login could read with this" there first**: it is more than counts (which user id did what for which baby id, and when; no names, emails or text), and it is a question in #383's PR.
 
 1. **Production.** Which command depends on whether you already ran step 1 of "Usage by service" above:
@@ -584,14 +585,19 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
 3. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `user interaction (dev)`, `chat answers (dev)`, `user interaction (prod)` and `chat answers (prod)`, each followed by `written` (never a number). `FAILED … (no row-level-security policy lets this login read users)` or `(ProgrammingError)` means step 1 or 2 wasn't run in that project; the other sources are still written.
 4. **Look:** Grafana → Baby Sleep project → **4. User interaction** (after the dashboard files are copied): production first, the **Environment** switch at the top shows staging. **0. It works** shows **5**. Staging's demo baby is in no count.
 
+=======
+>>>>>>> origin/dev
 **To take a login away again** (for example when its password may have leaked): `uv run baby-sleep metrics-reader-sql prod --remove` (or `dev`) prints the SQL; run it in that project's SQL Editor and delete the Actions secret. For production it is:
 
 ```sql
 ALTER ROLE metrics_reader NOLOGIN;  -- closes the door at once
 DROP POLICY metrics_reader_reads ON public.llm_calls;
 REVOKE ALL ON public.llm_calls FROM metrics_reader;
+<<<<<<< HEAD
 -- ...then the same two lines for each of users, babies, sleep_sessions, comments and
 -- chat_messages (#383; with IF EXISTS, so it also works where those were never added)
+=======
+>>>>>>> origin/dev
 REVOKE ALL ON SCHEMA public FROM metrics_reader;
 DROP ROLE metrics_reader;
 ```
@@ -621,7 +627,11 @@ Staging's has two more lines, for `chat_traces`. The last result is a check and 
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write, 30 days) | optional | – | – | the browser you open `tools/tasks.html` in (readable by other local HTML files; if leaked, delete it on GitHub first) |
 | Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ `METRICS_COLLECTOR_DB_URL`, the whole connection string (#380, the daily collector) | – |
+<<<<<<< HEAD
 | Production `metrics_reader` password (#382: reads four columns of `llm_calls`; #383: the columns the user-interaction counts need, [listed here](PROJECT_METRICS.md#user-interaction-dashboard-4)) | ✅ | – | ✅ `METRICS_PROD_READ_DB_URL`, the whole connection string | – |
+=======
+| Production `metrics_reader` password (#382: reads four columns of `llm_calls`) | ✅ | – | ✅ `METRICS_PROD_READ_DB_URL`, the whole connection string | – |
+>>>>>>> origin/dev
 | Staging `metrics_reader` password (#382) | ✅ | – | ✅ `METRICS_STAGING_READ_DB_URL`, the whole connection string | – |
 | Render API key for the collector (#382, optional; a key of its own with Monitoring: Read only, not the agents' MCP key) | ✅ | – | ✅ `RENDER_API_KEY` (and the two service ids, `RENDER_PRODUCTION_SERVICE_ID`, `RENDER_STAGING_SERVICE_ID`) | – |
 | Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |
