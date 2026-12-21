@@ -14,6 +14,8 @@ They used to be copied into each test file, word for word; now they live here on
 - ``born_months_before(d, months)``: a birth date that makes a baby ``months`` old on ``d``;
 - ``set_access_until(factory, member_id, until)`` and ``sleep_row(factory, sleep_id)``: set a
   member's ``access_until`` straight in the database, and read one sleep row back from it;
+- ``served_api_routes(app)``: every API route the app serves, with its full path, read from
+  the app itself (the routes of each included router and the routes defined on the app);
 - ``NODE`` and ``run_node_test(path)``: run one of the node tests in ``tests/js`` and fail with
   node's output unless every test in it passed. Tests that use it are skipped where node isn't
   installed (``@pytest.mark.skipif(NODE is None, ...)``); CI has node.
@@ -26,10 +28,12 @@ import re
 import shutil
 import subprocess
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import BabyMember, SleepSession
@@ -132,3 +136,29 @@ def run_node_test(test_file: Path, env: Mapping[str, str] | None = None) -> None
     )
     assert run.returncode == 0, run.stdout + run.stderr
     assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+
+
+def served_api_routes(app: FastAPI) -> list[tuple[str, APIRoute]]:
+    """Every API route ``app`` serves, as ``(full path, route)`` pairs.
+
+    Read from the app itself, so a route defined in ``main.py`` or in a new router counts as
+    soon as the app serves it. With this FastAPI version ``app.routes`` holds each included
+    router as one entry (not its routes), so the walk goes into it (``original_router``) and
+    adds the prefix given when it was included (none today: the prefixes are on the routers).
+    Older or newer FastAPI versions that list the routes flat are read the same way. The
+    static files mount (``/``) has no API routes and is skipped.
+    """
+    found: list[tuple[str, APIRoute]] = []
+
+    def walk(routes: Iterable[object], prefix: str) -> None:
+        for route in routes:
+            if isinstance(route, APIRoute):
+                found.append((prefix + route.path, route))
+                continue
+            inner = getattr(route, "original_router", None)
+            if inner is not None:
+                context = getattr(route, "include_context", None)
+                walk(inner.routes, prefix + getattr(context, "prefix", ""))
+
+    walk(app.routes, "")
+    return found

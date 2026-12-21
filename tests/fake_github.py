@@ -3,7 +3,8 @@
 ``FakeGitHub`` is an ``httpx.MockTransport`` handler that answers the few read-only calls
 the collector makes (``project_metrics/github.py``): the list of PRs (filtered by base,
 newest update first, in pages with a ``Link`` header like GitHub's), a PR's comments and
-files, and an issue. Its PRs, comments and issues are synthetic.
+files, an issue, and the comments of an issue that isn't a PR (the usage records, #381).
+Its PRs, comments and issues are synthetic.
 """
 
 import json
@@ -56,6 +57,9 @@ class FakeGitHub:
     def __init__(self, page_size: int = 2) -> None:
         self.prs: list[FakePR] = []
         self.issues: dict[int, str] = {}  # number -> body
+        # The comments of an issue that isn't a PR: number -> texts, or (text, GitHub's
+        # author_association), as for a PR's comments. An unknown number has none.
+        self.issue_comments: dict[int, list[str | tuple[str, str]]] = {}
         self.page_size = page_size  # small, so the tests go through several pages
         self.requests: list[httpx.Request] = []
         self.fail_with: int | None = None
@@ -76,8 +80,10 @@ class FakeGitHub:
         if parts == ["pulls"]:
             return self._list_pulls(request)
         if len(parts) == 3 and parts[0] == "issues" and parts[2] == "comments":
-            pr = self._pr(int(parts[1]))
-            pairs = [(c, "OWNER") if isinstance(c, str) else c for c in pr.comments]
+            number = int(parts[1])
+            is_pr = any(pr.number == number for pr in self.prs)
+            comments = self._pr(number).comments if is_pr else self.issue_comments.get(number, [])
+            pairs = [(c, "OWNER") if isinstance(c, str) else c for c in comments]
             return self._json(
                 [{"body": b, "author_association": a, "user": {"login": "x"}} for b, a in pairs]
             )

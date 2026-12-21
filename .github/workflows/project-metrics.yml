@@ -2,8 +2,9 @@
 #
 # Every day it recomputes the last 35 UTC days of project numbers and writes them to the
 # `metrics` schema of the STAGING database, which Grafana reads (docs/PROJECT_METRICS.md).
-# Today: code changes (PRs merged into dev), read from GitHub's API with this workflow's
-# own read-only token. Later slices add agent tokens, service use and user interaction.
+# Today: code changes (PRs merged into dev) and agent tokens (the usage records posted as
+# comments on issue #344), both read from GitHub's API with this workflow's own read-only
+# token. Later slices add service use and user interaction.
 # Running it twice changes nothing; a missed day is filled by the next run.
 #
 # Needs one repository secret (Settings -> Secrets and variables -> Actions):
@@ -23,8 +24,8 @@ on:
     - cron: "10 6 * * *"
   workflow_dispatch: # "Run workflow" by hand, e.g. right after setting the secret
 
-# Read-only: the collector only reads PRs, their comments and the issues they close
-# (and, from #382, Actions usage). It never writes to GitHub.
+# Read-only: the collector only reads PRs, their comments, the issues they close and the
+# comments of the records issue (and, from #382, Actions usage). It never writes to GitHub.
 permissions:
   contents: read
   pull-requests: read
