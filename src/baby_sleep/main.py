@@ -194,7 +194,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for r in API_ROUTERS:
         app.include_router(r)
 
-    @app.get("/api/health", tags=["meta"], response_model=None)
+    # HEAD as well as GET (#414): uptime monitors often send HEAD, which would otherwise
+    # fall through to the static files and get 404. HEAD runs the same database check
+    # and gets the same status; the server leaves out the body.
+    @app.api_route("/api/health", methods=["GET", "HEAD"], tags=["meta"], response_model=None)
     def health(db: DB) -> dict[str, str] | JSONResponse:
         """For uptime monitors and Render's health check. Also checks the database,
         which keeps the Supabase project from being paused for inactivity."""

@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from baby_sleep.config import Settings
+from baby_sleep.db import get_db
 from baby_sleep.main import create_app
 from baby_sleep.services.rate_limit import RateLimiter
 
@@ -46,6 +47,57 @@ def test_health_checks_database(client, world):
     r = client.get("/api/health")
     assert r.status_code == 200
     assert r.json()["database"] == "ok"
+
+
+class _DownDatabase:
+    """Stands in for a session whose database doesn't answer."""
+
+    def execute(self, *args, **kwargs):
+        raise ConnectionError("database down")
+
+
+def _database_down(client):
+    """Make every request of this test see an unreachable database."""
+    client.app.dependency_overrides[get_db] = lambda: _DownDatabase()
+
+
+def test_health_database_down_is_503(client):
+    _database_down(client)
+    r = client.get("/api/health")
+    assert r.status_code == 503
+    assert r.json() == {"status": "error", "database": "unreachable"}
+
+
+def test_health_answers_head_like_get(client, world):
+    """#414: uptime monitors often send HEAD; it must not fall through to a 404."""
+    r = client.head("/api/health")
+    assert r.status_code == 200
+    assert r.content == b""
+
+
+def test_health_head_database_down_is_503(client):
+    _database_down(client)
+    r = client.head("/api/health")
+    assert r.status_code == 503
+    assert r.content == b""
+
+
+def test_health_head_still_runs_the_database_query(client):
+    """The query is what keeps Supabase awake, so HEAD must run it too."""
+    calls = []
+
+    class _Counting:
+        def execute(self, *args, **kwargs):
+            calls.append(args)
+
+    client.app.dependency_overrides[get_db] = lambda: _Counting()
+    assert client.head("/api/health").status_code == 200
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_health_other_methods_are_not_opened(client, method):
+    assert client.request(method, "/api/health").status_code == 405
 
 
 def test_security_headers(client):
