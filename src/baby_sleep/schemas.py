@@ -137,6 +137,32 @@ def check_text(text: str) -> str:
 # is refused in one place; tests/test_crafted_input.py checks that no request field misses it.
 Text = Annotated[str, AfterValidator(check_text)]
 
+HAS_CONTROL_CHARACTER = "must not contain a line break, a tab or another control character"
+# The line and paragraph separators aren't control characters to Unicode (category Zl / Zp),
+# but they break a line like LF does, so a name refuses them too.
+LINE_SEPARATORS = frozenset("\u2028\u2029")
+
+
+def check_baby_name(name: str) -> str:
+    """Refuse a baby name with a control character, with a 422 of type ``control_character``
+    (#246): a fixed code the app translates (``addBaby.err.controlChar``), like ``too_early``.
+
+    Control characters are Unicode category Cc (U+0000 to U+001F, so tab, CR and LF, and
+    U+007F to U+009F), plus the line and paragraph separators. A name is shown on one line in
+    lists, headers and exports, where a line break or tab looks broken. Everything else stays
+    allowed: quotes, ``;``, ``/``, emoji, and the invisible format marks inside real text (an
+    RTL mark in a Hebrew name, the joiner in an emoji: category Cf, not Cc). Names saved
+    before this rule are left as they are.
+    """
+    if any(unicodedata.category(c) == "Cc" or c in LINE_SEPARATORS for c in name):
+        raise PydanticCustomError("control_character", HAS_CONTROL_CHARACTER)
+    return name
+
+
+# A baby's name: free text (``check_text`` first, so NUL and a lone surrogate keep their own
+# message) on one line (``check_baby_name``).
+BabyName = Annotated[str, AfterValidator(check_text), AfterValidator(check_baby_name)]
+
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
 # ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
@@ -201,7 +227,7 @@ FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 
 
 class BabyCreate(BaseModel):
-    name: Text = Field(min_length=1, max_length=100)
+    name: BabyName = Field(min_length=1, max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.

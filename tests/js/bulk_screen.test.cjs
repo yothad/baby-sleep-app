@@ -328,6 +328,7 @@ test("exactly 16 hours is not flagged", async () => {
 function apiSandbox(answer) {
   const code = [
     topLevel("apiFetch"),
+    constDecl("API_PROBLEM_KEYS"),
     /^class ApiError[\s\S]*?^\}/m.exec(APP_JS)[0],
     "globalThis.run = { apiFetch, ApiError };",
   ].join("\n");
@@ -367,6 +368,13 @@ test("apiFetch: a time before 2000 is said once, in the app's own words (#156)",
   const { apiFetch } = apiSandbox(response(422, { detail }));
   const e = await apiFetch("/api/babies/b/sleep", { method: "POST", body: {} }).then(() => null, (x) => x);
   assert.equal(e.message, "when.err.tooEarly"); // t() is the identity here: the locale key
+});
+
+test("apiFetch: a baby name with a line break is refused in the app's own words (#246)", async () => {
+  const detail = [{ loc: ["body", "name"], type: "control_character", msg: "must not contain a line break, a tab or another control character" }];
+  const { apiFetch } = apiSandbox(response(422, { detail }));
+  const e = await apiFetch("/api/babies", { method: "POST", body: {} }).then(() => null, (x) => x);
+  assert.equal(e.message, "addBaby.err.controlChar"); // t() is the identity here: the locale key
 });
 
 test("bulkProblemLines: the same text twice on a row is shown once (#156)", () => {

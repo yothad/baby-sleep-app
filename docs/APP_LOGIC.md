@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 13 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 14 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.4.0, `dev` has 13 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388, #392, #395, #397, #400, #403, #415); their rules are marked dev only below.
+- Since v0.4.0, `dev` has 14 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388, #392, #395, #397, #400, #403, #413, #415); their rules are marked dev only below.
 
 ## Contents
 
@@ -44,7 +44,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **Outsiders, and consultants whose access ended, get 404 "Baby not found"**, never 403, so they can't learn that a baby exists. An id that belongs to another baby gives 404 too.
 - **Consultants never change the log.** They read, write comments and delete their own, invite parents, change their own end date and leave.
 - **Seats per baby:** **2 parents** and **1 active consultant** (`config.max_parents_per_baby`, `max_consultants_per_baby`). Pending invitations take a seat; ended consultants don't.
-- **Adding a baby:** name 1–100 characters, birth date optional and not in the future, the phone's timezone. A parent account becomes its parent. A parent with a baby adds another from More's "Add a baby", whose screen then has Back (an arrow and the word) to More; after saving, the new baby is the current one. A consultant account becomes its consultant and must give a future end date (422 otherwise). No limit on the number of babies.
+- **Adding a baby:** name 1–100 characters, with no line break, tab or other control character (Unicode Cc, and the line / paragraph separators U+2028, U+2029) 🟡 dev only (#413): such a name → **422** of type `control_character`, nothing saved, and "Add your baby" / "Add a family" say "The name can't contain a line break, a tab or another control character." in the app's language; quotes, `;`, `/`, emoji and invisible marks such as an RTL mark stay allowed, and names saved before are kept as they are (on production until the next release: such a name is saved). Birth date optional and not in the future, the phone's timezone. A parent account becomes its parent. A parent with a baby adds another from More's "Add a baby", whose screen then has Back (an arrow and the word) to More; after saving, the new baby is the current one. A consultant account becomes its consultant and must give a future end date (422 otherwise). No limit on the number of babies.
 - **Consultant "Add family":** baby name, birth date, end date (default **8 weeks**, earliest tomorrow, end of that day) and up to 2 parent emails; the family is created, then the invitations are sent. Until a parent joins, nobody can log sleeps.
 - **"My families"** lists each linked baby as "Your baby", "Access until … · {n} days left", "Access ended …" or "No end date"; an active family opens Today (read-only), an ended family opens the Family screen to extend.
 - **Changing a consultant's end date:** a future date, or "End access now" (parents only: sets it to now). Parents, or the consultant themself, may change it; an ended consultant may extend their own access if the seat is free.
@@ -267,7 +267,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 ## 14. Limits, validation and privacy
 
 - **Rate limits:** invitations **10 per person per hour**; chat questions **30 per person per 24 h** (`config.chat_messages_per_day`), then **429**. Sign-in, sign-up and email limits are Supabase's. The invitation counts live in server memory (reset on restart).
-- **Validation on every request body** (Pydantic): bad input → **422**, never 500, and the error doesn't echo the input. Free text refuses the NUL character and broken Unicode.
+- **Validation on every request body** (Pydantic): bad input → **422**, never 500, and the error doesn't echo the input. Free text refuses the NUL character and broken Unicode; a baby's name also refuses control characters (§2, 🟡 dev only (#413)).
 - **Lengths:** names 1–100 characters; notes 2,000; comments 4,000; chat questions 2,000 (not blank); add several 1–200 rows; file import at most **1 MB** (20 MB unpacked for Excel) and **2,000** sleeps.
 - **Unknown fields** are refused (`extra="forbid"`) on the sleep stop, add, edit, add several, "comments seen", "Was this right?" and gap answers; other bodies ignore them.
 - **Headers** on every response: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, a `Permissions-Policy` without camera, microphone or location. **On production only:** HSTS, and the `/docs` pages are off. No CORS (same site only).
