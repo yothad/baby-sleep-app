@@ -25,13 +25,16 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { topLevel, constLine } = require("./helpers.cjs");
+const { topLevel, constLine, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
-    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual", "logChanged"].map(topLevel),
+    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual", "longSleepQuestion", "logChanged"].map(topLevel),
   "let editing = null;",
+  // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
+  "let manualLongOk = null;",
+  constLine("BULK_LONG_MIN"),
   "globalThis.app = { sleepTagsText, offerSleepTags, onSameTags, toastLogged, openManual, onSaveManual, readTagChips, openMain };",
 ].join("\n");
 
@@ -87,7 +90,7 @@ function sandbox() {
   const els = { "tags-chips": chipBox("tags-chips"), "manual-tags": chipBox("manual-tags") };
   const input = (name, value = "") => ({ name, value });
   const form = { start_at: input("start_at"), end_at: input("end_at"), notes: input("notes") };
-  const $ = (id) => (id === "manual-form" ? form : (els[id] ||= { id, hidden: true, textContent: "", open: false,
+  const $ = (id) => (id === "manual-form" ? form : (els[id] ||= { id, hidden: true, textContent: "", open: false, classList: fakeClassList(),
     showModal() { this.open = true; }, close() { this.open = false; } }));
   const storage = new Map();
   const calls = [], toasts = [];
