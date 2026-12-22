@@ -591,6 +591,19 @@ Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent to
 4. **Look:** Grafana → Baby Sleep project → **4. User interaction** (after the dashboard files are copied): production first, the **Environment** switch at the top shows staging. The last day shown is **yesterday (UTC)**: only finished days are counted. **0. It works** shows **5**. Staging's demo baby and its accounts are counted like any other, so staging shows at least 1 active person and a few sleeps every day (the daily demo refresh).
 5. **Later, when a definition changes** (a PR that changes `reader_counts.sql` says so under "What you need to do"): run `--add` again in both projects, as in the second point of step 3. Such a PR always has a security review: these functions run with `postgres`'s rights.
 
+**Empty dashboards, but the daily run is green or its log ends with `dashboards: FAILED`** (#436). Row level security was switched on for a table of `metrics` (nothing in the repository does that; Supabase's advisor suggests it) and no policy lets `metrics_grafana` read it: Grafana then gets 0 rows and no error. The numbers are safe, they are only hidden. (Green and still empty after step 1: a *restrictive* policy added by hand isn't caught; look for one in Supabase → Authentication → Policies, schema `metrics`.)
+
+1. **Run the collector:** Actions → **Project metrics (daily, staging)** → Run workflow. Every run gives each table that lacks one the policy `metrics_grafana_reads` (read only, for `metrics_grafana` only), then checks. Green: reload the dashboard. Row level security can stay on.
+2. **Still red with `row level security hides 'metrics.…' from Grafana` or `Grafana has no SELECT right on 'metrics.…'`:** another login made that table, so the collector can't add the policy and Grafana wasn't given the right to read it (or someone took the right away). **First check what the table holds:** only daily counts belong in `metrics`. If you don't recognise it, or it holds anything about a person, don't run this; find out who made it. Then, in the **staging** project's SQL Editor, for each table named (`some_table` here):
+
+```sql
+DROP POLICY IF EXISTS metrics_grafana_reads ON metrics.some_table;
+CREATE POLICY metrics_grafana_reads ON metrics.some_table FOR SELECT TO metrics_grafana USING (true);
+GRANT SELECT ON metrics.some_table TO metrics_grafana;
+```
+
+3. **`the policy of 'metrics.…' failed (…)` or `the check failed (…)`:** the day's rows were written, but that table was busy or the check couldn't finish. Run the workflow again; if it stays, open an issue with that line.
+
 **To take a login away again** (for example when its password may have leaked): `uv run baby-sleep metrics-reader-sql prod --remove` (or `dev`) prints the SQL; run it in that project's SQL Editor and delete the Actions secret. For production it is:
 
 ```sql

@@ -106,6 +106,7 @@ from baby_sleep.project_metrics.grafana import (
     GrafanaError,
     load_dashboards,
 )
+from baby_sleep.project_metrics.grafana_access import grafana_read_problem
 from baby_sleep.project_metrics.logins import (
     COLLECTOR_ROLE,
     GRAFANA_ROLE,
@@ -690,7 +691,8 @@ def collect_metrics(
     Recomputes the last days of every source and writes them to the ``metrics`` schema of
     the database in ``METRICS_DATABASE_URL`` (staging, as ``metrics_collector``; the
     scheduled workflow sets it from a secret). Prints row counts only. Exits with 1 when
-    any source failed, after writing the others.
+    any source failed, after writing the others, or when Grafana's login wouldn't see
+    all the rows (#436).
     """
     today = metrics_today()
     if dry_run:
@@ -708,6 +710,7 @@ def collect_metrics(
     try:
         with connect(database_url) as conn:
             results = Collector(conn, metrics_sources()).run(today)
+            read_problem = grafana_read_problem(conn)
     except Exception as e:
         # Only the error's type, never its message: a database or library message may
         # quote the connection string, and the workflow's log is public.
@@ -729,7 +732,9 @@ def collect_metrics(
             typer.echo(f"{result.name}: {result.rows} rows written")
         else:
             typer.echo(f"{result.name}: FAILED, earlier rows kept ({result.error})", err=True)
-    if not all(result.ok for result in results):
+    if read_problem:
+        typer.echo(f"dashboards: FAILED, the rows above are kept ({read_problem})", err=True)
+    if read_problem or not all(result.ok for result in results):
         raise typer.Exit(1)
 
 

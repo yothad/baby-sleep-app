@@ -12,6 +12,8 @@ Run every day by the scheduled workflow ``.github/workflows/project-metrics.yml`
 3. reports each source's row count, or that it failed, and fails as a whole when any
    source did, after the others are written.
 
+The command then makes sure Grafana's login can read every table (``grafana_access``, #436).
+
 Since #382 several sources may share a table, each owning the rows of one environment
 (its ``scope``): production's source replaces only ``prod`` rows, so when production
 can't be reached its earlier rows stay and staging's are still written. A source may
