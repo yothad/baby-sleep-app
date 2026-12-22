@@ -1,9 +1,11 @@
 """A fake Render API for the project-metrics tests (#382). No network.
 
 ``FakeRender`` is an ``httpx.MockTransport`` handler that answers the two read-only
-calls of ``project_metrics/render.py``: the bandwidth and instance-count metrics of one
-service. Its shapes follow what that module assumes of
-Render's API, which was **not** checked against the real one (see the module).
+calls of ``project_metrics/render.py``: the bandwidth and CPU metrics of one service. Its
+shapes are those of Render's real answers, read through its MCP server (#410): one CPU
+series **per instance**, points on a grid that starts at ``startTime``, each stamped at the
+end of the time it describes, a point exactly at ``endTime`` included, and an instance count
+that never has any data.
 """
 
 from datetime import UTC, datetime
@@ -22,9 +24,13 @@ class FakeRender:
     """Render's API in memory. ``fail_with`` makes every call fail with that status."""
 
     def __init__(self) -> None:
-        # service id -> [(timestamp, megabytes or instances)]
+        # service id -> [(timestamp, megabytes)]
         self.bandwidth: dict[str, list[tuple[datetime, float]]] = {}
-        self.instances: dict[str, list[tuple[datetime, float]]] = {}
+        # service id -> instance -> the times it has a CPU sample for
+        self.cpu: dict[str, dict[str, list[datetime]]] = {}
+        # The labels of a CPU series that say which instance it is about; ``{}`` is the
+        # instance's full name in place. Render's real answers have exactly this one.
+        self.instance_labels = {"instance": "{}"}
         self.bandwidth_unit = "MB"
         self.service_ids: dict[str, str | None] = dict(SERVICE_IDS)
         self.requests: list[httpx.Request] = []
@@ -41,30 +47,53 @@ class FakeRender:
         if self.fail_with:
             return httpx.Response(self.fail_with, json={"message": "refused rnd_secret_body"})
         path = request.url.path.removeprefix("/v1")
+        service_id = request.url.params["resource"]
         if path == "/metrics/bandwidth":
-            return self._series(request, self.bandwidth, self.bandwidth_unit)
-        if path == "/metrics/instance-count":
+            points = self.bandwidth.get(service_id, [])
+            return httpx.Response(
+                200, json=[self._series(request, points, self.bandwidth_unit, {})]
+            )
+        if path == "/metrics/cpu":
             assert int(request.url.params["resolutionSeconds"]) > 0
-            return self._series(request, self.instances, "count")
+            series = [
+                self._series(
+                    request,
+                    [(when, 0.002) for when in times],
+                    "cpu",
+                    {
+                        field: value.format(f"{service_id}-{instance}")
+                        for field, value in self.instance_labels.items()
+                    },
+                )
+                for instance, times in self.cpu.get(service_id, {}).items()
+            ]
+            return httpx.Response(200, json=[line for line in series if line["values"]])
+        if path == "/metrics/instance-count":
+            return httpx.Response(200, json=[])  # as the real one, asleep or awake (#410)
         return httpx.Response(404, json={"message": "not found"})
 
     @staticmethod
     def _series(
-        request: httpx.Request, data: dict[str, list[tuple[datetime, float]]], unit: str
-    ) -> httpx.Response:
+        request: httpx.Request,
+        points: list[tuple[datetime, float]],
+        unit: str,
+        labels: dict[str, str],
+    ) -> dict[str, Any]:
         params = request.url.params
         start, end = (
             datetime.fromisoformat(params[k].replace("Z", "+00:00"))
             for k in ("startTime", "endTime")
         )
         assert start < end <= datetime(2100, 1, 1, tzinfo=UTC)
-        points = [
-            {"timestamp": at.isoformat().replace("+00:00", "Z"), "value": value}
-            for at, value in data.get(params["resource"], [])
-            if start <= at < end
-        ]
-        body: list[dict[str, Any]] = [
-            {"labels": [{"field": "resource", "value": params["resource"]}], "unit": unit,
-             "values": points}
-        ]  # fmt: skip
-        return httpx.Response(200, json=body)
+        return {
+            "labels": [
+                {"field": field, "value": value}
+                for field, value in {**labels, "resource": params["resource"]}.items()
+            ],
+            "unit": unit,
+            "values": [
+                {"timestamp": at.isoformat().replace("+00:00", "Z"), "value": value}
+                for at, value in points
+                if start <= at <= end
+            ],
+        }

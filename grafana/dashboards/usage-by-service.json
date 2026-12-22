@@ -946,7 +946,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "Render running hours per day",
-      "description": "Hours each Render service was running per UTC day (a sleeping free service runs none), added up from Render's instance count. Empty: Render isn't collected; use the Render link at the top.",
+      "description": "Hours each Render service was running per UTC day (a sleeping free service runs none), added up from Render's 1-minute CPU samples. Empty: Render isn't collected; use the Render link at the top.",
       "gridPos": {
         "h": 9,
         "w": 12,
