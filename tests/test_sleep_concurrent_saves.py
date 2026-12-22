@@ -19,6 +19,8 @@ data only; every test runs at 14:00 Israel time (``clock_at``, #202).
 import contextlib
 import os
 import threading
+import time
+import uuid
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
@@ -61,8 +63,9 @@ def _span(start_h: float, end_h: float) -> dict[str, str]:
 @pytest.fixture
 def checks_meet(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
     """``checks_meet(n)``: every overlap check (the single add, edit and SLEEP through
-    ``_check_overlap``; "Add several" and the upload through ``match_rows``) waits, after
-    reading the log, until ``n`` requests have read it, or ``_MEET_WAIT`` has passed.
+    ``_check_overlap``; "Add several" and the upload through ``match_rows``; a reopen through
+    ``reopen_refusal``, #244) waits, after reading the log, until ``n`` requests have read it,
+    or ``_MEET_WAIT`` has passed.
 
     Without the lock, all ``n`` requests read the log before any of them saves: the race,
     every time. With it, only one request at a time is past the lock, so the first waits
@@ -70,7 +73,11 @@ def checks_meet(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
 
     def install(n: int) -> None:
         meet = threading.Barrier(n, timeout=_MEET_WAIT)
-        for module, name in ((sleep_service, "_check_overlap"), (sleep_bulk, "match_rows")):
+        for module, name in (
+            (sleep_service, "_check_overlap"),
+            (sleep_bulk, "match_rows"),
+            (sleep_service, "reopen_refusal"),
+        ):
             real = getattr(module, name)
 
             def read_then_meet(*args: Any, _real: Any = real, **kwargs: Any) -> Any:
@@ -318,3 +325,72 @@ def test_adds_for_two_babies_at_once_do_not_wait_for_each_other(
     assert [r.status_code for r in rs] == [201, 201], [r.text for r in rs]
     assert _count(db_session_factory, world.baby_id) == 1
     assert _count(db_session_factory, world.other_baby_id) == 1
+
+
+# ---------- a reopen and another save at the same moment (#244) ----------
+
+# How long the second request waits before it starts (seconds): enough for the first one to
+# reach the baby's lock, so each order is tested on purpose.
+_HEAD_START = 0.3
+
+
+def _later(call: Callable[[], Any]) -> Callable[[], Any]:
+    """``call``, started ``_HEAD_START`` seconds after the others."""
+
+    def run() -> Any:
+        time.sleep(_HEAD_START)
+        return call()
+
+    return run
+
+
+def _open_with_a_later_sleep(factory: sessionmaker[Session], baby_id: str) -> bool:
+    """Whether the log has an open sleep with another sleep starting after it: the broken
+    log a reopen and an add at the same moment used to leave (#244)."""
+    with factory() as db:
+        rows = db.scalars(select(SleepSession).where(SleepSession.baby_id == baby_id)).all()
+        return any(o.end_at is None and any(r.start_at > o.start_at for r in rows) for o in rows)
+
+
+@pytest.mark.parametrize("first", ["reopen", "add"])
+def test_a_reopen_and_an_add_after_it_at_once(
+    client: TestClient,
+    world: World,
+    checks_meet: Callable[[int], None],
+    db_session_factory: sessionmaker[Session],
+    post: Callable[..., Any],
+    first: str,
+) -> None:
+    """Mom taps "Still asleep: reopen" on the 12:30-13:30 nap while dad adds 13:40-13:50 by
+    hand. Each passed its own check before the other saved, so both used to commit: an open
+    sleep with a later sleep after it. The reopen now takes the baby's lock too, so the second
+    one is refused by the rules that exist:
+
+    * the reopen first: the add gets 409 ``overlaps_existing`` (nothing after an open sleep);
+    * the add first: the reopen gets 409 "Only the most recent sleep can be reopened", and the
+      nap keeps its end.
+    """
+    r = client.post(_base(world.baby_id), json=_span(12.5, 13.5), headers=world.mom)
+    assert r.status_code == 201, r.text
+    nap = r.json()
+    checks_meet(2)  # after the add above, which has nothing to meet
+    reopen = post(f"{_base(world.baby_id)}/{nap['id']}/reopen")
+    add = post(_base(world.baby_id), json=_span(13 + 40 / 60, 13 + 50 / 60), headers=world.dad)
+    calls = [reopen, _later(add)] if first == "reopen" else [_later(reopen), add]
+    r_reopen, r_add = _at_once(calls)
+    if first == "reopen":
+        assert r_reopen.status_code == 200, r_reopen.text
+        assert r_reopen.json()["end_at"] is None
+        assert r_add.status_code == 409, r_add.text
+        assert r_add.json()["code"] == "overlaps_existing"
+        assert _count(db_session_factory, world.baby_id) == 1
+    else:
+        assert r_add.status_code == 201, r_add.text
+        assert r_reopen.status_code == 409, r_reopen.text
+        assert "Only the most recent sleep can be reopened" in r_reopen.text
+        assert _count(db_session_factory, world.baby_id) == 2
+        with db_session_factory() as db:
+            kept = db.get(SleepSession, uuid.UUID(nap["id"]))
+            assert kept is not None and kept.end_at is not None  # the nap keeps its end
+    assert not _open_with_a_later_sleep(db_session_factory, world.baby_id)
+    assert_stats_match_recompute(db_session_factory, world.baby_id)
