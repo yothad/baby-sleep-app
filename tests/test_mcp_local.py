@@ -2,7 +2,7 @@
 
 No Grafana and no download: a fake `uvx` first on the PATH takes the place of the pinned
 server, so the calls go through the real `scripts/grafana-mcp.sh`. The fake answers like an
-MCP server over stdin/stdout, or misbehaves in one way (FAKE_MCP_MODE), and starts a child
+MCP server over stdin/stdout, or misbehaves in one way (`Fake.misbehave`), and starts a child
 process of its own, so the tests can check that nothing is left running.
 """
 
@@ -12,14 +12,14 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from baby_sleep import mcp_local
-from baby_sleep.mcp_local import GrafanaBridge, grafana_tools
+from baby_sleep.mcp_local import GrafanaBridge, StdioSession, grafana_tools
 from baby_sleep.ops_mcp import McpError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,13 +27,17 @@ ROOT = Path(__file__).resolve().parents[1]
 FAKE_SERVER = r"""
 import json, os, signal, subprocess, sys, time
 
-mode = os.environ.get("FAKE_MCP_MODE", "")
-folder = os.environ["FAKE_MCP_DIR"]
+# The start script passes on only the variables it knows, so the mode comes from a file.
+folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+mode_file = os.path.join(folder, "mode")
+mode = open(mode_file).read() if os.path.exists(mode_file) else ""
 if mode == "stubborn":  # neither this process nor its child stops when asked politely
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 child = subprocess.Popen(["sleep", "300"])
 with open(os.path.join(folder, "started.tmp"), "w") as f:
-    json.dump({"pids": [os.getpid(), child.pid], "args": sys.argv[1:], "env": dict(os.environ)}, f)
+    # Names only, and the one value a test looks at: the values may be real secrets.
+    seen = {"variables": sorted(os.environ), "url": os.environ.get("GRAFANA_URL")}
+    json.dump({"pids": [os.getpid(), child.pid], "args": sys.argv[1:], **seen}, f)
 os.rename(os.path.join(folder, "started.tmp"), os.path.join(folder, "started.json"))
 print("noise from the server's log", file=sys.stderr, flush=True)
 
@@ -51,13 +55,21 @@ for line in sys.stdin:
         send({"id": message["id"], "result": {}})
     elif method == "tools/list":
         names = ["search_dashboards", "update_dashboard"]
-        send({"id": message["id"], "result": {"tools": [{"name": n} for n in names]}})
+        tools = [{"name": n} for n in names]
+        if mode == "odd-list":
+            tools = [1]
+        send({"id": message["id"], "result": {"tools": tools}})
     elif method == "tools/call":
         if mode in ("hang", "stubborn"):
             time.sleep(300)
         if mode == "crash":
             print("panic: out of luck", file=sys.stderr, flush=True)
             sys.exit(3)
+        if mode == "closed-output":
+            child.kill()  # it holds the same output open
+            child.wait()
+            os.close(1)
+            time.sleep(300)
         if mode == "invalid":
             print("this is not JSON", flush=True)
             continue
@@ -83,6 +95,16 @@ class Fake:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
+
+    def misbehave(self, mode: str) -> None:
+        """Choose what the server does wrong (the modes are in FAKE_SERVER)."""
+        (self.folder / "mode").write_text(mode)
+
+    @property
+    def called(self) -> bool:
+        """Whether the server has received the call of a tool."""
+        messages = self.folder / "messages.jsonl"
+        return messages.exists() and '"tools/call"' in messages.read_text()
 
     @property
     def started(self) -> bool:
@@ -124,14 +146,16 @@ def _wait_for(condition: Callable[[], bool], seconds: float = 10) -> bool:
 
 
 @pytest.fixture
-def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
+def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Fake]:
     program = tmp_path / "bin" / "uvx"
     program.parent.mkdir()
     program.write_text(f"#!{sys.executable}\n{FAKE_SERVER}", encoding="utf-8")
     program.chmod(0o755)
     monkeypatch.setenv("PATH", f"{program.parent}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("FAKE_MCP_DIR", str(tmp_path))
-    return Fake(tmp_path)
+    server = Fake(tmp_path)
+    yield server
+    for pid in server.running() if server.started else []:  # left by a test that failed
+        os.kill(pid, signal.SIGKILL)
 
 
 def test_call_goes_through_the_start_script_and_prints_only_the_result(
@@ -150,23 +174,34 @@ def test_call_goes_through_the_start_script_and_prints_only_the_result(
     fake.assert_stopped()
 
 
-def test_settings_that_would_undo_the_limits_do_not_reach_the_server(
+def test_only_the_needed_variables_reach_the_server(
     fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    risky = (
+    unwanted = (
+        # Secrets a session holds, which the server has no use for.
+        "LLM_API_KEY",
+        "CLAUDE_CODE_MESSAGING_TOKEN",
+        "GH_TOKEN",
+        "DATABASE_URL",
+        "UV_PUBLISH_TOKEN",
+        "SOMETHING_NEW",
+        # Settings that would undo a limit of the start script.
         "GRAFANA_MCP_CONFIG",
         "GRAFANA_EXTRA_HEADERS",
         "GRAFANA_ORG_ID",
         "GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS",
         "OTEL_EXPORTER_OTLP_ENDPOINT",
     )
-    for name in risky:
-        monkeypatch.setenv(name, "x")
+    # On a PC the server takes its token from the shell (docs/MCP.md, "On your PC").
+    needed = ("GRAFANA_SERVICE_ACCOUNT_TOKEN", "HTTPS_PROXY", "SSL_CERT_FILE", "UV_CACHE_DIR")
+    for name in (*unwanted, *needed):
+        monkeypatch.setenv(name, "planted")
     monkeypatch.setenv("GRAFANA_URL", "https://elsewhere.example")
     GrafanaBridge().call("list_datasources", {})
-    env = fake.start()["env"]
-    assert not set(risky) & set(env)
-    assert env["GRAFANA_URL"] == "https://tinymonorail3193.grafana.net"
+    variables = set(fake.start()["variables"])
+    assert not set(unwanted) & variables
+    assert {"PATH", "HOME", *needed} <= variables
+    assert fake.start()["url"] == "https://tinymonorail3193.grafana.net"
 
 
 @pytest.mark.parametrize("tool", ["update_dashboard", "query_datasource", "no_such_tool", ""])
@@ -201,20 +236,28 @@ def test_the_allowlist_is_the_start_scripts_tools(
 
 @pytest.mark.parametrize("content", [None, "not json", "[]", '{"tools": {}}'])
 def test_without_a_readable_list_nothing_is_allowed(
-    content: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    content: str | None,
+    fake: Fake,
+    run_cli,  # type: ignore[no-untyped-def]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     broken = tmp_path / "tools.json"
     if content is not None:
         broken.write_text(content)
     monkeypatch.setattr(mcp_local, "TOOLS_FILE", broken)
-    with pytest.raises(McpError, match="list of Grafana tools"):
-        GrafanaBridge().call("search_dashboards", {})
+    for command in (["mcp-call", "grafana", "search_dashboards"], ["mcp-tools", "grafana"]):
+        r = run_cli(*command)
+        assert r.exit_code == 1
+        assert "can't read the list of Grafana tools" in r.stderr
+    assert not fake.started
 
 
 @pytest.mark.parametrize(
     "mode,message",
     [
         ("crash", "stopped before it answered (exit code 3)"),
+        ("closed-output", "closed the connection without answering"),
         ("invalid", "invalid JSON"),
         ("not-an-object", "invalid JSON"),
         ("rpc-error", "bad input"),
@@ -227,9 +270,8 @@ def test_a_failure_has_a_clear_message_and_leaves_nothing_running(
     message: str,
     fake: Fake,
     run_cli,  # type: ignore[no-untyped-def]
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("FAKE_MCP_MODE", mode)
+    fake.misbehave(mode)
     r = run_cli("mcp-call", "grafana", "search_dashboards", "{}")
     assert r.exit_code == 1
     assert message in r.output
@@ -243,7 +285,15 @@ def test_a_failure_has_a_clear_message_and_leaves_nothing_running(
 def test_a_server_that_does_not_answer_is_stopped(
     mode: str, fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAKE_MCP_MODE", mode)
+    fake.misbehave(mode)
+    watch = StdioSession.watch
+
+    def watch_from_the_call(session: StdioSession) -> None:
+        # The short limit counts from here: starting bash and Python may take longer.
+        _wait_for(lambda: fake.called, 60)
+        watch(session)
+
+    monkeypatch.setattr(StdioSession, "watch", watch_from_the_call)
     with pytest.raises(McpError, match="no answer in 2 s"):
         GrafanaBridge(timeout_seconds=2).call("search_dashboards", {})
     fake.assert_stopped()
@@ -255,21 +305,45 @@ def test_a_missing_program_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
         GrafanaBridge().call("search_dashboards", {})
 
 
-@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
-def test_stopping_the_command_stops_the_server(
-    stop_signal: signal.Signals, fake: Fake, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("FAKE_MCP_MODE", "stubborn")
-    code = "from baby_sleep.cli import app; app()"
+@pytest.mark.parametrize(
+    "signals",
+    [
+        [signal.SIGTERM],
+        [signal.SIGINT],
+        [signal.SIGHUP],
+        [signal.SIGINT, signal.SIGINT],
+        [signal.SIGINT, signal.SIGTERM],
+    ],
+    ids=lambda signals: "+".join(s.name for s in signals),
+)
+def test_stopping_the_command_stops_the_server(signals: list[signal.Signals], fake: Fake) -> None:
+    fake.misbehave("stubborn")
+    # Ctrl-C and a closed terminal work as in a terminal, however the tests were started.
+    code = (
+        "import signal; signal.signal(signal.SIGINT, signal.default_int_handler); "
+        "signal.signal(signal.SIGHUP, signal.SIG_DFL); from baby_sleep.cli import app; app()"
+    )
     command = [sys.executable, "-c", code, "mcp-call", "grafana", "search_dashboards"]
     with subprocess.Popen(  # noqa: S603 - this repository's own command
         command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     ) as cli:
-        messages = fake.folder / "messages.jsonl"
-        assert _wait_for(lambda: messages.exists() and "tools/call" in messages.read_text(), 60)
-        cli.send_signal(stop_signal)
+        assert _wait_for(lambda: fake.called, 60)
+        for stop_signal in signals:
+            cli.send_signal(stop_signal)
+            time.sleep(0.5)  # the next one arrives while the server is being stopped
         cli.wait(timeout=30)
     assert cli.returncode != 0
+    fake.assert_stopped()
+
+
+def test_an_odd_list_of_tools_is_reported(
+    fake: Fake,
+    run_cli,  # type: ignore[no-untyped-def]
+) -> None:
+    fake.misbehave("odd-list")
+    r = run_cli("mcp-tools", "grafana")
+    assert r.exit_code == 1
+    assert "list of tools has an unexpected form" in r.stderr
     fake.assert_stopped()
 
 

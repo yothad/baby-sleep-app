@@ -101,7 +101,11 @@ def check_allowed(server: str, tool: str, allowed: frozenset[str]) -> None:
 
 def readable_tools(result: dict[str, Any], allowed: frozenset[str]) -> list[ToolInfo]:
     """The allowed tools in a server's ``tools/list`` answer."""
-    return [ToolInfo.model_validate(t) for t in result.get("tools", []) if t.get("name") in allowed]
+    try:
+        tools = [t for t in result.get("tools", []) if t.get("name") in allowed]
+        return [ToolInfo.model_validate(t) for t in tools]
+    except (AttributeError, TypeError, ValidationError) as e:
+        raise McpError("the server's list of tools has an unexpected form") from e
 
 
 def tool_text(server: str, tool: str, result: dict[str, Any]) -> str:

@@ -104,16 +104,24 @@ def test_start_script_is_read_only_with_four_tool_groups() -> None:
 
 
 def test_start_script_drops_the_settings_that_would_undo_its_limits() -> None:
-    # The server reads these from the environment too. GRAFANA_MCP_CONFIG can add a write
-    # tool back in spite of --disable-write; the others change where calls or logs go.
+    # The server reads settings from the environment too (GRAFANA_MCP_CONFIG can add a write
+    # tool back in spite of --disable-write), and a session's environment holds secrets. So
+    # only the names listed here pass; adding one is a decision (docs/MCP.md).
     # Every line after the option list is compared, so nothing can be slipped in between
-    # the unsets and the start (an `export GRAFANA_MCP_CONFIG=...`, for example).
+    # the filter and the start (an `export GRAFANA_MCP_CONFIG=...`, for example).
     commands = _script_commands()
     assert commands[commands.index(")") + 1 :] == [
-        "unset GRAFANA_MCP_CONFIG GRAFANA_EXTRA_HEADERS GRAFANA_ORG_ID "
-        "GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS",
-        'for name in "${!OTEL_EXPORTER_OTLP_@}"; do',
-        'unset "$name"',
+        "keep=(",
+        "PATH HOME USER LANG LC_ALL TMPDIR TMP TEMP",
+        "HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy "
+        "SSL_CERT_FILE SSL_CERT_DIR",
+        "XDG_CACHE_HOME XDG_DATA_HOME UV_CACHE_DIR UV_PYTHON_INSTALL_DIR "
+        "UV_NATIVE_TLS UV_SYSTEM_CERTS",
+        "SYSTEMROOT USERPROFILE APPDATA LOCALAPPDATA",
+        "GRAFANA_URL GRAFANA_SERVICE_ACCOUNT_TOKEN GRAFANA_SERVICE_ACCOUNT_TOKEN_FILE",
+        ")",
+        "for name in $(compgen -e); do",
+        '[[ " ${keep[*]} " == *" $name "* ]] || export -n "$name"',
         "done",
         'exec uvx --quiet "mcp-grafana==${GRAFANA_MCP_VERSION}" "${args[@]}"',
     ]

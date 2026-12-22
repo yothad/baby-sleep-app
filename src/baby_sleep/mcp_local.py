@@ -20,7 +20,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from types import FrameType
 from typing import IO, Any, NoReturn
@@ -124,7 +124,12 @@ class StdioSession:
         else:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self._process.wait(timeout=1)
-            reason = f"the server stopped before it answered (exit code {self._process.returncode})"
+            code = self._process.returncode
+            reason = (
+                "the server closed the connection without answering"
+                if code is None
+                else f"the server stopped before it answered (exit code {code})"
+            )
         self._log.seek(0)
         lines = self._log.read().decode("utf-8", errors="replace").splitlines()
         raise McpError("\n".join([reason, *lines[-LOG_LINES_SHOWN:]]))
@@ -142,41 +147,48 @@ def _signal_group(process: subprocess.Popen[str], *, force: bool) -> None:
 
 
 def _stop(process: subprocess.Popen[str]) -> None:
-    """Stop the server and its children; returns when the server is gone."""
+    """Stop the server; ``StdioSession.watch`` then kills what is left of its group."""
     if process.stdin is not None:
         with contextlib.suppress(OSError):  # unsent text for a server that is gone
             process.stdin.close()
     _signal_group(process, force=False)
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=STOP_SECONDS)
-    # Also when the server itself has stopped: a child of it may not have.
-    _signal_group(process, force=True)
+    process.kill()  # does nothing when it has stopped
     process.wait()
     if process.stdout is not None:
         process.stdout.close()
 
 
 @contextlib.contextmanager
-def _sigterm_as_exit() -> Iterator[None]:
-    """Turn SIGTERM into a normal exit, so that the server is stopped on the way out.
+def _signals_as_exit() -> Iterator[Callable[[], None]]:
+    """Turn a request to stop into a normal exit, so that the server is stopped on the way out.
 
-    Python ends at once on SIGTERM otherwise, without running any clean-up.
+    Python ends at once on SIGTERM and SIGHUP (a closed terminal) otherwise, without any
+    clean-up. Gives back a function that ignores all of them: a second Ctrl-C, or the same
+    signal passed on by both `timeout` and `uv run`, must not interrupt the clean-up.
     """
-    if threading.current_thread() is not threading.main_thread():
-        yield  # only the main thread may set signal handlers
-        return
+    before: dict[int, Any] = {}
+
+    def ignore() -> None:
+        for number in before:
+            signal.signal(number, signal.SIG_IGN)
 
     def leave(signum: int, frame: FrameType | None) -> None:
-        # `timeout` and `uv run` may both pass the signal on; a second one must not
-        # interrupt the clean-up.
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        raise SystemExit(128 + signum)
+        ignore()
+        raise KeyboardInterrupt if signum == signal.SIGINT else SystemExit(128 + signum)
 
-    before = signal.signal(signal.SIGTERM, leave)
+    if threading.current_thread() is threading.main_thread():  # the only one that may
+        for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            number = getattr(signal, name, None)  # Windows has no SIGHUP
+            # A signal that is ignored already (`nohup`) stays ignored.
+            if number is not None and signal.getsignal(number) not in (signal.SIG_IGN, None):
+                before[number] = signal.signal(number, leave)
     try:
-        yield
+        yield ignore
     finally:
-        signal.signal(signal.SIGTERM, before)
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 @contextlib.contextmanager
@@ -186,7 +198,7 @@ def stdio_session(command: Sequence[str], timeout_seconds: float) -> Iterator[St
     ``timeout_seconds`` is for the whole session. The server's own log (stderr) is kept
     apart from the results and shown only when it stops without answering.
     """
-    with _sigterm_as_exit(), tempfile.TemporaryFile() as log:
+    with _signals_as_exit() as ignore_signals, tempfile.TemporaryFile() as log:
         try:
             process = subprocess.Popen(  # noqa: S603 - fixed commands of this repository
                 command,
@@ -209,6 +221,7 @@ def stdio_session(command: Sequence[str], timeout_seconds: float) -> Iterator[St
             session.notify("notifications/initialized")
             yield session
         finally:
+            ignore_signals()
             _stop(process)
             if watchdog is not None:
                 watchdog.join()
