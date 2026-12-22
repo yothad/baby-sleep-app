@@ -8,7 +8,10 @@
 - **A milestone** is a state of the app you could show someone, with **exit criteria** you can check (yes/no), not a list of features. Each one is also a [GitHub Milestone](https://github.com/yothad/baby-sleep-app/milestones), and every triaged issue is attached to one.
 - **One milestone at a time, in order.** Only the *Now* milestone is worked on; the next one starts when Yotam closes it: all its issues closed and its exit criteria met. Nothing moves between milestones except by Yotam in a priorities session.
 - **Now / Next / Later:** only one milestone is *Now*. *Next* is planned in outline; *Later* is a direction, not a promise. No dates beyond *Now*, unless something outside sets one.
-- **Priorities order the work inside a milestone:** P1 = next, P2 = soon, P3 = last. A new issue that serves no milestone isn't built; it stays in the backlog until Yotam gives it one.
+- **Priorities order the work inside a milestone:** P1 = next, P2 = soon, P3 = last.
+- **Backlog = an idea we keep but haven't planned.** The issue has the label `backlog`, no milestone and no priority, and agents never build it. Only Yotam puts an issue there or takes it out, by giving it a milestone and a priority (and removing the label), or by closing it. Use it for something worth keeping that serves no milestone yet or waits for something else (for example, more families' data).
+  - A new issue Yotam hasn't looked at yet isn't backlog: it has the label `needs-triage`. It isn't built either, except an S1 bug.
+  - Work that is planned but not urgent isn't backlog: it gets a milestone and P3, or a later milestone.
 - **Who changes it:** Yotam, in a priorities session (`/priorities`). Agents read it; they never change it. Every change gets a line in the change log at the bottom.
 - **Large features** in a milestone get a PRD before they are built ([prd/README.md](../prd/README.md)).
 
@@ -68,3 +71,4 @@ Logging, family and consultant access, exports, dashboards and trends, weekly su
 - 15 Dec 2026: first version (Yotam): 1 own family and friends, 2 chatbot with context and RAG, 3 consultant, 4 sleep plans, 5 charging money, 6 Google Play.
 - 15 Dec 2026: milestones are worked on one at a time, in order; every open issue attached to a GitHub Milestone (Yotam).
 - 20 Dec 2026: reordered to fit the market (Yotam): 2 chatbot (unchanged), 3 prediction and reminders (new, built by Yotam), 4 Google Play, free (was 6), 5 sleep plans a parent can follow (was 4, no longer written by the consultant), 6 charging money (was 5), 7 consultant (was 3). Why: the next-nap prediction is what parents pay for in other sleep apps; the store comes before charging, to have users and reviews first.
+- 22 Dec 2026: what "backlog" means, written down (Yotam).
