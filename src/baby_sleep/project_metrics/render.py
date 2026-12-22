@@ -3,34 +3,42 @@
 Definitions: ``docs/PROJECT_METRICS.md``, "Usage by service". The two services are
 ``baby-sleep`` (``prod``) and ``baby-sleep-staging`` (``dev``), as in ``render.yaml``.
 
-**Not verified against Render (#382).** This module was written from memory of Render's
-public API reference, without a Render API key and without being able to open the
-reference from the build session. What it assumes is checked at the first real run, and
-**not every wrong assumption shows itself**. Until the first run's numbers were compared
-with Render's own usage page, the two charts are unconfirmed.
+**Running hours come from CPU samples, not from the instance count (#410).** Render's
+instance-count metric has no data at all for these two services, asleep or awake. Its CPU
+metric has one series per instance, with a point for every sample while that instance runs
+and none while the service sleeps. So each (instance, sample time) is one sample length of
+running; how much CPU was used doesn't matter.
 
-Wrong assumptions that **fail loudly** (the source ends red with a short message, and
-its earlier rows stay):
+**Checked against Render (#410, 22 Dec 2026, read-only):** through Render's MCP server,
+which passes these requests on to the same API:
 
-- ``GET /v1/metrics/bandwidth`` and ``GET /v1/metrics/instance-count`` exist and take
-  ``resource`` (the service id), ``startTime`` and ``endTime`` (RFC 3339), the second
-  also ``resolutionSeconds``;
-- they answer a list of series ``{"unit": ..., "values": [{"timestamp", "value"}]}``;
-- a key with only Monitoring: Read may ask them;
-- bandwidth comes in a unit this module knows (bytes, KB, MB, GB);
-- the instance count comes at the sample length that was asked for: if its points are
-  closer together or further apart (Render ignoring ``resolutionSeconds``), the source
-  fails rather than count each point as 5 minutes (``sample_step``).
+- the shape of the CPU answer (labels ``instance``, ``service``, ``resource``) and the empty
+  instance count;
+- one request for 7 days at 60 s returns every point: the same ones as a request per day;
+- a point is stamped at the **end** of the time it describes (a 60 s point is the average of
+  the two 30 s points up to and including its own time). So the point at exactly 00:00 is the
+  last minute of the day before (``running_samples``);
+- bandwidth comes hourly in ``mb`` and isn't a running total.
 
-Wrong assumptions that would give **wrong numbers with a green run**: nothing in the
-code can notice them, only the comparison with Render's page can:
+The paths and the parameters' names are those of Render's own API client
+(``render-oss/render-mcp-server``).
 
-- a bandwidth value is the traffic **of its own interval**. If it is a running total,
-  the day's sum is far too high;
-- a free service that is asleep has an instance count of 0. If Render reports 1 while it
-  sleeps, the hours are too high (up to 24 a day);
-- a point's timestamp is in the interval it describes (a point stamped at the end of its
-  interval would put the last minutes of a day on the next day).
+What is still assumed, and only the comparison with Render's own usage page can show:
+
+- two instances at once (a deploy may start the new one before the old one stops) count
+  twice, because each uses instance hours. How Render bills such an overlap wasn't
+  confirmed, and at 60 s no overlap showed in the week that was checked;
+- a sample stands for a whole minute. An instance's first moments have none, so a service
+  that wakes up often shows slightly too few hours: about 2% on a day with 27 instances
+  (against 30 s samples). At 300 s it was about 17%, which is why 60 s is used;
+- a bandwidth value belongs to the day of its timestamp. If it is stamped at the end of its
+  hour, like the CPU points, one hour a day is on the next day.
+
+Wrong assumptions that **fail loudly** (the source ends red with a short message, and its
+earlier rows stay): the paths, the parameters, the shape of the answers, a CPU series that
+doesn't name its instance, an unknown unit of bandwidth, a key that may not ask, and samples
+closer together or further apart than was asked for (``sample_step``). More than 25 hours in
+a day for one service (over an hour of overlap) is refused by the table (``CheckViolation``).
 
 One assumption no longer matters: how long Render keeps its metrics. If it keeps fewer
 than ``tuning.RENDER_RECOMPUTE_DAYS`` days, the days it no longer returns are **left as
@@ -39,17 +47,16 @@ they were stored**, not replaced with nothing (``keep_days_before_first_row``).
 The key needs **Monitoring: Read** only (docs/MCP.md: a key with "Services: Read" could
 also read the services' environment variables, production's secrets among them). So the
 services aren't looked up by name: their ids (``srv-...``, in each service's URL on
-Render) are given as settings. Whether Render's metrics API accepts a key with only that
-right is part of what isn't verified.
+Render) are given as settings.
 
 The API key is sent to ``api.render.com`` only, in the ``Authorization`` header, and
 only GET requests are made. Nothing here follows a URL that an answer names.
 """
 
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Any
@@ -105,11 +112,22 @@ class Point(_RenderModel):
     value: float
 
 
-class Series(_RenderModel):
-    """One line of a metric: its unit and its values over time."""
+class Label(_RenderModel):
+    field: str
+    value: str
 
+
+class Series(_RenderModel):
+    """One line of a metric: what it is about, its unit and its values over time."""
+
+    labels: list[Label] = []
     unit: str | None = None
     values: list[Point] = []
+
+    @property
+    def instance(self) -> str | None:
+        """The instance this line is about, or None when Render doesn't say."""
+        return next((x.value for x in self.labels if x.field == "instance"), None)
 
 
 class RenderClient:
@@ -162,11 +180,13 @@ class RenderClient:
     def bandwidth(self, service_id: str, start: datetime, end: datetime) -> list[Series]:
         return self._series("/metrics/bandwidth", service_id, start, end, {})
 
-    def instance_count(
+    def cpu(
         self, service_id: str, start: datetime, end: datetime, sample_seconds: int
     ) -> list[Series]:
-        extra = {"resolutionSeconds": sample_seconds}
-        return self._series("/metrics/instance-count", service_id, start, end, extra)
+        """The CPU use of each instance of a service, one series per instance."""
+        # AVG is what the checked request sent; the values themselves aren't used.
+        extra = {"resolutionSeconds": sample_seconds, "aggregationMethod": "AVG"}
+        return self._series("/metrics/cpu", service_id, start, end, extra)
 
     def _series(
         self, path: str, service_id: str, start: datetime, end: datetime, extra: dict[str, Any]
@@ -249,17 +269,42 @@ class _RenderSource:
         return totals
 
 
-def sample_step(series: list[Series]) -> int | None:
-    """The seconds between two neighbouring points of a metric, or None if it can't be told.
+def sample_step(line: Series) -> int | None:
+    """The seconds between two neighbouring points of a series, or None if it can't be told.
 
-    The smallest distance between two timestamps of one series: points may be missing
-    (larger distances), but none comes more often than the metric's own step.
+    The smallest distance between two of its timestamps: points may be missing (larger
+    distances), but none comes more often than the metric's own step. A series with one
+    point (an instance that ran for a minute) has no distance, so it can't be judged.
     """
-    steps = []
+    stamps = sorted({point.timestamp for point in line.values})
+    return min((round((b - a).total_seconds()) for a, b in pairwise(stamps)), default=None)
+
+
+def running_samples(series: list[Series], sample_seconds: int) -> set[tuple[str, datetime]]:
+    """Each (instance, start of a sample) for which that instance was running.
+
+    Render stamps a point at the end of its sample, so each is moved back one sample: the
+    point at 00:00 describes the last minute of the day before. A set, so a point sent
+    twice counts once, while two instances at the same time count as two.
+    """
+    samples = set()
     for line in series:
-        stamps = sorted({point.timestamp for point in line.values})
-        steps += [round((b - a).total_seconds()) for a, b in pairwise(stamps)]
-    return min(steps) if steps else None
+        if not line.instance:
+            # Without names, instances that ran at once would be counted as one.
+            raise RenderError("Render: a CPU series without its instance")
+        step = sample_step(line)
+        if step is not None and step != sample_seconds:
+            # Counting each point as a minute when Render sends one an hour would show a
+            # sixtieth of the real hours, with nothing to notice it by. Each series is
+            # judged by itself, so a right one can't hide a wrong one.
+            raise RenderError(
+                f"Render: the CPU metric comes every {step} s, not the {sample_seconds} s asked for"
+            )
+        samples |= {
+            (line.instance, point.timestamp.astimezone(UTC) - timedelta(seconds=sample_seconds))
+            for point in line.values
+        }
+    return samples
 
 
 class RenderBandwidthSource(_RenderSource):
@@ -290,7 +335,7 @@ class RenderBandwidthSource(_RenderSource):
 
 
 class RenderHoursSource(_RenderSource):
-    """Hours each service was running per UTC day: instances x sample length, added up."""
+    """Hours each service was running per UTC day: its instances' CPU samples x their length."""
 
     name = "render hours"
     table = "render_hours"
@@ -310,18 +355,15 @@ class RenderHoursSource(_RenderSource):
         hours_per_sample = Decimal(self.sample_seconds) / 3600
         rows = []
         for environment, service_id in sorted(self.client.service_ids().items()):
-            series = self.client.instance_count(service_id, start, end, self.sample_seconds)
-            step = sample_step(series)
-            if step is not None and step != self.sample_seconds:
-                # Counting each point as 5 minutes when Render sends one an hour would
-                # show a twelfth of the real hours, with nothing to notice it by.
-                raise RenderError(
-                    f"Render: instance count comes every {step} s, "
-                    f"not the {self.sample_seconds} s asked for"
-                )
-            totals = self._per_day(series, first_day, last_day, hours_per_sample)
+            series = self.client.cpu(service_id, start, end, self.sample_seconds)
+            samples = running_samples(series, self.sample_seconds)
+            per_day = Counter(start.date() for _, start in samples)
             rows += [
-                RenderHoursRow(day=day, environment=environment, hours=round(total, 2))
-                for day, total in sorted(totals.items())
+                RenderHoursRow(
+                    day=day, environment=environment, hours=round(count * hours_per_sample, 2)
+                )
+                for day, count in sorted(per_day.items())
+                # The point at the very start of the period describes the day before it.
+                if first_day <= day <= last_day
             ]
         return rows

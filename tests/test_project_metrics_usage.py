@@ -613,28 +613,42 @@ def render() -> FakeRender:
         prod: [(at(days_ago(1), 10), 1.5), (at(days_ago(1), 23), 0.25), (at(TODAY, 1), 2.0)],
         dev: [(at(days_ago(1), 12), 0.125)],
     }
-    # 5-minute samples: prod ran 2 hours yesterday (24 samples) and 15 minutes today;
-    # staging was asleep (0 instances) but for 30 minutes.
-    fake.instances = {
-        prod: [(at(days_ago(1), 8) + timedelta(minutes=5 * i), 1) for i in range(24)]
-        + [(at(TODAY, 0, 5 * i), 1) for i in range(3)],
-        dev: [
-            (at(days_ago(1), 8) + timedelta(minutes=5 * i), 1 if i < 6 else 0) for i in range(12)
-        ],
+    # Prod ran 2 hours yesterday and 15 minutes today; staging was awake twice for 15
+    # minutes yesterday (a new instance each time), else asleep.
+    fake.cpu = {
+        prod: {"aaaaa": samples(at(days_ago(1), 8), 120) + samples(at(TODAY, 0), 15)},
+        dev: {
+            "bbbbb": samples(at(days_ago(1), 8), 15),
+            "ccccc": samples(at(days_ago(1), 11), 15),
+        },
     }
     return fake
+
+
+def samples(start: datetime, count: int, step_seconds: int = 60) -> list[datetime]:
+    """The CPU samples of an instance that runs from ``start`` for ``count`` steps.
+
+    As Render stamps them: each at the **end** of its step, so the first is one step
+    after ``start``.
+    """
+    return [start + timedelta(seconds=step_seconds * (i + 1)) for i in range(count)]
+
+
+def render_hours(render: FakeRender, sample_seconds: int = 60) -> list[tuple[Any, ...]]:
+    """The rows of "render hours" for the week that ends TODAY, as tuples."""
+    source = RenderHoursSource(render.client(), now=lambda: NOW, sample_seconds=sample_seconds)
+    return [tuple(row.model_dump().values()) for row in source.rows(days_ago(6), TODAY)]
 
 
 def test_render_bandwidth_and_hours_per_day(render: FakeRender) -> None:
     client = render.client()
     bandwidth = RenderBandwidthSource(client, now=lambda: NOW).rows(days_ago(6), TODAY)
-    hours = RenderHoursSource(client, now=lambda: NOW, sample_seconds=300).rows(days_ago(6), TODAY)
     assert [tuple(r.model_dump().values()) for r in bandwidth] == [
         (days_ago(1), "dev", Decimal("0.125")),
         (days_ago(1), "prod", Decimal("1.750")),
         (TODAY, "prod", Decimal("2.000")),
     ]
-    assert [tuple(r.model_dump().values()) for r in hours] == [
+    assert render_hours(render) == [
         (days_ago(1), "dev", Decimal("0.50")),
         (days_ago(1), "prod", Decimal("2.00")),
         (TODAY, "prod", Decimal("0.25")),
@@ -645,21 +659,96 @@ def test_render_hours_fail_when_the_points_are_not_the_sample_length_apart(
     render: FakeRender,
 ) -> None:
     """If Render ignored the sample length asked for and sent a point an hour, counting
-    each as 5 minutes would show a twelfth of the real hours with a green run."""
-    prod = SERVICE_IDS["prod"]
-    render.instances = {prod: [(at(days_ago(1), hour), 1) for hour in range(8, 12)]}
-    source = RenderHoursSource(render.client(), now=lambda: NOW, sample_seconds=300)
-    with pytest.raises(RenderError, match="comes every 3600 s, not the 300 s asked for"):
-        source.rows(days_ago(6), TODAY)
+    each as a minute would show a sixtieth of the real hours with a green run."""
+    prod, start = SERVICE_IDS["prod"], at(days_ago(1), 8)
+    render.cpu = {prod: {"aaaaa": samples(start, 4, step_seconds=3600)}}
+    with pytest.raises(RenderError, match="comes every 3600 s, not the 60 s asked for"):
+        render_hours(render)
     # Asked for hourly samples, the same points are 4 hours.
-    hourly = RenderHoursSource(render.client(), now=lambda: NOW, sample_seconds=3600)
-    assert [r.hours for r in hourly.rows(days_ago(6), TODAY)] == [Decimal("4.00")]
-    # Missing points (a gap of 20 minutes) are fine: nothing comes more often than asked.
-    render.instances = {prod: [(at(days_ago(1), 8, m), 1) for m in (0, 5, 10, 30, 35)]}
-    assert [r.hours for r in source.rows(days_ago(6), TODAY)] == [Decimal("0.42")]
+    assert render_hours(render, sample_seconds=3600) == [(days_ago(1), "prod", Decimal("4.00"))]
+    # Points closer together would count too much.
+    render.cpu = {prod: {"aaaaa": samples(start, 4, step_seconds=30)}}
+    with pytest.raises(RenderError, match="comes every 30 s, not the 60 s asked for"):
+        render_hours(render)
+    # Each series is judged by itself: a right one doesn't hide a wrong one.
+    render.cpu = {prod: {"aaaaa": samples(start, 60), "bbbbb": samples(start, 4, 3600)}}
+    with pytest.raises(RenderError, match="comes every 3600 s"):
+        render_hours(render)
+    # A few missing points (here 15 minutes) are fine: the others are a step apart.
+    render.cpu = {prod: {"aaaaa": [at(days_ago(1), 8, m) for m in (1, 2, 3, 18, 19, 20)]}}
+    assert render_hours(render) == [(days_ago(1), "prod", Decimal("0.10"))]
     # One point alone says nothing about the step: counted as asked.
-    render.instances = {prod: [(at(days_ago(1), 8), 1)]}
-    assert [r.hours for r in source.rows(days_ago(6), TODAY)] == [Decimal("0.08")]
+    render.cpu = {prod: {"aaaaa": samples(start, 1)}}
+    assert render_hours(render) == [(days_ago(1), "prod", Decimal("0.02"))]
+
+
+def test_render_hours_count_a_sample_on_the_day_it_describes(render: FakeRender) -> None:
+    """Render stamps a sample at the end of its minute, so the one at exactly 00:00 is the
+    last minute of the day before, and a service that never slept has 24.00 hours a day."""
+    prod = SERVICE_IDS["prod"]
+    render.cpu = {prod: {"aaaaa": samples(at(days_ago(2), 23, 30), 30)}}  # stops at 24:00
+    assert render_hours(render) == [(days_ago(2), "prod", Decimal("0.50"))]
+    render.cpu = {prod: {"aaaaa": samples(at(days_ago(1), 23, 30), 31)}}  # a minute into today
+    assert render_hours(render) == [
+        (days_ago(1), "prod", Decimal("0.50")),
+        (TODAY, "prod", Decimal("0.02")),
+    ]
+
+
+def test_render_hours_at_the_edges_of_the_window(render: FakeRender) -> None:
+    """Every day from the first to the last asked for is whole: the sample at the very
+    start describes the day before (not asked for), the one at the very end the last day."""
+    prod = SERVICE_IDS["prod"]
+    render.cpu = {prod: {"aaaaa": samples(at(days_ago(5), 0), 5 * 1440)}}  # always on
+    rows = RenderHoursSource(render.client(), now=lambda: NOW).rows(days_ago(3), days_ago(1))
+    assert [(r.day, r.hours) for r in rows] == [(days_ago(n), Decimal("24.00")) for n in (3, 2, 1)]
+
+
+def test_render_hours_add_up_instances_that_run_at_once(render: FakeRender) -> None:
+    """During a deploy the old and the new instance may overlap: each one's time counts.
+    The same sample sent twice for one instance counts once."""
+    prod, start = SERVICE_IDS["prod"], at(days_ago(1), 8)
+    render.cpu = {prod: {
+        "aaaaa": samples(start, 60),
+        "bbbbb": samples(start + timedelta(minutes=50), 60),  # 10 minutes of overlap
+    }}  # fmt: skip
+    assert render_hours(render) == [(days_ago(1), "prod", Decimal("2.00"))]
+    render.cpu = {prod: {"aaaaa": samples(start, 60) * 2}}
+    assert render_hours(render) == [(days_ago(1), "prod", Decimal("1.00"))]
+
+
+@needs_postgres
+def test_more_than_25_render_hours_in_a_day_keep_the_earlier_rows(
+    admin: psycopg.Connection, render: FakeRender
+) -> None:
+    """25 hours (an hour of overlap) is stored; more is refused by the table (documented
+    as ``CheckViolation``), and the rows of the run before stay."""
+    prod, day = SERVICE_IDS["prod"], at(days_ago(1), 0)
+    source = RenderHoursSource(render.client(), now=lambda: NOW)
+    render.cpu = {prod: {"aaaaa": samples(day, 1440), "bbbbb": samples(day, 60)}}
+    (result,) = Collector(admin, [source]).run(TODAY)
+    assert result.ok
+    before = table(admin, "render_hours")
+    assert before == [(days_ago(1), "prod", Decimal("25.00"))]
+    render.cpu = {prod: {"aaaaa": samples(day, 1440), "bbbbb": samples(day, 61)}}
+    (result,) = Collector(admin, [source]).run(TODAY)
+    assert result.error == "CheckViolation"
+    assert table(admin, "render_hours") == before
+
+
+def test_render_hours_without_samples_have_no_row(render: FakeRender) -> None:
+    render.cpu = {}
+    assert render_hours(render) == []
+
+
+@pytest.mark.parametrize("labels", [{}, {"instance": ""}])
+def test_render_hours_fail_when_a_series_does_not_name_its_instance(
+    render: FakeRender, labels: dict[str, str]
+) -> None:
+    """Without names, instances that ran at once would be counted as one."""
+    render.instance_labels = labels
+    with pytest.raises(RenderError, match="a CPU series without its instance"):
+        render_hours(render)
 
 
 def test_render_is_only_read_and_the_key_goes_to_render_only(render: FakeRender) -> None:
@@ -694,7 +783,7 @@ def test_render_errors_name_the_request_only(render: FakeRender) -> None:
     render.fail_with = 401
     with pytest.raises(RenderError) as failure:
         RenderHoursSource(render.client(), now=lambda: NOW).rows(days_ago(6), TODAY)
-    assert str(failure.value) == "Render: GET /metrics/instance-count: 401"
+    assert str(failure.value) == "Render: GET /metrics/cpu: 401"
     assert "srv-" not in str(failure.value) and API_KEY not in str(failure.value)
 
 
