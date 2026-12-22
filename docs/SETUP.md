@@ -585,7 +585,7 @@ DROP ROLE metrics_reader;
 
 Staging's has two more lines, for `chat_traces`. The last result is a check and should be empty. (`DROP OWNED BY metrics_reader` looks shorter but Postgres refuses it to a login that isn't a superuser, as Supabase's `postgres` isn't.)
 
-**Reading the dashboards from a Claude session (#384).** Sessions that load `.mcp.json` get Grafana's MCP server, read-only: it lists the dashboards and shows their panels and SQL as Grafana has them. Nothing to set up in the cloud; what it can and can't do, and the optional token for your PC: [MCP.md](MCP.md).
+**Reading the dashboards from a Claude session (#384).** Sessions that load `.mcp.json` get Grafana's MCP server, read-only: it lists the dashboards and shows their panels and SQL as Grafana has them. Nothing to set up in the cloud; what it can and can't do, and what the `claude-dashboards` token can reach: [MCP.md](MCP.md).
 
 **Changing a dashboard.** The files in `grafana/dashboards/` are the source. A change is a PR; after it merges into `dev`, the session that merged it runs `uv run baby-sleep grafana-dashboards` (or `--dry-run` first to see what would change). A chart you change by hand in Grafana is overwritten at the next copy: to keep it, export its JSON (Share → Export) into the file in a PR, without Grafana's `id` and `version` lines.
 
@@ -615,7 +615,6 @@ Staging's has two more lines, for `chat_traces`. The last result is a check and 
 | Render API key for the collector (#382, optional; a key of its own with Monitoring: Read only, not the agents' MCP key) | ✅ | – | ✅ `RENDER_API_KEY` (and the two service ids, `RENDER_PRODUCTION_SERVICE_ID`, `RENDER_STAGING_SERVICE_ID`) | – |
 | Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |
 | Grafana token for the agents (`claude-dashboards`, Editor) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
-| Grafana token for the MCP server on your PC (optional, #384: `claude-mcp-pc`, **Viewer**; [MCP.md](MCP.md#setting-it-up-yotam-once-about-15-minutes), "On your PC") | ✅ | – | – | ✅ `GRAFANA_SERVICE_ACCOUNT_TOKEN` in your shell, never in a file of the repository |
 
 A secret that leaked (pasted in a chat, an issue or a screenshot)? Replace it the way [Replace the secrets pasted on 3 Dec](#replace-the-secrets-pasted-on-3-dec-s016) does: a new one, everywhere in its row above, a check, then revoke the old one.
 

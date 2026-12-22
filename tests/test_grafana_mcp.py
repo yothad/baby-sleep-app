@@ -4,8 +4,8 @@ No network and no server: the tests read the files. ``grafana/mcp-tools.json`` l
 every tool of the pinned server version (written by ``scripts/grafana_mcp_tools.py``),
 and the tests compare it with what agents may call:
 
-* ``scripts/grafana-mcp.sh`` pins that version and starts the server read-only, with
-  the four tool groups only;
+* ``scripts/grafana-mcp.sh`` pins that version, starts the server read-only with the
+  four tool groups only, and drops the environment settings that would undo that;
 * ``.claude/settings.json`` denies every other tool, so a new write tool in a later
   version fails here until someone decides about it;
 * no token is in the server's entry, the script or the list.
@@ -52,6 +52,12 @@ def _denied() -> set[str]:
     return {rule.removeprefix(PREFIX) for rule in deny if rule.startswith(PREFIX)}
 
 
+def _script_commands() -> list[str]:
+    """The start script's lines without comments and blank lines, each stripped."""
+    lines = START_SCRIPT.read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+
+
 def test_mcp_json_starts_grafana_through_the_script_without_a_token() -> None:
     servers = _json(".mcp.json")["mcpServers"]
     assert servers["grafana"] == {
@@ -59,26 +65,72 @@ def test_mcp_json_starts_grafana_through_the_script_without_a_token() -> None:
         "command": "bash",
         "args": ["scripts/grafana-mcp.sh"],
     }
-    # The three servers that were there before are untouched.
+
+
+def test_the_three_servers_from_before_are_unchanged() -> None:
+    servers = _json(".mcp.json")["mcpServers"]
     assert set(servers) == {"supabase", "render", "playwright", "grafana"}
+    # Supabase stays pinned to staging, read-only, with its three tool groups.
+    assert servers["supabase"] == {
+        "type": "http",
+        "url": (
+            "https://mcp.supabase.com/mcp?project_ref=${SUPABASE_STAGING_PROJECT_REF:-not-set}"
+            "&read_only=true&features=database,debugging,docs"
+        ),
+    }
+    assert servers["render"] == {"type": "http", "url": "https://mcp.render.com/mcp"}
+    assert servers["playwright"] == {
+        "type": "stdio",
+        "command": "bash",
+        "args": ["scripts/playwright-mcp.sh"],
+    }
 
 
 def test_start_script_is_read_only_with_four_tool_groups() -> None:
-    script = START_SCRIPT.read_text(encoding="utf-8")
-    assert '--enabled-tools "search,datasource,dashboard,folder"' in script
-    assert "--disable-write" in script
-    assert "--usage-stats disabled" in script
-    # Options that would bring write or query tools back.
-    assert "--enable-write-tools" not in script
-    assert "--enable-query" not in script
+    commands = _script_commands()
+    # The whole option list, exactly: a second --enabled-tools or `--disable-write=false`
+    # would widen the server and must fail here.
+    first, last = commands.index("args=("), commands.index(")")
+    assert commands[first + 1 : last] == [
+        '--enabled-tools "search,datasource,dashboard,folder"',
+        "--disable-write",
+        "--usage-stats disabled",
+    ]
+    # Nothing touches the options after that, and the server gets them and nothing else.
+    assert not [line for line in commands[last + 1 :] if "args" in line and "exec" not in line]
+    assert commands[-1] == 'exec uvx --quiet "mcp-grafana==${GRAFANA_MCP_VERSION}" "${args[@]}"'
+    assert sum(line.startswith("exec ") for line in commands) == 1
+    script = "\n".join(commands)
+    # Options that would bring write or query tools back, or choose tools from a file.
+    for option in ("--enable-write-tools", "--enable-query", "--config", "-config"):
+        assert option not in script, option
+
+
+def test_start_script_drops_the_settings_that_would_undo_its_limits() -> None:
+    # The server reads these from the environment too. GRAFANA_MCP_CONFIG can add a write
+    # tool back in spite of --disable-write; the others change where calls or logs go.
+    commands = _script_commands()
+    unset = (
+        "unset GRAFANA_MCP_CONFIG GRAFANA_EXTRA_HEADERS GRAFANA_ORG_ID "
+        "GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS"
+    )
+    assert unset in commands
+    otel = commands.index('for name in "${!OTEL_EXPORTER_OTLP_@}"; do')
+    assert commands[otel + 1 : otel + 3] == ['unset "$name"', "done"]
+    # All of it before the server starts.
+    assert commands.index(unset) < len(commands) - 1
+    assert otel + 2 < len(commands) - 1
 
 
 def test_tool_list_is_of_the_pinned_version() -> None:
-    script = START_SCRIPT.read_text(encoding="utf-8")
-    pinned = re.search(r'^GRAFANA_MCP_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"$', script, re.M)
-    assert pinned is not None, "the server version must be pinned to an exact release"
-    assert "mcp-grafana==${GRAFANA_MCP_VERSION}" in script
-    assert _snapshot()["version"] == pinned.group(1), (
+    commands = _script_commands()
+    pinned = [
+        re.fullmatch(r'GRAFANA_MCP_VERSION="([0-9]+\.[0-9]+\.[0-9]+)"', line) for line in commands
+    ]
+    versions = [match.group(1) for match in pinned if match]
+    assert len(versions) == 1, "the server version must be pinned once, to an exact release"
+    assert sum("GRAFANA_MCP_VERSION=" in line for line in commands) == 1
+    assert _snapshot()["version"] == versions[0], (
         "the version changed: run `python3 scripts/grafana_mcp_tools.py` to list its tools"
     )
 

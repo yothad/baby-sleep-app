@@ -19,6 +19,7 @@ downloads the server from PyPI (about 20 MB).
 import json
 import re
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,8 @@ SNAPSHOT = ROOT / "grafana" / "mcp-tools.json"
 PROTOCOL_VERSION = "2025-06-18"
 # Switches that aren't tool groups: `--disable-write` and `--disable-query` cut across groups.
 NOT_GROUPS = {"write", "query"}
+# The first run downloads the server; after that an answer takes well under a second.
+TIMEOUT_SECONDS = 180
 
 
 def pinned_version() -> str:
@@ -41,10 +44,14 @@ def pinned_version() -> str:
 def all_groups(server: list[str]) -> list[str]:
     """Every tool group the server knows, read from its ``--disable-<group>`` options."""
     usage = subprocess.run(  # noqa: S603 - fixed command: the pinned server's own help
-        [*server, "--help"], capture_output=True, text=True, check=False
+        [*server, "--help"], capture_output=True, text=True, check=False, timeout=TIMEOUT_SECONDS
     )
     found = re.findall(r"^\s+-disable-([a-z0-9]+)$", usage.stdout + usage.stderr, re.M)
-    return sorted(set(found) - NOT_GROUPS)
+    groups = sorted(set(found) - NOT_GROUPS)
+    if not groups:
+        # A later version may print its help differently; a short list must not be written.
+        raise SystemExit("no tool group found in the server's --help: check its output by hand")
+    return groups
 
 
 def list_tools(command: list[str]) -> list[dict[str, Any]]:
@@ -55,6 +62,11 @@ def list_tools(command: list[str]) -> list[dict[str, Any]]:
         if server.stdin is None or server.stdout is None:
             raise SystemExit("the server has no stdin/stdout")
         to_server, from_server = server.stdin, server.stdout
+        # A server that never answers must not hang the script: stop it after the time limit,
+        # which ends the reading below.
+        watchdog = threading.Timer(TIMEOUT_SECONDS, server.kill)
+        watchdog.daemon = True
+        watchdog.start()
 
         def send(message: dict[str, Any]) -> None:
             to_server.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
@@ -66,7 +78,9 @@ def list_tools(command: list[str]) -> list[dict[str, Any]]:
                 if body.get("id") == request_id:
                     result: dict[str, Any] = body["result"]
                     return result
-            raise SystemExit(f"the server stopped without answering: {' '.join(command)}")
+            raise SystemExit(
+                f"the server stopped, or gave no answer in {TIMEOUT_SECONDS} s: {' '.join(command)}"
+            )
 
         client = {"name": "grafana_mcp_tools", "version": "1"}
         params = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": client}
@@ -75,6 +89,7 @@ def list_tools(command: list[str]) -> list[dict[str, Any]]:
         send({"method": "notifications/initialized"})
         send({"id": 2, "method": "tools/list"})
         tools: list[dict[str, Any]] = answer(2)["tools"]
+        watchdog.cancel()
         server.terminate()
     return tools
 

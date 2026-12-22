@@ -30,4 +30,16 @@ args=(
   --usage-stats disabled
 )
 
+# Settings the server would also read from the environment. Each could undo a limit above,
+# so none is passed on, whatever the shell or the environment holds:
+# * GRAFANA_MCP_CONFIG: a file that selects tools; its allow list is added to the options,
+#   so it can bring a write tool back in spite of --disable-write.
+# * GRAFANA_EXTRA_HEADERS, GRAFANA_ORG_ID: other headers or another organisation on every call.
+# * GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS: lets a redirect carry the token to another host.
+# * OTEL_EXPORTER_OTLP_*: sends the server's logs and traces to another address.
+unset GRAFANA_MCP_CONFIG GRAFANA_EXTRA_HEADERS GRAFANA_ORG_ID GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS
+for name in "${!OTEL_EXPORTER_OTLP_@}"; do
+  unset "$name"
+done
+
 exec uvx --quiet "mcp-grafana==${GRAFANA_MCP_VERSION}" "${args[@]}"
