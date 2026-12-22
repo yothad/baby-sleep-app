@@ -160,3 +160,41 @@ CREATE TABLE IF NOT EXISTS metrics.render_hours (
     PRIMARY KEY (day, environment)
 );
 INSERT INTO metrics.schema_version (version) VALUES (4) ON CONFLICT (version) DO NOTHING;
+
+-- Version 5 (#383): how the app is used, the "4. User interaction" dashboard
+-- (docs/PROJECT_METRICS.md, "User interaction"). Counted inside each app database; only
+-- these counts leave it, for finished UTC days only. No id of a user or a baby, no time
+-- of day, no text.
+
+-- One row per UTC day and environment, days with nothing included (all zeros). A count
+-- of people is named for what it counts, never "users" (the privacy test).
+CREATE TABLE IF NOT EXISTS metrics.interaction_daily (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    -- accounts created that day that have signed in
+    new_signups integer NOT NULL CHECK (new_signups >= 0),
+    -- distinct people who logged a sleep, wrote a comment or asked the chatbot that day,
+    -- and in the 7 UTC days ending that day
+    active_people integer NOT NULL CHECK (active_people >= 0),
+    active_people_7d integer NOT NULL CHECK (active_people_7d >= active_people),
+    -- interactions created that day, by kind
+    sleeps_logged integer NOT NULL CHECK (sleeps_logged >= 0),
+    comments_written integer NOT NULL CHECK (comments_written >= 0),
+    chat_questions integer NOT NULL CHECK (chat_questions >= 0),
+    -- distinct people who asked the chatbot that day
+    chat_askers integer NOT NULL CHECK (chat_askers BETWEEN 0 AND active_people),
+    PRIMARY KEY (day, environment)
+);
+
+-- The chatbot's answers per day, environment and step (`llm_calls.step`). The steps
+-- aren't a fixed list (the chatbot's code names them), so the CHECK holds them to the
+-- shape of a label, as for models.
+CREATE TABLE IF NOT EXISTS metrics.chat_answers (
+    day date NOT NULL,
+    environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
+    step varchar(40) NOT NULL
+        CHECK (step ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND step !~ '[0-9]{8}'),
+    answers bigint NOT NULL CHECK (answers > 0),
+    PRIMARY KEY (day, environment, step)
+);
+INSERT INTO metrics.schema_version (version) VALUES (5) ON CONFLICT (version) DO NOTHING;

@@ -20,7 +20,6 @@ import psycopg
 import pytest
 import yaml
 from pydantic import BaseModel
-from sqlalchemy.orm import Session, sessionmaker
 from typer.testing import CliRunner
 
 from baby_sleep import cli, tuning
@@ -41,7 +40,7 @@ from baby_sleep.project_metrics.schema import (
     privacy_problems,
 )
 from tests.fake_github import FakeGitHub, FakePR
-from tests.metrics_db import Logins, libpq_url, needs_postgres
+from tests.metrics_db import Logins, Readers, libpq_url, needs_postgres
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "project-metrics.yml"
@@ -289,15 +288,16 @@ def test_command_without_the_secret_fails_and_changes_nothing(
 
 @needs_postgres
 def test_command_writes_and_prints_row_counts_only(
-    db_session_factory: sessionmaker[Session],
+    readers: Readers,
     admin: psycopg.Connection,
     fake_github_cli: FakeGitHub,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_github_cli.prs[0].title = "fix(log): Secret Title Marker"
     monkeypatch.setenv("METRICS_DATABASE_URL", libpq_url())
-    # Since #382 the run also reads the two app databases (here: the test database, whose
-    # app tables ``db_session_factory`` created); without them it ends red.
+    # Since #382 the run also reads the two app databases (here: the test database, with
+    # the app's tables and, since #383, the counting functions that ``readers`` created);
+    # without them it ends red.
     for name in READ_URL_VARIABLES.values():
         monkeypatch.setenv(name, libpq_url())
     result = CliRunner().invoke(cli.app, ["collect-metrics"])

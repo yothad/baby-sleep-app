@@ -17,6 +17,11 @@
 --      production's login never gets this;
 --   3. one row-level-security policy per table, for this login only (the app's tables
 --      hide every row from any login but their owner otherwise).
+--   4. (#383) the schema `metrics_counts` with the three counting functions of the
+--      user-interaction dashboard, exactly as on production, and the right to call them
+--      for this login only. No right on any further table.
+-- (Where the login already exists from #382: `metrics-reader-sql dev --add` prints only
+-- step 4.)
 -- The last query lists whatever the login can reach beyond that: expect no rows.
 -- To take the login away again: `uv run baby-sleep metrics-reader-sql dev --remove`.
 
@@ -45,11 +50,19 @@ CREATE POLICY metrics_reader_reads ON public.llm_calls
 CREATE POLICY metrics_reader_reads ON public.chat_traces
     FOR SELECT TO metrics_reader USING (true);
 
+-- 4. (#383) The counting functions of the user-interaction dashboard, in a schema of
+-- their own, and the right to call them. NO further right on any table: what the login
+-- reads row by row stays the columns of step 2.
+-- COUNTS FILE: the command inserts reader_counts.sql here.
+
 COMMIT;
 
 -- CHECK: everything the login can reach beyond the list above. Expected: no rows.
 -- Any column it may read other than the ones granted; any write; any place it may create
--- tables or schemas. (TEMP tables, which PUBLIC may create by default, aren't listed: they
+-- tables or schemas; and since #383 any function it may call that runs with its owner's
+-- rights other than the three counting functions, anyone else who may call those, a
+-- counting function that is missing, and any group the login belongs to. (TEMP tables,
+-- which PUBLIC may create by default, aren't listed: they
 -- vanish with the session and hold nothing of the app's. Postgres's own catalogs
 -- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed;
 -- they show each table's approximate row count and size, never its rows.)
@@ -85,4 +98,5 @@ WHERE n.nspname NOT LIKE 'pg\_%' AND has_schema_privilege('metrics_reader', n.oi
 UNION ALL
 SELECT current_database(), '(any new schema)', '', 'CREATE'
 WHERE has_database_privilege('metrics_reader', current_database(), 'CREATE')
+-- COUNTS CHECK FILE: the command inserts reader_check_counts.sql here.
 ORDER BY 1, 2, 3, 4;
