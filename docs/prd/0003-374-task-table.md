@@ -18,7 +18,7 @@ Yotam runs the project from the GitHub Issues list and `docs/BACKLOG.md`. Neithe
 Each line becomes a browser test in which the page talks to a **simulated GitHub** (fixed issues, milestones and tags), never the real one. They follow Yotam's answers in "Questions and answers"; (Q*n*) marks the lines an answer decided.
 
 **The table**
-- **Given** open issues, closed issues and pull requests, **when** the page opens with no token, **then** there is one row per issue and none per pull request, with the columns #, Task, Type, Milestone, Priority, This dev cycle, This release, Status; the task name links to the issue on GitHub; the dropdowns are disabled; and no request carries a token.
+- **Given** open issues, closed issues and pull requests, **when** the page opens with no token, **then** there is one row per issue and none per pull request, with the columns #, Task, Type, Milestone, Priority, This dev cycle, This release, Status, Created; the task name links to the issue on GitHub; the dropdowns are disabled; and no request carries a token.
 - **Given** more than 100 open issues, **then** all of them are shown.
 - **Given** a milestone titled "Milestone 1: our family and a few friends", **then** it is shown as "1: our family and a few friends" in the row and in the filter; a title in another form gets GitHub's milestone number in front.
 - **Given** an issue with the label `ui`, or a title that starts with "ui: …" or "ui(x): …", **then** its type is ui (the label wins over `bug` and `feature`). **Given** an issue with the label `bug` (or `feature`), **then** its type is bug (feature). **Given** none of these, **then** the type comes from the title: "docs: …" docs, "refactor(x): …" refactor, "test: …" test, "ci: …" ci, "chore: …" chore, a title that starts with "Analysis" analysis, anything else chore; a leading "[S3] " is ignored. (Q6)
@@ -38,6 +38,7 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 **Filters and order**
 - **Given** the table, **then** there is a filter under every column header: a search box under Task (it also matches "#374" and label names) and a list with "All" under each of the others.
 - **Given** two or more filters are set, **then** only rows that match all of them are shown and the top line says "Showing 7 of 112 tasks"; **given** nothing matches, "No tasks match these filters."; "Clear filters" shows everything again.
+- **Given** an issue, **then** Created shows the day it was opened, on this computer's clock; its filter has "Last 7 days", "Last 30 days" and "Older than 30 days".
 - **Given** a click on a column header, **then** the rows are sorted by that column; a second click reverses the order. With no click: open tasks first, "this dev cycle: yes" on top, then by milestone, priority and newest.
 - **Given** filters are set, **when** I change a task or press Reload, **then** the filters stay as they were.
 
@@ -64,7 +65,7 @@ One screen. **This is a desktop tool in English only**: the rules "English and H
 
 - Top line: "Tasks", the summary ("Showing 7 of 112 tasks · 41 open · current milestone 1: our family and a few friends · 9 planned for this dev cycle · 12 finished since v0.3.0"), "View only" / "Editing on", and the buttons "GitHub token…", "Clear filters", "Reload".
 - A fold-out "What the two yes/no columns mean" with the rules in two sentences each.
-- The table: the eight columns, a filter under each header, Yes / No as coloured pills, the reason for a No under the pill.
+- The table: the nine columns, a filter under each header, Yes / No as coloured pills, the reason for a No under the pill.
 - The token window: what the token is for, a link to GitHub's page for making one (fine-grained, this repository only, "Issues: Read and write"), "Save", "Cancel", "Forget token".
 
 ## Data and privacy
@@ -100,3 +101,4 @@ None.
 - 20 Dec 2026: draft, from Yotam's request and the first version on `claude/task-board`.
 - 20 Dec 2026: Yotam's answers: calculated columns; a local file; a priority plus a milestone marks a task as triaged (no separate step); Milestone 1; English, desktop first; a `ui` type added.
 - 20 Dec 2026: changes save at once (no Save button); #374 is P1 in Milestone 1.
+- 22 Dec 2026: a Created column (the day the issue was opened), with a filter (Yotam).
