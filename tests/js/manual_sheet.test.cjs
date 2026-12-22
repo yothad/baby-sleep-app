@@ -35,7 +35,7 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-const { topLevel, constLine } = require("./helpers.cjs");
+const { topLevel, constLine, fakeClassList } = require("./helpers.cjs");
 
 /** A multi-line top-level `const name = { ... };` from app.js. */
 function constBlock(name) {
@@ -65,14 +65,6 @@ function input(name) {
   return { name, value: "", max: "", min: "", required: name !== "notes" };
 }
 
-/** A fake element's classList: the toggle / contains the sheet uses. */
-function fakeClassList() {
-  const names = new Set();
-  return {
-    toggle(name, on = !names.has(name)) { if (on) names.add(name); else names.delete(name); return on; },
-    contains: (name) => names.has(name),
-  };
-}
 
 /** A fake page; each test sets the fake clock with `now`. */
 function sandbox(startMs) {
