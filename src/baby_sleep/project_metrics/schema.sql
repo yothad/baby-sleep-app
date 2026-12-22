@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS metrics.render_bandwidth (
 CREATE TABLE IF NOT EXISTS metrics.render_hours (
     day date NOT NULL,
     environment varchar(4) NOT NULL CHECK (environment IN ('prod', 'dev')),
-    -- a little above 24: the last sample of a day may reach into the next
+    -- a little above 24: during a deploy two instances may run at once, and both count
     hours numeric(6, 2) NOT NULL CHECK (hours >= 0 AND hours <= 25),
     PRIMARY KEY (day, environment)
 );

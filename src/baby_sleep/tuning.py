@@ -368,8 +368,9 @@ METRICS_RECOMPUTE_DAYS = 35
 # 35 days could fail or, worse, replace days Render no longer has with nothing.
 # Unit: days. Safe range: 2-7 (2 = today and yesterday, which is whole only on the next run).
 RENDER_RECOMPUTE_DAYS = 7
-# The length of one sample of Render's instance count, from which running hours are added
-# up (#382): each sample counts as "instances x this long". Shorter = closer to the real
-# running time of a service that sleeps after 15 idle minutes, and more points per request.
-# Unit: seconds. Safe range: 60-3600.
+# The length of one sample of Render's CPU metric, from which running hours are added up
+# (#410): each sample of each instance counts as this long. Shorter = closer to the real
+# running time of a service that sleeps after 15 idle minutes, but more points per request,
+# and Render refuses a request with too many (300 was checked for 7 days, shorter wasn't).
+# Unit: seconds. Safe range: 300-900.
 RENDER_SAMPLE_SECONDS = 300
