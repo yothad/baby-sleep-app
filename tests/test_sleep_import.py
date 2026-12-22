@@ -1345,3 +1345,33 @@ def test_a_time_past_year_9999_in_utc_is_a_bad_time(
     assert _types(preview.json()["rows"][0]) == ["bad_time", "bad_time"]
     saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
     assert saved.status_code == 422, saved.text
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [["2026-11-01 01:30", "9999-12-31 18:59", ""]],
+        # Two such lines: the second is merged into the first one's search, a day past it.
+        [
+            ["2026-11-01 01:30", "9999-12-31 18:59", ""],
+            ["2026-11-01 01:40", "2026-11-01 01:50", ""],
+        ],
+    ],
+)
+def test_an_ambiguous_line_ending_in_the_last_minute_utc_can_hold_is_not_a_500(
+    client: TestClient, world: World, signup: Any, lines: list[list[str]]
+) -> None:
+    """The second-01:30 lookup searches a minute past the latest wake-up; at 9999-12-31 23:59
+    UTC there is no minute after it, so the search stops there instead of overflowing (QA on
+    #417). The line is still told as a problem, as on dev."""
+    h = signup("ny-end@x.com")
+    baby = client.post(
+        "/api/babies", headers=h, json={"name": "NY", "timezone": "America/New_York"}
+    )
+    assert baby.status_code == 201, baby.text
+    data = _csv(lines)
+    preview = _upload(client, world, data, dry_run=True, headers=h, baby_id=baby.json()["id"])
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["rows"][0]["problems"], preview.text
+    saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
+    assert saved.status_code == 422, saved.text

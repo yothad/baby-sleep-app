@@ -142,7 +142,7 @@ def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[
     a row 10:00 - 10:00 must find a sleep logged 10:00:05 - 10:00:25, and an Excel row
     10:00:06 - 10:00:06 (rounded up) a sleep logged 10:00:05.7 - 10:00:05.8 (#237)."""
     earliest = to_the_minute(min(s.start for s in spans))
-    latest = to_the_minute(max(s.end for s in spans)) + timedelta(minutes=1)
+    latest = a_minute_after(to_the_minute(max(s.end for s in spans)))
     return logged_between(db, baby_id, earliest, latest)
 
 
@@ -179,6 +179,14 @@ def _row_msg(other: _Span) -> str:
 def to_the_minute(dt: datetime) -> datetime:
     """``dt`` in UTC, without its seconds."""
     return dt.astimezone(UTC).replace(second=0, microsecond=0)
+
+
+def a_minute_after(dt: datetime) -> datetime:
+    """``dt`` plus a minute, or the last moment a datetime can hold if there is no minute
+    after it (9999-12-31 23:59 UTC): the end of a search window must never overflow into a
+    500 (QA on #417)."""
+    last = datetime.max.replace(tzinfo=UTC)
+    return last if dt.astimezone(UTC) > last - timedelta(minutes=1) else dt + timedelta(minutes=1)
 
 
 def minute_key(start: datetime, end: datetime) -> tuple[datetime, datetime]:

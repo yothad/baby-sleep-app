@@ -20,7 +20,7 @@ Synthetic babies only.
 """
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -617,3 +617,12 @@ def test_a_row_overlapping_the_log_and_another_row_gets_both_problems(
         0: ["overlaps_existing", "overlaps_row"],
         1: ["overlaps_row"],
     }
+
+
+def test_a_minute_after_stops_at_the_last_moment_instead_of_overflowing() -> None:
+    """The search windows end a minute past the latest wake-up; at the end of the calendar
+    there is no such minute, and the window must stop there, not raise (QA on #417)."""
+    last = datetime.max.replace(tzinfo=UTC)
+    assert sleep_bulk.a_minute_after(datetime(9999, 12, 31, 23, 59, tzinfo=UTC)) == last
+    noon = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    assert sleep_bulk.a_minute_after(noon) == noon + timedelta(minutes=1)
