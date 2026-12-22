@@ -27,7 +27,7 @@ What is still assumed, and only the comparison with Render's own usage page can 
 
 - two instances at once (a deploy may start the new one before the old one stops) count
   twice, because each uses instance hours. How Render bills such an overlap wasn't
-  confirmed, and no overlap showed in the week that was checked;
+  confirmed, and at 60 s no overlap showed in the week that was checked;
 - a sample stands for a whole minute. An instance's first moments have none, so a service
   that wakes up often shows slightly too few hours: about 2% on a day with 27 instances
   (against 30 s samples). At 300 s it was about 17%, which is why 60 s is used;
