@@ -15,7 +15,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { topLevel, constLine, sharedJs } = require("./helpers.cjs");
+const { topLevel, constLine, sharedJs, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   sharedJs(),
@@ -30,7 +30,10 @@ const CODE = [
   constLine("promptKey"),
   constLine("promptPath"),
   ...["checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
-    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "logChanged"].map(topLevel),
+    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "longSleepQuestion", "logChanged"].map(topLevel),
+  // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
+  "let manualLongOk = null;",
+  constLine("BULK_LONG_MIN"),
   "globalThis.app = { checkPrompt, onWhenSubmit, onPromptNo, onPromptAdd, onSaveManual };",
 ].join("\n");
 
@@ -57,7 +60,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null, hold
   };
   const $ = (id) => {
     if (forms[id]) return forms[id];
-    return (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", open: false, buttons: [],
+    return (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", open: false, buttons: [], classList: fakeClassList(),
       showModal() { this.open = true; }, close() { this.open = false; },
       // The quick buttons openReview() writes as HTML: parsed back into clickable fakes.
       querySelectorAll() {

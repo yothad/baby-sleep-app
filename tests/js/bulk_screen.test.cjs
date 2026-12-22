@@ -25,7 +25,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { APP_JS, topLevel, constDecl, helpers } = require("./helpers.cjs");
+const { APP_JS, topLevel, constDecl, helpers, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),
@@ -36,7 +36,7 @@ const CODE = [
   constDecl("BULK_PROBLEM_KEYS"),
   constDecl("CLOSE_ICON"),
   ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkRowValues", "bulkPayload", "bulkProblemText",
-    "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
+    "bulkProblemLines", "bulkTimesKey", "longSleepQuestion", "bulkFlagLongRows", "bulkScrollToFirstMarked",
     "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk", "logChanged"].map(topLevel),
   constDecl("BULK_LONG_MIN"),
   "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, noteBulkFrom, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
@@ -44,14 +44,6 @@ const CODE = [
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0); // a fixed, synthetic moment
 
-/** A fake element's classList: the toggle / contains a screen uses. */
-function fakeClassList() {
-  const names = new Set();
-  return {
-    toggle(name, on = !names.has(name)) { if (on) names.add(name); else names.delete(name); return on; },
-    contains: (name) => names.has(name),
-  };
-}
 /** A fake page. `answer(body)` plays the server: return a value, or throw like apiFetch. */
 function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skipped: 0, rows: [] }) } = {}) {
   class FakeDate extends Date {
