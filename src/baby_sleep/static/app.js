@@ -3300,13 +3300,21 @@ function openNotes() {
   $("notes-dialog").showModal();
   loadThread($("notes-thread"), { general: true });
 }
+// A thread shows its newest THREAD_SHOWN comments (the API's default limit). The sheet asks for
+// one more: when it comes, the thread is longer, so the oldest one is left out and a line says
+// older comments aren't shown (#232; loading them is not built).
+const THREAD_SHOWN = 200;
+/** Load a thread (``params``: { sleep_session_id } or { general: true }) into ``el``, newest at
+ *  the bottom, and mark it read up to the newest comment shown. */
 async function loadThread(el, params) {
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
-  try { rows = await api(babyPath(`/comments?${new URLSearchParams(params)}`)); }
+  try { rows = await api(babyPath(`/comments?${new URLSearchParams({ ...params, limit: THREAD_SHOWN + 1 })}`)); }
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
-  el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
+  const cut = rows.length > THREAD_SHOWN;
+  if (cut) rows = rows.slice(-THREAD_SHOWN);
+  el.innerHTML = (cut ? `<p class="thread-cut">${t("comments.olderNotShown")}</p>` : "") + rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
     <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;

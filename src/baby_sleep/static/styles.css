@@ -517,6 +517,8 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
    "consultant" tag, the time, and Delete on my own; the text under them. */
 .thread { display: grid; max-height: 45dvh; overflow-y: auto; }
 .thread .empty-thread { color: var(--muted); font-size: .9rem; margin: 4px 0; }
+/* A long thread was cut to its newest comments (#232): one quiet line above the first one. */
+.thread .thread-cut { color: var(--muted); font-size: .8rem; text-align: center; margin: 4px 0 8px; }
 .bubble { border-top: 1px solid var(--line); padding: 10px 0 12px; min-width: 0; }
 .bubble .who { font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; column-gap: 8px; align-items: center; }
 .bubble .who > span:first-child { color: var(--text); font-weight: 600; font-size: .95rem; }

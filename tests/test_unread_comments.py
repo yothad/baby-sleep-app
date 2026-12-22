@@ -466,3 +466,23 @@ def test_a_consultant_invited_again_after_the_end_sees_what_was_written_while_aw
     assert r.status_code == 201, r.text
     assert accept(client, world.consultant, r.json()["link"]).status_code == 200
     assert _unread(client, world, world.consultant)["count"] == 1
+
+
+def test_opening_a_long_thread_reads_all_of_it(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#232: a parent opens the 205-note general thread the way the app does (GET the
+    thread, then /seen up to the newest comment shown). The newest comments are shown, so
+    nothing stays unread (it used to stay at 5). Who may read is unchanged: an outsider and
+    an ended consultant get 404."""
+    for i in range(205):
+        _comment(client, world, world.consultant, f"n{i}")
+    assert _unread(client, world, world.mom)["count"] == 205
+    rows = client.get(_url(world), params={"general": True}, headers=world.mom).json()
+    body = {"up_to": rows[-1]["created_at"]}
+    assert client.post(_url(world, "/seen"), json=body, headers=world.mom).status_code == 204
+    assert _unread(client, world, world.mom)["count"] == 0
+
+    assert client.get(_url(world), headers=world.stranger).status_code == 404
+    _end_consultant(db_session_factory, world)
+    assert client.get(_url(world), headers=world.consultant).status_code == 404

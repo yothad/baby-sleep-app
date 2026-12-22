@@ -151,3 +151,39 @@ def test_general_note_database_error_is_not_turned_into_sleep_404(
             json={"body": "a general note"},
             headers=world.mom,
         )
+
+
+def _write_notes(client, world, n: int, sid: str | None = None) -> None:
+    """``n`` comments by the consultant, "n0" … "n{n-1}", in that order (general notes, or
+    on the sleep ``sid``)."""
+    url = f"/api/babies/{world.baby_id}/comments"
+    for i in range(n):
+        body = {"body": f"n{i}", **({"sleep_session_id": sid} if sid else {})}
+        assert client.post(url, json=body, headers=world.consultant).status_code == 201
+
+
+def test_a_long_thread_shows_its_newest_comments(client, world):
+    """#232: a thread longer than ``limit`` (default 200) gives its newest comments, still
+    oldest first, so the newest one is at the bottom of the sheet. It used to give the
+    oldest 200 and hide n200 … n204."""
+    sid = _sleep(client, world)
+    _write_notes(client, world, 205)
+    _write_notes(client, world, 205, sid)
+    url = f"/api/babies/{world.baby_id}/comments"
+    for params in ({"general": True}, {"sleep_session_id": sid}):
+        bodies = [c["body"] for c in client.get(url, params=params, headers=world.mom).json()]
+        assert bodies == [f"n{i}" for i in range(5, 205)], params
+        newest = client.get(url, params={**params, "limit": 1}, headers=world.mom).json()
+        assert [c["body"] for c in newest] == ["n204"], params
+        three = client.get(url, params={**params, "limit": 3}, headers=world.mom).json()
+        assert [c["body"] for c in three] == ["n202", "n203", "n204"], params
+
+
+def test_a_short_thread_is_whole_and_oldest_first(client, world):
+    """#232: a thread of ``limit`` comments or fewer comes whole, in the order it always did."""
+    _write_notes(client, world, 200)
+    url = f"/api/babies/{world.baby_id}/comments"
+    bodies = [
+        c["body"] for c in client.get(url, params={"general": True}, headers=world.dad).json()
+    ]
+    assert bodies == [f"n{i}" for i in range(200)]

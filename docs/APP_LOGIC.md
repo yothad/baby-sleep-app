@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 12 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 13 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.4.0, `dev` has 12 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388, #392, #395, #397, #400, #403); their rules are marked dev only below.
+- Since v0.4.0, `dev` has 13 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388, #392, #395, #397, #400, #403, #PRNUM); their rules are marked dev only below.
 
 ## Contents
 
@@ -127,7 +127,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 ## 6. Offline use
 
-- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v96`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
+- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v98`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
 - **Sleep data is never cached:** anything under `/api/` always goes to the server. Offline, the app opens but can't show the log or stats.
 - **Slow server** (Render's free plan waking up): opening the app waits up to **3 s** for the server, then uses the saved copy (`SHELL_WAIT_MS`). Good answers refresh the saved copy; error answers never replace it.
 - **The chart library** (about 1 MB) is saved the first time Trends opens, in its own cache, and kept across app updates.
@@ -182,7 +182,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 
 - **A comment** belongs to one sleep, or to the baby's "general notes". Parents and consultants with access can read and write them (outsiders and ended consultants get 404). Comments are the one thing a consultant writes.
 - **Writing:** 1–4,000 characters. No editing: only add or delete. **Only the author can delete** (403 otherwise). A comment on a sleep of another baby, or one that doesn't exist → 404. On a sleep deleted meanwhile (the other parent, another tab), or when access ended while the sheet was open (a consultant past `access_until`, a parent removed from the family: "Baby not found"), the sleep's sheet then says "Not saved: this sleep is no longer available." in the app's language (🟡 dev only (#403); on production until the next release: the server's English "Sleep entry not found" or "Baby not found", also in Hebrew).
-- **Listing:** oldest first (up to 200; the API allows up to 500, the app asks for the default), with the author's name and role; an author whose account is gone shows as "Former member".
+- **Listing:** oldest first, with the author's name and role; an author whose account is gone shows as "Former member". A thread longer than the limit (200 by default, at most 500 with `limit`) gives its **newest** comments, still oldest first, so the newest is at the bottom of the sheet and opening it marks the whole thread read; the sheets ask for 201 and show the newest 200, with "Older comments aren't shown." above the first when there were more (older ones can't be loaded in the app) (🟡 dev only (#PRNUM), #232; on production until the next release: the **oldest** 200, so the newest comments of a longer thread are never shown, nothing says so, and they stay unread after opening it).
 - **Deleting a sleep deletes its comments** (the app warns first, §4).
 - **A sleep's sheet and the Notes sheet**: slice 7 of [PRD 0002](prd/0002-306-quiet-night-redesign.md), drawings `Sleep`, `Notes`. A sleep's sheet has ✕ (Close, back to the log) at the top, and for parents **Edit** (a finished sleep) or **"Fix start time"** (a running one); then **"Night" or "Nap"** (the log row's own night/nap label), the time range large, the details line (day, duration or "still asleep", "stopped automatically", where/how, the note), "Still asleep: reopen" where allowed, then **Comments as rows divided by hairlines** (name, "consultant" tag, time, Delete on my own) and the comment box **pinned at the bottom** with a round violet Send arrow (its name, "Send", read out). A consultant sees the same details and comments and can comment, but no Edit, Fix start time, Reopen or Delete. Notes: ✕ and "Notes" at the top, the intro, the general notes as the same rows, the box pinned at the bottom; general notes only. The toast still shows inside an open sheet (#151).
 - **Unread** for a member: written by someone else, after the member's starting point (`comments_seen_at`, set when they join), and after they last opened that thread. Comments by a consultant whose access ended never count as unread.
@@ -191,7 +191,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Badges** on the main screen and in the log: up to 3 threads, then "and n more"; consultants are tagged "(consultant)"; tapping opens the thread. A sleep's thread opens its sheet over the log at **that sleep's week, with its day chosen** (by the sleep's `sleep_day`).
 - **The Notes number**: "Notes" on Today's top line and on More shows the unread comments **in the general notes only** (the threads of `GET …/comments/unread` with no sleep), so it matches what the Notes sheet shows; comments on sleeps are counted in the badges above only. No number at 0; it goes while another baby's answer loads, and updates after the Notes sheet marks them read. Both open the Notes sheet. The log's **Notes** button shows the same number.
 
-**Code:** `routers/comments.py`, `routers/unread_comments.py`, `services/comments.py`, `services/unread_comments.py`, `static/app.js` · **Tests:** `test_comments.py`, `test_unread_comments.py`, `test_unread_comments_js.py`, `test_sheets.py`, `e2e/test_sheets.py`
+**Code:** `routers/comments.py`, `routers/unread_comments.py`, `services/comments.py`, `services/unread_comments.py`, `static/app.js` · **Tests:** `test_comments.py`, `test_unread_comments.py`, `test_unread_comments_js.py`, `test_sheets.py`, `e2e/test_sheets.py`, `e2e/test_unread_comments.py`
 
 ## 10. Weekly summary
 

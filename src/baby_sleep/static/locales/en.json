@@ -428,6 +428,7 @@
   "comments.empty": "No comments yet.",
   "comments.you": "You",
   "comments.sleepGone": "Not saved: this sleep is no longer available.",
+  "comments.olderNotShown": "Older comments aren't shown.",
   "notes.title": "Notes",
   "notes.intro": "General notes between the parents and the consultant.",
   "notes.placeholder": "Write a note…",

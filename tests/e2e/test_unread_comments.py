@@ -9,6 +9,9 @@ consultant, each on their own 360 px phone.
 * "Mark all as read" clears it at once; the Hebrew screen shows the badge in Hebrew.
 * A comment on a sleep two weeks back opens its sheet over the log at that sleep's week,
   with its day chosen (#312).
+* A thread longer than the sheet shows (#232): Notes opens with the newest note at the
+  bottom, "Older comments aren't shown" above the first, and nothing left unread; in
+  English and Hebrew.
 
 The sleep is 4 days back, so none of the main screen's questions (#30) opens over it.
 """
@@ -16,6 +19,7 @@ The sleep is 4 days back, so none of the main screen's questions (#30) opens ove
 import json
 from datetime import datetime, timedelta
 
+import pytest
 from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import STATIC, TZ, App, Family, Person, days_ago_at, en, show_log_day
@@ -139,3 +143,26 @@ def test_a_comment_two_weeks_back_opens_the_log_at_that_week(app: App) -> None:
     page.click("#sleep-close")
     expect(page.locator(f'#log-list .entry[data-id="{old["id"]}"]')).to_be_visible()
     expect(page.locator("#log-list section.day")).to_have_count(1)
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_a_long_thread_opens_at_its_newest_note(app: App, lang: str) -> None:
+    family = app.new_family("Noa")
+    consultant = app.add_consultant(family)
+    writer = app.api(consultant)
+    for i in range(201):  # one more than the sheet shows
+        writer.post(f"/api/babies/{family.baby_id}/comments", json={"body": f"n{i}"})
+    family.skip_log_questions()
+    page = app.open(family.parent, lang=lang)
+    expect(page.locator("#today-notes .notes-count")).to_have_text("201")
+    page.click("#today-notes")
+    thread = page.locator("#notes-thread")
+    expect(thread.locator(".bubble")).to_have_count(200)
+    older = _HE["comments.olderNotShown"] if lang == "he" else en("comments.olderNotShown")
+    expect(thread.locator(".thread-cut")).to_have_text(older)
+    expect(thread.locator(".bubble").first.locator("p")).to_have_text("n1")
+    expect(thread.locator(".bubble").last.locator("p")).to_have_text("n200")
+    # The sheet scrolled to the newest, and opening it read the whole thread.
+    expect(thread.locator(".bubble").last).to_be_in_viewport()
+    expect(page.locator("#today-notes .notes-count")).to_be_hidden()
+    _fits(page)
