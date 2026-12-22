@@ -621,6 +621,8 @@ DROP ROLE metrics_reader;
 
 Staging's has two more lines, for `chat_traces`. The last result is a check and should be empty. (`DROP OWNED BY metrics_reader` looks shorter but Postgres refuses it to a login that isn't a superuser, as Supabase's `postgres` isn't.)
 
+**Reading the dashboards from a Claude session (#384).** Sessions that load `.mcp.json` get Grafana's MCP server, read-only: it lists the dashboards and shows their panels and SQL as Grafana has them. Nothing to set up in the cloud; what it can and can't do, and what the `claude-dashboards` token can reach: [MCP.md](MCP.md).
+
 **Changing a dashboard.** The files in `grafana/dashboards/` are the source. A change is a PR; after it merges into `dev`, the session that merged it runs `uv run baby-sleep grafana-dashboards` (or `--dry-run` first to see what would change). A chart you change by hand in Grafana is overwritten at the next copy: to keep it, export its JSON (Share → Export) into the file in a PR, without Grafana's `id` and `version` lines.
 
 ---
