@@ -1,8 +1,8 @@
 """The staging test database for the project-metrics tests (#379, #380).
 
-Shared by ``test_project_metrics_schema.py`` and ``test_project_metrics_collector.py``;
-the two fixtures, ``admin`` and ``logins``, are registered in ``conftest.py`` (imported
-under their function names, ``admin_fixture`` and ``logins_fixture``). They run on
+Shared by the ``test_project_metrics_*.py`` files; the fixtures (``admin``, ``logins``,
+and since #383 ``app_tables`` and ``readers``) are registered in ``conftest.py``
+(imported under their function names, such as ``admin_fixture``). They run on
 Postgres only (``TEST_DATABASE_URL``, a local throwaway database): the ``metrics`` schema
 and its logins are Postgres features with no SQLite equivalent.
 
@@ -15,15 +15,23 @@ import os
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import psycopg
 import pytest
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.config import Settings
+from baby_sleep.models import Base
+from baby_sleep.project_metrics.app_interaction import COUNTS_SCHEMA
+from baby_sleep.project_metrics.app_usage import AppDatabase
 from baby_sleep.project_metrics.logins import (
     COLLECTOR_ROLE,
     GRAFANA_ROLE,
+    READER_ROLE,
+    reader_check_sql,
+    reader_setup_sql,
     scram_sha256_verifier,
     staging_setup_sql,
 )
@@ -122,3 +130,119 @@ def logins_fixture(admin: psycopg.Connection) -> Iterator[Logins]:
 
 def role_exists(conn: psycopg.Connection, role: str) -> bool:
     return conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone() is not None
+
+
+# ---------- the app's tables and their read-only logins (#382, #383) ----------
+
+
+@pytest.fixture(name="app_tables")
+def app_tables_fixture(
+    db_session_factory: sessionmaker[Session], admin: psycopg.Connection
+) -> sessionmaker[Session]:
+    """The app's tables in the test database, empty, with row level security on.
+
+    The migrations switch it on on Supabase (``create_all`` alone doesn't): a read-only
+    login then sees no row without a policy, which is the case the reader SQL has to solve.
+    """
+    admin.execute(f"DROP SCHEMA IF EXISTS {COUNTS_SCHEMA} CASCADE")  # none left by a test
+    for table in Base.metadata.tables:
+        admin.execute(f'ALTER TABLE public."{table}" ENABLE ROW LEVEL SECURITY')
+        admin.execute(f'ALTER TABLE public."{table}" NO FORCE ROW LEVEL SECURITY')
+    return db_session_factory
+
+
+@dataclass
+class Readers:
+    """The two ``metrics_reader`` logins, made from the PR's SQL under test-only names.
+
+    ``owner`` is the login that ran the SQL: it owns the app's tables and may create
+    logins, without being a superuser (as Supabase's ``postgres``).
+    """
+
+    production: str
+    staging: str
+    owner: str = ""
+    password: str = "test-only-password"  # a local throwaway database
+
+    def connect(self, role: str) -> psycopg.Connection:
+        return psycopg.connect(libpq_url(role, self.password), autocommit=True)
+
+    def role(self, environment: str) -> str:
+        return self.production if environment == "prod" else self.staging
+
+    def database(self, environment: str) -> AppDatabase:
+        url = libpq_url(self.role(environment), self.password)
+        return AppDatabase(environment, url)  # type: ignore[arg-type]
+
+    def check_query(self, environment: str) -> str:
+        sql = reader_check_sql(environment)  # type: ignore[arg-type]
+        return sql.replace(READER_ROLE, self.role(environment))
+
+    def beyond_the_list(self, conn: psycopg.Connection, environment: str) -> list[tuple[Any, ...]]:
+        """The check query's rows for one login. Production and staging are one database
+        here, so the other test login may call the counting functions too
+        (``share_counting_functions``); the rows that name it are left out."""
+        other = self.staging if environment == "prod" else self.production
+        rows = conn.execute(self.check_query(environment)).fetchall()
+        return [row for row in rows if row[2] != other]
+
+
+def reader_names(admin: psycopg.Connection) -> Readers:
+    """New test-only names, and the owner login created with the app's tables made its own."""
+    suffix = uuid.uuid4().hex[:8]
+    names = Readers(
+        production=f"{READER_ROLE}_prd_{suffix}",
+        staging=f"{READER_ROLE}_stg_{suffix}",
+        owner=f"test_supa_admin_{suffix}",
+    )
+    admin.execute(f"CREATE ROLE {names.owner} LOGIN CREATEROLE PASSWORD '{names.password}'")
+    # Supabase's ``postgres`` may create schemas too (the counting functions' one, #383).
+    admin.execute(f'GRANT CREATE ON DATABASE "{admin.info.dbname}" TO {names.owner}')
+    for name in Base.metadata.tables:
+        admin.execute(f'ALTER TABLE public."{name}" OWNER TO {names.owner}')
+    return names
+
+
+def share_counting_functions(admin: psycopg.Connection, names: Readers) -> None:
+    """Let both test logins call the counting functions (#383).
+
+    Each project has its own ``metrics_counts`` schema; here the two logins share one
+    database, and running the second file's SQL replaced the functions and with them the
+    first login's right to call them.
+    """
+    for role in (names.production, names.staging):
+        admin.execute(f"GRANT USAGE ON SCHEMA {COUNTS_SCHEMA} TO {role}")
+        admin.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA {COUNTS_SCHEMA} TO {role}")
+
+
+def drop_readers(admin: psycopg.Connection, names: Readers) -> None:
+    """Take the test logins away again, with their rights, policies and functions."""
+    admin.execute(f"DROP SCHEMA IF EXISTS {COUNTS_SCHEMA} CASCADE")
+    admin.execute(f"REASSIGN OWNED BY {names.owner} TO CURRENT_USER")
+    for role in (names.production, names.staging, names.owner):
+        if role_exists(admin, role):
+            admin.execute(f"DROP OWNED BY {role}")  # its rights and its policies
+            admin.execute(f"DROP ROLE {role}")
+
+
+@pytest.fixture(name="readers")
+def readers_fixture(
+    app_tables: sessionmaker[Session], admin: psycopg.Connection
+) -> Iterator[Readers]:
+    """Both reader SQL files run as Yotam would run them: by a login with Supabase's
+    ``postgres`` rights (it owns the app's tables and may create logins; no superuser).
+
+    Production and staging are one local database here, so the two logins get different
+    names; their rights are those of their own file.
+    """
+    names = reader_names(admin)
+    verifier = scram_sha256_verifier(names.password)
+    try:
+        with names.connect(names.owner) as conn:
+            for environment in ("prod", "dev"):
+                sql = reader_setup_sql(environment, verifier=verifier)  # type: ignore[arg-type]
+                conn.execute(sql.replace(READER_ROLE, names.role(environment)).encode())
+        share_counting_functions(admin, names)
+        yield names
+    finally:
+        drop_readers(admin, names)

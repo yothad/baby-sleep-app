@@ -15,9 +15,6 @@ which is the case the reader SQL has to solve.
 
 import json
 import re
-import uuid
-from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -31,7 +28,7 @@ from typer.testing import CliRunner
 
 from baby_sleep import cli, tuning
 from baby_sleep.config import Settings
-from baby_sleep.models import Baby, Base, ChatTrace, LLMCall
+from baby_sleep.models import Baby, ChatTrace, LLMCall
 from baby_sleep.project_metrics.actions_minutes import ActionsMinutesSource, workflow_label
 from baby_sleep.project_metrics.app_usage import (
     AppDatabase,
@@ -52,7 +49,6 @@ from baby_sleep.project_metrics.logins import (
     READER_ROLE,
     READER_SQL,
     reader_setup_sql,
-    scram_sha256_verifier,
 )
 from baby_sleep.project_metrics.render import (
     RENDER_API,
@@ -70,7 +66,7 @@ from baby_sleep.project_metrics.schema import (
 from baby_sleep.services.usage import UsageService
 from tests.fake_github import FakeGitHub, FakeRun
 from tests.fake_render import API_KEY, SERVICE_IDS, FakeRender
-from tests.metrics_db import Logins, libpq_url, needs_postgres, role_exists
+from tests.metrics_db import Logins, Readers, libpq_url, needs_postgres, role_exists
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "project-metrics.yml"
@@ -127,14 +123,11 @@ def add_trace(db: Session, when: datetime, error: str | None) -> None:
 
 
 @pytest.fixture
-def app_db(
-    db_session_factory: sessionmaker[Session], admin: psycopg.Connection
-) -> sessionmaker[Session]:
-    """The app's tables in the test database, with row level security on as on Supabase,
-    and a few synthetic LLM calls: two models of two providers on two days, and answers
-    without a model."""
-    for table in Base.metadata.tables:
-        admin.execute(f'ALTER TABLE public."{table}" ENABLE ROW LEVEL SECURITY')
+def app_db(app_tables: sessionmaker[Session]) -> sessionmaker[Session]:
+    """The app's tables (row level security on, ``tests/metrics_db.py``) with a few
+    synthetic LLM calls: two models of two providers on two days, and answers without a
+    model."""
+    db_session_factory = app_tables
     with db_session_factory() as db:
         add_call(db, at(days_ago(2), 9), GROQ, 1000, 200)
         add_call(db, at(days_ago(2), 10), GROQ, 500, 100)
@@ -278,54 +271,10 @@ def test_database_size_is_one_value_per_day_and_earlier_days_are_kept(
 # ---------- the read-only logins ----------
 
 
-@dataclass
-class Readers:
-    """The two ``metrics_reader`` logins, made from the PR's SQL under test-only names."""
-
-    production: str
-    staging: str
-    password: str = "test-only-password"  # a local throwaway database
-
-    def connect(self, role: str) -> psycopg.Connection:
-        return psycopg.connect(libpq_url(role, self.password), autocommit=True)
-
-    def database(self, environment: str) -> AppDatabase:
-        role = self.production if environment == "prod" else self.staging
-        return AppDatabase(environment, libpq_url(role, self.password))  # type: ignore[arg-type]
-
-    def check_query(self, environment: str) -> str:
-        role = self.production if environment == "prod" else self.staging
-        sql = READER_SQL[environment].read_text()  # type: ignore[index]
-        return sql[sql.index("-- CHECK:") :].replace(READER_ROLE, role)
-
-
 @pytest.fixture
-def readers(app_db: sessionmaker[Session], admin: psycopg.Connection) -> Iterator[Readers]:
-    """Both reader SQL files run as Yotam would run them: by a login with Supabase's
-    ``postgres`` rights (it owns the app's tables and may create logins; no superuser).
-
-    Production and staging are one local database here, so the two logins get different
-    names; their rights are those of their own file.
-    """
-    suffix = uuid.uuid4().hex[:8]
-    owner = f"test_supa_admin_{suffix}"
-    names = Readers(production=f"{READER_ROLE}_prd_{suffix}", staging=f"{READER_ROLE}_stg_{suffix}")
-    admin.execute(f"CREATE ROLE {owner} LOGIN CREATEROLE PASSWORD '{names.password}'")
-    for name in Base.metadata.tables:
-        admin.execute(f'ALTER TABLE public."{name}" OWNER TO {owner}')
-    verifier = scram_sha256_verifier(names.password)
-    try:
-        with names.connect(owner) as conn:
-            for environment, role in (("prod", names.production), ("dev", names.staging)):
-                sql = reader_setup_sql(environment, verifier=verifier)  # type: ignore[arg-type]
-                conn.execute(sql.replace(READER_ROLE, role).encode())
-        yield names
-    finally:
-        admin.execute(f"REASSIGN OWNED BY {owner} TO CURRENT_USER")
-        for role in (names.production, names.staging, owner):
-            if role_exists(admin, role):
-                admin.execute(f"DROP OWNED BY {role}")  # its rights and its policies
-                admin.execute(f"DROP ROLE {role}")
+def readers(readers: Readers, app_db: sessionmaker[Session]) -> Readers:
+    """The two reader logins (``tests/metrics_db.py``), with this file's LLM calls there."""
+    return readers
 
 
 @needs_postgres
@@ -438,7 +387,7 @@ def test_the_check_query_finds_nothing_beyond_the_granted_columns(
 ) -> None:
     Collector(admin, []).run(TODAY)
     with readers.connect(f"test_supa_admin_{readers.production[-8:]}") as conn:
-        assert conn.execute(readers.check_query(environment)).fetchall() == []
+        assert readers.beyond_the_list(conn, environment) == []
 
 
 @needs_postgres
@@ -449,7 +398,7 @@ def test_the_check_query_lists_exactly_the_planted_leaks(
     admin.execute(f"GRANT SELECT (user_id) ON public.llm_calls TO {role}")
     admin.execute(f"GRANT SELECT (created_at) ON public.chat_traces TO {role}")
     admin.execute(f"GRANT DELETE ON public.users TO {role}")
-    found = admin.execute(readers.check_query("prod")).fetchall()
+    found = readers.beyond_the_list(admin, "prod")
     assert found == [
         ("public", "chat_traces", "created_at", "SELECT"),
         ("public", "llm_calls", "user_id", "SELECT"),
@@ -524,9 +473,15 @@ def test_the_removal_sql_closes_the_door_first_and_is_printed_by_the_command() -
     for environment, project in (("prod", "PRODUCTION"), ("dev", "STAGING")):
         sql = READER_REMOVE_SQL[environment].read_text()  # type: ignore[index]
         run = [x for x in sql.splitlines() if x.strip() and not x.startswith("--")]
-        assert run[0].startswith("ALTER ROLE metrics_reader NOLOGIN;")
-        assert "DROP OWNED" not in "\n".join(run) and "BEGIN" not in run
-        assert ("chat_traces" in "\n".join(run[:6])) == (environment == "dev")
+        # The door closes in a transaction of its own (#383): a later failing line can't
+        # undo it, however the SQL editor sends the text.
+        assert run[:3] == [
+            "BEGIN;",
+            "ALTER ROLE metrics_reader NOLOGIN;  -- closes the door at once",
+            "COMMIT;",
+        ]
+        assert "DROP OWNED" not in "\n".join(run) and run.count("BEGIN;") == 1
+        assert ("chat_traces" in "\n".join(run[:8])) == (environment == "dev")
         result = CliRunner().invoke(cli.app, ["metrics-reader-sql", environment, "--remove"])
         assert result.exit_code == 0 and result.stdout.strip() == sql.strip()
         assert project in result.stderr and "password" not in result.stderr.lower()
@@ -945,9 +900,11 @@ def test_a_source_only_replaces_its_own_environment(
 
 @needs_postgres
 def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
-    app_db: sessionmaker[Session], admin: psycopg.Connection, github: FakeGitHub,
+    readers: Readers, admin: psycopg.Connection, github: FakeGitHub,
     render: FakeRender, monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
+    # ``readers``: the counting functions of #383 exist, as in a project where the reader
+    # SQL was run (the connection strings here are still the test database's own).
     monkeypatch.setattr(cli, "github_transport", github.transport)
     monkeypatch.setattr(cli, "render_transport", render.transport)
     monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
@@ -964,8 +921,12 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
         "llm use (dev): written",
         "llm rate limits (dev): written",
         "database size (dev): written",
+        "user interaction (dev): written",
+        "chat answers (dev): written",
         "llm use (prod): written",
         "database size (prod): written",
+        "user interaction (prod): written",
+        "chat answers (prod): written",
         "actions minutes: 3 rows written",
         "render bandwidth: skipped (RENDER_API_KEY is not set)",
         "render hours: skipped (RENDER_API_KEY is not set)",
@@ -990,7 +951,7 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
 
 @needs_postgres
 def test_dry_run_is_refused_in_github_actions(
-    app_db: sessionmaker[Session], github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+    readers: Readers, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Given ``GITHUB_ACTIONS=true`` and the production string set, when ``collect-metrics
     --dry-run`` runs, then the output holds no row of ``llm use (prod)``: a dry run

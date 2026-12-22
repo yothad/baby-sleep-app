@@ -14,14 +14,24 @@
 --   3. one row-level-security policy on `llm_calls`, for this login only. The app's
 --      tables have row level security on with no policy, which hides every row from any
 --      login but the table's owner; without this policy the login would always count 0.
--- It creates no table, no view and no function. The daily collector asks this login for
--- totals per day and model, never for rows (src/baby_sleep/services/usage.py,
--- `llm_use_by_model`).
+--   4. (#383) one schema, `metrics_counts`, with three functions that return COUNTS per
+--      finished UTC day (new sign-ups, active people, sleeps logged, comments, chat questions,
+--      chat answers by step), and the right to call them for this login only. They run
+--      with their owner's rights, so the login needs, and gets, no right on `users`,
+--      `sleep_sessions`, `comments` or `chat_messages`.
+-- It creates no table and no view. The daily collector asks this login for totals per
+-- day and model, never for rows (src/baby_sleep/services/usage.py, `llm_use_by_model`),
+-- and calls the counting functions (src/baby_sleep/project_metrics/app_interaction.py).
+-- (Where the login already exists from #382: `metrics-reader-sql prod --add` prints only
+-- step 4; this file would stop at "role already exists" and change nothing.)
 --
 -- What the login COULD read, whatever the collector asks (docs/PROJECT_METRICS.md, "How
 -- the app databases are read"):
 --   * those four columns of EVERY row of `llm_calls`: when each chatbot answer was given
 --     (to the microsecond), its model and its tokens. No user, no baby, no text;
+--   * through the counting functions: counts per FINISHED UTC day (never today's, so
+--     asking again and again can't show when something happened), for any past days it
+--     asks for, at most 100 a call. Never a row, an id or text;
 --   * like any Postgres login, Postgres's own catalogs, which show every table's
 --     approximate number of rows and its size (not its rows).
 -- To take the login away again: `uv run baby-sleep metrics-reader-sql prod --remove`.
@@ -49,11 +59,19 @@ GRANT SELECT (created_at, model, input_tokens, output_tokens)
 CREATE POLICY metrics_reader_reads ON public.llm_calls
     FOR SELECT TO metrics_reader USING (true);
 
+-- 4. (#383) The counting functions of the user-interaction dashboard, in a schema of
+-- their own, and the right to call them. NO further right on any table: what the login
+-- reads row by row stays the columns of step 2.
+-- COUNTS FILE: the command inserts reader_counts.sql here.
+
 COMMIT;
 
 -- CHECK: everything the login can reach beyond the list above. Expected: no rows.
 -- Any column it may read other than the ones granted; any write; any place it may create
--- tables or schemas. (TEMP tables, which PUBLIC may create by default, aren't listed: they
+-- tables or schemas; and since #383 any function it may call that runs with its owner's
+-- rights other than the three counting functions, anyone else who may call those, a
+-- counting function that is missing, and any group the login belongs to. (TEMP tables,
+-- which PUBLIC may create by default, aren't listed: they
 -- vanish with the session and hold nothing of the app's. Postgres's own catalogs
 -- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed;
 -- they show each table's approximate row count and size, never its rows.)
@@ -88,4 +106,5 @@ WHERE n.nspname NOT LIKE 'pg\_%' AND has_schema_privilege('metrics_reader', n.oi
 UNION ALL
 SELECT current_database(), '(any new schema)', '', 'CREATE'
 WHERE has_database_privilege('metrics_reader', current_database(), 'CREATE')
+-- COUNTS CHECK FILE: the command inserts reader_check_counts.sql here.
 ORDER BY 1, 2, 3, 4;

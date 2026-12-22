@@ -27,7 +27,9 @@ COLLECTOR_ROLE = "metrics_collector"
 GRAFANA_ROLE = "metrics_grafana"
 
 # The read-only login of each app database (#382), one file per environment: production's
-# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``.
+# reads four columns of ``llm_calls``; staging's also two of ``chat_traces``. Both may
+# also call the counting functions of #383 (``READER_COUNTS_SQL``), with no further right
+# on any table.
 READER_ROLE = "metrics_reader"
 READER_SQL: dict[Literal["prod", "dev"], Path] = {
     "prod": Path(__file__).with_name("reader_production.sql"),
@@ -39,6 +41,24 @@ READER_REMOVE_SQL: dict[Literal["prod", "dev"], Path] = {
     "prod": Path(__file__).with_name("reader_remove_production.sql"),
     "dev": Path(__file__).with_name("reader_remove_staging.sql"),
 }
+
+# The counting functions of the user-interaction dashboard (#383): three functions in a
+# schema of their own that return counts per day, and the right to call them. One file,
+# the same for both environments, inserted into the SQL that creates a login
+# (``reader_setup_sql``) and into the SQL for a login that already exists
+# (``reader_add_sql``, whose frame is ``READER_ADD_SQL``).
+READER_COUNTS_SQL = Path(__file__).with_name("reader_counts.sql")
+READER_ADD_SQL = Path(__file__).with_name("reader_add_counts.sql")
+READER_COUNTS_MARKER = "-- COUNTS FILE: the command inserts reader_counts.sql here."
+# The blocks of each reader file's check query that are about those functions: one file
+# for both environments, inserted at its marker.
+READER_CHECK_COUNTS_SQL = Path(__file__).with_name("reader_check_counts.sql")
+READER_CHECK_COUNTS_MARKER = (
+    "-- COUNTS CHECK FILE: the command inserts reader_check_counts.sql here."
+)
+# Where each reader file's check query starts ("everything the login can reach beyond the
+# list": expected no rows).
+READER_CHECK_MARKER = "-- CHECK:"
 
 COLLECTOR_PLACEHOLDER = "<collector-password-verifier>"
 GRAFANA_PLACEHOLDER = "<grafana-password-verifier>"
@@ -104,4 +124,38 @@ def reader_setup_sql(environment: Literal["prod", "dev"], *, verifier: str) -> s
     if not verifier.startswith(SCRAM_PREFIX):
         raise ValueError("expected a SCRAM-SHA-256 verifier, not a password")
     template = READER_SQL[environment].read_text(encoding="utf-8")
-    return template.replace(READER_PLACEHOLDER, verifier)
+    return _with_counts(template).replace(READER_PLACEHOLDER, verifier)
+
+
+def _with_counts(template: str) -> str:
+    """``template`` with the counting functions' SQL, and the check query's blocks about
+    them, in place of their marker lines (a template holds one of the two, or both)."""
+    inserted = {
+        READER_COUNTS_MARKER: READER_COUNTS_SQL,
+        READER_CHECK_COUNTS_MARKER: READER_CHECK_COUNTS_SQL,
+    }
+    if not any(marker in template for marker in inserted):
+        raise ValueError("the SQL holds no marker for the counting functions")
+    for marker, path in inserted.items():
+        if template.count(marker) > 1:
+            raise ValueError("a marker may be in the SQL once only")
+        template = template.replace(marker, path.read_text(encoding="utf-8").strip())
+    return template
+
+
+def reader_check_sql(environment: Literal["prod", "dev"]) -> str:
+    """The check query of one environment's reader SQL ("everything the login can reach
+    beyond the list": expected no rows), complete."""
+    full = _with_counts(READER_SQL[environment].read_text(encoding="utf-8"))
+    return full[full.index(READER_CHECK_MARKER) :]
+
+
+def reader_add_sql(environment: Literal["prod", "dev"]) -> str:
+    """The SQL that adds #383's counting functions where ``metrics_reader`` already exists.
+
+    ``reader_add_counts.sql`` with the functions filled in, followed by the check query of
+    that environment's full file: one check query per environment, and it knows the whole
+    list. No password, and safe to run again (after a definition changed, for example).
+    """
+    add = _with_counts(READER_ADD_SQL.read_text(encoding="utf-8"))
+    return add.rstrip() + "\n\n" + reader_check_sql(environment)
