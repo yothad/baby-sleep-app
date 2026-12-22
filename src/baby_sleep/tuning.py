@@ -363,14 +363,15 @@ NEAR_LIMIT_SHARE = 0.8
 METRICS_RECOMPUTE_DAYS = 35
 
 # How many UTC days of Render's metrics each run recomputes, today included (#382).
-# Render keeps a service's metrics for a short time only (how long on the free plan isn't
-# confirmed: the collector was built without access to Render's API), so asking for all
-# 35 days could fail or, worse, replace days Render no longer has with nothing.
+# Render answers for the last 30 days at most, so the 35 days of the other sources would be
+# refused. 7 days fill a week of missed runs and are what was checked against Render in one
+# request at RENDER_SAMPLE_SECONDS (#410); more days mean more points per request.
 # Unit: days. Safe range: 2-7 (2 = today and yesterday, which is whole only on the next run).
 RENDER_RECOMPUTE_DAYS = 7
 # The length of one sample of Render's CPU metric, from which running hours are added up
-# (#410): each sample of each instance counts as this long. Shorter = closer to the real
-# running time of a service that sleeps after 15 idle minutes, but more points per request,
-# and Render refuses a request with too many (300 was checked for 7 days, shorter wasn't).
-# Unit: seconds. Safe range: 300-900.
-RENDER_SAMPLE_SECONDS = 300
+# (#410): each sample of each instance counts as this long. Longer loses more of the time of
+# a service that wakes up often: on a day with 27 instances, 60 s missed about 2% of the
+# hours and 300 s about 17%. Shorter = more points per request, and Render refuses a request
+# with too many (60 s was checked for RENDER_RECOMPUTE_DAYS days, shorter wasn't).
+# Unit: seconds. Safe range: 60-300.
+RENDER_SAMPLE_SECONDS = 60

@@ -10,25 +10,35 @@ and none while the service sleeps. So each (instance, sample time) is one sample
 running; how much CPU was used doesn't matter.
 
 **Checked against Render (#410, 22 Dec 2026, read-only):** through Render's MCP server,
-which passes these requests on to the same API: the shape of the CPU answer (labels
-``instance``, ``service``, ``resource``), its 300 s step over 7 days, the empty instance
-count, and bandwidth hourly in ``mb``, each value the traffic of its own hour. The paths and
-the parameters' names are those of Render's own API client (``render-oss/render-mcp-server``).
+which passes these requests on to the same API:
+
+- the shape of the CPU answer (labels ``instance``, ``service``, ``resource``) and the empty
+  instance count;
+- one request for 7 days at 60 s returns every point: the same ones as a request per day;
+- a point is stamped at the **end** of the time it describes (a 60 s point is the average of
+  the two 30 s points up to and including its own time). So the point at exactly 00:00 is the
+  last minute of the day before (``running_samples``);
+- bandwidth comes hourly in ``mb`` and isn't a running total.
+
+The paths and the parameters' names are those of Render's own API client
+(``render-oss/render-mcp-server``).
 
 What is still assumed, and only the comparison with Render's own usage page can show:
 
 - two instances at once (a deploy may start the new one before the old one stops) count
   twice, because each uses instance hours. How Render bills such an overlap wasn't
   confirmed, and no overlap showed in the week that was checked;
-- a sample stands for a whole 5 minutes. A service that wakes up often loses up to one
-  sample per wake-up, so its hours are slightly too low;
-- a point's timestamp is in the interval it describes (if it is stamped at the end, 5
-  minutes a day are on the next day).
+- a sample stands for a whole minute. An instance's first moments have none, so a service
+  that wakes up often shows slightly too few hours: about 2% on a day with 27 instances
+  (against 30 s samples). At 300 s it was about 17%, which is why 60 s is used;
+- a bandwidth value belongs to the day of its timestamp. If it is stamped at the end of its
+  hour, like the CPU points, one hour a day is on the next day.
 
 Wrong assumptions that **fail loudly** (the source ends red with a short message, and its
 earlier rows stay): the paths, the parameters, the shape of the answers, a CPU series that
 doesn't name its instance, an unknown unit of bandwidth, a key that may not ask, and samples
-closer together or further apart than was asked for (``sample_step``).
+closer together or further apart than was asked for (``sample_step``). More than 25 hours in
+a day for one service (over an hour of overlap) is refused by the table (``CheckViolation``).
 
 One assumption no longer matters: how long Render keeps its metrics. If it keeps fewer
 than ``tuning.RENDER_RECOMPUTE_DAYS`` days, the days it no longer returns are **left as
@@ -46,7 +56,7 @@ only GET requests are made. Nothing here follows a URL that an answer names.
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Any
@@ -259,31 +269,41 @@ class _RenderSource:
         return totals
 
 
-def sample_step(series: list[Series]) -> int | None:
-    """The seconds between two neighbouring points of a metric, or None if it can't be told.
+def sample_step(line: Series) -> int | None:
+    """The seconds between two neighbouring points of a series, or None if it can't be told.
 
-    The smallest distance between two timestamps of one series: points may be missing
-    (larger distances), but none comes more often than the metric's own step.
+    The smallest distance between two of its timestamps: points may be missing (larger
+    distances), but none comes more often than the metric's own step. A series with one
+    point (an instance that ran for a minute) has no distance, so it can't be judged.
     """
-    steps = []
-    for line in series:
-        stamps = sorted({point.timestamp for point in line.values})
-        steps += [round((b - a).total_seconds()) for a, b in pairwise(stamps)]
-    return min(steps) if steps else None
+    stamps = sorted({point.timestamp for point in line.values})
+    return min((round((b - a).total_seconds()) for a, b in pairwise(stamps)), default=None)
 
 
-def running_samples(series: list[Series]) -> set[tuple[str, datetime]]:
-    """Each (instance, sample time) with a CPU sample: that instance was running then.
+def running_samples(series: list[Series], sample_seconds: int) -> set[tuple[str, datetime]]:
+    """Each (instance, start of a sample) for which that instance was running.
 
-    A set, so a sample sent twice counts once, while two instances at the same time
-    count as two.
+    Render stamps a point at the end of its sample, so each is moved back one sample: the
+    point at 00:00 describes the last minute of the day before. A set, so a point sent
+    twice counts once, while two instances at the same time count as two.
     """
     samples = set()
     for line in series:
-        if line.instance is None:
-            # One line for the whole service would hide instances that ran at once.
+        if not line.instance:
+            # Without names, instances that ran at once would be counted as one.
             raise RenderError("Render: a CPU series without its instance")
-        samples |= {(line.instance, point.timestamp.astimezone(UTC)) for point in line.values}
+        step = sample_step(line)
+        if step is not None and step != sample_seconds:
+            # Counting each point as a minute when Render sends one an hour would show a
+            # sixtieth of the real hours, with nothing to notice it by. Each series is
+            # judged by itself, so a right one can't hide a wrong one.
+            raise RenderError(
+                f"Render: the CPU metric comes every {step} s, not the {sample_seconds} s asked for"
+            )
+        samples |= {
+            (line.instance, point.timestamp.astimezone(UTC) - timedelta(seconds=sample_seconds))
+            for point in line.values
+        }
     return samples
 
 
@@ -336,21 +356,14 @@ class RenderHoursSource(_RenderSource):
         rows = []
         for environment, service_id in sorted(self.client.service_ids().items()):
             series = self.client.cpu(service_id, start, end, self.sample_seconds)
-            step = sample_step(series)
-            if step is not None and step != self.sample_seconds:
-                # Counting each point as 5 minutes when Render sends one an hour would
-                # show a twelfth of the real hours, with nothing to notice it by.
-                raise RenderError(
-                    f"Render: the CPU metric comes every {step} s, "
-                    f"not the {self.sample_seconds} s asked for"
-                )
-            # A sample at exactly 00:00 is on the day that starts then, and only there.
-            per_day = Counter(when.date() for _, when in running_samples(series))
+            samples = running_samples(series, self.sample_seconds)
+            per_day = Counter(start.date() for _, start in samples)
             rows += [
                 RenderHoursRow(
                     day=day, environment=environment, hours=round(count * hours_per_sample, 2)
                 )
                 for day, count in sorted(per_day.items())
-                if first_day <= day <= last_day  # Render includes a point at the very end
+                # The point at the very start of the period describes the day before it.
+                if first_day <= day <= last_day
             ]
         return rows

@@ -3,8 +3,9 @@
 ``FakeRender`` is an ``httpx.MockTransport`` handler that answers the two read-only
 calls of ``project_metrics/render.py``: the bandwidth and CPU metrics of one service. Its
 shapes are those of Render's real answers, read through its MCP server (#410): one CPU
-series **per instance**, points on a grid that starts at ``startTime``, a point exactly at
-``endTime`` included, and an instance count that never has any data.
+series **per instance**, points on a grid that starts at ``startTime``, each stamped at the
+end of the time it describes, a point exactly at ``endTime`` included, and an instance count
+that never has any data.
 """
 
 from datetime import UTC, datetime
@@ -27,8 +28,9 @@ class FakeRender:
         self.bandwidth: dict[str, list[tuple[datetime, float]]] = {}
         # service id -> instance -> the times it has a CPU sample for
         self.cpu: dict[str, dict[str, list[datetime]]] = {}
-        # Whether a CPU series says which instance it is about (Render's do).
-        self.instance_labels = True
+        # The labels of a CPU series that say which instance it is about; ``{}`` is the
+        # instance's full name in place. Render's real answers have exactly this one.
+        self.instance_labels = {"instance": "{}"}
         self.bandwidth_unit = "MB"
         self.service_ids: dict[str, str | None] = dict(SERVICE_IDS)
         self.requests: list[httpx.Request] = []
@@ -58,7 +60,10 @@ class FakeRender:
                     request,
                     [(when, 0.002) for when in times],
                     "cpu",
-                    {"instance": f"{service_id}-{instance}"} if self.instance_labels else {},
+                    {
+                        field: value.format(f"{service_id}-{instance}")
+                        for field, value in self.instance_labels.items()
+                    },
                 )
                 for instance, times in self.cpu.get(service_id, {}).items()
             ]
