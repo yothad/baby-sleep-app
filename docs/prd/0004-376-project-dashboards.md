@@ -1,7 +1,7 @@
 # 0004: Project dashboards in Grafana
 
 - **Issue:** #376 · **Milestone:** Milestone 1, our family and a few friends use it ([ROADMAP](../product/ROADMAP.md)); priority not set yet
-- **Status:** slices 1 to 6 approved (20 Dec 2026) by Yotam: he answered the questions in a session and asked for this PRD to be merged and built. **Slices 7 to 11 are a draft** (22 Dec 2026, from #260): not built until Yotam approves them (open questions 2 to 6).
+- **Status:** slices 1 to 6 approved (20 Dec 2026) by Yotam: he answered the questions in a session and asked for this PRD to be merged and built. **Slices 7 to 11 approved** (22 Dec 2026, from #260) by Yotam, with the recommended answers ("Answered by Yotam, 22 Dec 2026").
 - **Flagged areas** (DEVELOPMENT.md §2): database (a new `metrics` schema and new logins) · outside services (Grafana Cloud, new; GitHub, Render and Supabase read) · settings and secrets · deploy and CI (a new scheduled workflow) · read access to production counts · for slice 11 only: the app's own database (a migration), an app route and personal data
 - **Number:** 0004, because 0003 is the task table's PRD (#374).
 
@@ -13,8 +13,8 @@ Yotam is the only user of this feature; parents and consultants never see it. Th
 - As the **owner**, I want the bugs, features, chores and analyses finished per day, so I can see what the loop delivers.
 - As the **owner**, I want each service's use by day, production and staging apart, so a free tier never runs out by surprise (rule 7).
 - As the **owner**, I want active users, new users, interactions and chat use by day on production, so I know whether the first families keep using the app.
-- As the **owner**, I want to count families and not only people, and to see how many are still logging after two weeks, so I can answer Milestone 1's exit check from a number. *(draft, slices 7 and 8)*
-- As the **owner**, I want to see which features and screens are used, and what consultants do apart from parents, so I know what to improve next. *(draft, slices 9 to 11)*
+- As the **owner**, I want to count families and not only people, and to see how many are still logging after two weeks, so I can answer Milestone 1's exit check from a number. *(slices 7 and 8)*
+- As the **owner**, I want to see which features and screens are used, and what consultants do apart from parents, so I know what to improve next. *(slices 9 to 11)*
 
 ## Decided (Yotam, 20 Dec 2026)
 - **Tool:** Grafana Cloud, free tier, stack `https://tinymonorail3193.grafana.net`, region Germany (Render and Supabase are in Frankfurt). The service account `claude-dashboards` (Editor) exists; its token is a network secret of the cloud environment `baby-sleep-app`, never in the repo.
@@ -37,7 +37,7 @@ For the whole feature; each slice's issue lists its own. "Day" here is the **UTC
 - **Given** the Grafana login, **when** it selects from any table outside `metrics`, **then** Postgres refuses; it can't write anywhere. **Given** the collector's production login (answered, 6b), **then** it is read-only and can select only the named tables and columns the counts need (ids and timestamps to count by), with no access to names, emails, chat text or any free-text field, and no new object is created in production besides the login and its one read policy. **For the counts of people (slice 5 on) this is stricter since 21 Dec:** the login gets no right on any further table; it may only call counting functions that return counts per finished day, in a schema of their own, `metrics_counts` (Yotam's answer on #402, below). Each slice that reads production lists its tables and columns under "Needs your OK" with the exact SQL for Yotam to run, and the security and privacy review checks that list. The collector's queries against production return counts per day only, never rows.
 - **Given** the app, **then** nothing changes (slices 1 to 10; slice 11 is the one exception and needs Yotam's OK first): no new route, no new app table, no change on any screen, so no new strings and no English/Hebrew or 360 px check. `APP_LOGIC.md` §15 (Operations) gets the collector and the dashboards; `docs/SETUP.md` gets Yotam's steps.
 - **Business definitions in one document:** **given** any number on any dashboard, **then** `docs/PROJECT_METRICS.md` says in plain words what it counts and where it comes from (next to `SLEEP_METRICS.md`, which does the same for sleep numbers). Yotam can change a definition there; the collector and the dashboards follow the document, and a PR that changes a metric changes the document in the same PR (the reviewer checks it).
-- **Slices 7 to 11 (draft):** their own criteria are under "Slices"; the privacy rules they share are under "Data and privacy".
+- **Slices 7 to 11:** their own criteria are under "Slices"; the privacy rules they share are under "Data and privacy".
 - **Cost:** nothing paid. Grafana stays on the free tier after its 14-day trial with no card on file; the daily job takes under 3 minutes (about 90 of the 2,000 Actions minutes a month once the repository is private again, [decision 0007](../decisions/0007-ci-minutes.md)).
 
 ## Not in this feature
@@ -58,11 +58,11 @@ Four Grafana dashboards in one folder, English only, default range 30 days: **1.
 - **Stored (staging, `metrics` schema):** daily counts and totals only, as in the privacy criterion. Nothing is stored in production.
 - **Leaves production:** counts per day, read by the collector with a read-only login. No rows, ids, emails, names, sleep times or chat text. With two or three families a count such as "2 active users" still says something about known people: that is why only Yotam's Grafana account sees it, no dashboard is shared by public link or snapshot, and the security and privacy agent reviews every slice.
 - **Who can see it:** Yotam in Grafana; anyone with staging database access, which includes the agents through the read-only Supabase MCP (answered, 7: accepted, counts only).
-- **Rules for slices 7 to 11 (draft):**
+- **Rules for slices 7 to 11:**
   - Counted inside each app database by a function in `metrics_counts`, as in slice 5. Ids are used only inside the function. The login still reads no further table.
   - Finished UTC days only, never today's.
   - Every change to those functions gets a security review, and Yotam runs the SQL again in both projects.
-  - Minimum group size: open question 3 (recommended: none for now). No production number in an issue, a PR or a screenshot.
+  - Minimum group size: none while only Yotam and the agents on staging see the numbers; at least 5 families before anyone else does (answered 22 Dec). No production number in an issue, a PR or a screenshot.
   - The demo is counted, by Yotam's answer of 21 Dec; #260 (15 Dec) wanted it left out, and the newer answer holds. Production has no demo baby. On staging the daily demo refresh makes at least one family active every day.
 - **Kept:** no automatic deletion in the first version (a few hundred small rows a month). Staging has no backups: if the staging project is lost, GitHub-based history can be rebuilt, the rest starts again (answered, 10: accepted). After an account is deleted, days older than the 35 recomputed days keep their counts, with no time limit (Yotam, 21 Dec); what must be written down before account deletion ships is #404.
 - **Secrets:** all new ones are GitHub Actions secrets or the cloud environment's network secrets, set by Yotam; none in the repo, none printed.
@@ -75,11 +75,11 @@ Four Grafana dashboards in one folder, English only, default range 30 days: **1.
 |---|---|---|
 | 1. Storage and connection (#379) | merged (#388) | – |
 | 2. Collector and code changes (#380) | merged (#392) | a clearer error for a bad connection string (#408) |
-| 3. Agent tokens (#381) | first half merged (#395): the dashboard, from the records on #344 | interactive sessions don't post their record by themselves (#394); the dashboard is empty because records with a comment footer are skipped (#419; fix in PR #420, **not merged**) |
+| 3. Agent tokens (#381) | first half merged (#395): the dashboard, from the records on #344 | interactive sessions don't post their record by themselves (#394); the fix for records with a comment footer (#419) is merged (#420) |
 | 4. Usage by service (#382) | merged (#397) | 429 refusals for staging only (#396); Render hours are empty (#410); production's login can see the times of chat answers given without a model (#405); Supabase egress (open question 1) |
-| 5. User interaction (#383) | built, **not merged** (PR #402) | the merge, then Yotam runs its SQL in both projects; the note on account deletion (#404) |
+| 5. User interaction (#383) | merged (#402) | Yotam runs its SQL in both projects; the note on account deletion (#404) |
 | 6. Grafana MCP (#384) | built, **not merged** (PR #406) | use from the nightly cycle (#407); a read-only key for the agents (#422) |
-| 7 to 11 (#425, #426, #427, #428, #429) | **draft**, from #260 | Yotam's approval of this PRD change |
+| 7 to 11 (#425, #426, #427, #428, #429) | approved, **not built**, from #260 | 7 and 8 in Milestone 1 (P2); 9 in the backlog; 10 in Milestone 7 (P3); 11 in Milestone 4 (P3) |
 
 Also open: a nightly check that nothing in Grafana is shared publicly (#409).
 
@@ -91,7 +91,7 @@ One PR each, in this order; each works on its own, lists Yotam's steps under "Ne
 5. **User interaction (screen 4):** new and active users, interactions by kind and chat use, per environment. Changed on 21 Dec (below): counting functions instead of extra columns for the production login, and the demo is counted. Done when: a synthetic database with known users and events gives the expected counts, demo accounts included.
 6. **Grafana MCP:** an `mcp-grafana` entry in `.mcp.json`, the tools agents may not call, and `docs/MCP.md`. Done when: a session lists the dashboards through it; whether agents get read-only or edit rights is asked in that PR (answered 21 Dec: read-only).
 
-**Draft slices, from #260** (22 Dec 2026; not built until Yotam approves them). All depend on slice 5. Dashboard 4 counts **people**; it can't say how many **families** use the app, because two parents of one baby are two people, and someone who only comments or asks the chatbot is active too. "Family" below means **one baby** (open question 4); "logged" means the sleep's row was created on that UTC day, whatever day the sleep was.
+**Slices from #260** (approved 22 Dec 2026). All depend on slice 5. Dashboard 4 counts **people**; it can't say how many **families** use the app, because two parents of one baby are two people, and someone who only comments or asks the chatbot is active too. "Family" below means **one baby** (answered 22 Dec); "logged" means the sleep's row was created on that UTC day, whatever day the sleep was.
 
 7. **Active families and sleeps per family** (#425): per UTC day and environment.
    - **Active families:** babies with at least one sleep logged that day; and the same over the 7 days ending that day, each baby counted once.
@@ -111,32 +111,16 @@ One PR each, in this order; each works on its own, lists Yotam's steps under "Ne
     - Comments are the only thing a consultant writes on a baby they follow: they can't log sleeps or use the chatbot (inviting parents and changing their own end date aren't counted). Reading isn't recorded, so a consultant who only reads shows as no activity.
     - **Given** a comment by a parent and one by a consultant on the same baby, **then** the day shows 1 and 1; a consultant whose access has ended still counts as a consultant; **given** an author who is no longer in the family or whose account is deleted, **then** the comment is counted as `other`.
 11. **Which screens are opened** (#429): the one slice that changes the app, because the app records nothing about what people look at.
-    - **Recommended form (open question 6):** one total per UTC day and screen, from a fixed list of screen names. No person, baby, role or time of day is stored.
+    - **Form (answered 22 Dec):** one total per UTC day and screen, from a fixed list of screen names. No person, baby, role or time of day is stored.
     - **Given** a signed-in person who opens Trends twice, **then** that day's `trends` total goes up by 2, and nothing stored says who it was; **given** a name that isn't on the list, **then** the server refuses it; **given** no connection, or an error from the server, **then** the screen opens as usual and that opening isn't counted.
     - The privacy policy (#40) says that screen openings are counted, before this reaches production.
 
 ## Open questions
-Question 1 is about slice 4. Questions 2 to 6 decide slices 7 to 11.
+Question 1 is about slice 4.
 
 1. **Supabase egress on screen 3** (moved here from #259, closed 20 Dec 2026 as covered by this feature). Egress is the free limit most likely to run out first (5 GB a month), and today screen 3 only links to Supabase's usage page (answer 5). Can a Supabase token limited to the **production project** with **Usage analytics: read only** read egress (and API requests), or does egress need an organization-level permission? Supabase bills per organization, so an organization token would see more than this app.
    - **Recommended:** Yotam checks once, when he makes the token, which numbers the project-only permission gives. If it gives egress, the daily collector reads it with the other screen-3 numbers, against `SUPABASE_EGRESS_GB_PER_MONTH` in `tuning.py`, as a new Actions secret named in slice 4's PR. If it doesn't, egress stays a link (as now); no organization-level token.
    - Other option: allow an organization-level read-only token for egress.
-2. **Who builds slices 7 to 11, and when?** #260 said "not for the agent loop: Yotam wants to do this analysis himself with Claude" (his data science work) and "backlog for now (Yotam decides when)". On 22 Dec Yotam asked for its content here and for tasks. He didn't say that either of those changed.
-   - **Recommended:** the agents build the counting and the charts, like slices 1 to 6; Yotam does the analysis on the stored counts himself (Grafana, or a notebook on staging's `metrics`). Slices 7 and 8 go in Milestone 1, because they answer its exit checks; the others wait.
-   - Other options: Yotam builds all of it with Claude, and the agents stay out; or everything stays in the backlog.
-3. **A minimum group size before a number is shown?** #260 suggested at least 5 families, so that nobody can be singled out. There are two or three families now, so a minimum of 5 would hide every number.
-   - **Recommended:** no minimum while only Yotam and the agents on staging see the numbers, as already accepted for the counts of people. A minimum of 5 families applies before any of these numbers is shown to anyone else or published.
-   - Other options: a minimum of 5 now (the charts stay empty until there are 5 families), or a smaller one, such as 2.
-4. **What is a family, and when do its two weeks start?** The app has no "family" record, only babies and their members.
-   - **Recommended:** one baby is one family, and the two weeks start when its first parent joins. Simple to check; a family with two babies counts as two.
-   - Other options: babies that share a parent are one family; or the two weeks start with the first logged sleep (then a family that never logs isn't counted at all, and week 1 is always met).
-5. **May the counting functions read the table of family members?** Slice 5's functions don't. Slices 8 (when the first parent joined) and 10 (parent or consultant) need it. The decision on counting functions (0022, in PR #402) says to look again when they need another table.
-   - **Recommended:** yes, inside the functions only: the login still reads no such table, and only counts come out.
-   - Other option: no. Then slice 10 isn't built, and slice 8 starts the two weeks when the baby was added (wrong for a family a consultant adds before the parent joins).
-6. **Should the app record which screens are opened?** It would be the first record of what people look at, not only what they write.
-   - **Recommended:** yes, later, as daily totals per screen with nothing about the person; first slice 9, which needs no change to the app, and the line in the privacy policy (#40).
-   - Other options: record who opened what (it could say how many people use a screen, but it is personal data that must be protected and deleted with the account); or don't record it.
-
 Earlier: the last question (review rounds when the comments and the round numbers written in them disagree, as on #372: "round 1" then "Round 3" in two comments) was left unanswered when Yotam asked for the merge, so the recommended rule applies until he says otherwise: count the comments that are there (2 on #372).
 
 ## Answered by Yotam, 20 Dec 2026
@@ -156,9 +140,17 @@ Earlier: the last question (review rounds when the comments and the round number
 9. **Days and run time:** UTC days everywhere; the collector runs at about 06:10 UTC, after the nightly cycle has posted its record.
 10. **History lives on staging, with no backup:** accepted. The daily demo refresh already keeps the free staging project from pausing.
 
+## Answered by Yotam, 22 Dec 2026
+He approved slices 7 to 11 with the recommended option of each question.
+1. **Who builds them, and when?** The agents build the counting and the charts, like slices 1 to 6; Yotam does the analysis on the stored counts himself (Grafana, or a notebook on staging's `metrics`). This replaces "not for the agent loop" and "backlog for now" from #260. Slices 7 and 8 are in Milestone 1, because they answer its exit check; the others wait.
+2. **A minimum group size?** None while only Yotam and the agents on staging see the numbers: with two or three families, the 5 that #260 suggested would hide every number. At least 5 families before any of these numbers is shown to anyone else or published.
+3. **What is a family, and when do its two weeks start?** One baby is one family (the app has no "family" record), so a family with two babies counts as two. The two weeks start when its first parent joins.
+4. **May the counting functions read the table of family members?** Yes, inside the functions only: the login still reads no such table, and only counts come out. Slices 8 (when the first parent joined) and 10 (parent or consultant) need it.
+5. **Should the app record which screens are opened?** Yes, later: one total per day and screen, with nothing about the person. First slice 9, which needs no change to the app, and the line in the privacy policy (#40).
+
 ## Changed by Yotam's answers, 21 and 22 Dec 2026
-Slices 5 and 6 aren't merged yet. These answers are built in their PRs, except where an issue is named: that part is still to do.
-- **Counts of people come from counting functions (#402; replaces 6b for slice 5).** Functions in production and staging return only daily counts of finished UTC days. The login may call them and gets no right on any further table. A change of a definition means Yotam runs the SQL again. The decision record, 0022, comes with that PR.
+Slice 6 isn't merged yet (PR #406). These answers are built in the PRs of slices 5 and 6, except where an issue is named: that part is still to do.
+- **Counts of people come from counting functions (#402; replaces 6b for slice 5).** Functions in production and staging return only daily counts of finished UTC days. The login may call them and gets no right on any further table. A change of a definition means Yotam runs the SQL again. The decision record is 0022.
 - **The demo is counted (#402; replaces "demo babies aren't counted").** People testing on staging do real things there. A sleep logged by hand on Demo Baby is still not counted, because the daily refresh deletes it first; whether to change that is asked in #402.
 - **An `emergency` chat answer is counted as an ordinary `chat` answer (#402),** so the word is never stored. The number can still be worked out by subtracting the LLM calls; accepted.
 - **Counts from before an account was deleted are kept, with no time limit (#402).** See #404.
@@ -170,6 +162,7 @@ Two weeks after slice 5: the collector has run every day without a hand, Yotam o
 For slices 7 and 8: Yotam ticks (or doesn't tick) Milestone 1's "still logging after 2 weeks" from the dashboard, without a query on production.
 
 ## Change log
+- 22 Dec 2026: slices 7 to 11 approved, with the recommended answers (Yotam).
 - 22 Dec 2026: brought up to date with what was built and with Yotam's answers of 21 and 22 Dec; draft slices 7 to 11 and open questions 2 to 6 added from #260 (usage analytics), at Yotam's request.
 - 20 Dec 2026: open question 1 added, Supabase egress on screen 3, moved from #259 (closed as covered by this feature).
 - 20 Dec 2026: approved; Yotam asked in the session for the merge and for the slices to be built. Review rounds are counted from the comments (the recommended rule; he left that question unanswered).
