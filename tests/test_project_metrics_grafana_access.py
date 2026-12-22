@@ -137,6 +137,7 @@ def test_policies_made_by_hand_are_accepted(admin: psycopg.Connection, logins: L
         "FOR SELECT TO CURRENT_USER USING (true)",
         "FOR SELECT USING (false)",
         "FOR DELETE USING (true)",
+        "AS RESTRICTIVE FOR SELECT USING (true)",
     ],
 )
 def test_a_policy_of_that_name_that_shows_grafana_nothing_is_replaced(
@@ -157,6 +158,7 @@ def test_a_hidden_table_the_collector_cannot_repair_is_named(
     and still repairs its own tables. With row level security off, nothing is hidden."""
     fill_and_hide(admin, logins)
     admin.execute(f"CREATE TABLE {METRICS_SCHEMA}.a_foreign (day date)")
+    admin.execute(f"GRANT SELECT ON {METRICS_SCHEMA}.a_foreign TO {logins.grafana}")
     with logins.connect(logins.collector) as conn:
         assert grafana_read_problem(conn, logins.grafana) is None  # row level security off
         admin.execute(f"ALTER TABLE {METRICS_SCHEMA}.a_foreign ENABLE ROW LEVEL SECURITY")
@@ -165,6 +167,49 @@ def test_a_hidden_table_the_collector_cannot_repair_is_named(
         assert "metrics.a_foreign" in problem and "code_changes" not in problem
         admin.execute(f"CREATE POLICY anyone ON {METRICS_SCHEMA}.a_foreign USING (true)")
         assert grafana_read_problem(conn, logins.grafana) is None  # a policy for PUBLIC counts
+
+
+def test_a_table_grafana_has_no_select_right_on_is_named(
+    admin: psycopg.Connection, logins: Logins
+) -> None:
+    """The collector only reports it: a right that was taken away is a person's to give back."""
+    fill_and_hide(admin, logins)
+    admin.execute(f"REVOKE SELECT ON {METRICS_SCHEMA}.code_changes FROM {logins.grafana}")
+    with logins.connect(logins.collector) as conn:
+        assert grafana_read_problem(conn, logins.grafana) == (
+            "Grafana has no SELECT right on 'metrics.code_changes'; "
+            "see docs/SETUP.md, Empty dashboards"
+        )
+        admin.execute(f"GRANT SELECT ON {METRICS_SCHEMA}.code_changes TO {logins.grafana}")
+        assert grafana_read_problem(conn, logins.grafana) is None
+
+
+def test_a_table_name_cannot_start_a_line_in_the_public_log(
+    admin: psycopg.Connection, logins: Logins
+) -> None:
+    """GitHub Actions obeys a log line that starts with ``::error::``."""
+    admin.execute(f'CREATE TABLE {METRICS_SCHEMA}."x\n::error::y\r::z" (day date)')
+    admin.execute(f'ALTER TABLE {METRICS_SCHEMA}."x\n::error::y\r::z" ENABLE ROW LEVEL SECURITY')
+    with logins.connect(logins.collector) as conn:
+        problem = grafana_read_problem(conn, logins.grafana)
+    assert problem is not None and "::error::y" in problem
+    assert len(problem.splitlines()) == 1
+
+
+def test_a_table_that_cannot_be_changed_is_named_and_the_ones_after_it_are_repaired(
+    admin: psycopg.Connection, logins: Logins
+) -> None:
+    fill_and_hide(admin, logins)
+    first, *others = tables(admin)
+    with logins.connect(logins.collector) as conn, logins.connect(logins.grafana) as reader:
+        conn.execute("SET lock_timeout = '100ms'")
+        with reader.transaction():
+            reader.execute(f"SELECT FROM {METRICS_SCHEMA}.{first}")  # holds a lock on it
+            problem = grafana_read_problem(conn, logins.grafana)
+        assert problem is not None
+        assert f"the policy of 'metrics.{first}' failed (LockNotAvailable)" in problem
+        assert {row[1] for row in policies(admin)} == {f"{METRICS_SCHEMA}.{t}" for t in others}
+        assert grafana_read_problem(conn, logins.grafana) is None  # the next run
 
 
 def test_a_database_without_grafanas_login_has_nothing_to_check(admin: psycopg.Connection) -> None:
