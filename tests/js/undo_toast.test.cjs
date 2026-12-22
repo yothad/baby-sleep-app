@@ -168,7 +168,7 @@ function sandbox() {
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     // Today's bars (#311) have their own tests (today_bars.test.cjs, e2e/test_today.py).
     loadTodayBars() {}, drawTodayBars() {},
-    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`,
+    fmtTime: (iso) => iso, sinceText: (iso) => `since(${iso})`, bigIcon: (name) => `icon:${name}`,
     fmtDay: (iso) => iso, fmtDur: (m) => `${m}m`, isParent: () => true, loadThread: async () => {},
     sleepTagsText: () => null, // the where/how text (#21) has its own test
     busy: (btn, on) => { if (btn) btn.disabled = on; },

@@ -260,7 +260,7 @@ function sandbox({ store = null, userId = null } = {}) {
     // Today's bars (#311) have their own tests (today_bars.test.cjs, e2e/test_today.py).
     loadTodayBars() {}, drawTodayBars() {},
     fmtSleepDay: (d) => `sleepDay(${d})`,
-    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`, fmtDay: (iso) => `day(${iso})`,
+    fmtTime: (iso) => iso, sinceText: (iso) => `since(${iso})`, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`, fmtDay: (iso) => `day(${iso})`,
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
     fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
