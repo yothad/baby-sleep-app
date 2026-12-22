@@ -21,7 +21,7 @@ Option 1. What the login can reach holds no user, baby or text, and Yotam accept
 - Sharing is turned off in Grafana before the production secret is added; nothing in the code checks it.
 
 ## Consequences
-- [PROJECT_METRICS.md](../PROJECT_METRICS.md#usage-by-service-dashboard-3) and `src/baby_sleep/project_metrics/reader_production.sql` carry the exact grant; any wider grant is a new question for Yotam.
+- [PROJECT_METRICS.md](../PROJECT_METRICS.md#usage-by-service-dashboard-3) and `src/baby_sleep/project_metrics/reader_production.sql` carry the exact grant; any wider grant is a new question for Yotam. (Asked for the counts of people in #402: the answer was no wider grant, counting functions instead, [decision 0022](0022-people-counts-through-counting-functions.md).)
 - Agents never write a workflow that uses the production secret for anything but the collector.
 
 ## When to revisit

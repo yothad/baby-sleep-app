@@ -31,10 +31,10 @@
 --     asking again and again would show the time of each event.
 --   * the right to call them, for `metrics_reader` ONLY: taken from PUBLIC (every login,
 --     and so Supabase's `anon` and `authenticated`), and from those roles by name.
--- The login gets NO right on any table for this: no column of `users`, `babies`,
--- `sleep_sessions`, `comments`, `chat_messages` or `baby_members`, and no policy. User and
--- baby ids are used only inside the functions; what comes out is a finished day, a step
--- name from a short list of shapes, and numbers.
+-- The login gets NO right on any table for this: no column of `users`, `sleep_sessions`,
+-- `comments` or `chat_messages` (the tables the functions read, with `llm_calls`), and no
+-- policy. User ids are used only inside the functions; what comes out is a finished day,
+-- a step name from a short list of shapes, and numbers.
 --
 -- Changing a definition (docs/PROJECT_METRICS.md, "User interaction") means changing this
 -- file, raising the number in version() and COUNTS_VERSION in app_interaction.py, and
@@ -56,11 +56,11 @@ CREATE FUNCTION metrics_counts.version() RETURNS pg_catalog.int4
 -- One line of counts per UTC day from first_day to last_day, days with nothing included;
 -- never today (UTC) or later. More than 100 days, or a date that isn't a real day
 -- (`infinity`), is refused.
---   events       every sleep row, comment and chat question, with who created it and
---                whether its baby is the demo baby;
---   demo_people  the members of a demo baby: the demo accounts;
---   counted      the events of the days asked (and the 6 days before, for the 7-day
---                count), demo babies left out; a demo account counts as nobody.
+--   counted      every sleep row, comment and chat question of the days asked (and of
+--                the 6 days before, for the 7-day count), with who created it.
+-- THE DEMO IS COUNTED like everything else (Yotam's answer on #402, 21 Dec 2026): a demo
+-- baby's sleeps, comments and chat count, and its accounts are sign-ups and people. So
+-- the functions read neither `babies` nor `baby_members`.
 -- A day is the UTC calendar day of `created_at`, not the sleep day.
 CREATE FUNCTION metrics_counts.interaction_daily(
         first_day pg_catalog.date, last_day pg_catalog.date)
@@ -97,46 +97,33 @@ BEGIN
     -- The app's tables have row level security on with no policy. Their owner reads them
     -- all the same; anyone else would read NO row and get no error, and every count
     -- would be a quiet zero. So refuse to count rather than return zeros.
-    IF pg_catalog.row_security_active('public.users') OR pg_catalog.row_security_active('public.babies')
-       OR pg_catalog.row_security_active('public.baby_members')
+    IF pg_catalog.row_security_active('public.users')
        OR pg_catalog.row_security_active('public.sleep_sessions')
        OR pg_catalog.row_security_active('public.comments')
        OR pg_catalog.row_security_active('public.chat_messages') THEN
         RAISE EXCEPTION 'metrics_counts: row level security hides the app tables from the owner of this function';
     END IF;
     RETURN QUERY
-    WITH events AS (
-        SELECT 'sleep' AS kind, s.created_at, s.created_by_id AS person, b.is_demo
-        FROM public.sleep_sessions s JOIN public.babies b ON b.id = s.baby_id
+    WITH counted AS (
+        SELECT 'sleep' AS kind,
+               (s.created_at AT TIME ZONE 'UTC')::pg_catalog.date AS day,
+               s.created_by_id AS person
+        FROM public.sleep_sessions s
         WHERE s.created_at >= v_since AND s.created_at < v_until
         UNION ALL
-        SELECT 'comment', c.created_at, c.author_id, b.is_demo
-        FROM public.comments c JOIN public.babies b ON b.id = c.baby_id
+        SELECT 'comment', (c.created_at AT TIME ZONE 'UTC')::pg_catalog.date, c.author_id
+        FROM public.comments c
         WHERE c.created_at >= v_since AND c.created_at < v_until
         UNION ALL
-        SELECT 'question', m.created_at, m.user_id, b.is_demo
-        FROM public.chat_messages m JOIN public.babies b ON b.id = m.baby_id
+        SELECT 'question', (m.created_at AT TIME ZONE 'UTC')::pg_catalog.date, m.user_id
+        FROM public.chat_messages m
         WHERE m.role = 'user' AND m.created_at >= v_since AND m.created_at < v_until
-    ),
-    demo_people AS (
-        SELECT DISTINCT bm.user_id AS person
-        FROM public.baby_members bm JOIN public.babies b ON b.id = bm.baby_id
-        WHERE b.is_demo
-    ),
-    counted AS (
-        SELECT e.kind,
-               (e.created_at AT TIME ZONE 'UTC')::pg_catalog.date AS day,
-               CASE WHEN e.person IN (SELECT d.person FROM demo_people d) THEN NULL
-                    ELSE e.person END AS person
-        FROM events e
-        WHERE NOT e.is_demo
     ),
     signups AS (
         SELECT (u.created_at AT TIME ZONE 'UTC')::pg_catalog.date AS day, count(*) AS people
         FROM public.users u
         WHERE u.auth_id IS NOT NULL
           AND u.created_at >= v_since AND u.created_at < v_until
-          AND u.id NOT IN (SELECT d.person FROM demo_people d)
         GROUP BY 1
     ),
     days AS (
@@ -161,7 +148,7 @@ END
 $function$;
 
 -- Chat answers per UTC day and step (`llm_calls.step`). An answer whose baby was deleted
--- since (the link is empty) still counts; an answer about a demo baby doesn't.
+-- since (the link is empty) still counts, and so does an answer about a demo baby.
 -- Two values never leave as they are:
 --   * `emergency` (the chatbot's reply to a question that matched its emergency rules) is
 --     counted under `chat`, so the word is never returned or stored: with two or three
@@ -169,7 +156,7 @@ $function$;
 --     family. THIS DOES NOT HIDE THE NUMBER: an emergency reply uses no LLM, and #382
 --     stores the LLM calls per day, so "chat answers minus LLM calls" of a day is its
 --     "emergency answers, or answers given when every provider failed". No folding can
---     hide that; it only keeps the label out (docs/PROJECT_METRICS.md, question in #402);
+--     hide that; it only keeps the label out (accepted by Yotam: docs/decisions/0022);
 --   * a step that hasn't the shape of a short label is counted under `other`, so no text
 --     comes out of this function.
 CREATE FUNCTION metrics_counts.chat_answers(
@@ -192,7 +179,7 @@ BEGIN
     END IF;
     v_since := (first_day::pg_catalog.timestamp AT TIME ZONE 'UTC');
     v_until := ((LEAST(last_day, v_yesterday) + 1)::pg_catalog.timestamp AT TIME ZONE 'UTC');
-    IF pg_catalog.row_security_active('public.llm_calls') OR pg_catalog.row_security_active('public.babies') THEN
+    IF pg_catalog.row_security_active('public.llm_calls') THEN
         RAISE EXCEPTION 'metrics_counts: row level security hides the app tables from the owner of this function';
     END IF;
     RETURN QUERY
@@ -202,9 +189,8 @@ BEGIN
                     THEN c.step::pg_catalog.text
                 ELSE 'other' END,
            count(*)
-    FROM public.llm_calls c LEFT JOIN public.babies b ON b.id = c.baby_id
+    FROM public.llm_calls c
     WHERE c.created_at >= v_since AND c.created_at < v_until
-      AND NOT COALESCE(b.is_demo, false)
     GROUP BY 1, 2
     ORDER BY 1, 2;
 END

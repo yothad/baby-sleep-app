@@ -299,26 +299,28 @@ def test_a_day_is_the_utc_day_not_the_sleep_day(world: World) -> None:
 
 
 @needs_postgres
-def test_a_demo_baby_is_in_no_count_and_the_demo_accounts_are_nobody(world: World) -> None:
+def test_a_demo_baby_and_its_accounts_are_counted_like_any_other(world: World) -> None:
+    """Yotam's answer on #402 (21 Dec 2026), which departs from issue #383's point 5:
+    people testing on staging do real things with the demo, and he wants them counted.
+
+    Given a demo baby with its two accounts and a family next to it, when the demo parent
+    logs a sleep, writes a comment and asks the chatbot, then all of it counts: both demo
+    accounts are new sign-ups, the demo parent is an active person and a person who
+    asked, and its sleep, comment, question and chat answer are in the numbers."""
     day = days_ago(2)
     demo_baby, baby = world.baby(demo=True), world.baby()
     demo_parent, demo_consultant, parent = (world.person(day) for _ in range(3))
     world.member(demo_baby, demo_parent)
     world.member(demo_baby, demo_consultant, Role.CONSULTANT)  # never writes anything
     world.member(baby, parent)
+    world.sleep(baby, parent, at(day, 11))
+    assert world.counts(day) == (3, 1, 1, 1, 0, 0, 0)  # the family alone is active so far
     world.sleep(demo_baby, demo_parent, at(day, 8))
     world.comment(demo_baby, demo_parent, at(day, 9))
     world.question(demo_baby, demo_parent, at(day, 10))
-    world.sleep(baby, parent, at(day, 11))
-    # Only the real family: one sign-up, one active person, one sleep. The demo's two
-    # accounts are neither new nor active, and nothing on the demo baby is counted.
-    assert world.counts(day) == (1, 1, 1, 1, 0, 0, 0)
-    assert world.answers(day, day) == []
-    # A demo account that writes on a real baby: the row is an interaction, the account
-    # still isn't a person.
-    world.member(baby, demo_parent)
-    world.comment(baby, demo_parent, at(day, 12))
-    assert world.counts(day) == (1, 1, 1, 1, 1, 0, 0)
+    #                          new, active, 7d, sleeps, comments, questions, askers
+    assert world.counts(day) == (3, 2, 2, 2, 1, 1, 1)
+    assert world.answers(day, day) == [(day, "chat", 1)]
 
 
 @needs_postgres
@@ -410,15 +412,13 @@ def test_a_row_whose_counts_of_people_contradict_each_other_is_refused() -> None
 
 @pytest.fixture
 def family(world: World) -> World:
-    """A small known history: two real people, one family, a demo baby next to it."""
+    """A small known history: one family, a parent and a consultant, and an invited
+    person who never signed in."""
     parent, consultant = world.person(days_ago(3)), world.person(days_ago(2))
     world.person(days_ago(2), signed_in=False)
-    baby, demo_baby, demo_parent = world.baby(), world.baby(demo=True), world.person(days_ago(3))
+    baby = world.baby()
     world.member(baby, parent)
     world.member(baby, consultant, Role.CONSULTANT)
-    world.member(demo_baby, demo_parent)
-    world.sleep(demo_baby, demo_parent, at(days_ago(3)))
-    world.question(demo_baby, demo_parent, at(days_ago(1)))
     world.sleep(baby, parent, at(days_ago(3), 8))
     world.sleep(baby, parent, at(days_ago(2), 8))
     world.comment(baby, consultant, at(days_ago(2), 9))
@@ -634,12 +634,14 @@ def test_functions_of_another_version_fail_and_keep_the_rows(
     ("hidden", "failed"),
     [
         ("users", [True, False]),
-        ("baby_members", [True, False]),
         ("sleep_sessions", [True, False]),
         ("comments", [True, False]),
         ("chat_messages", [True, False]),
         ("llm_calls", [False, True]),
-        ("babies", [True, True]),
+        # Not read by the functions (the demo is counted like anything else, so they
+        # need neither table): hiding these changes nothing.
+        ("babies", [False, False]),
+        ("baby_members", [False, False]),
     ],
 )
 def test_functions_whose_owner_cannot_see_the_rows_refuse_instead_of_counting_zero(
@@ -1252,9 +1254,10 @@ def test_the_counts_sql_gives_no_right_on_any_table() -> None:
     # Every table the functions read is named with its schema.
     read = set(re.findall(r"(?:FROM|JOIN) (\w+\.\w+|\w+) \w", body))
     assert {name for name in read if name.startswith("public.")} == {
-        "public.users", "public.babies", "public.baby_members", "public.sleep_sessions",
-        "public.comments", "public.chat_messages", "public.llm_calls",
+        "public.users", "public.sleep_sessions", "public.comments", "public.chat_messages",
+        "public.llm_calls",
     }  # fmt: skip
+    assert "is_demo" not in body  # the demo is counted like anything else (#402)
     # Nothing a function returns could carry an id, a time or free text.
     for selected in ("email", "display_name", "content", "body", "start_at", "notes", "summary"):
         assert selected not in body

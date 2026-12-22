@@ -14,7 +14,7 @@ return one line of counts per finished UTC day (never today's, so that asking ag
 again can't show when each event happened). The collector's read-only login (``metrics_reader``,
 ``app_usage.AppDatabase``) may call them and has **no right on the tables they read**:
 it can't read a user, a baby, a sleep row, a comment or a chat message, whatever SQL it
-is given. User and baby ids exist only inside the functions.
+is given. User ids exist only inside the functions.
 
 The counting rules therefore live in ``reader_counts.sql``, not here. This module calls
 the functions with two dates, checks they are the version it expects (``COUNTS_VERSION``),

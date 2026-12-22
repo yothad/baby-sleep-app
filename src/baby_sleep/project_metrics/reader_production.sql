@@ -18,7 +18,7 @@
 --      finished UTC day (new sign-ups, active people, sleeps logged, comments, chat questions,
 --      chat answers by step), and the right to call them for this login only. They run
 --      with their owner's rights, so the login needs, and gets, no right on `users`,
---      `babies`, `sleep_sessions`, `comments`, `chat_messages` or `baby_members`.
+--      `sleep_sessions`, `comments` or `chat_messages`.
 -- It creates no table and no view. The daily collector asks this login for totals per
 -- day and model, never for rows (src/baby_sleep/services/usage.py, `llm_use_by_model`),
 -- and calls the counting functions (src/baby_sleep/project_metrics/app_interaction.py).

@@ -33,3 +33,4 @@ One file per decision that should still be understood six months from now: a pro
 | [0019](0019-do-first-label.md) | 2026-12-20 | process | Issues labelled `do-first` start the next cycle; Yotam sets the label from the task table |
 | [0020](0020-agents-see-production-counts.md) | 2026-12-20 | app | Agents may see production's daily counts, through staging's `metrics` schema |
 | [0021](0021-production-login-reach-and-secrets.md) | 2026-12-21 | app | The production metrics login reads four columns of `llm_calls` row by row; its secret is a repository secret |
+| [0022](0022-people-counts-through-counting-functions.md) | 2026-12-21 | app | Production's counts of people come from counting functions that return daily counts only; the emergency label is folded; the demo is counted |

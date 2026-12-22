@@ -273,7 +273,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Active people: that day, and in the 7 days ending that day",
-      "description": "Distinct people who did at least one of: logged a sleep, wrote a comment, asked the chatbot. Per UTC day, and counted once over the 7 UTC days ending that day. Demo babies and the demo accounts are left out. With two or three families these numbers describe known people: don't share this screen.",
+      "description": "Distinct people who did at least one of: logged a sleep, wrote a comment, asked the chatbot. Per UTC day, and counted once over the 7 UTC days ending that day. On staging the demo baby and its accounts are counted like any other, and the daily demo refresh logs the demo's sleeps: staging shows at least 1 active person every day. With two or three families these numbers describe known people: don't share this screen.",
       "gridPos": {
         "h": 9,
         "w": 12,
