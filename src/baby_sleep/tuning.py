@@ -98,11 +98,13 @@ NOTES_MAX = 2000
 # Safe range: 50 to 500; keep it below IMPORT_MAX_FILE_ROWS. Higher means longer saves.
 BULK_MAX_ROWS = 200
 
-# A sleep longer than this is flagged "Is this right?" before it is saved, on the "Add
-# several" form and in the preview of an uploaded file. It catches a typo such as 14:30 →
-# 14:15 (meant 15:15), which the form's next-morning rule would read as a 23 h 45 min sleep.
-# A warning, not a block: the parent can save it as it is. The app's form uses the same
-# number (BULK_LONG_MIN in static/app.js; tests/test_import_screen.py keeps them equal).
+# A sleep longer than this is flagged "Is this right?" before it is saved: on the "Add
+# several" form, in the preview of an uploaded file, and on the Add / Edit sheet (#236). It
+# catches a typo such as 14:30 → 14:15 (meant 15:15), which the form's next-morning rule would
+# read as a 23 h 45 min sleep, and a wrong day or year in the sheet's picker (a 34 h or a
+# year-long sleep). A warning, not a block: the parent can save it as it is, and the server
+# has no maximum. The app's forms use the same number (BULK_LONG_MIN in static/app.js;
+# tests/test_import_screen.py keeps them equal).
 # Unit: minutes. Safe range: about 14 to 20 hours. Lower flags real long nights; higher
 # misses more typos.
 BULK_LONG_SLEEP_MIN = 16 * 60

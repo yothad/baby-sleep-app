@@ -23,7 +23,7 @@ const vm = require("node:vm");
 
 const PHONE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const { topLevel, constLine, helpers } = require("./helpers.cjs");
+const { topLevel, constLine, helpers, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),
@@ -35,7 +35,10 @@ const CODE = [
   constLine("when"),
   constLine("ALREADY_ANSWERED"),
   ...["openManual", "onSaveManual", "logChanged", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen",
-    "openReview", "answerReview"].map(topLevel),
+    "openReview", "answerReview", "longSleepQuestion"].map(topLevel),
+  // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
+  "let manualLongOk = null;",
+  constLine("BULK_LONG_MIN"),
 ].join("\n");
 
 function input(name) {
@@ -54,7 +57,7 @@ function sandbox(babyTz, nowMs) {
     "manual-form": { start_at: input("start_at"), end_at: input("end_at"), notes: input("notes") },
     "when-form": { at: input("at") },
   };
-  const $ = (id) => forms[id] || (els[id] ||= { id, hidden: false, textContent: "", innerHTML: "", open: false,
+  const $ = (id) => forms[id] || (els[id] ||= { id, hidden: false, textContent: "", innerHTML: "", open: false, classList: fakeClassList(),
     showModal() { this.open = true; }, close() { this.open = false; },
     querySelectorAll() { return []; } });
   const calls = [];

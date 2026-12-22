@@ -3484,6 +3484,9 @@ async function onReopenSleep() {
 
 // ---------------- manual add / edit ----------------
 let editing = null;
+// The times ("start end", as sent) of a sleep over 16 h the sheet has just asked about (#236):
+// the next Save with these same times saves it. Forgotten when the sheet opens again.
+let manualLongOk = null;
 /** The Add / Edit sheet. ``entry``: the sleep to edit, or null to add one. ``prompt``: a
  *  "missing_night" / "forgot_sleep" question (#30) whose "Add it" opened the sheet: its title,
  *  the server's suggested times, and saving through the question's endpoint. */
@@ -3496,6 +3499,8 @@ function openManual(entry = null, prompt = null) {
   $("manual-delete").hidden = !entry;
   $("manual-several").hidden = Boolean(entry || prompt); // "Add several" is for adding only (#38)
   $("manual-error").textContent = "";
+  $("manual-error").classList.toggle("is-warning", false);
+  manualLongOk = null;
   const end = entry ? new Date(entry.end_at) : prompt?.suggested_end ? new Date(prompt.suggested_end) : new Date();
   const start = entry ? new Date(entry.start_at) : prompt?.suggested_start ? new Date(prompt.suggested_start) : new Date(end - 60 * 6e4);
   // On the baby's clock, like the log (#12).
@@ -3512,6 +3517,7 @@ async function onSaveManual(ev) {
   const f = ev.target;
   const err = $("manual-error");
   err.textContent = "";
+  err.classList.toggle("is-warning", false); // red again, unless it is only the question below
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
   // tooltips. The server keeps its own checks (the future by its clock, overlaps); their
@@ -3537,6 +3543,21 @@ async function onSaveManual(ev) {
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
   if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(wakeBeforeStartKey(f.start_at.value, f.end_at.value)); return; }
+  // Over 16 h is most likely a wrong day or year in the picker (#236): ask first, as Add several
+  // does, and save on the next Save with the same times. An edit that keeps the sleep's own
+  // times (a note, the tags) doesn't ask: that length is already in the log.
+  const timesKey = `${body.start_at} ${body.end_at}`;
+  const sameTimes = editing && body.start_at === editing.start_at && body.end_at === editing.end_at;
+  const question = sameTimes ? null : longSleepQuestion(Date.parse(body.start_at), Date.parse(body.end_at));
+  if (question && manualLongOk !== timesKey) {
+    manualLongOk = timesKey;
+    // A question, not an error: amber, like Add several's (#164).
+    err.textContent = `${question} ${t("manual.err.checkLong")}`;
+    err.classList.toggle("is-warning", true);
+    // The sheet is taller than a phone: the line sits under the note, behind the sticky Save.
+    err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    return;
+  }
   logChanged();
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
@@ -3568,11 +3589,19 @@ function onDeleteManual() {
 
 /** The most rows one save may carry: BULK_MAX_ROWS in schemas.py (tests keep them equal). */
 const BULK_MAX_ROWS = 200;
-/** A row longer than this (minutes) is flagged before sending: "14:30 → 14:15" typed for
- *  15:15 would otherwise become a 23 h 45 min sleep (the next-morning rule). It is a warning,
- *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night.
- *  BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines (tests keep them equal). */
+/** A sleep longer than this (minutes) is questioned before sending, on Add several and on the
+ *  Add / Edit sheet (#236): "14:30 → 14:15" typed for 15:15 would otherwise become a 23 h 45 min
+ *  sleep (the next-morning rule), and a wrong day or year in the sheet's picker a 34 h or a
+ *  year-long one. It is a warning, not a block: saving again saves it as it is. 16 h is longer
+ *  than any real night. BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines
+ *  (tests keep them equal). */
 const BULK_LONG_MIN = 16 * 60;
+/** "Is this right? 34h 00m asleep." for a sleep from startMs to endMs longer than
+ *  BULK_LONG_MIN, else null. The one check Add several and the Add / Edit sheet share (#236). */
+function longSleepQuestion(startMs, endMs) {
+  const minutes = (endMs - startMs) / 6e4;
+  return minutes > BULK_LONG_MIN ? t("bulk.warn.long", { dur: fmtDur(minutes) }) : null;
+}
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
@@ -3701,9 +3730,9 @@ function bulkFlagLongRows(body, sent) {
   let flagged = 0;
   body.rows.forEach((r, n) => {
     const row = bulk.rows[sent[n]];
-    const minutes = (Date.parse(r.end_at) - Date.parse(r.start_at)) / 6e4;
-    if (minutes <= BULK_LONG_MIN || row.longOk === bulkTimesKey(row)) return;
-    row.warning = t("bulk.warn.long", { dur: fmtDur(minutes) });
+    const question = longSleepQuestion(Date.parse(r.start_at), Date.parse(r.end_at));
+    if (!question || row.longOk === bulkTimesKey(row)) return;
+    row.warning = question;
     row.longOk = bulkTimesKey(row); // the next Save all with the same times saves it
     flagged++;
   });
