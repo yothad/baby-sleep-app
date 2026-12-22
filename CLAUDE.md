@@ -28,6 +28,7 @@ TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)  # local throwaway Postgres (cloud sessions have it)
 uv run pytest -n auto                     # ...then the final full check, once before a PR is marked ready
 uv run alembic upgrade head ; uv run alembic check
+python3 scripts/check_sw_cache_bump.py origin/dev  # before ready: a static/ change bumps CACHE in sw.js (#248, CI checks it too)
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
 uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
 uv run baby-sleep usage                   # free-tier use vs limits (read-only; real numbers need the production settings)
