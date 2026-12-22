@@ -578,6 +578,121 @@ def test_an_exported_file_uploads_back_as_duplicates(
     assert _count(db_session_factory, world.baby_id) == 2
 
 
+def _log_within_a_minute(client: TestClient, world: World, start: datetime, end: datetime) -> None:
+    """A SLEEP / WAKE UP double tap left in the log (not undone): both inside one minute."""
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={"start_at": start.isoformat(), "end_at": end.isoformat()},
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+
+
+def test_an_exported_csv_with_a_sleep_shorter_than_a_minute_uploads_back(
+    client: TestClient, world: World
+) -> None:
+    """#237 (QA's test): a 20 s sleep is written to the CSV as 10:00 - 10:00. Uploaded back
+    unchanged, it is a duplicate, not a problem that stops the whole file from saving."""
+    start = DAY + timedelta(hours=10, seconds=5)
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=20))
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name="log.csv")
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+
+
+def test_an_exported_csv_with_a_short_sleep_and_a_new_line_saves_the_new_line(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#237: the same file with one line added by the parent: the new line is saved, the short
+    sleep skipped, and no 422 (the save is all or nothing)."""
+    start = DAY + timedelta(hours=10, seconds=5)
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=20))
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    table = list(csv.reader(io.StringIO(exported.content.decode("utf-8-sig"))))
+    header = table[0]
+    new_line = [""] * len(header)
+    new_line[header.index("Fell asleep")] = _at(13)
+    new_line[header.index("Woke up")] = _at(14)
+    r = _upload(client, world, _csv([*table[1:], new_line], header=header), name="log.csv")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert [x["status"] for x in body["rows"]] == ["duplicate", "added"]
+    assert (body["added"], body["skipped"], body["problems"]) == (1, 1, 0)
+    assert _count(db_session_factory, world.baby_id) == 2
+
+
+def test_an_exported_excel_with_a_sleep_under_a_second_uploads_back(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#237: Excel keeps the seconds, but a sleep under one second (10:00:05.1 - 10:00:05.4)
+    is written 10:00:05 - 10:00:05. Uploaded back it is a duplicate too."""
+    start = DAY + timedelta(hours=10, seconds=5, milliseconds=100)
+    _log_within_a_minute(client, world, start, start + timedelta(milliseconds=300))
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name="log.xlsx")
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+    r = _upload(client, world, exported.content, name="log.xlsx")
+    assert r.status_code == 201 and r.json()["skipped"] == 1, r.text
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "seconds", "name"),
+    [
+        # Under a second, from .5 s on: both times round up to 08:00:06, after the logged
+        # sleep woke up (QA, round 2).
+        (datetime(2026, 11, 3, 8, 0, 5, 700_000, tzinfo=UTC), 0.1, "log.xlsx"),
+        # The second 01:30 of the autumn night in Jerusalem: a reading of the line that
+        # ends at 01:30:00, before the logged sleep starts (QA, round 2).
+        (datetime(2026, 10, 24, 23, 30, 5, tzinfo=UTC), 20, "log.csv"),
+    ],
+)
+def test_a_short_sleep_at_the_edge_of_its_minute_uploads_back(
+    client: TestClient, world: World, start: datetime, seconds: float, name: str
+) -> None:
+    """#237: the log search reaches the whole minute of the line, both ends, so the short
+    sleep is found and the exported line is a duplicate, not end_before_start."""
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=seconds))
+    fmt = name.rsplit(".", 1)[1]
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.{fmt}", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name=name)
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+
+
+@pytest.mark.parametrize(
+    ("logged_at", "line"),
+    [
+        (None, (10, 10)),  # 10:00 - 10:00 with nothing logged at that minute
+        (10, (10, 9)),  # 10:00 - 09:00, whatever is logged
+    ],
+)
+def test_a_line_whose_wake_up_is_not_after_its_start_stays_a_problem(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    logged_at: int | None,
+    line: tuple[int, int],
+) -> None:
+    """#237: only a same-minute line that matches a logged sleep is a duplicate."""
+    if logged_at is not None:
+        start = DAY + timedelta(hours=logged_at, seconds=5)
+        _log_within_a_minute(client, world, start, start + timedelta(seconds=20))
+    before = _count(db_session_factory, world.baby_id)
+    data = _csv([[_at(line[0]), _at(line[1]), ""], [_at(13), _at(14), ""]])
+    preview = _upload(client, world, data, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["rows"]
+    assert [x["status"] for x in rows] == ["problem", "new"]
+    assert _types(rows[0]) == ["end_before_start"]
+    saved = _upload(client, world, data)
+    assert saved.status_code == 422, saved.text
+    assert [p["type"] for p in saved.json()["detail"]] == ["end_before_start"]
+    assert _count(db_session_factory, world.baby_id) == before
+
+
 def _without_last_column(data: bytes, name: str) -> bytes:
     """An exported file with its last column ("Ended") taken off: a file exported before #174."""
     if name.endswith(".csv"):
@@ -1228,5 +1343,35 @@ def test_a_time_past_year_9999_in_utc_is_a_bad_time(
     preview = _upload(client, world, data, dry_run=True, headers=h, baby_id=baby.json()["id"])
     assert preview.status_code == 200, preview.text
     assert _types(preview.json()["rows"][0]) == ["bad_time", "bad_time"]
+    saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
+    assert saved.status_code == 422, saved.text
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [["2026-11-01 01:30", "9999-12-31 18:59", ""]],
+        # Two such lines: the second is merged into the first one's search, a day past it.
+        [
+            ["2026-11-01 01:30", "9999-12-31 18:59", ""],
+            ["2026-11-01 01:40", "2026-11-01 01:50", ""],
+        ],
+    ],
+)
+def test_an_ambiguous_line_ending_in_the_last_minute_utc_can_hold_is_not_a_500(
+    client: TestClient, world: World, signup: Any, lines: list[list[str]]
+) -> None:
+    """The second-01:30 lookup searches a minute past the latest wake-up; at 9999-12-31 23:59
+    UTC there is no minute after it, so the search stops there instead of overflowing (QA on
+    #417). The line is still told as a problem, as on dev."""
+    h = signup("ny-end@x.com")
+    baby = client.post(
+        "/api/babies", headers=h, json={"name": "NY", "timezone": "America/New_York"}
+    )
+    assert baby.status_code == 201, baby.text
+    data = _csv(lines)
+    preview = _upload(client, world, data, dry_run=True, headers=h, baby_id=baby.json()["id"])
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["rows"][0]["problems"], preview.text
     saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
     assert saved.status_code == 422, saved.text

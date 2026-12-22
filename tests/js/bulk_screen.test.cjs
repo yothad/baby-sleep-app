@@ -25,7 +25,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { APP_JS, topLevel, constDecl, helpers } = require("./helpers.cjs");
+const { APP_JS, topLevel, constDecl, helpers, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),
@@ -36,7 +36,7 @@ const CODE = [
   constDecl("BULK_PROBLEM_KEYS"),
   constDecl("CLOSE_ICON"),
   ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkRowValues", "bulkPayload", "bulkProblemText",
-    "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
+    "bulkProblemLines", "bulkTimesKey", "longSleepQuestion", "bulkFlagLongRows", "bulkScrollToFirstMarked",
     "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk", "logChanged"].map(topLevel),
   constDecl("BULK_LONG_MIN"),
   "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, noteBulkFrom, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
@@ -44,14 +44,6 @@ const CODE = [
 
 const NOW = Date.UTC(2026, 11, 7, 12, 0); // a fixed, synthetic moment
 
-/** A fake element's classList: the toggle / contains a screen uses. */
-function fakeClassList() {
-  const names = new Set();
-  return {
-    toggle(name, on = !names.has(name)) { if (on) names.add(name); else names.delete(name); return on; },
-    contains: (name) => names.has(name),
-  };
-}
 /** A fake page. `answer(body)` plays the server: return a value, or throw like apiFetch. */
 function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skipped: 0, rows: [] }) } = {}) {
   class FakeDate extends Date {
@@ -328,6 +320,7 @@ test("exactly 16 hours is not flagged", async () => {
 function apiSandbox(answer) {
   const code = [
     topLevel("apiFetch"),
+    constDecl("API_PROBLEM_KEYS"),
     /^class ApiError[\s\S]*?^\}/m.exec(APP_JS)[0],
     "globalThis.run = { apiFetch, ApiError };",
   ].join("\n");
@@ -367,6 +360,13 @@ test("apiFetch: a time before 2000 is said once, in the app's own words (#156)",
   const { apiFetch } = apiSandbox(response(422, { detail }));
   const e = await apiFetch("/api/babies/b/sleep", { method: "POST", body: {} }).then(() => null, (x) => x);
   assert.equal(e.message, "when.err.tooEarly"); // t() is the identity here: the locale key
+});
+
+test("apiFetch: a baby name with a line break is refused in the app's own words (#246)", async () => {
+  const detail = [{ loc: ["body", "name"], type: "control_character", msg: "must not contain a line break, a tab or another control character" }];
+  const { apiFetch } = apiSandbox(response(422, { detail }));
+  const e = await apiFetch("/api/babies", { method: "POST", body: {} }).then(() => null, (x) => x);
+  assert.equal(e.message, "addBaby.err.controlChar"); // t() is the identity here: the locale key
 });
 
 test("bulkProblemLines: the same text twice on a row is shown once (#156)", () => {

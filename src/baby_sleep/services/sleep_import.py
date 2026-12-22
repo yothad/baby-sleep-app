@@ -468,13 +468,19 @@ def _prefer_logged_readings(db: Session, baby_id: uuid.UUID, lines: list[_Line])
     )
     merged: list[list[datetime]] = []
     for lo, hi in windows:
-        if merged and lo <= merged[-1][1] + timedelta(days=1):
+        # A difference, not ``end + 1 day``: that sum overflows for a line ending in 9999.
+        if merged and lo - merged[-1][1] <= timedelta(days=1):
             merged[-1][1] = max(merged[-1][1], hi)
         else:
             merged.append([lo, hi])
     by_minute: dict[tuple[datetime, datetime], uuid.UUID] = {}
     for lo, hi in merged:
-        by_minute |= sleep_bulk.logged_by_minute(sleep_bulk.logged_between(db, baby_id, lo, hi))
+        # The whole minute at both ends, as in ``sleep_bulk._logged_sleeps``: a 20 s sleep in
+        # the second 01:30 is read 01:30 - 01:30 and must still be found (#237).
+        found = sleep_bulk.logged_between(
+            db, baby_id, sleep_bulk.to_the_minute(lo), sleep_bulk.a_minute_after(hi)
+        )
+        by_minute |= sleep_bulk.logged_by_minute(found)
     for line, starts, ends in both:
         line.start, line.end = starts[0].astimezone(UTC), ends[0].astimezone(UTC)
         match = next(

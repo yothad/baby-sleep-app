@@ -490,8 +490,16 @@ def reopen_session(
     sleep touched are rebuilt: an open sleep isn't counted until it ends, exactly as after a
     fresh start. The row is read again under a row lock, so the checks see an edit the other
     parent saved meanwhile (as in ``discard_session``).
+
+    Then the baby's sleep lock (``lock_baby_sleeps``, in its lock order: the sleep row
+    first, then the baby), so a reopen and another save of the same baby run one after the
+    other (#244). Without it, a sleep added by the other parent at the same moment could pass
+    its overlap check before the reopen saved, and both commit: an open sleep with a later
+    sleep after it. Now whichever comes second is refused by the usual rules (the reopen:
+    "Only the most recent sleep can be reopened"; the add: ``overlaps_existing``).
     """
     session = lock_again(db, session)
+    lock_baby_sleeps(db, session.baby_id)
     baby = db.get(Baby, session.baby_id)
     refusal = reopen_refusal(db, baby, session, still_asleep_at=still_asleep_at)
     if refusal is not None:

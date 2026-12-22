@@ -19,7 +19,11 @@
 //   - a server refusal with a code (a 409's `code`, a 422 problem's `type`) shows the app's own
 //     translated words, never the server's English (#112); one without a code shows as before;
 //   - a wake-up "before the start" only because a typed time is in the spring-forward gap says
-//     the time doesn't exist on the baby's clock (#164).
+//     the time doesn't exist on the baby's clock (#164);
+//   - a sleep longer than 16 h (BULK_LONG_MIN, as Add several) isn't sent at once: the sheet asks
+//     "Is this right?" and the second Save with the same times sends it; other times ask again;
+//     exactly 16 h is sent at once; an edit that keeps the times (a note) doesn't ask, one that
+//     changes them does; "Add it" from a question asks too (#236).
 // Run by tests/test_manual_sheet.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -31,7 +35,7 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-const { topLevel, constLine } = require("./helpers.cjs");
+const { topLevel, constLine, fakeClassList } = require("./helpers.cjs");
 
 /** A multi-line top-level `const name = { ... };` from app.js. */
 function constBlock(name) {
@@ -43,11 +47,13 @@ function constBlock(name) {
 
 const CODE = [
   "let editing = null;",
+  "let manualLongOk = null;",
   constLine("tz"),
+  constLine("BULK_LONG_MIN"),
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),
   constBlock("BULK_PROBLEM_KEYS"),
-  ...["isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "openManual", "onSaveManual", "logChanged"].map(topLevel),
+  ...["fmtDur", "longSleepQuestion", "isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "openManual", "onSaveManual", "logChanged"].map(topLevel),
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
 
@@ -58,6 +64,7 @@ const MANUAL_FORM_NOVALIDATE = /<form id="manual-form"[^>]*\bnovalidate\b/.test(
 function input(name) {
   return { name, value: "", max: "", min: "", required: name !== "notes" };
 }
+
 
 /** A fake page; each test sets the fake clock with `now`. */
 function sandbox(startMs) {
@@ -73,13 +80,13 @@ function sandbox(startMs) {
   };
   const $ = (id) => {
     if (id === "manual-form") return form;
-    return (els[id] ||= { id, hidden: false, textContent: "", open: false,
+    return (els[id] ||= { id, hidden: false, textContent: "", open: false, classList: fakeClassList(),
       showModal() { this.open = true; }, close() { this.open = false; } });
   };
   const calls = [];
   const toasts = [];
   const ctx = {
-    $, t: (k) => k, toast: (m) => toasts.push(m),
+    $, t: (k, v) => (v?.dur !== undefined ? `${k}:${v.dur}` : k), toast: (m) => toasts.push(m),
     state: { baby: { id: "baby-a" } },
     babyPath: (p) => `/api/babies/baby-a${p}`,
     refreshStatus() {}, openLog() {},
@@ -297,4 +304,147 @@ test("a typed time in the spring gap: 'doesn't exist on the baby's clock', not '
   await s.save();
   assert.equal(s.$("manual-error").textContent, "bulk.err.endBeforeStart");
   assert.equal(s.calls.length, 0);
+});
+
+// ---- "Is this right?" before a very long sleep (#236) ----
+const HOUR = 60 * MIN;
+const NBSP = "\u00a0";
+/** What the sheet shows for a long sleep of `dur` (fmtDur's text, with t() above). */
+const LONG_QUESTION = (dur) => `bulk.warn.long:${dur.replaceAll(" ", NBSP)} manual.err.checkLong`;
+
+/** Open Add and type a sleep from `start` to `end` (ms). */
+function typeSleep(s, start, end) {
+  s.form.start_at.value = s.local(start);
+  s.form.end_at.value = s.local(end);
+}
+
+test("a 34 h sleep (a wrong day picked) asks first; the second Save sends it (#236)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  const end = OPENED - 30 * HOUR;
+  typeSleep(s, end - 34 * HOUR, end);
+  await s.save();
+  assert.equal(s.calls.length, 0, "nothing sent on the first Save");
+  assert.equal(s.$("manual-error").textContent, LONG_QUESTION("dur.hm"));
+  assert.equal(s.$("manual-error").classList.contains("is-warning"), true, "a question, amber, not red");
+  assert.equal(s.$("manual-dialog").open, true);
+  await s.save();
+  assert.equal(s.calls.length, 1, "the second Save with the same times sends it");
+  assert.equal(s.calls[0].method, "POST");
+  assert.equal(Date.parse(s.calls[0].body.end_at) - Date.parse(s.calls[0].body.start_at), 34 * HOUR);
+  assert.equal(s.$("manual-dialog").open, false);
+  assert.deepEqual(s.toasts, ["manual.added"]);
+});
+
+test("exactly 16 h is sent at once; 16 h 01 m asks (#236)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  const end = OPENED - 2 * HOUR;
+  typeSleep(s, end - 16 * HOUR, end);
+  await s.save();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.$("manual-error").textContent, "");
+
+  const t = sandbox(OPENED);
+  t.app.openManual();
+  typeSleep(t, end - 16 * HOUR - MIN, end);
+  await t.save();
+  assert.equal(t.calls.length, 0);
+  assert.match(t.$("manual-error").textContent, /^bulk\.warn\.long:/);
+});
+
+test("times changed after the question, still over 16 h: it asks again (#236)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  const end = OPENED - 2 * HOUR;
+  typeSleep(s, end - 20 * HOUR, end);
+  await s.save();
+  assert.equal(s.calls.length, 0);
+  typeSleep(s, end - 18 * HOUR, end); // another wrong guess
+  await s.save();
+  assert.equal(s.calls.length, 0, "new times: asked again");
+  await s.save();
+  assert.equal(s.calls.length, 1, "the same times again: sent");
+});
+
+test("times fixed after the question: saved at once, and the message goes (#236)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  const end = OPENED - 2 * HOUR;
+  typeSleep(s, end - 34 * HOUR, end);
+  await s.save();
+  assert.equal(s.calls.length, 0);
+  typeSleep(s, end - 10 * HOUR, end);
+  await s.save();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.$("manual-error").classList.contains("is-warning"), false);
+});
+
+test("a red refusal after the question is red again, not amber (#236)", async () => {
+  const s = sandbox(OPENED);
+  s.ctx.api = async () => { throw refusal("Overlaps an existing sleep entry", 409, { code: "overlaps_existing" }); };
+  s.app.openManual();
+  const end = OPENED - 2 * HOUR;
+  typeSleep(s, end - 20 * HOUR, end);
+  await s.save(); // the question
+  await s.save(); // confirmed: sent, refused
+  assert.equal(s.$("manual-error").textContent, "bulk.err.overlapsLog");
+  assert.equal(s.$("manual-error").classList.contains("is-warning"), false);
+});
+
+test("reopening the sheet forgets an earlier 'yes' (#236)", async () => {
+  const s = sandbox(OPENED);
+  const end = OPENED - 2 * HOUR;
+  s.app.openManual();
+  typeSleep(s, end - 20 * HOUR, end);
+  await s.save();
+  s.$("manual-dialog").close();
+  s.app.openManual();
+  assert.equal(s.$("manual-error").classList.contains("is-warning"), false);
+  typeSleep(s, end - 20 * HOUR, end);
+  await s.save();
+  assert.equal(s.calls.length, 0, "a fresh sheet asks again");
+});
+
+/** A stored sleep from `start` to `end` (ms), as the log hands it to the sheet. */
+function stored(start, end) {
+  return { id: "s1", start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString(), notes: null };
+}
+
+test("Edit: a 2 h sleep's times changed to 20 h asks first (#236)", async () => {
+  const s = sandbox(OPENED);
+  const end = OPENED - 2 * HOUR;
+  s.app.openManual(stored(end - 2 * HOUR, end));
+  s.form.start_at.value = s.local(end - 20 * HOUR);
+  await s.save();
+  assert.equal(s.calls.length, 0);
+  assert.match(s.$("manual-error").textContent, /^bulk\.warn\.long:/);
+  await s.save();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].method, "PATCH");
+});
+
+test("Edit: only the note of a 17 h sleep changed: saved at once, no question (#236)", async () => {
+  const s = sandbox(OPENED);
+  const end = OPENED - 2 * HOUR;
+  s.app.openManual(stored(end - 17 * HOUR, end));
+  s.form.notes.value = "a long one, really";
+  await s.save();
+  assert.equal(s.$("manual-error").textContent, "");
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].method, "PATCH");
+});
+
+test("'Add it' from a question asks too, and sends through the question (#236)", async () => {
+  const s = sandbox(OPENED);
+  s.ctx.promptPath = (p) => `/api/babies/baby-a/prompts/${p.kind}`;
+  const end = OPENED - 2 * HOUR;
+  s.app.openManual(null, { kind: "missing_night", gap_key: "g1",
+    suggested_start: new Date(end - 30 * HOUR).toISOString(), suggested_end: new Date(end).toISOString() });
+  await s.save();
+  assert.equal(s.calls.length, 0);
+  await s.save();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].url, "/api/babies/baby-a/prompts/missing_night");
+  assert.equal(s.calls[0].body.answer, "add");
 });

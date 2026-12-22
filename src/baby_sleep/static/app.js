@@ -407,10 +407,10 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   if (!res.ok) {
     const answer = await res.json().catch(() => ({}));
     const d = answer.detail;
-    // Each problem as text: the app's own translation for a code it knows (a time before 2000,
-    // #156), else the server's English text. Each text once: a start and an end refused for
-    // the same reason say it once.
-    const text = (x) => (x.type === "too_early" ? t("when.err.tooEarly") : String(x.msg || "").replace(/^Value error, /, ""));
+    // Each problem as text: the app's own translation for a code it knows (API_PROBLEM_KEYS),
+    // else the server's English text. Each text once: a start and an end refused for the same
+    // reason say it once.
+    const text = (x) => (API_PROBLEM_KEYS[x.type] ? t(API_PROBLEM_KEYS[x.type]) : String(x.msg || "").replace(/^Value error, /, ""));
     const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
@@ -422,6 +422,14 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   }
   return res;
 }
+/** A 422 problem's fixed `type` the app has its own words for, so every screen that shows an
+ *  error's message shows them in the page's language: a sleep time before 2000 (#156), a
+ *  baby name with a line break or another control character ("Add your baby", "Add a family",
+ *  #246). Any other problem shows the server's English text, as before. */
+const API_PROBLEM_KEYS = {
+  too_early: "when.err.tooEarly",
+  control_character: "addBaby.err.controlChar",
+};
 /** The "no connection" ApiError (status 0) for a request that got no answer. ``timedOut`` is
  *  set when apiFetch's time limit gave up on it: such a request may still reach the server and
  *  be saved, unlike one that failed to connect (the big button's last look, #16). */
@@ -3300,13 +3308,21 @@ function openNotes() {
   $("notes-dialog").showModal();
   loadThread($("notes-thread"), { general: true });
 }
+// A thread shows its newest THREAD_SHOWN comments (the API's default limit). The sheet asks for
+// one more: when it comes, the thread is longer, so the oldest one is left out and a line says
+// older comments aren't shown (#232; loading them is not built).
+const THREAD_SHOWN = 200;
+/** Load a thread (``params``: { sleep_session_id } or { general: true }) into ``el``, newest at
+ *  the bottom, and mark it read up to the newest comment shown. */
 async function loadThread(el, params) {
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
-  try { rows = await api(babyPath(`/comments?${new URLSearchParams(params)}`)); }
+  try { rows = await api(babyPath(`/comments?${new URLSearchParams({ ...params, limit: THREAD_SHOWN + 1 })}`)); }
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
-  el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
+  const cut = rows.length > THREAD_SHOWN;
+  if (cut) rows = rows.slice(-THREAD_SHOWN);
+  el.innerHTML = (cut ? `<p class="thread-cut">${t("comments.olderNotShown")}</p>` : "") + rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
     <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
@@ -3468,6 +3484,9 @@ async function onReopenSleep() {
 
 // ---------------- manual add / edit ----------------
 let editing = null;
+// The times ("start end", as sent) of a sleep over 16 h the sheet has just asked about (#236):
+// the next Save with these same times saves it. Forgotten when the sheet opens again.
+let manualLongOk = null;
 /** The Add / Edit sheet. ``entry``: the sleep to edit, or null to add one. ``prompt``: a
  *  "missing_night" / "forgot_sleep" question (#30) whose "Add it" opened the sheet: its title,
  *  the server's suggested times, and saving through the question's endpoint. */
@@ -3480,6 +3499,8 @@ function openManual(entry = null, prompt = null) {
   $("manual-delete").hidden = !entry;
   $("manual-several").hidden = Boolean(entry || prompt); // "Add several" is for adding only (#38)
   $("manual-error").textContent = "";
+  $("manual-error").classList.toggle("is-warning", false);
+  manualLongOk = null;
   const end = entry ? new Date(entry.end_at) : prompt?.suggested_end ? new Date(prompt.suggested_end) : new Date();
   const start = entry ? new Date(entry.start_at) : prompt?.suggested_start ? new Date(prompt.suggested_start) : new Date(end - 60 * 6e4);
   // On the baby's clock, like the log (#12).
@@ -3496,6 +3517,7 @@ async function onSaveManual(ev) {
   const f = ev.target;
   const err = $("manual-error");
   err.textContent = "";
+  err.classList.toggle("is-warning", false); // red again, unless it is only the question below
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
   // tooltips. The server keeps its own checks (the future by its clock, overlaps); their
@@ -3521,6 +3543,21 @@ async function onSaveManual(ev) {
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
   if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(wakeBeforeStartKey(f.start_at.value, f.end_at.value)); return; }
+  // Over 16 h is most likely a wrong day or year in the picker (#236): ask first, as Add several
+  // does, and save on the next Save with the same times. An edit that keeps the sleep's own
+  // times (a note, the tags) doesn't ask: that length is already in the log.
+  const timesKey = `${body.start_at} ${body.end_at}`;
+  const sameTimes = editing && body.start_at === editing.start_at && body.end_at === editing.end_at;
+  const question = sameTimes ? null : longSleepQuestion(Date.parse(body.start_at), Date.parse(body.end_at));
+  if (question && manualLongOk !== timesKey) {
+    manualLongOk = timesKey;
+    // A question, not an error: amber, like Add several's (#164).
+    err.textContent = `${question} ${t("manual.err.checkLong")}`;
+    err.classList.toggle("is-warning", true);
+    // The sheet is taller than a phone: the line sits under the note, behind the sticky Save.
+    err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    return;
+  }
   logChanged();
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
@@ -3552,11 +3589,19 @@ function onDeleteManual() {
 
 /** The most rows one save may carry: BULK_MAX_ROWS in schemas.py (tests keep them equal). */
 const BULK_MAX_ROWS = 200;
-/** A row longer than this (minutes) is flagged before sending: "14:30 → 14:15" typed for
- *  15:15 would otherwise become a 23 h 45 min sleep (the next-morning rule). It is a warning,
- *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night.
- *  BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines (tests keep them equal). */
+/** A sleep longer than this (minutes) is questioned before sending, on Add several and on the
+ *  Add / Edit sheet (#236): "14:30 → 14:15" typed for 15:15 would otherwise become a 23 h 45 min
+ *  sleep (the next-morning rule), and a wrong day or year in the sheet's picker a 34 h or a
+ *  year-long one. It is a warning, not a block: saving again saves it as it is. 16 h is longer
+ *  than any real night. BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines
+ *  (tests keep them equal). */
 const BULK_LONG_MIN = 16 * 60;
+/** "Is this right? 34h 00m asleep." for a sleep from startMs to endMs longer than
+ *  BULK_LONG_MIN, else null. The one check Add several and the Add / Edit sheet share (#236). */
+function longSleepQuestion(startMs, endMs) {
+  const minutes = (endMs - startMs) / 6e4;
+  return minutes > BULK_LONG_MIN ? t("bulk.warn.long", { dur: fmtDur(minutes) }) : null;
+}
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
@@ -3685,9 +3730,9 @@ function bulkFlagLongRows(body, sent) {
   let flagged = 0;
   body.rows.forEach((r, n) => {
     const row = bulk.rows[sent[n]];
-    const minutes = (Date.parse(r.end_at) - Date.parse(r.start_at)) / 6e4;
-    if (minutes <= BULK_LONG_MIN || row.longOk === bulkTimesKey(row)) return;
-    row.warning = t("bulk.warn.long", { dur: fmtDur(minutes) });
+    const question = longSleepQuestion(Date.parse(r.start_at), Date.parse(r.end_at));
+    if (!question || row.longOk === bulkTimesKey(row)) return;
+    row.warning = question;
     row.longOk = bulkTimesKey(row); // the next Save all with the same times saves it
     flagged++;
   });

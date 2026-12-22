@@ -517,6 +517,8 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
    "consultant" tag, the time, and Delete on my own; the text under them. */
 .thread { display: grid; max-height: 45dvh; overflow-y: auto; }
 .thread .empty-thread { color: var(--muted); font-size: .9rem; margin: 4px 0; }
+/* A long thread was cut to its newest comments (#232): one quiet line above the first one. */
+.thread .thread-cut { color: var(--muted); font-size: .8rem; text-align: center; margin: 4px 0 8px; }
 .bubble { border-top: 1px solid var(--line); padding: 10px 0 12px; min-width: 0; }
 .bubble .who { font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; column-gap: 8px; align-items: center; }
 .bubble .who > span:first-child { color: var(--text); font-weight: 600; font-size: .95rem; }
@@ -848,6 +850,8 @@ body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-
 /* "Nothing was saved yet. A sleep looks very long…" under the buttons is a question, not an
    error: amber like the row it points at (#164). A real problem stays red. */
 #bulk-error.is-warning { color: var(--warn); }
+/* The Add / Edit sheet's "Is this right?" before a sleep over 16 h (#236): amber too. */
+#manual-error.is-warning { color: var(--warn); }
 .bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .bulk-num { font-weight: 600; flex: 1; }
 .bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }

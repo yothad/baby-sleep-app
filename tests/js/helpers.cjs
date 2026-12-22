@@ -88,4 +88,14 @@ function t(key, vars = {}) {
 /** Like t, but takes "<key>.one" when n is 1 and en.json has it, as i18n.js's tn does. */
 function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
 
-module.exports = { STATIC, APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, withoutExports, sharedJs, t, tn };
+/** A fake element's classList: the toggle / contains the screens use (the Add sheet's amber
+ *  question line, #236). Shared so every sandbox that opens a screen has the same one. */
+function fakeClassList() {
+  const names = new Set();
+  return {
+    toggle(name, on = !names.has(name)) { if (on) names.add(name); else names.delete(name); return on; },
+    contains: (name) => names.has(name),
+  };
+}
+
+module.exports = { STATIC, APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, withoutExports, sharedJs, t, tn, fakeClassList };
