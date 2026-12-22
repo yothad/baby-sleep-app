@@ -138,10 +138,12 @@ def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[
     and ``_LogOverlaps`` decides that touching is allowed (one wakes at 10:00, the next
     starts at 10:00), as in ``services.sleep``.
 
-    The window reaches the end of the latest wake-up's minute: a duplicate matches to the
-    minute, so a row 10:00 - 10:00 must find a sleep logged 10:00:05 - 10:00:25 (#237)."""
+    The window covers the whole minute at both ends: a duplicate matches to the minute, so
+    a row 10:00 - 10:00 must find a sleep logged 10:00:05 - 10:00:25, and an Excel row
+    10:00:06 - 10:00:06 (rounded up) a sleep logged 10:00:05.7 - 10:00:05.8 (#237)."""
+    earliest = to_the_minute(min(s.start for s in spans))
     latest = to_the_minute(max(s.end for s in spans)) + timedelta(minutes=1)
-    return logged_between(db, baby_id, min(s.start for s in spans), latest)
+    return logged_between(db, baby_id, earliest, latest)
 
 
 def _batch_overlaps(spans: list[_Span]) -> list[SleepBulkProblem]:

@@ -639,6 +639,30 @@ def test_an_exported_excel_with_a_sleep_under_a_second_uploads_back(
 
 
 @pytest.mark.parametrize(
+    ("start", "seconds", "name"),
+    [
+        # Under a second, from .5 s on: both times round up to 08:00:06, after the logged
+        # sleep woke up (QA, round 2).
+        (datetime(2026, 11, 3, 8, 0, 5, 700_000, tzinfo=UTC), 0.1, "log.xlsx"),
+        # The second 01:30 of the autumn night in Jerusalem: a reading of the line that
+        # ends at 01:30:00, before the logged sleep starts (QA, round 2).
+        (datetime(2026, 10, 24, 23, 30, 5, tzinfo=UTC), 20, "log.csv"),
+    ],
+)
+def test_a_short_sleep_at_the_edge_of_its_minute_uploads_back(
+    client: TestClient, world: World, start: datetime, seconds: float, name: str
+) -> None:
+    """#237: the log search reaches the whole minute of the line, both ends, so the short
+    sleep is found and the exported line is a duplicate, not end_before_start."""
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=seconds))
+    fmt = name.rsplit(".", 1)[1]
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.{fmt}", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name=name)
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+
+
+@pytest.mark.parametrize(
     ("logged_at", "line"),
     [
         (None, (10, 10)),  # 10:00 - 10:00 with nothing logged at that minute
