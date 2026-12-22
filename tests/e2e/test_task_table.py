@@ -370,10 +370,11 @@ class Board:
 
 
 @pytest.fixture
-def board(browser: Browser) -> Iterator[Board]:
+def board(browser: Browser, request: pytest.FixtureRequest) -> Iterator[Board]:
     """A fresh tab and a fresh fake GitHub per test. Fails the test if the page threw a
-    JavaScript error or asked any address other than api.github.com for something."""
-    b = Board(browser)
+    JavaScript error or asked any address other than api.github.com for something. A test may
+    set the computer's time zone (``indirect`` parameter)."""
+    b = Board(browser, timezone=getattr(request, "param", None))
     yield b
     b.context.close()
     assert not b.page_errors, f"JavaScript errors on the page: {b.page_errors}"
@@ -667,10 +668,10 @@ def test_order_default_and_by_a_clicked_column(board: Board) -> None:
     assert reversed_priorities == sorted(priorities, key=["none", "P3", "P2", "P1"].index)
 
 
-def test_created_shows_sorts_and_filters_by_the_day_the_issue_was_opened(browser: Browser) -> None:
+@pytest.mark.parametrize("board", ["Asia/Jerusalem"], indirect=True)
+def test_created_shows_sorts_and_filters_by_the_day_the_issue_was_opened(board: Board) -> None:
     """Created: the day the issue was opened, on this computer's clock; the column sorts by the
-    exact time, and its filter has "Last 7 days", "Last 30 days" and "Older than 30 days"."""
-    board = Board(browser, timezone="Asia/Jerusalem")
+    exact time, and its filter has "Last 7 days", "Last 30 days" and "Over 30 days"."""
     board.page.clock.set_fixed_time("2026-12-22T10:00:00Z")
     board.github.issues = {
         n: issue(n, f"chore: made-up task {n}", ("P2",), M1, created_at=created)
@@ -703,8 +704,6 @@ def test_created_shows_sorts_and_filters_by_the_day_the_issue_was_opened(browser
     assert board.page.locator("#f-created").input_value() == "older"  # stays after Reload
     page.get_by_role("button", name="Clear filters").click()
     assert len(board.numbers()) == 7
-    board.context.close()
-    assert not board.page_errors
 
 
 def test_filters_stay_after_reload_and_after_a_change(board: Board) -> None:
