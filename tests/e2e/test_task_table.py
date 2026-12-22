@@ -35,7 +35,7 @@ RELEASE_SHA = "b" * 40
 RELEASE_DATE = "2026-12-10T10:00:00Z"  # the commit of the newest version tag, v0.10.0
 PRIORITIES = {"P1", "P2", "P3"}
 # The columns of a row, in order.
-NUM, NAME, TYPE, MILESTONE, PRIORITY, CYCLE, RELEASE, STATUS = range(8)
+NUM, NAME, TYPE, MILESTONE, PRIORITY, CYCLE, RELEASE, STATUS, CREATED = range(9)
 
 M1 = {"number": 1, "title": "Milestone 1: our family and a few friends", "state": "open"}
 M2 = {"number": 2, "title": "Milestone 2: the chatbot answers well", "state": "open"}
@@ -48,6 +48,7 @@ def issue(
     labels: tuple[str, ...] = (),
     milestone: dict[str, Any] | None = None,
     *,
+    created_at: str = "2026-12-01T08:00:00Z",
     closed_at: str | None = None,
     state_reason: str | None = None,
     updated_at: str | None = None,
@@ -64,6 +65,7 @@ def issue(
         "milestone": milestone,
         "state": "closed" if closed_at else "open",
         "state_reason": state_reason or ("completed" if closed_at else None),
+        "created_at": created_at,
         "closed_at": closed_at,
         "updated_at": updated_at or closed_at or "2026-12-15T08:00:00Z",
     }
@@ -281,9 +283,11 @@ class FakeGitHub:
 class Board:
     """The task table open in a browser tab, talking to a ``FakeGitHub``."""
 
-    def __init__(self, browser: Browser) -> None:
+    def __init__(self, browser: Browser, timezone: str | None = None) -> None:
         self.github = FakeGitHub()
-        self.context = browser.new_context(viewport={"width": 1400, "height": 900}, locale="en-US")
+        self.context = browser.new_context(
+            viewport={"width": 1400, "height": 900}, locale="en-US", timezone_id=timezone
+        )
         self.context.set_default_timeout(WAIT_MS)
         self.context.route(re.compile(r"^https?://"), self.github.handle)
         self.page: Page = self.context.new_page()
@@ -381,7 +385,7 @@ def board(browser: Browser) -> Iterator[Board]:
 
 
 def test_one_row_per_issue_view_only_without_a_token(board: Board) -> None:
-    """The table, line 1: a row per issue and none per pull request, the eight columns, the
+    """The table, line 1: a row per issue and none per pull request, the nine columns, the
     name links to the issue, the dropdowns are disabled, and no request carries a token."""
     board.open()
     page = board.page
@@ -397,6 +401,7 @@ def test_one_row_per_issue_view_only_without_a_token(board: Board) -> None:
         "This dev cycle",
         "This release",
         "Status",
+        "Created",
     ]
     assert board.cell(10, NUM).inner_text() == "#10"
     link = board.cell(10, NAME).get_by_role("link")
@@ -584,11 +589,11 @@ def test_a_filter_under_every_column(board: Board) -> None:
     a list starting with "All" under each of the other columns."""
     board.open()
     page = board.page
-    # The filter row covers all eight columns: the search box sits under "#" and "Task".
+    # The filter row covers all nine columns: the search box sits under "#" and "Task".
     spans = page.locator("thead tr.filters th").evaluate_all("cells => cells.map(c => c.colSpan)")
-    assert sum(spans) == 8
+    assert sum(spans) == 9
     assert page.locator("thead tr.filters th").first.locator("input#f-title").count() == 1
-    for column in ("type", "milestone", "priority", "cycle", "release", "status"):
+    for column in ("type", "milestone", "priority", "cycle", "release", "status", "created"):
         assert page.locator(f"#f-{column} option").first.inner_text() == "All"
 
     page.locator("#f-title").fill("#17")
@@ -660,6 +665,46 @@ def test_order_default_and_by_a_clicked_column(board: Board) -> None:
         board.priority_select(n).input_value() or "none" for n in board.numbers()
     ]
     assert reversed_priorities == sorted(priorities, key=["none", "P3", "P2", "P1"].index)
+
+
+def test_created_shows_sorts_and_filters_by_the_day_the_issue_was_opened(browser: Browser) -> None:
+    """Created: the day the issue was opened, on this computer's clock; the column sorts by the
+    exact time, and its filter has "Last 7 days", "Last 30 days" and "Older than 30 days"."""
+    board = Board(browser, timezone="Asia/Jerusalem")
+    board.page.clock.set_fixed_time("2026-12-22T10:00:00Z")
+    board.github.issues = {
+        n: issue(n, f"chore: made-up task {n}", ("P2",), M1, created_at=created)
+        for n, created in [
+            (1, "2026-12-21T09:00:00Z"),
+            (2, "2026-12-20T23:30:00Z"),  # already 21 Dec, 01:30, in Israel
+            (3, "2026-12-15T09:59:59Z"),  # a second more than 7 days ago
+            (4, "2026-12-15T10:00:00Z"),  # exactly 7 days ago
+            (5, "2026-11-22T10:00:00Z"),  # exactly 30 days ago
+            (6, "2026-11-22T09:59:59Z"),
+            (7, "2025-12-31T12:00:00Z"),
+        ]
+    }
+    board.open()
+    page = board.page
+    assert board.cell(1, CREATED).inner_text() == "21 Dec 2026"
+    assert board.cell(2, CREATED).inner_text() == "21 Dec 2026"
+    assert board.cell(7, CREATED).inner_text() == "31 Dec 2025"
+
+    page.get_by_role("button", name="Created", exact=True).click()
+    assert board.numbers() == [7, 6, 5, 3, 4, 2, 1]
+    page.get_by_role("button", name="Created ▲", exact=True).click()
+    assert board.numbers() == [1, 2, 4, 3, 5, 6, 7]
+
+    for value, expected in [("7", [1, 2, 4]), ("30", [1, 2, 3, 4, 5]), ("older", [6, 7])]:
+        board.set_filter("created", value)
+        assert sorted(board.numbers()) == expected, value
+    page.get_by_role("button", name="Reload").click()
+    board.wait_loaded()
+    assert board.page.locator("#f-created").input_value() == "older"  # stays after Reload
+    page.get_by_role("button", name="Clear filters").click()
+    assert len(board.numbers()) == 7
+    board.context.close()
+    assert not board.page_errors
 
 
 def test_filters_stay_after_reload_and_after_a_change(board: Board) -> None:
