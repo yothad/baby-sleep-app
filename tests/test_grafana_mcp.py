@@ -96,10 +96,7 @@ def test_start_script_is_read_only_with_four_tool_groups() -> None:
         "--disable-write",
         "--usage-stats disabled",
     ]
-    # Nothing touches the options after that, and the server gets them and nothing else.
-    assert not [line for line in commands[last + 1 :] if "args" in line and "exec" not in line]
-    assert commands[-1] == 'exec uvx --quiet "mcp-grafana==${GRAFANA_MCP_VERSION}" "${args[@]}"'
-    assert sum(line.startswith("exec ") for line in commands) == 1
+    # The lines after the list are compared one by one in the next test.
     script = "\n".join(commands)
     # Options that would bring write or query tools back, or choose tools from a file.
     for option in ("--enable-write-tools", "--enable-query", "--config", "-config"):
@@ -109,17 +106,23 @@ def test_start_script_is_read_only_with_four_tool_groups() -> None:
 def test_start_script_drops_the_settings_that_would_undo_its_limits() -> None:
     # The server reads these from the environment too. GRAFANA_MCP_CONFIG can add a write
     # tool back in spite of --disable-write; the others change where calls or logs go.
+    # Every line after the option list is compared, so nothing can be slipped in between
+    # the unsets and the start (an `export GRAFANA_MCP_CONFIG=...`, for example).
     commands = _script_commands()
-    unset = (
+    assert commands[commands.index(")") + 1 :] == [
         "unset GRAFANA_MCP_CONFIG GRAFANA_EXTRA_HEADERS GRAFANA_ORG_ID "
-        "GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS"
-    )
-    assert unset in commands
-    otel = commands.index('for name in "${!OTEL_EXPORTER_OTLP_@}"; do')
-    assert commands[otel + 1 : otel + 3] == ['unset "$name"', "done"]
-    # All of it before the server starts.
-    assert commands.index(unset) < len(commands) - 1
-    assert otel + 2 < len(commands) - 1
+        "GRAFANA_ALLOW_CROSS_ORIGIN_REDIRECTS",
+        'for name in "${!OTEL_EXPORTER_OTLP_@}"; do',
+        'unset "$name"',
+        "done",
+        'exec uvx --quiet "mcp-grafana==${GRAFANA_MCP_VERSION}" "${args[@]}"',
+    ]
+    # And the lines before it: nothing but the pin, the address and the option list.
+    assert commands[: commands.index("args=(")] == [
+        "set -euo pipefail",
+        f'GRAFANA_MCP_VERSION="{_snapshot()["version"]}"',
+        'export GRAFANA_URL="https://tinymonorail3193.grafana.net"',
+    ]
 
 
 def test_tool_list_is_of_the_pinned_version() -> None:
