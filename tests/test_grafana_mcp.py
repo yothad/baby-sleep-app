@@ -134,7 +134,7 @@ def test_tool_list_is_of_the_pinned_version() -> None:
     assert len(versions) == 1, "the server version must be pinned once, to an exact release"
     assert sum("GRAFANA_MCP_VERSION=" in line for line in commands) == 1
     assert _snapshot()["version"] == versions[0], (
-        "the version changed: run `python3 scripts/grafana_mcp_tools.py` to list its tools"
+        "the version changed: run `uv run python scripts/grafana_mcp_tools.py` to list its tools"
     )
 
 

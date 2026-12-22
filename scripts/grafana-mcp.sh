@@ -3,7 +3,7 @@
 #
 # Why a script and not a plain `uvx` line in .mcp.json (the same reasons as playwright-mcp.sh):
 # * The version is pinned, so a new release can't change the agents' tools overnight.
-#   To bump it: change it here, run `python3 scripts/grafana_mcp_tools.py` (it rewrites
+#   To bump it: change it here, run `uv run python scripts/grafana_mcp_tools.py` (it rewrites
 #   grafana/mcp-tools.json), add any new tool to the deny rules in .claude/settings.json
 #   (tests/test_grafana_mcp.py says which), and note it in the PR.
 # * The limits are in one place: only four tool groups, no write tools, no usage report.

@@ -2,7 +2,7 @@
 
 Run it after changing the version or the options in ``scripts/grafana-mcp.sh``::
 
-    python3 scripts/grafana_mcp_tools.py
+    uv run python scripts/grafana_mcp_tools.py
 
 It starts the server twice over stdin/stdout and asks each time for its list of tools:
 
@@ -19,14 +19,12 @@ downloads the server from PyPI (about 20 MB).
 import json
 import re
 import subprocess
-import threading
-from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
+from baby_sleep.mcp_local import ROOT, START_COMMAND, TOOLS_FILE, stdio_session
+from baby_sleep.ops_mcp import McpError
+
 START_SCRIPT = ROOT / "scripts" / "grafana-mcp.sh"
-SNAPSHOT = ROOT / "grafana" / "mcp-tools.json"
-PROTOCOL_VERSION = "2025-06-18"
 # Switches that aren't tool groups: `--disable-write` and `--disable-query` cut across groups.
 NOT_GROUPS = {"write", "query"}
 # The first run downloads the server; after that an answer takes well under a second.
@@ -56,41 +54,11 @@ def all_groups(server: list[str]) -> list[str]:
 
 def list_tools(command: list[str]) -> list[dict[str, Any]]:
     """Start an MCP server, do the handshake, return its tools, stop it."""
-    with subprocess.Popen(  # noqa: S603 - fixed commands: the pinned server, our start script
-        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=ROOT
-    ) as server:
-        if server.stdin is None or server.stdout is None:
-            raise SystemExit("the server has no stdin/stdout")
-        to_server, from_server = server.stdin, server.stdout
-        # A server that never answers must not hang the script: stop it after the time limit,
-        # which ends the reading below.
-        watchdog = threading.Timer(TIMEOUT_SECONDS, server.kill)
-        watchdog.daemon = True
-        watchdog.start()
-
-        def send(message: dict[str, Any]) -> None:
-            to_server.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
-            to_server.flush()
-
-        def answer(request_id: int) -> dict[str, Any]:
-            for line in from_server:
-                body: dict[str, Any] = json.loads(line)
-                if body.get("id") == request_id:
-                    result: dict[str, Any] = body["result"]
-                    return result
-            raise SystemExit(
-                f"the server stopped, or gave no answer in {TIMEOUT_SECONDS} s: {' '.join(command)}"
-            )
-
-        client = {"name": "grafana_mcp_tools", "version": "1"}
-        params = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": client}
-        send({"id": 1, "method": "initialize", "params": params})
-        answer(1)
-        send({"method": "notifications/initialized"})
-        send({"id": 2, "method": "tools/list"})
-        tools: list[dict[str, Any]] = answer(2)["tools"]
-        watchdog.cancel()
-        server.terminate()
+    try:
+        with stdio_session(command, TIMEOUT_SECONDS) as session:
+            tools: list[dict[str, Any]] = session.request("tools/list", {})["tools"]
+    except McpError as e:
+        raise SystemExit(f"{' '.join(command)}: {e}") from e
     return tools
 
 
@@ -100,7 +68,7 @@ def main() -> None:
     server = ["uvx", "--quiet", f"mcp-grafana=={version}", "--usage-stats", "disabled"]
     groups = all_groups(server)
     everything = list_tools([*server, "--enabled-tools", ",".join(groups)])
-    offered = list_tools(["bash", str(START_SCRIPT)])
+    offered = list_tools(START_COMMAND)
     snapshot: dict[str, Any] = {
         "about": "Written by scripts/grafana_mcp_tools.py; don't edit by hand.",
         "server": "mcp-grafana",
@@ -114,10 +82,10 @@ def main() -> None:
         },
     }
     writes = sum(1 for read_only in snapshot["tools"].values() if not read_only)
-    SNAPSHOT.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    TOOLS_FILE.write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
     print(
         f"mcp-grafana {version}: {len(everything)} tools ({writes} not read-only), "
-        f"{len(offered)} offered to the agents -> {SNAPSHOT.relative_to(ROOT)}"
+        f"{len(offered)} offered to the agents -> {TOOLS_FILE.relative_to(ROOT)}"
     )
 
 

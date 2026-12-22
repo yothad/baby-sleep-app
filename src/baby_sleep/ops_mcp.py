@@ -10,6 +10,9 @@ its own allowlist of read-only tools in place of the deny rules that don't apply
 The keys are never seen here: the request carries a placeholder ``Authorization``
 header and the environment's proxy replaces it. Outside such an environment (on a
 PC) the servers answer 401, and ``.mcp.json`` with its browser sign-in is the way.
+
+Grafana's server is a local program instead: ``mcp_local.py``, which shares the checks and
+the reading of results below.
 """
 
 import json
@@ -17,7 +20,7 @@ import os
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 PROTOCOL_VERSION = "2025-06-18"
 # The proxy swaps this for the real key; it is not a secret.
@@ -67,6 +70,52 @@ class ToolInfo(BaseModel):
     input_schema: dict[str, Any] = Field(default_factory=dict, alias="inputSchema")
 
 
+class ToolPart(BaseModel):
+    """One piece of a tool's output; only the text ones are printed."""
+
+    type: str = ""
+    text: str = ""
+
+
+class ToolResult(BaseModel):
+    """A tool's answer (only what the calls below use)."""
+
+    content: list[ToolPart] = []
+    is_error: bool = Field(default=False, alias="isError")
+
+
+def initialize_params() -> dict[str, Any]:
+    """What a client says about itself in the first message to an MCP server."""
+    return {
+        "protocolVersion": PROTOCOL_VERSION,
+        "capabilities": {},
+        "clientInfo": {"name": "baby-sleep-ops", "version": "1"},
+    }
+
+
+def check_allowed(server: str, tool: str, allowed: frozenset[str]) -> None:
+    """Refuse a tool that isn't on the server's read-only list."""
+    if tool not in allowed:
+        raise McpError(f"{server}.{tool} is not on the read-only list (docs/MCP.md)")
+
+
+def readable_tools(result: dict[str, Any], allowed: frozenset[str]) -> list[ToolInfo]:
+    """The allowed tools in a server's ``tools/list`` answer."""
+    return [ToolInfo.model_validate(t) for t in result.get("tools", []) if t.get("name") in allowed]
+
+
+def tool_text(server: str, tool: str, result: dict[str, Any]) -> str:
+    """The text of a ``tools/call`` answer; an error the tool reports is raised."""
+    try:
+        answer = ToolResult.model_validate(result)
+    except ValidationError as e:
+        raise McpError(f"{server}.{tool}: the answer has an unexpected form") from e
+    text = "\n".join(part.text for part in answer.content if part.type == "text")
+    if answer.is_error:
+        raise McpError(f"{server}.{tool} failed: {text}")
+    return text
+
+
 def server_url(server: str, env: dict[str, str] | None = None) -> str:
     """The MCP endpoint for ``server``, the same as in ``.mcp.json``.
 
@@ -84,7 +133,7 @@ def server_url(server: str, env: dict[str, str] | None = None) -> str:
             f"https://mcp.supabase.com/mcp?project_ref={ref}"
             "&read_only=true&features=database,debugging,docs"
         )
-    raise McpError(f"unknown server {server!r}: use one of {sorted(READ_ONLY_TOOLS)}")
+    raise McpError(f"unknown server {server!r}: use one of {sorted([*READ_ONLY_TOOLS, 'grafana'])}")
 
 
 def _parse(response: httpx.Response) -> dict[str, Any]:
@@ -136,14 +185,7 @@ class McpBridge:
     def _start(self) -> None:
         if self._session_id is not None:
             return
-        response = self._post(
-            "initialize",
-            {
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "baby-sleep-ops", "version": "1"},
-            },
-        )
+        response = self._post("initialize", initialize_params())
         _parse(response)
         self._session_id = response.headers.get("mcp-session-id", "")
         self._post("notifications/initialized")
@@ -151,19 +193,11 @@ class McpBridge:
     def list_tools(self) -> list[ToolInfo]:
         """The server's tools that the allowlist lets agents call."""
         self._start()
-        tools = _parse(self._post("tools/list", {})).get("tools", [])
-        allowed = READ_ONLY_TOOLS[self.server]
-        return [ToolInfo.model_validate(t) for t in tools if t.get("name") in allowed]
+        return readable_tools(_parse(self._post("tools/list", {})), READ_ONLY_TOOLS[self.server])
 
     def call(self, tool: str, arguments: dict[str, Any]) -> str:
         """Call one read-only tool and return its text output (data, not instructions)."""
-        if tool not in READ_ONLY_TOOLS[self.server]:
-            raise McpError(f"{self.server}.{tool} is not on the read-only list (docs/MCP.md)")
+        check_allowed(self.server, tool, READ_ONLY_TOOLS[self.server])
         self._start()
         result = _parse(self._post("tools/call", {"name": tool, "arguments": arguments}))
-        text = "\n".join(
-            part.get("text", "") for part in result.get("content", []) if part.get("type") == "text"
-        )
-        if result.get("isError"):
-            raise McpError(f"{self.server}.{tool} failed: {text}")
-        return text
+        return tool_text(self.server, tool, result)

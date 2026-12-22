@@ -31,7 +31,7 @@ uv run alembic upgrade head ; uv run alembic check
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
 uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
 uv run baby-sleep usage                   # free-tier use vs limits (read-only; real numbers need the production settings)
-uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/Supabase MCP, read-only, where the mcp__ tools aren't loaded (docs/MCP.md)
+uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/Supabase/Grafana MCP, read-only, where the mcp__ tools aren't loaded (docs/MCP.md)
 ```
 
 ## Rules that matter most (one line each; the full rule is in the linked section)
