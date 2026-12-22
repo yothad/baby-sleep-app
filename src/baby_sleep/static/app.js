@@ -407,10 +407,10 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   if (!res.ok) {
     const answer = await res.json().catch(() => ({}));
     const d = answer.detail;
-    // Each problem as text: the app's own translation for a code it knows (a time before 2000,
-    // #156), else the server's English text. Each text once: a start and an end refused for
-    // the same reason say it once.
-    const text = (x) => (x.type === "too_early" ? t("when.err.tooEarly") : String(x.msg || "").replace(/^Value error, /, ""));
+    // Each problem as text: the app's own translation for a code it knows (API_PROBLEM_KEYS),
+    // else the server's English text. Each text once: a start and an end refused for the same
+    // reason say it once.
+    const text = (x) => (API_PROBLEM_KEYS[x.type] ? t(API_PROBLEM_KEYS[x.type]) : String(x.msg || "").replace(/^Value error, /, ""));
     const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
@@ -422,6 +422,14 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   }
   return res;
 }
+/** A 422 problem's fixed `type` the app has its own words for, so every screen that shows an
+ *  error's message shows them in the page's language: a sleep time before 2000 (#156), a
+ *  baby name with a line break or another control character ("Add your baby", "Add a family",
+ *  #246). Any other problem shows the server's English text, as before. */
+const API_PROBLEM_KEYS = {
+  too_early: "when.err.tooEarly",
+  control_character: "addBaby.err.controlChar",
+};
 /** The "no connection" ApiError (status 0) for a request that got no answer. ``timedOut`` is
  *  set when apiFetch's time limit gave up on it: such a request may still reach the server and
  *  be saved, unlike one that failed to connect (the big button's last look, #16). */

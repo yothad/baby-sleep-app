@@ -327,13 +327,30 @@ def test_export_never_writes_formulas(client, world):
 # ``filename*=UTF-8''…`` (RFC 6266 / RFC 5987). Synthetic names only.
 
 
-def _download_name(client, world, name: str, path: str) -> tuple[str, str]:
-    """Add a baby called ``name``, download ``path`` and return (header, file bytes)."""
+def _download_name(client, world, name: str, path: str, db_session_factory=None) -> tuple[str, str]:
+    """Add a baby called ``name``, download ``path`` and return (header, file bytes).
+
+    A name the API now refuses (a line break, #246) is written straight to the row with
+    ``db_session_factory``: a baby added before that rule can still hold one, and the
+    header must stay safe for it.
+    """
+    stored = "Placeholder" if db_session_factory is not None else name
     r = client.post(
-        "/api/babies", json={"name": name, "timezone": "Asia/Jerusalem"}, headers=world.mom
+        "/api/babies", json={"name": stored, "timezone": "Asia/Jerusalem"}, headers=world.mom
     )
     assert r.status_code == 201, r.text
-    r = client.get(f"/api/babies/{r.json()['id']}/sleep/{path}", headers=world.mom)
+    baby_id = r.json()["id"]
+    if db_session_factory is not None:
+        import uuid
+
+        from baby_sleep.models import Baby
+
+        with db_session_factory() as db:
+            baby = db.get(Baby, uuid.UUID(baby_id))
+            assert baby is not None
+            baby.name = name
+            db.commit()
+    r = client.get(f"/api/babies/{baby_id}/sleep/{path}", headers=world.mom)
     assert r.status_code == 200, r.text
     return r.headers["content-disposition"], r.content
 
@@ -409,9 +426,9 @@ def test_mixed_names(client, world, name, plain, star):
 @pytest.mark.parametrize(
     "name", ['Noa"; filename="evil.exe', "Noa\r\nSet-Cookie: x=1", "a/../b\\c", 'נועה"\r\n']
 )
-def test_no_header_injection_through_the_name(client, world, name):
+def test_no_header_injection_through_the_name(client, world, db_session_factory, name):
     """Quotes, line breaks and slashes never reach the header (the name keeps letters only)."""
-    header, _ = _download_name(client, world, name, "export.xlsx")
+    header, _ = _download_name(client, world, name, "export.xlsx", db_session_factory)
     assert "\r" not in header and "\n" not in header
     assert header.count('"') == 2  # only the pair around the fallback name
     assert "/" not in header.split("filename", 1)[1] and "\\" not in header
