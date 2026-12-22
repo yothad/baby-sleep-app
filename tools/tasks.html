@@ -65,7 +65,7 @@
   #notice:empty { display: none; }
   .wrap { flex: 1 1 auto; min-height: 220px; margin: 0 20px 16px; background: var(--card);
           border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
-  table { border-collapse: collapse; width: 100%; min-width: 980px; }
+  table { border-collapse: collapse; width: 100%; min-width: 1080px; }
   th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
   thead { position: sticky; top: 0; z-index: 1; }
   thead th { background: var(--card); white-space: nowrap; }
@@ -76,7 +76,7 @@
   tbody tr:last-child td { border-bottom: 0; }
   a { color: var(--accent); }   /* readable in dark mode too; the task names override it below */
   tbody tr.done td.name a { color: var(--muted); text-decoration: line-through; }
-  td.num { white-space: nowrap; color: var(--muted); }
+  td.num, td.created { white-space: nowrap; color: var(--muted); }
   /* A very long word (an address, a file path) breaks instead of widening the whole table. */
   td.name { min-width: 220px; overflow-wrap: anywhere; }
   td.name a { color: inherit; text-decoration: none; }
@@ -156,6 +156,7 @@
         <th data-sort="cycle"><button type="button" class="sort">This dev cycle</button></th>
         <th data-sort="release"><button type="button" class="sort">This release</button></th>
         <th data-sort="status"><button type="button" class="sort">Status</button></th>
+        <th data-sort="created"><button type="button" class="sort">Created</button></th>
       </tr>
       <tr class="filters">
         <th colspan="2"><input type="text" id="f-title" placeholder="Search name, #number or label" aria-label="Filter by task name, number or label"></th>
@@ -165,6 +166,7 @@
         <th><select id="f-cycle" aria-label="Filter by this dev cycle"></select></th>
         <th><select id="f-release" aria-label="Filter by this release"></select></th>
         <th><select id="f-status" aria-label="Filter by status"></select></th>
+        <th><select id="f-created" aria-label="Filter by when it was created"></select></th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -220,7 +222,8 @@ const PREFIX_TYPES = { fix: "bug", feat: "feature", docs: "docs", refactor: "ref
                        ci: "ci", chore: "chore", analysis: "analysis", ui: "ui" };
 // Ways GitHub closes an issue that don't mean "finished": such an issue is not in the table.
 const NOT_COMPLETED = ["not_planned", "duplicate"];
-const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status"];
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status", "f-created"];
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
                 sort: { key: "default", dir: 1 }, token: readToken(),
@@ -299,7 +302,7 @@ async function githubAll(path) {
 /** Does this answer have the fields the page reads from an issue, in the form it expects? */
 function isIssue(issue) {
   return Boolean(issue) && Number.isInteger(issue.number) && issue.number > 0
-    && typeof issue.title === "string"
+    && typeof issue.title === "string" && !Number.isNaN(Date.parse(issue.created_at))
     && Array.isArray(issue.labels) && issue.labels.every((label) => label && typeof label.name === "string")
     && (issue.milestone == null || isMilestone(issue.milestone));
 }
@@ -366,6 +369,7 @@ function toTask(issue) {
     author: login && login !== OWNER ? login : "",
     milestone: issue.milestone || null, priority: PRIORITIES.find((p) => labels.includes(p)) || "",
     status: open ? "open" : "done",
+    created: Date.parse(issue.created_at),   // milliseconds, so it sorts and compares as a number
     first: open && labels.includes(FIRST),   // marked "Start with this"
   };
   task.type = taskType(issue, labels);
@@ -461,6 +465,7 @@ function fillFilters() {
   fill("f-cycle", [["yes", "Yes"], ["first", "Yes, start with this"], ["no", "No"]]);
   fill("f-release", [["yes", "Yes"], ["no", "No"]]);
   fill("f-status", [["open", "Open"], ["done", "Done"]]);
+  fill("f-created", [["7", "Last 7 days"], ["30", "Last 30 days"], ["older", "Older than 30 days"]]);
 }
 
 function passesFilters(task) {
@@ -476,6 +481,8 @@ function passesFilters(task) {
   if (cycle === "first" ? !startsCycle(task) : !yesNo(cycle, task.cycle.yes)) return false;
   if (!yesNo($("f-release").value, task.release)) return false;
   if ($("f-status").value && task.status !== $("f-status").value) return false;
+  const created = $("f-created").value, age = Date.now() - task.created;
+  if (created && (created === "older" ? age <= 30 * DAY_MS : age > Number(created) * DAY_MS)) return false;
   return true;
 }
 
@@ -501,6 +508,7 @@ const SORT_VALUE = {
   cycle: (t) => startsCycle(t) ? 0 : (t.cycle.yes ? 1 : 2),
   release: (t) => t.release ? 0 : 1,
   status: (t) => t.status === "open" ? 0 : 1,
+  created: (t) => t.created,
 };
 // Default order: open first, what the agents build next on top (what the cycle starts with above
 // the rest), then milestone, priority, newest.
@@ -520,6 +528,11 @@ function pill(yes) {
   span.className = "pill " + (yes ? "yes" : "no");
   span.textContent = yes ? "Yes" : "No";
   return span;
+}
+
+/** "21 Dec 2026": the day on this computer's clock (GitHub's times are UTC). */
+function dayText(time) {
+  return new Date(time).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function cell(className, ...children) {
@@ -635,6 +648,7 @@ function rowFor(task) {
   tr.append(
     cell("num", `#${task.number}`), nameCell, cell("", typeSpan), cell("milestone", milestoneSelect), cell("", prioritySelect),
     cycleCellFor(task, canEdit, shownFirst), cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
+    cell("created", dayText(task.created)),
   );
   return tr;
 }
