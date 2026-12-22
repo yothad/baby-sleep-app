@@ -20,7 +20,7 @@ Synthetic babies only.
 """
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -380,6 +380,73 @@ def test_duplicates_match_to_the_minute(
     assert _problems(r) == {0: ["overlaps_existing"]}
 
 
+def _log_short_sleep(client: TestClient, world: World, start: datetime) -> str:
+    """A SLEEP / WAKE UP double tap left in the log: 20 s, inside one clock minute (#237)."""
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={
+            "start_at": (start + timedelta(seconds=5)).isoformat(),
+            "end_at": (start + timedelta(seconds=25)).isoformat(),
+        },
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+    return str(r.json()["id"])
+
+
+def test_a_same_minute_row_matching_a_short_sleep_is_a_duplicate(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#237: a sleep shorter than a minute is written 10:00 - 10:00 in whole minutes. That
+    row is the logged sleep, to the minute, so it is skipped as a duplicate, and the rest of
+    the batch is saved (not refused as a wake-up before the start)."""
+    start = NOW - timedelta(days=2)
+    logged_id = _log_short_sleep(client, world, start)
+    same_minute = _row(start, 0)
+    new = _row(start + timedelta(hours=1), 60)
+    r = client.post(_bulk(world), json={"rows": [same_minute, new]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["rows"][0] == {"index": 0, "status": "duplicate", "sleep_id": logged_id}
+    assert body["rows"][1]["status"] == "added"
+    assert (body["added"], body["skipped"]) == (1, 1)
+    assert _count(db_session_factory, world.baby_id) == 2
+    # Alone too: the log is then searched over that one minute only (10:00 - 10:00), and the
+    # sleep logged at 10:00:05 must still be found.
+    r = client.post(_bulk(world), json={"rows": [same_minute]}, headers=world.mom)
+    assert r.status_code == 201, r.text
+    assert r.json()["rows"] == [{"index": 0, "status": "duplicate", "sleep_id": logged_id}]
+
+
+def test_a_same_minute_row_matching_nothing_is_still_a_problem(
+    client: TestClient, world: World
+) -> None:
+    """#237: only a match in the log makes 10:00 - 10:00 a duplicate. With no sleep logged at
+    that minute it stays a wake-up that isn't after the start."""
+    start = NOW - timedelta(days=2)
+    _log_short_sleep(client, world, start + timedelta(minutes=1))  # a minute later: no match
+    r = client.post(_bulk(world), json={"rows": [_row(start, 0)]}, headers=world.mom)
+    assert _problems(r) == {0: ["end_before_start"]}
+
+
+def test_a_wake_up_before_the_start_is_a_problem_whatever_is_logged(
+    client: TestClient, world: World
+) -> None:
+    """#237: a wake-up truly before the start is never a duplicate, also when it falls in the
+    minute of a short logged sleep (10:00:40 - 10:00:10), or an hour before (10:00 - 09:00)."""
+    start = NOW - timedelta(days=2)
+    _log_short_sleep(client, world, start)
+    backwards_in_the_minute = {
+        "start_at": (start + timedelta(seconds=40)).isoformat(),
+        "end_at": (start + timedelta(seconds=10)).isoformat(),
+    }
+    an_hour_back = _row(start, -60)
+    r = client.post(
+        _bulk(world), json={"rows": [backwards_in_the_minute, an_hour_back]}, headers=world.mom
+    )
+    assert _problems(r) == {0: ["end_before_start"], 1: ["end_before_start"]}
+
+
 def test_rows_may_say_where_and_how(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
@@ -550,3 +617,12 @@ def test_a_row_overlapping_the_log_and_another_row_gets_both_problems(
         0: ["overlaps_existing", "overlaps_row"],
         1: ["overlaps_row"],
     }
+
+
+def test_a_minute_after_stops_at_the_last_moment_instead_of_overflowing() -> None:
+    """The search windows end a minute past the latest wake-up; at the end of the calendar
+    there is no such minute, and the window must stop there, not raise (QA on #417)."""
+    last = datetime.max.replace(tzinfo=UTC)
+    assert sleep_bulk.a_minute_after(datetime(9999, 12, 31, 23, 59, tzinfo=UTC)) == last
+    noon = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    assert sleep_bulk.a_minute_after(noon) == noon + timedelta(minutes=1)

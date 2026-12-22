@@ -5,7 +5,8 @@ problem nothing is written and every problem is returned, with its row, so the p
 fix them all in one go:
 
 * a time without a timezone offset (it can't be placed on any clock);
-* a wake-up that isn't after the start;
+* a wake-up that isn't after the start (but see below: a row that starts and wakes up at
+  the same moment may be a duplicate);
 * a start or wake-up later than now (the same rule as the big button and manual add, #11);
 * an overlap with a sleep already in the log, the one still running included;
 * an overlap with another row of the same batch (both rows are marked).
@@ -15,7 +16,10 @@ A row with the same start and end as a sleep already in the log, **to the minute
 is not overwritten). So sending the same rows twice, or a file that overlaps what was already
 typed in (slice 2, the upload), is harmless. To the minute, because a sleep logged with the
 big button carries seconds (20:00:37) that neither the form nor a file shows: the export
-writes hh:mm, so an exported file uploaded back must still match (review of #153).
+writes hh:mm, so an exported file uploaded back must still match (review of #153). For the
+same reason a row that starts and wakes up at the same moment (10:00 - 10:00) is a duplicate
+when it matches a logged sleep shorter than a minute, and a problem when it matches nothing
+(#237).
 
 ``check_rows`` does the checks and ``save_rows`` the saving, so the upload
 (``services.sleep_import``) can show a preview from the same checks before saving.
@@ -27,7 +31,7 @@ of every day they touch are rebuilt **once**, in the same transaction (CLAUDE.md
 import uuid
 from bisect import bisect_left
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import Literal
 
@@ -118,6 +122,13 @@ def _own_problems(index: int, row: SleepBulkRow, now: datetime) -> list[SleepBul
     return out
 
 
+def _only_zero_length(row: SleepBulkRow, own: list[SleepBulkProblem]) -> bool:
+    """Whether the row's one problem is that it wakes up at the very moment it starts: such a
+    row may still be a duplicate of a logged sleep shorter than a minute (#237). A wake-up
+    truly before the start is never one."""
+    return [p.type for p in own] == ["end_before_start"] and row.end_at == row.start_at
+
+
 def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[SleepSession]:
     """The baby's sleeps that could clash with any row: one query for the whole batch,
     over the time from the earliest start to the latest wake-up (a running sleep has no
@@ -125,8 +136,14 @@ def _logged_sleeps(db: Session, baby_id: uuid.UUID, spans: list[_Span]) -> list[
 
     The bounds are inclusive on purpose: sleeps that only touch the batch are fetched too,
     and ``_LogOverlaps`` decides that touching is allowed (one wakes at 10:00, the next
-    starts at 10:00), as in ``services.sleep``."""
-    return logged_between(db, baby_id, min(s.start for s in spans), max(s.end for s in spans))
+    starts at 10:00), as in ``services.sleep``.
+
+    The window covers the whole minute at both ends: a duplicate matches to the minute, so
+    a row 10:00 - 10:00 must find a sleep logged 10:00:05 - 10:00:25, and an Excel row
+    10:00:06 - 10:00:06 (rounded up) a sleep logged 10:00:05.7 - 10:00:05.8 (#237)."""
+    earliest = to_the_minute(min(s.start for s in spans))
+    latest = a_minute_after(to_the_minute(max(s.end for s in spans)))
+    return logged_between(db, baby_id, earliest, latest)
 
 
 def _batch_overlaps(spans: list[_Span]) -> list[SleepBulkProblem]:
@@ -162,6 +179,14 @@ def _row_msg(other: _Span) -> str:
 def to_the_minute(dt: datetime) -> datetime:
     """``dt`` in UTC, without its seconds."""
     return dt.astimezone(UTC).replace(second=0, microsecond=0)
+
+
+def a_minute_after(dt: datetime) -> datetime:
+    """``dt`` plus a minute, or the last moment a datetime can hold if there is no minute
+    after it (9999-12-31 23:59 UTC): the end of a search window must never overflow into a
+    500 (QA on #417)."""
+    last = datetime.max.replace(tzinfo=UTC)
+    return last if dt.astimezone(UTC) > last - timedelta(minutes=1) else dt + timedelta(minutes=1)
 
 
 def minute_key(start: datetime, end: datetime) -> tuple[datetime, datetime]:
@@ -249,13 +274,18 @@ def match_rows(
     refuse too many) before the overlap checks."""
     problems: list[SleepBulkProblem] = []
     spans: list[_Span] = []
+    instants: list[_Span] = []  # rows that start and wake up at the same moment
     for i, row in enumerate(rows):
         own = _own_problems(i, row, now)
-        problems += own
-        if not own:
-            spans.append(_Span(i, row.start_at.astimezone(UTC), row.end_at.astimezone(UTC)))
+        span = _Span(i, row.start_at.astimezone(UTC), row.end_at.astimezone(UTC))
+        if _only_zero_length(row, own):
+            instants.append(span)
+        else:
+            problems += own
+            if not own:
+                spans.append(span)
 
-    logged = _logged_sleeps(db, baby_id, spans) if spans else []
+    logged = _logged_sleeps(db, baby_id, spans + instants) if spans or instants else []
     by_minute = logged_by_minute(logged)
     duplicates: dict[int, uuid.UUID] = {}
     new: list[_Span] = []
@@ -265,6 +295,15 @@ def match_rows(
             duplicates[span.index] = same
         else:
             new.append(span)
+    # A sleep shorter than a minute is exported as 10:00 - 10:00 (the CSV writes whole
+    # minutes; Excel writes whole seconds, so under a second there): that line is the logged
+    # sleep, a duplicate. Matching nothing, it is still a wake-up not after the start (#237).
+    for span in instants:
+        same = by_minute.get(minute_key(span.start, span.end))
+        if same is not None:
+            duplicates[span.index] = same
+        else:
+            problems.append(_problem(span.index, "end_at", "end_before_start", WAKE_BEFORE_START))
     return BulkMatch(problems, duplicates, new, logged)
 
 
