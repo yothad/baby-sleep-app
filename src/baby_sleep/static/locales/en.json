@@ -311,6 +311,7 @@
   "manual.updated": "Updated",
   "manual.added": "Added",
   "manual.deleted": "Deleted",
+  "manual.err.checkLong": "Nothing was saved yet. Check the times, then tap Save again to save it as it is.",
   "bulk.open": "Add several sleeps at once…",
   "bulk.title": "Add several sleeps",
   "bulk.hint": "Times are on {baby}'s clock. Pick the date the sleep started; a wake-up earlier than the fell-asleep time is the next morning. Nothing is saved until every row is fine.",
