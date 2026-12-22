@@ -38,7 +38,7 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 **Filters and order**
 - **Given** the table, **then** there is a filter under every column header: a search box under Task (it also matches "#374" and label names) and a list with "All" under each of the others.
 - **Given** two or more filters are set, **then** only rows that match all of them are shown and the top line says "Showing 7 of 112 tasks"; **given** nothing matches, "No tasks match these filters."; "Clear filters" shows everything again.
-- **Given** an issue, **then** Created shows the day it was opened, on this computer's clock; its filter has "Last 7 days", "Last 30 days" and "Older than 30 days".
+- **Given** an issue, **then** Created shows the day it was opened, on this computer's clock; the column sorts by the exact time, and its filter has "Last 7 days", "Last 30 days" and "Over 30 days".
 - **Given** a click on a column header, **then** the rows are sorted by that column; a second click reverses the order. With no click: open tasks first, "this dev cycle: yes" on top, then by milestone, priority and newest.
 - **Given** filters are set, **when** I change a task or press Reload, **then** the filters stay as they were.
 
