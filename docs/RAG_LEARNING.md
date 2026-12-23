@@ -43,11 +43,12 @@ Why first: without it, every later choice is a guess. Copy
 questions are tested separately in `evaluation/translation_he.jsonl`). The chatbot eval
 uses it as its `advice` suite.
 
-- About 50 questions: 25 Hebrew, 25 English, written the way tired parents type.
+- About 50 questions in English, written the way tired parents type.
 - Cover: common problems (early waking, short naps, night waking, feeding to sleep),
   safety, red flags that must lead to "see a doctor", age-specific questions, disruptions.
-- Make 8–10 Hebrew/English pairs of the same question: they measure cross-language
-  retrieval (a Hebrew question finding an English source).
+- No Hebrew questions: Hebrew is translated to English before retrieval
+  ([decision 0023](decisions/0023-chatbot-hebrew-through-translation.md)). The translation
+  itself is tested with `evaluation/translation_he.jsonl` (learning plan, Module 10).
 - `expected_sources` can wait until step 2 tells you which sources exist.
 - `key_points` are used in step 7, not for retrieval.
 
@@ -59,7 +60,7 @@ uses it as its `advice` suite.
   then `--out data/rag/europepmc.jsonl`. Licences are filtered for commercial reuse.
 - Government pages: see `docs/CORPUS.md` for what may be stored word for word.
 - Knowledge cards: write the first 15–20 in `knowledge/cards/` from the template, in
-  English (Hebrew comes from the translation layer, learning plan Module 10). These carry most of the practical answers.
+  English. These carry most of the practical answers.
 - Then fill `expected_sources` in your evaluation set.
 
 **Decision to record:** which sources are in, which are out, and why.
@@ -73,8 +74,8 @@ uv run python -m baby_sleep.rag build-index --corpus data/rag/europepmc.jsonl --
 uv run python -m baby_sleep.rag evaluate --index data/rag/index/baseline --report data/rag/reports/baseline.json
 ```
 
-Look at the misses with `ask`. Expect Hebrew-to-English questions to fail: hashing only
-matches shared words.
+Look at the misses with `ask`. Expect a question that uses other words than the source to
+fail: hashing only matches shared words.
 
 ### 4. Chunking experiments
 
@@ -89,17 +90,17 @@ Change one thing at a time. Keep the embedder fixed while comparing chunkers.
 
 **Decision to record:** chunker and size, with the numbers.
 
-### 5. Embedding comparison (Hebrew + English)
+### 5. Embedding comparison (English)
 
 `uv sync --group rag`, then build one index per model with `--embedder st:<model>`.
-Multilingual candidates to check (read each model card for Hebrew support and required
-prefixes):
+Questions and sources are all English, so English-only models can compete too; they are
+often smaller. Candidates to check (read each model card for required prefixes):
 
 - `intfloat/multilingual-e5-small` and `-base` (need `--query-prefix "query: " --passage-prefix "passage: "`)
 - `BAAI/bge-m3`
 - `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`
 
-Compare: recall@5 and MRR per language, cross-language pairs, embedding time, vector
+Compare: recall@5 and MRR, embedding time, vector
 size (it sets the pgvector column), and memory. Render's free plan has little memory,
 so query-time embedding may need a small model or a free embedding API.
 
@@ -108,7 +109,7 @@ so query-time embedding may need a small model or a free embedding API.
 ### 6. Hybrid search and reranking
 
 - Add a keyword retriever (BM25 in memory for experiments; Postgres full-text search in
-  production, using the `simple` configuration since Postgres has no Hebrew stemmer).
+  production, using the `english` configuration).
 - Combine it with dense retrieval in a `HybridRetriever` (reciprocal rank fusion is a good
   first method). Does it help exact terms like "4 month regression"?
 - Then try a cross-encoder reranker on the top 20. Keep it only if the gain is worth
@@ -145,12 +146,12 @@ Needs an LLM key (set `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL_SMALL` in `.env`
 Already built without RAG (chatbot v1, [CHATBOT_V1.md](CHATBOT_V1.md)): a chat endpoint
 (`/api/babies/{id}/chat`) with a daily quota, an emergency pre-check and `llm_calls`
 logging, and an English-only chat screen with a disclaimer. Not built yet: everything
-below that needs your decisions (the ladder, documents, Hebrew answers, the report button).
+below that needs your decisions (the ladder, documents, Hebrew by translation, the report button).
 
 
 - pgvector table in Supabase, sized for your embedding model, plus an ingestion job
 - `/api/chat` endpoint: the ladder, daily quota, red-flag rules, `llm_calls` logging
-- the chat screen in Hebrew and English, with a disclaimer and a "report this answer" button
+- the chat screen, in English until the translation exists (learning plan, Module 10), with a disclaimer and a "report this answer" button
 - CI runs the evaluation set and fails the build if recall drops
 
 ## Decision record template
@@ -164,8 +165,8 @@ Date: YYYY-MM-DD
 Step: <1-8>
 
 ## Options compared
-| Option | hit@5 | recall@5 | MRR | he→en | notes |
-|---|---|---|---|---|---|
+| Option | hit@5 | recall@5 | MRR | notes |
+|---|---|---|---|---|
 
 ## Decision
 <what and why, in two or three sentences>

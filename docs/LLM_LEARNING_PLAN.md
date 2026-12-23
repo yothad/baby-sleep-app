@@ -708,8 +708,8 @@ The trade-off: two extra LLM calls for every Hebrew message, a little latency, a
 #### The flow for a Hebrew message
 
 1. **Detect the language.** A Hebrew-letter check is enough: no LLM needed.
-2. **Safety first, before translation.** The safety check must never depend on a translation succeeding. Run a Hebrew emergency and distress keyword list on the original text; if it fires, show the fixed Hebrew emergency or support message immediately. Then run the normal English safety check on the translation as a second net.
-3. **Redact, then translate the question** into English with Gemini (names and dates removed first, as in Module 2).
+2. **Redact, then translate the question** into English with Gemini (names and dates removed first, as in Module 2).
+3. **Safety check on the translation,** the same English check as for everyone, before anything else runs. There is no Hebrew phrase list ([decision 0023](decisions/0023-chatbot-hebrew-through-translation.md)). So the check depends on the translation: if the call fails or times out, the parent gets a fixed Hebrew reply that says the message couldn't be read and to call 101 in an emergency.
 4. **Run the pipeline in English:** data answers, FAQ shortcuts, cache, or gathering and the writer.
 5. **Translate the answer back** into Hebrew with Gemini, unless it already exists in Hebrew (below).
 6. **Check the translation** before sending.
@@ -749,12 +749,12 @@ Use a fast, cheap Gemini model behind the same `LLMClient` interface, so it's lo
 
 1. A Gemini adapter for `LLMClient` (config: `TRANSLATION_PROVIDER`, `TRANSLATION_MODEL`).
 2. `chat/translate.py`: `to_english(text)` and `to_hebrew(answer)` with the glossary and the faithfulness prompt.
-3. A Hebrew emergency and distress keyword list in `chat/input_check.py`, run on the original text before translation; fixed Hebrew emergency and support messages.
+3. The English safety check run on the translation; the fixed replies in Hebrew, written by hand, including the one for a failed translation ("call 101 in an emergency"). A Hebrew emergency test set, run through the translation.
 4. Translation checks: numbers and times, source ids and links, length ratio; retry, then English fallback.
 5. Hebrew columns for FAQ answers (translated once, checked by a native speaker) and cache entries.
 6. `evaluation/translation_he.jsonl`: Hebrew questions with the English question they should become; an eval that checks the translated question retrieves the same sources.
 
-**Done when:** Hebrew emergency messages are caught before any translation; Hebrew questions retrieve the same sources as their English versions on the test set; every translated answer passes the number and citation checks or falls back to English.
+**Done when:** Hebrew emergency messages, once translated, are caught as often as English ones, and a failed translation always gives the fixed reply with 101; Hebrew questions retrieve the same sources as their English versions on the test set; every translated answer passes the number and citation checks or falls back to English.
 
 ## Phase 3: Plans
 

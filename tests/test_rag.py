@@ -137,7 +137,7 @@ def test_metrics_on_a_known_case() -> None:
 
 def test_example_eval_set_is_valid() -> None:
     questions = load_eval_set(REPO / "evaluation" / "questions.example.jsonl")
-    assert {q.language for q in questions} == {"he", "en"}
+    assert {q.language for q in questions} == {"en"}  # decision 0023
 
 
 def test_eval_set_rejects_duplicate_ids(tmp_path: Path) -> None:
