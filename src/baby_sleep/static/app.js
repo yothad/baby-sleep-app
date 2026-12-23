@@ -3996,6 +3996,11 @@ function uploadRowHtml(r, rows) {
   const when = minutes !== null
     ? `${fmtDay(r.start_at)} · ${fmtTime(r.start_at)} – ${fmtTime(r.end_at)} · ${fmtDur(minutes)}`
     : `${r.start_text || "—"} – ${r.end_text || "—"}`; // "–", not an arrow: right in Hebrew too
+  // The cells as written are only digits, "-", ":", "+" and spaces: nothing in them says which
+  // way they read, so a browser may lay them out right to left on a Hebrew page, start and end
+  // swapped (#234). They read left to right, start first, in both languages. A readable line is
+  // in the app's words, so it keeps the page's direction.
+  const dir = minutes === null ? ' dir="ltr"' : "";
   const extra = [isolate(r.notes), sleepTagsText(r)].filter(Boolean).join(" · ");
   const problems = r.problems.map((p) => uploadProblemText(p, rows));
   const cls = problems.length ? " has-problem" : r.long ? " has-warning" : "";
@@ -4004,7 +4009,7 @@ function uploadRowHtml(r, rows) {
         <span class="bulk-num">${escapeHtml(t("import.line", { n: r.line }))}</span>
         <span class="bulk-status ${escapeHtml(r.status)}">${escapeHtml(t(status))}</span>
       </div>
-      <p class="import-when"><bdi>${escapeHtml(when)}</bdi></p>
+      <p class="import-when"><bdi${dir}>${escapeHtml(when)}</bdi></p>
       ${extra ? `<p class="hint import-extra">${escapeHtml(extra)}</p>` : ""}
       ${problems.map((x) => `<p class="error bulk-problem">${escapeHtml(x)}</p>`).join("")}
       ${r.long && !problems.length ? `<p class="bulk-warning">${escapeHtml(t("bulk.warn.long", { dur: fmtDur(minutes) }))}</p>` : ""}

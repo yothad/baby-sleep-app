@@ -3,7 +3,7 @@
 // Bump on EVERY change to a file in SHELL (or anything else under static/): a page that opens
 // from the saved copy takes all its files from it (#137), which is only safe because each version
 // saves a full, matching set at install and the old set is deleted at activate.
-const CACHE = "sleep-log-v103";
+const CACHE = "sleep-log-v104";
 const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/trends.js", "/nightmode.js", "/summary.js", "/tapqueue.js", "/todaybars.js", "/shared.js", "/locales/en.json", "/locales/he.json", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/vendor/supabase-2.117.3.js"];
 // The trends screen's chart library (#33, about 1 MB) is not in SHELL: most visits never open
 // that screen, and SHELL is downloaded again on every version. It is saved the first time the

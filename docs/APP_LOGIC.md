@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.4.0** (17 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 22 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.4.0 + 24 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.4.0, `dev` has 23 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388, #392, #395, #397, #400, #403, #413, #415, #416, #418, #417, #402, #437, #445, #447, #446, #449); their rules are marked dev only below.
+- Since v0.4.0, `dev` has 24 behaviour-changing PRs (#357, #362, #361, #366, #368, #369, #388, #392, #395, #397, #400, #403, #413, #415, #416, #418, #417, #402, #437, #445, #447, #446, #449, #448); their rules are marked dev only below.
 
 ## Contents
 
@@ -128,7 +128,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 ## 6. Offline use
 
-- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v103`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
+- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v104`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
 - **Sleep data is never cached:** anything under `/api/` always goes to the server. Offline, the app opens but can't show the log or stats.
 - **Slow server** (Render's free plan waking up): opening the app waits up to **3 s** for the server, then uses the saved copy (`SHELL_WAIT_MS`). Good answers refresh the saved copy; error answers never replace it.
 - **The chart library** (about 1 MB) is saved the first time Trends opens, in its own cache, and kept across app updates.
@@ -247,6 +247,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **All text** is in `static/locales/en.json` and `he.json`, which have the same keys (a test checks it). A key missing in Hebrew shows English.
 - **Hebrew is right to left** (`dir="rtl"`); layouts mirror by themselves.
 - **Typed text keeps its own direction** (#44, #254): names, notes and emails inside a translated sentence are isolated (`isolate()`); comments, chat and text boxes use `dir="auto"`.
+- **An uploaded line's cells as written** (#234, 🟡 dev only (#448)): a line of an uploaded file that the server couldn't read (a time before 2000, a month 13, an empty cell) shows its Fell asleep and Woke up cells as written, "start – end", **left to right in both languages**, start first (`dir="ltr"`: the cells hold only digits and signs, which have no direction of their own); an empty cell shows "—". Lines the server could read ("Tue 1 Dec · 20:00 – 06:30") keep the page's direction. On production until the next release: the direction of those cells is left to the browser, so on a Hebrew page a browser may show them right to left, the two cells swapped.
 - **Day colours, "Quiet night"**: by day the app is black (`#0b0a0f`) with one violet (`#a999ee`) for actions and nap bars, and grey (`#878491`) night bars; the values are the table in [docs/design/quiet-night/README.md](design/quiet-night/README.md) (slice 1 of [PRD 0002](prd/0002-306-quiet-night-redesign.md)). Only the day values of the colour variables in `styles.css` changed; the trends charts (`COLORS` in `trends.js`), the page's `theme-color` and the web manifest repeat them, and tests compare all of these with the table. The big button is violet too (§4). **Every button, chip, link used as a button and select is at least 44 px tall**; the one exception is a link inside a sentence ("Try again" in a chat message that wasn't sent).
 - **Night mode**: at night the whole app is shown in dim red and amber, with no blue, green or white (the light that wakes people in a dark room). "Night" is **the baby's night: 19:00 to 07:00 in the baby's timezone**, the same window the sleep numbers use (§7; `static/nightmode.js`, a test keeps the two equal). Before a baby is chosen (sign-in, the consultant's "My families") it is the phone's clock. The app checks at start, when a baby is chosen, once a minute, and when it comes back to the front, so an open app changes at 19:00 and 07:00 without a reload. Account has the choice **Automatic / Always on / Off**, kept per phone (`localStorage` `nightMode`; nothing saved = Automatic). Every colour of the app is a CSS variable, and `:root[data-theme="night"]` in `styles.css` replaces them all; the trends charts are drawn with the page's colours. The line icons (below) are drawn in their text's colour, so they turn red and amber too. Not changed: the app icon, the phone's own date and time pickers, and the printed weekly summary (black on white). Tests: `test_night_mode.py`, `tests/js/night_mode.test.cjs`, `tests/e2e/test_night_mode.py`.
 - **Tabs**: one tab bar at the bottom of **Today, Log, Trends, Ask and More**: Today, Log, Trends, Ask, More (More opens the More screen). The current tab is underlined in violet and marked `aria-current="page"`. The bar is fixed at the bottom, above the phone's home bar (safe area); the screens leave room for it, the chat's send box sits on top of it, a sheet or the keyboard covers it, and the toast (at the top) is never under it. Other screens (weekly summary, Add several, upload, the consultant's "My families") have none. "＋ Add" moved next to "Fell asleep earlier…" under the big button. Consultants get no Ask tab (§8, §12). The Log, Trends and Ask tabs keep the ids `log-btn`, `trends-btn`, `chat-btn`.
@@ -263,7 +264,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **Small screens (320–360 px):** the tab labels never wrap (at most 7 characters, tested); long text wraps; toasts sit under the top bar. Reduced-motion settings stop animations.
 - **The chatbot answers in English** (§12).
 
-**Code:** `static/i18n.js`, `static/locales/`, `static/app.js`, `static/styles.css` · **Tests:** `test_translations.py`, `test_plural_forms.py`, `test_bidi_isolate_js.py`, `test_small_screen_css.py`, `test_quiet_night_day.py`, `test_tab_bar.py`, `test_more_screen.py`, `e2e/test_rtl.py`, `e2e/test_quiet_night_day.py`, `e2e/test_tabs.py`, `e2e/test_more.py`, `test_quiet_night_start.py`, `e2e/test_quiet_night_start.py`, `test_weekly_ask_look.py`, `e2e/test_weekly_ask_layout.py`, `test_people_sheets.py`, `e2e/test_people_layout.py`, `test_consultant_screens.py`, `e2e/test_consultant_layout.py`
+**Code:** `static/i18n.js`, `static/locales/`, `static/app.js`, `static/styles.css` · **Tests:** `test_translations.py`, `test_plural_forms.py`, `test_bidi_isolate_js.py`, `test_small_screen_css.py`, `test_quiet_night_day.py`, `test_tab_bar.py`, `test_more_screen.py`, `e2e/test_rtl.py`, `e2e/test_upload_preview_rtl.py`, `e2e/test_quiet_night_day.py`, `e2e/test_tabs.py`, `e2e/test_more.py`, `test_quiet_night_start.py`, `e2e/test_quiet_night_start.py`, `test_weekly_ask_look.py`, `e2e/test_weekly_ask_layout.py`, `test_people_sheets.py`, `e2e/test_people_layout.py`, `test_consultant_screens.py`, `e2e/test_consultant_layout.py`
 
 ## 14. Limits, validation and privacy
 
