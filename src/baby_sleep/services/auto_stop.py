@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.clock import server_now
 from baby_sleep.models import Baby, EndReason, SleepSession
-from baby_sleep.services.sleep import get_open_session, sleep_labels
+from baby_sleep.services.sleep import get_open_session, lock_baby_sleeps, sleep_labels
 from baby_sleep.sleepstats.daily import sleep_day_of
 from baby_sleep.sleepstats.rules import RULES
 from baby_sleep.sleepstats.store import refresh_for_change
@@ -202,9 +202,10 @@ def close_overdue(db: Session, baby: Baby, now: datetime | None = None) -> Sleep
     1. a plain read first, so the usual read (nothing overdue) takes no lock;
     2. when overdue, the row is read again under a row lock, the limit worked out again
        from what is saved now (the start may have just been edited), and
-    3. the end is written with a conditional update, only while the row is still open
-       with that start. If another request got there first, nothing changes and the stats
-       aren't rebuilt a second time.
+    3. the baby's sleep lock is taken too (#299: the stats rebuild then waits for any
+       other save of this baby), and the end is written with a conditional update, only
+       while the row is still open with that start. If another request got there first,
+       nothing changes and the stats aren't rebuilt a second time.
 
     The stats rows of the days the sleep touched are rebuilt once, in the same
     transaction, as after a WAKE UP (SLEEP_METRICS §8).
@@ -226,6 +227,10 @@ def _close_seen_overdue(
     if fresh is None or end is None or now < end:
         db.rollback()  # release the lock; nothing to do
         return None
+    # The baby's sleep lock after the row's (its lock order), so the stats rebuild below
+    # waits for any other save of this baby (#299). Only here, once the sleep is overdue:
+    # the usual read takes no lock.
+    lock_baby_sleeps(db, baby.id)
     done = db.execute(
         update(SleepSession)
         .where(
