@@ -184,8 +184,9 @@ class RenderClient:
         self, service_id: str, start: datetime, end: datetime, sample_seconds: int
     ) -> list[Series]:
         """The CPU use of each instance of a service, one series per instance."""
-        # AVG is what the checked request sent; the values themselves aren't used.
-        extra = {"resolutionSeconds": sample_seconds, "aggregationMethod": "AVG"}
+        # No ``aggregationMethod``: with any (AVG, MAX, MIN) Render folds the instances into
+        # one series that names none of them, and overlapping instances can't be told apart.
+        extra = {"resolutionSeconds": sample_seconds}
         return self._series("/metrics/cpu", service_id, start, end, extra)
 
     def _series(
