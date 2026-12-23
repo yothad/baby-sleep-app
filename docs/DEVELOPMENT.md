@@ -281,6 +281,8 @@ The repo is private, so GitHub Actions has 2,000 free minutes a month, and payin
 - **During the rounds** (developer, QA, reviewer, each round): only the tests of the change: the new and changed test files, the existing tests of the code it touches, and the e2e files of a changed screen. Plus ruff and mypy, which take seconds. SQLite is fine here: it needs no server and makes a fresh database per test in milliseconds.
 - **Once, after the last round, right before marking ready** (the orchestrator): the branch is brought up to date with `dev`, then the full check: ruff, mypy, the whole suite on a **local throwaway Postgres** (the same engine as production; `export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)`, then `uv run pytest -n auto` and `uv run pytest -m e2e`). If it fails, the PR goes back to the developer, and the full check runs again after the fix. **Not for a PR that will wait for Yotam's answers** ("Needs your OK"): its update and full check run once, after he answers and the answers are built in (Yotam, 16 Dec). Rules PRs and analysis PRs change no code and skip it.
 
+**Service worker CACHE bump (#248).** A change to any file under `src/baby_sleep/static/` (other than `sw.js`) must also change the `const CACHE = …` line in `sw.js`, or installed phones keep the old files. CI checks this on every ready PR (a step at the start of the `test` job, about a second); run the same check locally before marking a PR ready: `python3 scripts/check_sw_cache_bump.py origin/dev` (`origin/main` for a release or hotfix; after `git fetch origin`). It compares with where the branch left its base, so changes that reached `dev` later don't count. There is no bypass: for a change under `static/` that needs no new download on the phones, bump `CACHE` anyway (always safe; the phones just fetch the files once more).
+
 Postgres for that check runs inside the session (`scripts/local-postgres.sh`), never on Supabase: the tests create and wipe their own databases, staging holds the demo data, and the Supabase MCP is read-only (docs/MCP.md).
 
 **On GitHub** (`.github/workflows/ci.yml`, `docker.yml`):
@@ -288,7 +290,7 @@ Postgres for that check runs inside the session (`scripts/local-postgres.sh`), n
 | Event | What runs | About |
 |---|---|---|
 | Draft PR, any push | nothing | 0 min |
-| PR marked ready, and pushes after that | lint, mypy, **Postgres** tests, migrations, requirements sync; e2e; Docker build only if its input files changed | 4–6 min |
+| PR marked ready, and pushes after that | service worker CACHE bump check, lint, mypy, **Postgres** tests, migrations, requirements sync; e2e; Docker build only if its input files changed | 4–6 min |
 | Push to `dev` (a merge) | **smoke tests only**: the PR's own run already tested this exact code; the run exists so Render's `checksPass` deploy has a check to wait for | ~1 min |
 | Push to `main` (a release) | everything: SQLite **and** Postgres, e2e, Docker build | ~8 min |
 | Docs-only change (`docs/`, `design/`, `.claude/`, top-level `.md`, templates) | nothing | 0 min |

@@ -8,7 +8,8 @@
 #   | event                     | jobs                                                   |
 #   |---------------------------|--------------------------------------------------------|
 #   | draft PR                  | nothing (the agents run every check locally)           |
-#   | PR ready for review       | test (lint, mypy, Postgres, migrations) + e2e          |
+#   | PR ready for review       | test (CACHE bump check, lint, mypy, Postgres,          |
+#   |                           | migrations) + e2e                                      |
 #   | push to dev (a merge)     | smoke only (~1 min): the PR's own run already tested    |
 #   |                           | this exact code, since a PR merges only when up to     |
 #   |                           | date with dev; the run exists so Render's checksPass   |
@@ -91,6 +92,19 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+        with:
+          # On a PR, HEAD is GitHub's merge of the PR into its base; depth 2 also fetches
+          # that merge's first parent (the base), for the CACHE check below. Seconds.
+          fetch-depth: 2
+
+      # #248: a change under static/ must bump CACHE in sw.js, or installed phones keep the
+      # old files. PRs only (into dev, or into main for a release or hotfix), not pushes:
+      # a push already passed this check as a PR. Plain python3, no install: about a second.
+      # No bypass: a static/ change that needs no new download bumps CACHE anyway (always
+      # safe). DEVELOPMENT.md §4 "When the tests run".
+      - name: Service worker CACHE bumped when static/ changed
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_sw_cache_bump.py HEAD^1
 
       - uses: astral-sh/setup-uv@v7
         with:
