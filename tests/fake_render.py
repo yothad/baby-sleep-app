@@ -67,7 +67,14 @@ class FakeRender:
                 )
                 for instance, times in self.cpu.get(service_id, {}).items()
             ]
-            return httpx.Response(200, json=[line for line in series if line["values"]])
+            series = [line for line in series if line["values"]]
+            if "aggregationMethod" in request.url.params:
+                # As the real one (seen 23 Dec 2026): any method, AVG too, folds all the
+                # instances into one series that names none of them.
+                times = {point["timestamp"]: point for line in series for point in line["values"]}
+                merged = [times[when] for when in sorted(times)]
+                series = [{"labels": [], "unit": "cpu", "values": merged}] if merged else []
+            return httpx.Response(200, json=series)
         if path == "/metrics/instance-count":
             return httpx.Response(200, json=[])  # as the real one, asleep or awake (#410)
         return httpx.Response(404, json={"message": "not found"})
