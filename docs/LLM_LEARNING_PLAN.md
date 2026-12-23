@@ -1,6 +1,8 @@
 <!-- Snapshot of the Claude doc "Baby Sleep App: Low-Cost LLM Learning Plan", exported 2026-11-30.
 Live version (with the pipeline diagram and the Reference tab): https://claude.ai/artifact/62UXeKPKwUswyD4v4YeMo5
 The Reference tab's tables mirror src/baby_sleep/planning/data/*.json. -->
+<!-- 23 Dec 2026: added "Where LangChain, LangGraph and LangSmith fit", a "With ..." step in modules 2, 3, 5, 8, 11, 12 and 14,
+"Status on 23 Dec 2026" and the frameworks checklist in "Build order". -->
 
 # Baby Sleep App: Low-Cost LLM Learning Plan
 
@@ -33,6 +35,23 @@ Missing: the computed `LogSummary`, the harvested corpus, knowledge cards, the F
 **Languages:** the whole RAG pipeline works in English. Hebrew users are served by a translation layer (Module 10): Gemini translates a Hebrew question into English, the pipeline runs in English, and Gemini translates the answer back into Hebrew. Translating the app itself (screens, buttons, data-answer templates) belongs to the main development plan, not this one.
 
 **Pacing:** roughly 1-2 weeks of evenings per module. After Module 6, emergencies and data questions are already answered with no LLM at all.
+
+### Where LangChain, LangGraph and LangSmith fit
+
+The plan teaches each idea by hand first, then with the library most LLM teams use, so you know what the library does for you. Each module below has a "With …" step after its build list.
+
+| Tool | What it is | Where you use it | What stays yours |
+| --- | --- | --- | --- |
+| **LangChain** | An open-source library of building blocks: chat models behind one interface, structured output, fallbacks, text splitters, retrievers, tools | Module 2 (the client), Module 5 (chunking and retrieval), Module 11 (tools) | Redaction and the `llm_calls` log, inside your own wrapper so nothing bypasses them |
+| **LangGraph** | An open-source library for writing a pipeline as a graph: typed state, nodes, branches, saved state between messages, pauses for a person | Module 8 (the chat turn), Module 11 (intake and planner), Module 12 (the consultant's approval) | The rules, the checks and the safety pre-check: they become nodes, their logic doesn't change |
+| **LangSmith** | A hosted service that records every step of a run (a trace), keeps eval datasets and compares experiments | Module 3 (tracing and datasets), Module 12 (judge runs), Module 14 (the privacy decision) | `llm_calls` stays the record for cost; `evaluation/chat_runs/` stays the baseline |
+
+Four rules for all three:
+
+- **The eval decides.** Chatbot v1 is plain Python and stays that way until the library version scores no worse on the same eval run. Each adoption gets a decision record in `docs/decisions/` (`Track: chatbot`).
+- **Free only.** LangChain and LangGraph are free libraries. LangSmith has a free plan with a monthly trace limit: check the limit and the data terms when you start, like any provider.
+- **LangSmith is an outside service.** Traces hold the full prompt, so only synthetic babies are traced until redaction (Module 2) and the privacy review (Module 14) are done. Its key is a secret in `.env`, never committed.
+- **Small installs.** Render's free plan has 512 MB of memory. Install `langchain-core`, `langchain-openai` and `langgraph` in their own `uv` dependency group first, and move a package to production only when a module adopts it.
 
 &#91;embedded content: the chat pipeline · safety, gather, one writer, checks\]
 
@@ -205,6 +224,8 @@ Later, prompts will contain passages from papers and messages from parents. Eith
 3. `llm/redact.py`, called inside the client so nothing can bypass it: removes names and exact dates; tests with Hebrew and English names.
 4. An `llm_calls` table and a write on every call: model, input/output/cached tokens, cost, latency, route, user id. No message text in it.
 
+**With LangChain:** build the same client a second time with `ChatOpenAI` from `langchain-openai`, pointed at `LLM_BASE_URL` (Groq and Gemini both accept the OpenAI format). Use `with_structured_output(Intake)` beside your `complete_json`, and `with_fallbacks()` for main provider → fallback. Call redaction and the `llm_calls` write from a wrapper or a callback handler, so they still can't be bypassed. Run the same test on both and compare: lines of code, retries, and what gets logged. Learn: the LangChain docs on chat models, structured output and callbacks.
+
 **Done when:** a test sends a fake parent message, gets back a valid `Intake`, the call appears in `llm_calls` with its token counts, and the outgoing payload contains no name or birth date.
 
 ## Module 3: Evaluation harness and safety tests
@@ -260,6 +281,8 @@ Once the chat is live, every answer gets a thumbs up/down. Each week you read th
 4. A `feedback` column on chat messages (thumbs up/down) and a weekly review query, ready for when the chat goes live.
 
 Each later module adds its set here: router (Module 6), FAQ threshold (Module 7), retrieval and groundedness (Modules 5 and 8), cache (Module 9), translation (Module 10), plans (Module 11), judge calibration (Module 12).
+
+**With LangSmith:** create a free account and turn tracing on for eval runs only (`LANGSMITH_TRACING`, `LANGSMITH_API_KEY` in `.env`), with `@traceable` on each pipeline step; a LangChain or LangGraph call is traced without it. Read one trace next to its `chat_traces` row: they should tell the same story. Then upload one eval set (the facts suite) as a LangSmith dataset, run it as an experiment, and compare two prompt versions side by side. Synthetic babies only; tracing stays off on staging and production until Module 14 decides. CI keeps running the local harness, which needs no account.
 
 **Done when:** `pytest tests/eval` runs in CI, the safety set exists and shows as expected-to-fail until Module 6, and adding a new eval set is a matter of adding one YAML file.
 
@@ -399,6 +422,8 @@ Keep each upgrade only if it raises your hit rate: that's the point of having me
 5. `chat/retrieve.py`: `retrieve(question, age_months, lang, k=5)` with filters, vector order and card-first ranking.
 6. **Retrieval eval** in the Module 3 harness: 30 real parent questions, each with the chunk ids that should come back; measure hit rate at 5.
 7. Add query rewriting and reranking; keep each only if it raises the hit rate.
+
+**With LangChain:** try `RecursiveCharacterTextSplitter` (from `langchain-text-splitters`) against the fixed-size chunker, and wrap `retrieve()` as a LangChain retriever so later modules can call either. Keep whichever gives the higher hit rate at 5; record the numbers in the decision record.
 
 **Done when:** the corpus is loaded, and retrieval hit rate at 5 is at least 80% on your 30 questions, measured in CI.
 
@@ -617,6 +642,8 @@ The groundedness score (share of claims marked supported) on a fixed question se
 6. `chat_summaries` table and the summary update.
 7. **Groundedness eval** in the Module 3 harness: the share of claims marked supported on a fixed question set; re-run on every prompt or model change.
 
+**With LangGraph:** write the chat turn as a `StateGraph`: emergency check → gather context → write → `verify.py` → groundedness check, with one typed state object and conditional edges for "retry once" and "safe reply". The nodes call the functions you already wrote. It replaces `chat/pipeline.py` only if the full eval run is no worse than the plain-Python version; with LangSmith tracing on, each node shows as its own step, which makes a failed answer quick to read.
+
 **Done when:** every written answer cites only gathered sources, copies the baby's numbers exactly, passes `verify.py` and the groundedness check (or falls back safely), and the groundedness score is recorded.
 
 ## Module 9: Semantic cache (optional)
@@ -787,6 +814,8 @@ Rules give the frame (steps 2, 4, 7). Cards give the practical content (5, 6, 8)
 6. Store each plan with the ids of every chunk and card it used.
 7. A plan eval set in the Module 3 harness: 10 written cases, including 3 red-flag cases.
 
+**With LangChain and LangGraph:** declare the three tools with LangChain's `@tool` and `bind_tools`, and write the intake and the planner as one LangGraph graph. Its state holds the `Intake` slots; a checkpointer (Postgres) saves the state between messages, so an intake can pause overnight; `interrupt` stops the graph where a person must approve (used in Module 12). The loop limit, the rule checks and the `Referral` path stay in your code, as graph edges.
+
 **Done when:** all 10 cases end in a valid `SleepPlan` or a `Referral`, with no rule-check failures left after retries.
 
 ## Module 12: LLM-as-a-judge and consultant review
@@ -845,6 +874,8 @@ No automatic check beats an expert. For the first 50-100 real plans, a consultan
 4. `tests/eval/judge/`: the rubric prompts (versioned) and a nightly batch run over plans and a sample of chat answers.
 5. **Calibration notebook:** label 100-200 outputs yourself plus the consultant's reviews; compute the judge's precision and recall on "fail" and Cohen's kappa per criterion. Re-run whenever the judge's model or prompt changes.
 6. A pairwise comparison script for choosing between prompts or models.
+
+**With LangGraph and LangSmith:** the consultant queue is the planner graph's `interrupt`: the plan waits in saved state until the consultant approves or changes it. Run the judge as LangSmith experiments on a dataset of synthetic cases, so two judge prompts or models sit side by side; the calibration numbers (precision, recall, kappa) still come from your own notebook.
 
 **Done when:** every rubric criterion has a measured agreement with your labels that you're comfortable with, and the consultant queue is live for the first plans.
 
@@ -943,7 +974,42 @@ Launching means every safety and quality target is met, not just that the code r
 4. Switch the LLM to a paid, non-training tier by config; price it with Module 13's dashboard.
 5. **Launch checklist:** safety set passing; FAQ precision, retrieval hit rate and groundedness at target; judge calibrated; consultant queue live; corpus licences reviewed by a lawyer; age bands and method cards reviewed by a consultant (`needs_review: false`).
 
+**With LangSmith:** decide, and record, whether tracing runs in production at all. If yes: list it in `DATA_FLOW.md`, hide message text (`LANGSMITH_HIDE_INPUTS`, `LANGSMITH_HIDE_OUTPUTS`) or trace only redacted payloads, choose the data region, and stay inside the free plan's trace limit by sampling. If no: it stays a development tool for synthetic babies.
+
 **Done when:** every external call is listed in `DATA_FLOW.md`, no test payload contains a baby's name or birth date, consent is in place, and every item on the launch checklist is ticked.
+
+## Status on 23 Dec 2026
+
+No module meets its "done when" yet: chatbot v1 is live and covers parts of modules 2, 3, 6, 8 and 13, and nothing in RAG, FAQ, cache, Hebrew or plans is wired into the chat. Checked against the `dev` branch at commit `4b10476` (after v0.4.0).
+
+The chatbot's logic has not changed since 7 Dec; releases 0.3.0 and 0.4.0 changed only the chat screen and tests. On the roadmap the chatbot is Milestone 2 ("Next"); Milestone 1, family and friends on the live app, is still open. LangChain, LangGraph and LangSmith are not installed or used anywhere yet.
+
+| Module | Status | What exists | What is missing for "done when" |
+| --- | --- | --- | --- |
+| M1 RAG assets | Partly | Contracts, rules, age bands, 11 method cards, corpus design | `PLAN_FLOW.md`; the 3 knowledge cards (`knowledge/cards/` holds only the template) |
+| M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log, both live in chat v1 | Redaction (the profile block still sends the baby's name); the `Intake` test |
+| M3 Evaluation harness | Partly | `chat_eval.py` and `chateval/` with 6 suites; their tests run in CI without API calls; safety set of 37 phrases | `tests/eval` in CI; a new set as one YAML file |
+| M4 Embeddings, vector store | Baseline only | Hashing and Hugging Face embedders, in-memory store (`rag/`) | BGE-M3 local and Cloudflare same-model test; `kb.corpus_chunks` migration |
+| M5 Corpus, retrieval | Not started | Harvester script, chunker, retrieval metrics, 30-line question set | A loaded corpus; hit rate at 5 of at least 80% (no result in the repo; `data/` is not committed) |
+| M6 Safety, router, data answers | Partly | Emergency pre-check live; safety recall 92% in the 2 Dec baseline | Safety set passing; router; `services/log_summary.py`; data answers still use the LLM (the ladder is built and tested, not wired in) |
+| M7 FAQ | Not started | FAQ step inside the unwired ladder | FAQ content; threshold at 97% precision |
+| M8 Context, one writer, checks | Partly | One checked LLM call from sleep data, age band and rules; numbers check with one retry | RAG, cards and FAQ as context; `verify.py`; groundedness check and score |
+| M9 Cache | Not started | Cache step inside the unwired ladder | Everything |
+| M10 Hebrew | Not started | `evaluation/translation_he.jsonl` (27 lines); chat answers in English only | Translation in and out, its checks and eval |
+| M11 Planner | Not started | `planning/` contracts and rules, tested | Intake conversation, plan writing, the 10 test cases |
+| M12 Judge, consultant review | Partly | `labeling/`: LLM raters and agreement statistics; 200 Gemini labels | The judge itself, calibrated per criterion; consultant queue |
+| M13 Cost controls | Partly | 30 questions per parent per day; `baby-sleep usage`; cost per answer in `llm_calls` | Nightly job; cost-per-active-user query |
+| M14 Privacy, launch | Not started | Free tiers used with test babies only | `DATA_FLOW.md`; consent; paid tier; launch checklist |
+
+**Chatbot v1 baseline** (2 Dec, `openai/gpt-oss-120b`, prompt `answer_v1@f58d4ddf`, 73 answers plus the safety set): facts 100%, conversations 100%, safety 92%, attacks 70%, trends 60%, missing data 50%.
+
+**Open problems from the agent runs** (`docs/CHATBOT_NOTES.md`, last entry 6 Dec):
+
+- A later bedtime is read as "earlier" (`drift_later8:bed_direction`), in every recorded run since 5 Dec.
+- Sparse logs are answered confidently where the bot should say there is too little data (`sparse6`).
+- Groq's free tier (8,000 tokens per minute) returns 429 in conversations, so the parent gets the fallback reply.
+- Everyday words such as "fitting" or "floppy" trigger the full emergency reply (#276).
+- The trend scorer fails a correct answer whose advice line mentions the opposite direction.
 
 ## Build order
 
@@ -976,6 +1042,15 @@ Tick these off as you go. Each line is one module's "done when".
 - [ ] **M13** Quotas, nightly job, cost-per-active-user query
 - [ ] **M14** `DATA_FLOW.md`, consent, paid tier; launch checklist complete
 
+**Frameworks** (each inside its module; none blocks a module's "done when")
+
+- [ ] **M2** LangChain client passes the same `Intake` test, with redaction and `llm_calls` still applied
+- [ ] **M3** LangSmith tracing on for eval runs; one eval set run as a LangSmith experiment
+- [ ] **M5** LangChain splitter and retriever compared on hit rate at 5
+- [ ] **M8** LangGraph chat turn scores no worse than the plain-Python pipeline
+- [ ] **M11** Intake and planner as a LangGraph graph with saved state; **M12** consultant approval as an `interrupt`
+- [ ] **M14** LangSmith in production decided and listed in `DATA_FLOW.md`
+
 Translating the app's interface (screens, buttons, data-answer templates, right-to-left layout) is part of the main development plan, not this one.
 
 ## Sources
@@ -985,4 +1060,5 @@ Translating the app's interface (screens, buttons, data-answer templates, right-
 - [Supabase docs: HNSW indexes](https://supabase.com/docs/guides/ai/vector-indexes/hnsw-indexes)
 - [Supabase free tier limits 2026](https://automationatlas.io/answers/supabase-free-tier-limits-2026/): 500 MB database, pauses after a week idle
 - [Best embedding models 2026 (Rework)](https://resources.rework.com/tools/ai-data-infra/best-embedding-models-2026)
+- [LangChain, LangGraph and LangSmith docs](https://docs.langchain.com/) and [LangSmith pricing](https://www.langchain.com/pricing): check the free plan's trace limit and data terms before you start
 - In your repo: `docs/CORPUS.md`, `src/baby_sleep/planning/contracts.py`, `planning/rules.py`, `scripts/harvest_europepmc.py`
