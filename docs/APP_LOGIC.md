@@ -232,7 +232,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **No double answers:** each question carries a request id; a resend returns the saved answer without a new LLM call or a new count; one still being answered → 409 (the phone checks every 3 s for up to 2 min; after 3 min the server lets the same id ask again); the same id with another baby or question → 422. A late answer stays saved and shows the next time the chat opens.
 - **Each answer:**
   1. **Emergency check without an LLM:** a strong match gives a fixed "call 101" reply; a weak one adds an emergency notice to a normal answer.
-  2. **Context:** age rules, the baby's profile and age band, the sleep numbers of the last 1–30 days (§7), "right now", fitted into about 3,000 tokens.
+  2. **Context:** age rules, the baby's age in months (never the name or birth date; the name is replaced by "the baby" in the parent's messages too, `chat/redact.py`) and age band, the sleep numbers of the last 1–30 days (§7), "right now", fitted into about 3,000 tokens.
   3. **History:** the last 6 turns; a 6-hour gap starts a new conversation.
   4. **One LLM call** (temperature 0.2, at most 1,200 output tokens): the main provider (Groq), then the optional fallback (Gemini) on an error or empty answer; 30 s timeout per call.
   5. **Numbers check:** clock times within ±5 min of the data, durations within ±5 min or 5%; one retry, then a fixed "couldn't verify" reply. If every provider fails: "try again in a few minutes".
