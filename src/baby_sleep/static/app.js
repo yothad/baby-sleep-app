@@ -1086,6 +1086,10 @@ const STATUS_RETRY_MS = 5000;
  *  retry's) shows no error toast, so the caller's own toast stays (a dropped tap's, #263). */
 async function refreshStatus({ auto = false, quiet = false } = {}) {
   stopStatusRetry();
+  // No status on screen yet (the app just opened, #431; or "Try again"): nothing to tap until
+  // it loads. renderStatus or showStatusFailed frees the button again. A status already on
+  // screen stays usable during the reload (see the failure path below).
+  if (!state.status) $("big-btn").disabled = true;
   const stale = startRequest("status");
   let status;
   try { status = await api(babyPath("/sleep/status")); }

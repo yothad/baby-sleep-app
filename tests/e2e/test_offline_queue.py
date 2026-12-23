@@ -14,7 +14,7 @@ from typing import Any
 
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import Api, App, Family, Person, en, new_person
+from tests.e2e.harness import Api, App, Family, HeldRequests, Person, en, new_person
 
 API = "**/api/**"
 # A first tap is kept after its retry and last look: about 5 s (TAP_RETRY_MS + TAP_CHECK_WAIT_MS).
@@ -98,6 +98,24 @@ def test_a_tap_that_landed_twice_unanswered_is_synced_without_a_duplicate(app: A
     assert _when(sleep["start_at"]) == _when(tap["at"])
     assert sleep["end_at"] is None
     expect(big).to_have_class("big-btn sleeping")
+
+
+def test_the_big_button_waits_for_the_status_when_the_app_opens(app: App) -> None:
+    """#431: while the app opens, the big button can't be tapped until the baby's status has
+    loaded, as after a baby switch (#89). It used to be enabled meanwhile, so the tests above
+    could go offline before the status arrived: then it failed to load ("Couldn't load right
+    now") and the tap was a "Try again" ("Couldn't connect"), never kept on the phone."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    big = page.locator("#big-btn")
+    expect(big).to_be_enabled()
+    status = HeldRequests(page, "**/sleep/status")
+    page.reload()  # the app opens again, its status held back
+    expect(page.locator("#view-main")).to_be_visible()
+    expect(big).to_be_disabled()
+    status.release()
+    expect(big).to_be_enabled()
+    expect(page.locator("#big-text")).to_have_text(en("main.sleep"))
 
 
 def test_a_tap_kept_offline_is_sent_when_the_app_reopens(app: App) -> None:
