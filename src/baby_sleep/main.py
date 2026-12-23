@@ -196,8 +196,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # HEAD as well as GET (#414): uptime monitors often send HEAD, which would otherwise
     # fall through to the static files and get 404. HEAD runs the same database check
-    # and gets the same status; the server leaves out the body.
-    @app.api_route("/api/health", methods=["GET", "HEAD"], tags=["meta"], response_model=None)
+    # and gets the same status; the server leaves out the body. Two decorators rather than
+    # one api_route(methods=[...]): that would give both the same OpenAPI operation id.
+    # HEAD is left out of the API docs; it is the same endpoint.
+    @app.get("/api/health", tags=["meta"], response_model=None)
+    @app.head("/api/health", include_in_schema=False, response_model=None)
     def health(db: DB) -> dict[str, str] | JSONResponse:
         """For uptime monitors and Render's health check. Also checks the database,
         which keeps the Supabase project from being paused for inactivity."""

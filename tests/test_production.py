@@ -1,5 +1,7 @@
 """Production hardening: rate limiter, health check, headers, prod settings."""
 
+import warnings
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -93,6 +95,20 @@ def test_health_head_still_runs_the_database_query(client):
     client.app.dependency_overrides[get_db] = lambda: _Counting()
     assert client.head("/api/health").status_code == 200
     assert len(calls) == 1
+
+
+def test_openapi_has_unique_operation_ids():
+    """#414 review: serving HEAD on the GET route must not give two operations the same
+    id (FastAPI warns, and GET's id would then change from one start to the next)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = create_app().openapi()
+    duplicates = [w for w in caught if "Duplicate Operation ID" in str(w.message)]
+    assert duplicates == []
+    ids = [op["operationId"] for path in schema["paths"].values() for op in path.values()]
+    assert len(ids) == len(set(ids))
+    assert "head" not in schema["paths"]["/api/health"]
+    assert schema["paths"]["/api/health"]["get"]["operationId"] == "health_api_health_get"
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
