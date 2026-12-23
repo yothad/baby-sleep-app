@@ -100,11 +100,12 @@ def test_parent_switches_baby_from_more(app: App) -> None:
         "/api/babies",
         json={"name": "Second Baby", "timezone": "Asia/Jerusalem", "birth_date": "2026-05-01"},
     )
-    # Each baby's own state: awake since 14:30 and since 09:00.
+    # Each baby's own state: awake since 14:30 and since 09:00, four days ago (so the line
+    # also names that day, #222; only the time is checked here).
     family.api.add_sleep(second["id"], days_ago_at(4, 8), days_ago_at(4, 9))
     page = app.open(family.parent)
     expect(page.locator("#status-label")).to_have_text(AWAKE)
-    expect(page.locator("#status-since")).to_have_text(en("main.since", time="14:30"))
+    expect(page.locator("#status-since")).to_contain_text("14:30")
     _open_more(page)
 
     babies = page.locator("#baby-list button")
@@ -123,7 +124,7 @@ def test_parent_switches_baby_from_more(app: App) -> None:
     assert _current_tab(page) == ["tab-today"]
     expect(page.locator("#today-baby")).to_have_text("Second Baby")
     expect(page.locator("#status-label")).to_have_text(AWAKE)
-    expect(page.locator("#status-since")).to_have_text(en("main.since", time="09:00"))
+    expect(page.locator("#status-since")).to_contain_text("09:00")
     page.click("#log-btn")
     expect(page.locator("#log-baby")).to_have_text("Second Baby")
     _open_more(page)
