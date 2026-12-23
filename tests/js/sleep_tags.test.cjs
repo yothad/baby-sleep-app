@@ -30,7 +30,7 @@ const { topLevel, constLine, fakeClassList } = require("./helpers.cjs");
 const CODE = [
   ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
-    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual", "longSleepQuestion", "logChanged"].map(topLevel),
+    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual", "showManualError", "longSleepQuestion", "logChanged"].map(topLevel),
   "let editing = null;",
   // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
   "let manualLongOk = null;",

@@ -30,7 +30,7 @@ const CODE = [
   constLine("promptKey"),
   constLine("promptPath"),
   ...["checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
-    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "longSleepQuestion", "logChanged"].map(topLevel),
+    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "showManualError", "longSleepQuestion", "logChanged"].map(topLevel),
   // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
   "let manualLongOk = null;",
   constLine("BULK_LONG_MIN"),

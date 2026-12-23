@@ -129,6 +129,9 @@ test("problems name the file's column; an overlap names the other line; nothing 
   assert.match(html, /import\.err\.overlapsLine:n=2/);
   assert.match(html, /Fell asleep: import\.err\.badTime/);
   assert.match(html, /06\/12\/2026 20:00 – 2026-12-02 06:30/); // the cells as written
+  // The cells as written are left to right in Hebrew too (#234); a readable line keeps the page's.
+  assert.match(html, /<bdi dir="ltr">06\/12\/2026 20:00 – 2026-12-02 06:30<\/bdi>/);
+  assert.equal((html.match(/<bdi dir="ltr">/g) || []).length, 1);
   assert.match(html, /Fell asleep how: import\.err\.badTag/);
   assert.equal((html.match(/has-problem/g) || []).length, 4);
   assert.equal(s.$("import-error").textContent, "import.err.fixFile");
