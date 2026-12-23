@@ -98,7 +98,7 @@ function sandbox() {
     // Today's bars (#311) run for real here, on the baby's clock (UTC); their numbers have their
     // own tests (today_bars.test.cjs).
     tz: () => "UTC", tn: (k) => k,
-    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`,
+    fmtTime: (iso) => iso, sinceText: (iso) => `since(${iso})`, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`,
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },

@@ -155,6 +155,7 @@
   "main.awake": "ער/ה",
   "main.asleep": "ישן/ה",
   "main.since": "מאז {time}",
+  "main.sinceDay": "מאז {day} {time}",
   "main.fixStart": "תיקון שעת ההתחלה",
   "today.today": "היום",
   "today.yesterday": "אתמול",
