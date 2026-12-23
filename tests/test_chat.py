@@ -403,6 +403,29 @@ def test_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[
     assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
 
 
+def test_emergency_is_answered_over_the_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    fake = chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
+    url = f"/api/babies/{world.baby_id}/chat"
+    assert client.post(url, headers=world.mom, json={"message": "a"}).status_code == 200
+    calls = len(fake.calls)
+    r = client.post(url, headers=world.mom, json={"message": "She is not breathing"})
+    assert r.status_code == 200 and r.json()["answer"]["kind"] == "emergency"
+    assert len(fake.calls) == calls  # the fixed reply costs nothing
+    assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
+def test_emergency_replies_do_not_use_up_the_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
+    url = f"/api/babies/{world.baby_id}/chat"
+    for _ in range(2):
+        r = client.post(url, headers=world.mom, json={"message": "She is not breathing"})
+        assert r.json()["answer"]["kind"] == "emergency"
+    assert client.post(url, headers=world.mom, json={"message": "a"}).status_code == 200
+    assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
 def test_stats_follow_edits_and_deletes(client, world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
     _log_week(client, world)
     rows = client.get(f"/api/babies/{world.baby_id}/sleep", headers=world.mom).json()

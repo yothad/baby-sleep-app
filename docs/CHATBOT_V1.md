@@ -14,7 +14,8 @@ parent message
   │
   ▼
 0. router checks (code)            parent? (else 403) · LLM configured? (else 503) ·
-  │                                request id seen before? · daily limit (else 429)
+  │                                request id seen before? · daily limit (else 429;
+  │                                never for an emergency)
   ▼
 1. emergency pre-check (code)      strong match → fixed reply, no LLM: "call 101",
   │                                "a doctor today", or help for a parent in distress
@@ -54,8 +55,9 @@ parent message
   needed), asking gets **503** "The chatbot is not configured". Reading the history still
   works.
 * **Daily limit:** **30 questions per parent per 24 hours**, counted across all their
-  babies (`CHAT_MESSAGES_PER_DAY`). The next one gets **429**. Every saved question
-  counts, including ones that got the emergency reply or a fallback reply.
+  babies (`CHAT_MESSAGES_PER_DAY`). The next one gets **429**. An emergency (a strong match
+  in the emergency check) is always answered, also over the limit, and doesn't count: its
+  reply is fixed text with no LLM call. A fallback reply counts.
 * **Request ids (no double answers, `services/chat_requests.py`):** the phone makes a
   random id for each question and sends the same id on every retry of it.
   * Already answered → the saved question and answer come back. No new LLM call, no new
