@@ -58,7 +58,7 @@ Until a reviewer is named, an entry that is shown carries "not professionally re
 
 ## Open questions
 - D1 (R13): who reviews entries, and is that person paid? Recommended: name one consultant now; until then show the label and keep the shortcut off.
-- D4: English entries only, translated for Hebrew? Recommended: yes, then correct `RAG_LEARNING.md`.
+- D4: decided on 23 Dec 2026, English entries only; Hebrew through translation (decision 0023).
 - File: `kb/faq.yaml` (plan) or `knowledge/faq.jsonl` (`RAG_LEARNING.md`)? Recommended: under `knowledge/`, beside the cards.
 - Release B says lookup first, but the shortcut needs embeddings. Recommended: slices 1 to 3 in release B, slices 4 to 6 after Module 4.
 - With 30 entries the test half has about 45 paraphrases. Is that enough to show a lower bound of 94%? Recommended: decide after the first report.

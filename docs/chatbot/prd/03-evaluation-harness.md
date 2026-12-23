@@ -27,7 +27,7 @@ Under each chatbot answer, two small buttons: thumbs up ("Helpful") and thumbs d
 ## Acceptance criteria
 - **Given** a floors file committed in the repo, **when** a cheap suite (one that needs no LLM) scores below its floor in CI, **then** the build fails and prints the suite, the score and the floor. One test feeds the runner a lowered score and proves that it fails (review R11, pass bar).
 - **Given** the safety suite today (recall 21 of 35, precision 88%), **when** CI runs it, **then** it fails if either number gets worse. The target "0 misses" stays marked as expected to fail until module 6 (plan, sharpened by review R2).
-- **Given** the emergency set, **when** this module closes, **then** it holds at least 300 items, about 150 of them Hebrew, with a fixed held-out half of at least 150, and a separate look-alike set (past tense, hypothetical, another person's baby, words with two meanings). The normal questions used for precision include the `red_flags` and `illness_teething` topics (review R3).
+- **Given** the emergency set, **when** this module closes, **then** it holds at least 300 items in English, with a fixed held-out half of at least 150, and a separate look-alike set (past tense, hypothetical, another person's baby, words with two meanings). The normal questions used for precision include the `red_flags` and `illness_teething` topics (review R3).
 - **Given** any set that a later module uses to pick a threshold, **when** it is added, **then** it has a tuning half and a test half, and the report shows the score on the test half with its range (review R10).
 - **Given** a committed baseline run, **when** `compare` finds a clear drop in any suite, **then** it exits with an error. (review R11).
 - **Given** a new `.jsonl` set and one line in the floors file, **when** the runner starts, **then** the new set is scored with no other code change.
@@ -52,7 +52,6 @@ Under each chatbot answer, two small buttons: thumbs up ("Helpful") and thumbs d
 
 ## Open questions
 - **D11:** the numbers to set: the floor of each suite, how large a "clear drop" is, and the size of the look-alike set. Recommended: floors at today's baseline; a drop is clear when it is larger than the run-to-run noise measured with `--repeats 3`.
-- **D3:** who writes about 150 Hebrew emergency items, and may a native speaker be paid to check them? Recommended: draft them with Yotam; record a paid check as an exception.
 - Keep `.jsonl` under `evaluation/` and `feedback` on `chat_traces`, or follow the plan (`tests/eval/*.yaml`, a column on chat messages)? Recommended: keep what exists and correct the plan.
 
 ## How we'll know it worked

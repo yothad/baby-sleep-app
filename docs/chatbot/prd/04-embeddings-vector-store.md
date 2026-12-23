@@ -52,7 +52,7 @@ Nothing: this module has no screen. The parent gains later, in modules 5 to 8, w
 
 ## Open questions
 - **D7:** does roadmap Milestone 2 need document search at all? Recommended: no. Cards by topic lookup first, so this module waits for release D.
-- **D4:** Hebrew by translation, or Hebrew content too? Recommended: translate, correct `RAG_LEARNING.md`, and choose the embedding model by experiment (BGE-M3 against smaller English-only models).
+- **D4:** Hebrew by translation, or Hebrew content too? Decided on 23 Dec 2026: translate (decision 0023). Still open: choose the embedding model by experiment (BGE-M3 against smaller English-only models).
 - New file `src/baby_sleep/embeddings.py` as the plan says, or extend `rag/embedding.py`? Recommended: extend the existing file, to avoid two embedding modules.
 - Does CI's Postgres need a pgvector image, and is pgvector on in the Supabase staging and production projects? To check before slice 4.
 - May the same-model test call Cloudflare from CI with a stored secret? Recommended: no, by hand only, until module 14 lists the service.
