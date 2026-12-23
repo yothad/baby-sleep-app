@@ -12,6 +12,7 @@ Usage:
     python harvest_europepmc.py --from-year 2010 --max 500
 
     python harvest_europepmc.py --types guideline,systematic_review,rct,review
+    python harvest_europepmc.py --out corpus.jsonl --resume   # continue a stopped run
 
 Output: one JSON object per line:
     {source_id, doc_type, topics, age_min_months, age_max_months,
@@ -29,11 +30,17 @@ import time
 import xml.etree.ElementTree as ET
 from contextlib import nullcontext
 from datetime import UTC, datetime
+from pathlib import Path
 
 import requests
 
 BASE = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 ALLOWED_LICENCES = {"cc by", "cc0", "cc by-sa", "cc by-nd"}
+
+# Europe PMC sometimes answers slowly or with a temporary error. Without retries, one slow
+# paper would stop a run of hundreds.
+MAX_TRIES = 4
+RETRY_STATUS = {429, 500, 502, 503, 504}
 
 SLEEP_TERMS = [
     '"infant sleep"',
@@ -140,6 +147,28 @@ MONTH_RANGE = re.compile(r"(\d{1,2})\s*(?:-|\u2013|to)\s*(\d{1,2})[\s-]*months?"
 MONTH_SINGLE = re.compile(r"(\d{1,2})[\s-]*months?[\s-]*old", re.I)
 
 
+def get_with_retry(url: str, params: dict | None = None) -> requests.Response:
+    """GET, trying again after a timeout, a lost connection or a temporary server error.
+
+    Waits 2, 4, then 8 seconds between tries. After the last try the exception is raised, or
+    the error response returned, for the caller to handle.
+    """
+    for attempt in range(1, MAX_TRIES + 1):
+        try:
+            r = requests.get(url, params=params, timeout=60)
+            if r.status_code not in RETRY_STATUS or attempt == MAX_TRIES:
+                return r
+            problem = f"HTTP {r.status_code}"
+        except (requests.Timeout, requests.ConnectionError) as e:
+            if attempt == MAX_TRIES:
+                raise
+            problem = type(e).__name__
+        wait = 2**attempt
+        print(f"  {problem}, trying again in {wait} s ({attempt}/{MAX_TRIES - 1})...")
+        time.sleep(wait)
+    raise AssertionError("unreachable")
+
+
 def tag_topics(text: str) -> list[str]:
     low = text.lower()
     return [t for t, words in TOPICS.items() if any(w in low for w in words)] or ["other"]
@@ -183,7 +212,7 @@ def search(query: str, max_records: int | None):
     cursor = "*"
     seen = 0
     while True:
-        r = requests.get(
+        r = get_with_retry(
             f"{BASE}/search",
             params={
                 "query": query,
@@ -192,7 +221,6 @@ def search(query: str, max_records: int | None):
                 "pageSize": 1000,
                 "cursorMark": cursor,
             },
-            timeout=60,
         )
         r.raise_for_status()
         data = r.json()
@@ -256,7 +284,12 @@ def parse_jats(xml_text: str):
 
 
 def fetch_full_text(pmcid: str):
-    r = requests.get(f"{BASE}/{pmcid}/fullTextXML", timeout=60)
+    """The paper's sections, or None if it can't be downloaded or read (the run goes on)."""
+    try:
+        r = get_with_retry(f"{BASE}/{pmcid}/fullTextXML")
+    except requests.RequestException as e:
+        print(f"  skipped {pmcid}: {type(e).__name__}")
+        return None
     if r.status_code != 200:
         return None
     try:
@@ -295,6 +328,27 @@ def to_record(rec, sections):
     }
 
 
+def keep_complete_records(path: Path) -> set[str]:
+    """Source ids already saved in ``path``, for --resume.
+
+    A run that was stopped mid-write can leave half a line at the end; it is removed, so the
+    paper is downloaded again.
+    """
+    if not path.exists():
+        return set()
+    good: list[str] = []
+    ids: set[str] = set()
+    lines = path.read_text(encoding="utf-8").split("\n")
+    for line in lines:
+        try:
+            ids.add(json.loads(line)["source_id"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        good.append(line)
+    path.write_text("".join(f"{line}\n" for line in good), encoding="utf-8")
+    return ids
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="europepmc_sleep_corpus.jsonl")
@@ -307,6 +361,11 @@ def main():
         help="comma list of doc types to keep: guideline,systematic_review,rct,review,"
         "research_article (default: all)",
     )
+    ap.add_argument(
+        "--resume",
+        action="store_true",
+        help="keep the papers already in --out and download only the missing ones",
+    )
     args = ap.parse_args()
 
     query = build_query(args.from_year)
@@ -315,7 +374,16 @@ def main():
     licence_counts: dict[str, int] = {}
     type_counts: dict[str, int] = {}
 
-    sink = nullcontext(None) if args.dry_run else open(args.out, "w", encoding="utf-8")  # noqa: SIM115
+    out_path = Path(args.out)
+    done: set[str] = set()
+    if not args.dry_run:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        if args.resume:
+            done = keep_complete_records(out_path)
+            print(f"Already saved: {len(done)}")
+
+    mode = "a" if args.resume else "w"
+    sink = nullcontext(None) if args.dry_run else out_path.open(mode, encoding="utf-8")
     with sink as out:
         for rec in search(query, args.max):
             lic = (rec.get("license") or "none").lower()
@@ -331,12 +399,16 @@ def main():
             if args.dry_run:
                 kept += 1
                 continue
+            if f"pmc:{rec['pmcid']}" in done:
+                kept += 1
+                continue
             sections = fetch_full_text(rec["pmcid"])
             time.sleep(0.2)
             if not sections:
                 failed += 1
                 continue
             out.write(json.dumps(to_record(rec, sections), ensure_ascii=False) + "\n")
+            out.flush()  # so a stopped run keeps every paper downloaded so far
             kept += 1
             if kept % 50 == 0:
                 print(f"  saved {kept} articles...")
