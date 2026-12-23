@@ -23,7 +23,9 @@
 //   - a sleep longer than 16 h (BULK_LONG_MIN, as Add several) isn't sent at once: the sheet asks
 //     "Is this right?" and the second Save with the same times sends it; other times ask again;
 //     exactly 16 h is sent at once; an edit that keeps the times (a note) doesn't ask, one that
-//     changes them does; "Add it" from a question asks too (#236).
+//     changes them does; "Add it" from a question asks too (#236);
+//   - every refusal (the sheet's own checks, the server's, the question) scrolls the sheet to
+//     the message, so it isn't left behind the sticky Save row (#411).
 // Run by tests/test_manual_sheet.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -53,7 +55,7 @@ const CODE = [
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),
   constBlock("BULK_PROBLEM_KEYS"),
-  ...["fmtDur", "longSleepQuestion", "isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "openManual", "onSaveManual", "logChanged"].map(topLevel),
+  ...["fmtDur", "longSleepQuestion", "isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "showManualError", "openManual", "onSaveManual", "logChanged"].map(topLevel),
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
 
@@ -81,7 +83,9 @@ function sandbox(startMs) {
   const $ = (id) => {
     if (id === "manual-form") return form;
     return (els[id] ||= { id, hidden: false, textContent: "", open: false, classList: fakeClassList(),
-      showModal() { this.open = true; }, close() { this.open = false; } });
+      showModal() { this.open = true; }, close() { this.open = false; },
+      // How often the sheet was scrolled to this element (#411).
+      scrolled: 0, scrollIntoView() { this.scrolled += 1; } });
   };
   const calls = [];
   const toasts = [];
@@ -447,4 +451,35 @@ test("'Add it' from a question asks too, and sends through the question (#236)",
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0].url, "/api/babies/baby-a/prompts/missing_night");
   assert.equal(s.calls[0].body.answer, "add");
+});
+
+test("every refusal scrolls the sheet to its message, not just the question (#411)", async () => {
+  const end = OPENED - 2 * HOUR;
+  const cases = {
+    "pick a time": (s) => { s.form.start_at.value = ""; s.form.end_at.value = s.local(end); },
+    "in the future": (s) => typeSleep(s, OPENED - HOUR, OPENED + 10 * MIN),
+    "wake-up before the start": (s) => typeSleep(s, end, end - HOUR),
+    "over 16 h (the question)": (s) => typeSleep(s, end - 20 * HOUR, end),
+    "refused by the server": (s) => {
+      s.ctx.api = async () => { throw refusal("Overlaps an existing sleep entry", 409, { code: "overlaps_existing" }); };
+      typeSleep(s, end - HOUR, end);
+    },
+  };
+  for (const [name, setUp] of Object.entries(cases)) {
+    const s = sandbox(OPENED);
+    s.app.openManual();
+    setUp(s);
+    await s.save();
+    assert.notEqual(s.$("manual-error").textContent, "", name);
+    assert.equal(s.$("manual-error").scrolled, 1, `${name}: brought into view`);
+  }
+});
+
+test("a sleep that saves doesn't scroll to the (empty) message (#411)", async () => {
+  const s = sandbox(OPENED);
+  s.app.openManual();
+  typeSleep(s, OPENED - 2 * HOUR, OPENED - HOUR);
+  await s.save();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.$("manual-error").scrolled, 0);
 });
