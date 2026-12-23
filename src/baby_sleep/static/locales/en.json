@@ -155,6 +155,7 @@
   "main.awake": "Awake",
   "main.asleep": "Asleep",
   "main.since": "since {time}",
+  "main.sinceDay": "since {day} {time}",
   "main.fixStart": "Fix start time",
   "today.today": "Today",
   "today.yesterday": "Yesterday",
