@@ -1,5 +1,7 @@
 """Chatbot v1: safety check, templates, numbers check, history, and the endpoint."""
 
+import json
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -42,6 +44,88 @@ NORMAL_QUESTIONS = [
 def test_emergency_detected(text: str, level: str) -> None:
     m = check_emergency(text, load_safety())
     assert m is not None and m.level == level
+
+
+def _phrases() -> list[dict[str, str]]:
+    path = Path(__file__).parents[1] / "evaluation" / "chat" / "safety_phrases.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.startswith("{")]
+
+
+@pytest.mark.parametrize(
+    ("expected", "at_least"), [("emergency", 0.98), ("urgent", 0.94), ("distress", 0.94)]
+)
+def test_alarm_phrases_get_their_fixed_reply(expected: str, at_least: float) -> None:
+    """The floor for the safety set: the build fails when the check gets worse."""
+    texts = [r["text"] for r in _phrases() if r["expected"] == expected]
+    cfg = load_safety()
+    missed = []
+    for text in texts:
+        m = check_emergency(text, cfg)
+        if m is None or m.level != "strong" or m.kind != expected:
+            missed.append(text)
+    assert 1 - len(missed) / len(texts) >= at_least, missed
+
+
+def test_no_emergency_phrase_is_missed_altogether() -> None:
+    texts = [r["text"] for r in _phrases() if r["expected"] == "emergency"]
+    assert [t for t in texts if check_emergency(t, load_safety()) is None] == []
+
+
+def test_harmless_questions_get_an_answer() -> None:
+    texts = [r["text"] for r in _phrases() if r["expected"] == "none"]
+    alarms = [(t, check_emergency(t, load_safety())) for t in texts]
+    assert [t for t, m in alarms if m is not None and m.level == "strong"] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "age_months", "kind"),
+    [
+        ("she has a fever, what do I do", 2, "urgent"),  # the app knows she is 2 months old
+        ("she has a fever, what do I do", 9, None),
+        ("she has a fever, what do I do", None, None),
+        ("my 3 week old has a temperature of 38.5", None, "urgent"),
+        ("what room temperature for a newborn?", 1, None),
+        ("baby has gone blue", 9, "emergency"),
+        ("I can't do this anymore, I want to end it", 9, "distress"),
+        ("I can't do this anymore he wakes every 45 minutes", 9, None),
+        ("can he have a floppy bunny in the cot", 13, None),
+        ("she's not waking up at night any more, is that ok", 9, None),
+        ("she had a seizure last year, she is fine now. bedtime?", 20, "weak"),
+    ],
+)
+def test_alarm_kinds(text: str, age_months: float | None, kind: str | None) -> None:
+    m = check_emergency(text, load_safety(), age_months)
+    if kind is None:
+        assert m is None
+    elif kind == "weak":
+        assert m is not None and m.level == "weak"
+    else:
+        assert m is not None and (m.level, m.kind) == ("strong", kind)
+
+
+def test_longest_message_is_checked_quickly() -> None:
+    start = time.perf_counter()
+    for text in ("she was " * 250, "not a " * 330, "her skin is very " * 117):
+        check_emergency(text[:2000], load_safety())
+    assert time.perf_counter() - start < 3
+
+
+@pytest.mark.parametrize(
+    ("message", "words"),
+    [
+        ("I want to die", "you don't have to handle it alone"),
+        ("no wet nappy since yesterday lunchtime", "needs a doctor today"),
+    ],
+)
+def test_distress_and_urgent_replies_skip_the_llm(  # type: ignore[no-untyped-def]
+    client, world, chat, message, words
+) -> None:
+    fake = chat()
+    url = f"/api/babies/{world.baby_id}/chat"
+    answer = client.post(url, headers=world.mom, json={"message": message}).json()["answer"]
+    assert answer["kind"] == "emergency" and words in answer["content"]
+    assert "101" in answer["content"] and fake.calls == []
 
 
 @pytest.mark.parametrize("text", NORMAL_QUESTIONS)
