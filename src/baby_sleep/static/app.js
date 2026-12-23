@@ -64,6 +64,8 @@ const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "c
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, dashShown: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
+  // statusDrawn: the big button shows a status or "Try again" for this baby (#431).
+  statusDrawn: false,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
   // logChanges counts the changes to the log made on this phone (logChanged, #194).
   prompt: null, promptsShown: new Set(), addingFor: null, logChanges: 0 };
@@ -735,6 +737,7 @@ function selectBaby(id) {
   // Forget the previous baby's status, so its button never shows (or acts) for this baby
   // while this baby's status loads, or if loading it fails (#89).
   state.status = null;
+  state.statusDrawn = false;
   stopTimer();
   stopStatusRetry();
   cancelTap(); // a big-button retry is for the baby it was tapped for (#16)
@@ -1086,10 +1089,12 @@ const STATUS_RETRY_MS = 5000;
  *  retry's) shows no error toast, so the caller's own toast stays (a dropped tap's, #263). */
 async function refreshStatus({ auto = false, quiet = false } = {}) {
   stopStatusRetry();
-  // No status on screen yet (the app just opened, #431; or "Try again"): nothing to tap until
-  // it loads. renderStatus or showStatusFailed frees the button again. A status already on
-  // screen stays usable during the reload (see the failure path below).
-  if (!state.status) $("big-btn").disabled = true;
+  // The very first load, before the button shows anything (the app just opened, #431): nothing
+  // to tap until it loads, as after a baby switch (#89). renderStatus or showStatusFailed
+  // frees the button. Once something is shown it stays tappable during a reload: a status
+  // (see the failure path below), or "Try again" during the automatic retry, coming back to
+  // the app or a sync's reload, so a hung retry never leaves a button that can't be tapped.
+  if (!state.statusDrawn) $("big-btn").disabled = true;
   const stale = startRequest("status");
   let status;
   try { status = await api(babyPath("/sleep/status")); }
@@ -1135,6 +1140,7 @@ function stopStatusRetry() { clearTimeout(state.statusRetry); state.statusRetry 
  *  (it doesn't know whether the baby is asleep), and the "…earlier" link stays hidden. */
 function showStatusFailed() {
   state.status = null;
+  state.statusDrawn = true;
   stopTimer();
   const btn = $("big-btn");
   btn.disabled = Boolean(state.tap); // still saving a tap: no second one meanwhile (#16)
@@ -1170,6 +1176,7 @@ function sinceText(iso) {
 }
 function renderStatus() {
   const s = state.status, btn = $("big-btn"), asleep = s.is_sleeping;
+  state.statusDrawn = true;
   // A status reload while a tap is still being saved (e.g. coming back to the app during the
   // retry's wait) must not free the button for a second tap (#16).
   btn.disabled = Boolean(state.tap);

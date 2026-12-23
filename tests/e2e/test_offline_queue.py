@@ -9,6 +9,7 @@ The queue's logic and the app's side are tested in node (``tests/test_offline_qu
 """
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -29,6 +30,15 @@ def _back_online(page: Page, *patterns: str) -> None:
     for pattern in (API, *patterns):
         page.unroute(pattern)
     page.evaluate("window.dispatchEvent(new Event('online'))")
+
+
+def _wait_for(page: Page, done: Callable[[], bool], timeout_ms: int = 10_000) -> None:
+    """Let the page run until ``done()`` (a check on the test's side, e.g. held requests)."""
+    for _ in range(timeout_ms // 100):
+        if done():
+            return
+        page.wait_for_timeout(100)
+    assert done(), "timed out"
 
 
 def _waiting(page: Page) -> list[dict[str, Any]]:
@@ -114,6 +124,40 @@ def test_the_big_button_waits_for_the_status_when_the_app_opens(app: App) -> Non
     expect(page.locator("#view-main")).to_be_visible()
     expect(big).to_be_disabled()
     status.release()
+    expect(big).to_be_enabled()
+    expect(page.locator("#big-text")).to_have_text(en("main.sleep"))
+
+
+def test_try_again_stays_tappable_while_the_status_is_retried(app: App) -> None:
+    """#431 review: the button is held back only on the very first load. Once "Try again" is
+    shown, it stays tappable while the status is loaded again (here the automatic retry 5 s
+    later, held back as on a hung connection), and a tap sends a fresh request."""
+    family = app.new_family()
+    page = app.open(family.parent)
+    big = page.locator("#big-btn")
+    expect(big).to_be_enabled()
+    held: list[Route] = []
+    first = [True]
+
+    def status(route: Route) -> None:
+        """The first status fails at once (offline); every later one waits for the test."""
+        if first[0]:
+            first[0] = False
+            route.abort()
+        else:
+            held.append(route)
+
+    page.route("**/sleep/status", status)
+    page.reload()
+    expect(page.locator("#big-text")).to_have_text(en("main.retry"))
+    _wait_for(page, lambda: len(held) == 1)  # the automatic retry, 5 s after the failure
+    expect(big).to_be_enabled()
+    expect(page.locator("#big-text")).to_have_text(en("main.retry"))
+    big.click()
+    _wait_for(page, lambda: len(held) == 2)  # the tap sent its own request
+    for route in held:
+        route.continue_()
+    page.unroute("**/sleep/status")
     expect(big).to_be_enabled()
     expect(page.locator("#big-text")).to_have_text(en("main.sleep"))
 
