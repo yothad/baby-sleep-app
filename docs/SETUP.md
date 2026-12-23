@@ -295,7 +295,7 @@ The app shows a small banner with these same steps (or a one-tap **Install** but
 
 **UptimeRobot (uptime alerts):**
 1. Sign up at https://uptimerobot.com. Click **New monitor** and choose type **HTTP(s)**.
-2. URL: `https://baby-sleep-XXXX.onrender.com/api/health`, interval **5 minutes**, alert by email.
+2. URL: `https://baby-sleep-XXXX.onrender.com/api/health`, interval **5 minutes**, alert by email. The monitor may send HEAD (often the default) or GET: both get 200 when the app and database are up, 503 when the database isn't.
 
 This also keeps the database busy enough that Supabase never pauses the free project for inactivity.
 

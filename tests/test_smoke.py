@@ -58,6 +58,13 @@ def test_real_server_starts_and_is_healthy(server: LiveServer) -> None:
     assert r.json()["status"] == "ok"
 
 
+def test_real_server_answers_head_on_health(server: LiveServer) -> None:
+    """#414: an uptime monitor that sends HEAD sees the same 200 as GET, with no body."""
+    r = httpx.head(f"{server.url}/api/health")
+    assert r.status_code == 200
+    assert r.content == b""
+
+
 def test_real_server_serves_the_app_and_signs_people_in(server: LiveServer) -> None:
     page = httpx.get(f"{server.url}/")
     assert page.status_code == 200
