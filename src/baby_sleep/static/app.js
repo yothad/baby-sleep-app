@@ -5,7 +5,7 @@
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, statusAfterSync, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
-import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings } from "/todaybars.js";
+import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings, earlierDay } from "/todaybars.js";
 import { noonUtc, typicalLine } from "/shared.js";
 
 const $ = (id) => document.getElementById(id);
@@ -190,6 +190,14 @@ const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric
 const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 /** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
 const fmtSleepDay = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+/** "2026-12-21" (a date on the baby's clock) -> "Monday 21/12/2026" / "יום שני 21/12/2026":
+ *  the weekday written out, then day/month/year with slashes in both languages (Yotam's form
+ *  for Today's "since" line, #222). Built by hand, as the locales differ ("12/21/2026" in the
+ *  US, "21.12.2026" in he-IL). */
+function fmtFullDay(d) {
+  const [y, m, day] = d.split("-");
+  return `${noonUtc(d).toLocaleDateString(locale(), { weekday: "long", timeZone: "UTC" })} ${day}/${m}/${y}`;
+}
 /** "Wed 16" / "ד׳ 16": a day's name on the log's week bars (#312). Hebrew's own short form
  *  ("יום ד׳ ה-16") is too long for the bar's label at 320 px, so it takes the narrow weekday. */
 function fmtWeekdayDay(d) {
@@ -1148,6 +1156,14 @@ const BIG_ICONS = {
 };
 /** The big button's icon ("moon", "sun" or "retry") as SVG markup (fixed strings, no input). */
 function bigIcon(name) { return BIG_ICONS[name]; }
+/** The line under Today's timer for the instant ``iso``: "since 06:00", or with the day first
+ *  when it isn't plainly recent (earlierDay's rule): "since Monday 21/12/2026 06:00" (#222).
+ *  Without the day, a wake-up three days ago read as this morning over a 91-hour timer. */
+function sinceText(iso) {
+  const day = earlierDay(Date.parse(iso), Date.now(), tz());
+  const time = fmtTime(iso);
+  return day ? t("main.sinceDay", { day: fmtFullDay(day), time }) : t("main.since", { time });
+}
 function renderStatus() {
   const s = state.status, btn = $("big-btn"), asleep = s.is_sleeping;
   // A status reload while a tap is still being saved (e.g. coming back to the app during the
@@ -1164,9 +1180,10 @@ function renderStatus() {
   drawBigLinks(asleep);
   stopTimer();
   const since = asleep ? s.current.start_at : s.last_woke_at;
-  // "Awake" / "Asleep", and "since 19:42" under the timer (#311); an empty log says so.
+  // "Awake" / "Asleep", and "since 19:42" under the timer (#311); an empty log says so. The
+  // "since" line is written by tick() below, as the day it names can appear while Today is open.
   $("status-label").textContent = since ? t(asleep ? "main.asleep" : "main.awake") : t("main.noSleepYet");
-  $("status-since").textContent = since ? t("main.since", { time: fmtTime(since) }) : "";
+  $("status-since").textContent = "";
   $("status-since").hidden = !since;
   // The first day (#317): a short line on what to do; a consultant can't tap, so not for them.
   $("status-first").hidden = Boolean(since) || !isParent();
@@ -1180,8 +1197,11 @@ function renderStatus() {
     const min = since ? Math.floor((Date.now() - Date.parse(since)) / 6e4) : null;
     if (min !== shownMin) {
       shownMin = min;
-      if (since) $("status-timer").textContent = fmtDur(Math.max(0, min));
-      else $("status-timer").innerHTML = "&nbsp;";
+      if (since) {
+        $("status-timer").textContent = fmtDur(Math.max(0, min));
+        // Each minute, so at 07:00 "since 06:00" (yesterday's) becomes "since Monday …" (#222).
+        $("status-since").textContent = sinceText(since);
+      } else $("status-timer").innerHTML = "&nbsp;";
     }
     const clock = Math.floor(Date.now() / 6e4);
     if (clock !== shownClock) { shownClock = clock; drawTodayBars(); }
@@ -3512,6 +3532,18 @@ function openManual(entry = null, prompt = null) {
   fillTagChips($("manual-tags"), entry); // where/how (#21): the sleep's own tags, none for a new one
   $("manual-dialog").showModal();
 }
+/** Shows why the Add / Edit sheet didn't save (or, with ``warning``, its amber "Is this
+ *  right?" question) in #manual-error, and scrolls the sheet to it (#411). The sheet is taller
+ *  than a phone and its Save row is sticky at the bottom (#314): the line, under the note,
+ *  would otherwise sit behind Save, and the tap would look like it did nothing. "center" leaves
+ *  it clear of the Save row; near the sheet's end the scroll stops at the bottom, where the
+ *  line is just above the row. Every refusal goes through here, so none can be missed again. */
+function showManualError(text, { warning = false } = {}) {
+  const err = $("manual-error");
+  err.textContent = text;
+  err.classList.toggle("is-warning", warning);
+  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+}
 async function onSaveManual(ev) {
   ev.preventDefault();
   const f = ev.target;
@@ -3525,10 +3557,10 @@ async function onSaveManual(ev) {
   // The fields are on the baby's clock (#12): turn them into real instants before comparing.
   const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
-  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { showManualError(t("when.err.pickTime")); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
   // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
-  if (endMs > Date.now()) { err.textContent = t("bulk.err.endFuture"); return; }
+  if (endMs > Date.now()) { showManualError(t("bulk.err.endFuture")); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
@@ -3542,7 +3574,7 @@ async function onSaveManual(ev) {
   };
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
-  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(wakeBeforeStartKey(f.start_at.value, f.end_at.value)); return; }
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { showManualError(t(wakeBeforeStartKey(f.start_at.value, f.end_at.value))); return; }
   // Over 16 h is most likely a wrong day or year in the picker (#236): ask first, as Add several
   // does, and save on the next Save with the same times. An edit that keeps the sleep's own
   // times (a note, the tags) doesn't ask: that length is already in the log.
@@ -3552,10 +3584,7 @@ async function onSaveManual(ev) {
   if (question && manualLongOk !== timesKey) {
     manualLongOk = timesKey;
     // A question, not an error: amber, like Add several's (#164).
-    err.textContent = `${question} ${t("manual.err.checkLong")}`;
-    err.classList.toggle("is-warning", true);
-    // The sheet is taller than a phone: the line sits under the note, behind the sticky Save.
-    err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    showManualError(`${question} ${t("manual.err.checkLong")}`, { warning: true });
     return;
   }
   logChanged();
@@ -3566,7 +3595,7 @@ async function onSaveManual(ev) {
   } catch (e) {
     // The other parent answered first: nothing was added (the server checked), just close.
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
-    err.textContent = sleepRefusalText(e); return;
+    showManualError(sleepRefusalText(e)); return;
   }
   // "Same as last time" follows the newest finished sleep (this week's log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
