@@ -100,13 +100,10 @@ jobs:
       # #248: a change under static/ must bump CACHE in sw.js, or installed phones keep the
       # old files. PRs only (into dev, or into main for a release or hotfix), not pushes:
       # a push already passed this check as a PR. Plain python3, no install: about a second.
-      # Bypass (a change under static/ that really needs no new download): add the label
-      # `no-cache-bump` to the PR, then push a commit or close and reopen the PR (a re-run
-      # keeps the labels the run started with). DEVELOPMENT.md §4 "When the tests run".
+      # No bypass: a static/ change that needs no new download bumps CACHE anyway (always
+      # safe). DEVELOPMENT.md §4 "When the tests run".
       - name: Service worker CACHE bumped when static/ changed
-        if: >-
-          github.event_name == 'pull_request'
-          && !contains(github.event.pull_request.labels.*.name, 'no-cache-bump')
+        if: github.event_name == 'pull_request'
         run: python3 scripts/check_sw_cache_bump.py HEAD^1
 
       - uses: astral-sh/setup-uv@v7
