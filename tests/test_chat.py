@@ -359,7 +359,8 @@ def test_name_and_birth_date_never_reach_the_provider(  # type: ignore[no-untype
     assert "months" in sent and "when does the baby's nap start?" in sent
     # The parent still sees their own words.
     hist = client.get(url, headers=world.mom).json()
-    assert hist[0]["content"] == "Is Zohara tired?"
+    # Not hist[0]: with the fixed clock all messages have the same time, so any order.
+    assert "Is Zohara tired?" in [m["content"] for m in hist]
 
 
 def test_stats_follow_edits_and_deletes(client, world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
