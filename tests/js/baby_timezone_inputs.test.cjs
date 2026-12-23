@@ -35,7 +35,7 @@ const CODE = [
   constLine("when"),
   constLine("ALREADY_ANSWERED"),
   ...["openManual", "onSaveManual", "logChanged", "openWhen", "whenProblem", "onWhenQuick", "onWhenSubmit", "saveWhen",
-    "openReview", "answerReview", "longSleepQuestion"].map(topLevel),
+    "openReview", "answerReview", "longSleepQuestion", "showManualError"].map(topLevel),
   // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
   "let manualLongOk = null;",
   constLine("BULK_LONG_MIN"),
