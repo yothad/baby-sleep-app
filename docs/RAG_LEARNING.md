@@ -58,8 +58,8 @@ uses it as its `advice` suite.
 - Research: `uv run --with requests python scripts/harvest_europepmc.py --dry-run`,
   then `--out data/rag/europepmc.jsonl`. Licences are filtered for commercial reuse.
 - Government pages: see `docs/CORPUS.md` for what may be stored word for word.
-- Knowledge cards: write the first 15–20 in `knowledge/cards/` from the template, each in
-  Hebrew and English. These carry most of the practical answers.
+- Knowledge cards: write the first 15–20 in `knowledge/cards/` from the template, in
+  English (Hebrew comes from the translation layer, learning plan Module 10). These carry most of the practical answers.
 - Then fill `expected_sources` in your evaluation set.
 
 **Decision to record:** which sources are in, which are out, and why.

@@ -21,7 +21,6 @@ translation layer (docs/LLM_LEARNING_PLAN.md, Module 10).
 names from src/baby_sleep/planning/contracts.py. It is a note for now: no code reads it.
 `cites` lists source ids from src/baby_sleep/planning/data/sources.json.
 Keep `reviewed_by` empty until a qualified consultant has checked the card.
-The loader does not keep `trigger`, `cites` or `reviewed_by` yet.
 The "#" headings below become sections, so chunkers can split on them.
 -->
 

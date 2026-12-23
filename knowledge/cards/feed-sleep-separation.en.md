@@ -1,5 +1,5 @@
 ---
-source_id: card:feeding-to-sleep
+source_id: card:feed-sleep-separation
 title: Feeding to sleep
 language: en
 topics: night_feeding, settling_methods
