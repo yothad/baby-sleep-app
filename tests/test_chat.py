@@ -90,6 +90,8 @@ def test_harmless_questions_get_an_answer() -> None:
         ("I can't do this anymore, I want to end it", 9, "distress"),
         ("I can't do this anymore he wakes every 45 minutes", 9, None),
         ("can he have a floppy bunny in the cot", 13, None),
+        ("how do I go about fitting a third nap in", 6, None),  # #276
+        ("she is choking back tears at bedtime", 9, None),  # #276
         ("she's not waking up at night any more, is that ok", 9, None),
         ("she had a seizure last year, she is fine now. bedtime?", 20, "weak"),
     ],
@@ -413,6 +415,20 @@ def test_emergency_is_answered_over_the_daily_limit(client, world, chat, monkeyp
     assert r.status_code == 200 and r.json()["answer"]["kind"] == "emergency"
     assert len(fake.calls) == calls  # the fixed reply costs nothing
     assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
+def test_fever_of_a_young_baby_is_answered_over_the_daily_limit(  # type: ignore[no-untyped-def]
+    client, world, chat, monkeypatch, db_session_factory
+) -> None:
+    chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 0)
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(str(world.baby_id)))
+        baby.birth_date = datetime.now(UTC) - timedelta(days=60)
+        db.commit()
+    url = f"/api/babies/{world.baby_id}/chat"
+    r = client.post(url, headers=world.mom, json={"message": "she has a fever, what do I do"})
+    assert r.status_code == 200 and r.json()["answer"]["kind"] == "emergency"
 
 
 def test_emergency_replies_do_not_use_up_the_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[no-untyped-def]
