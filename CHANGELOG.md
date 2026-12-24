@@ -4,7 +4,7 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
-## 0.5.0 — 24 Dec 2026 (#RELNUM)
+## 0.5.0 — 24 Dec 2026 (#471)
 
 **Features**
 - Log out asks first when taps are still waiting to sync, and then deletes them from the phone (#361)
