@@ -239,7 +239,10 @@ def world(client, db_session_factory) -> World:
             ]
         )
         db.commit()
-        ids = {u.email: u.auth_id for u in (mom, dad, cons, stranger)}
+        ids: dict[str, uuid.UUID] = {}
+        for u in (mom, dad, cons, stranger):
+            assert u.auth_id is not None  # _user always sets one
+            ids[u.email] = u.auth_id
         baby_id, other_id, cm_id = str(baby.id), str(other.id), str(cm.id)
 
     return World(
@@ -256,12 +259,12 @@ def world(client, db_session_factory) -> World:
 class FailingProvider:
     """An LLM provider that is always down (the chain moves on to the next one)."""
 
-    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:  # type: ignore[no-untyped-def]
+    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:
         raise LLMError("429 rate limit")
 
 
 @pytest.fixture
-def chat(client):  # type: ignore[no-untyped-def]
+def chat(client):
     """Returns a function that installs fake LLM providers for the chat endpoint.
 
     ``chat("reply 1", "reply 2")`` answers with those replies in order; ``fail_first`` puts a

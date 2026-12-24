@@ -344,6 +344,7 @@ def test_a_consultant_cannot_change_another_consultants_access(
         )
         s.add(member)
         s.commit()
+        assert earlier.auth_id is not None  # _user_row always sets one
         earlier_auth, member_id = earlier.auth_id, str(member.id)
     url = f"/api/babies/{world.baby_id}/members/{member_id}"
     later = (datetime.now(UTC) + timedelta(days=30)).isoformat()

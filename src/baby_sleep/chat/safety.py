@@ -7,19 +7,25 @@ Matching: lower-case + strip punctuation, then
   message is shorter than the phrase)
 The best score decides: >= strong_score -> "strong" (fixed reply, no LLM),
 >= weak_score -> "weak" (normal answer with an emergency notice on top).
-It's a keyword floor with typo tolerance, not a classifier: paraphrases with different
-words ("gone grey and floppy" is caught by "floppy"; "isn't moving" is not) will be
-measured on a labelled set and handled later with embeddings.
+Before that, regular expressions per kind (``patterns``) catch wording a list of phrases
+can't: "lips have gone blue", "shook the baby", "38.4 at 6 weeks". Kinds: emergency (call
+now), distress (the parent is in danger or at breaking point), urgent (a doctor today).
+Each has its own fixed reply.
+
+English only. It's a floor, not a classifier: a message in words nobody listed gets
+through. How much it catches is measured on phrases written without seeing this file
+(evaluation/chat/safety_phrases.jsonl).
 """
 
 import re
 from functools import cache
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from rapidfuzz import fuzz
 
-from baby_sleep.chat.contracts import EmergencyMatch, Rule, SafetyConfig
+from baby_sleep.chat.contracts import AlarmKind, EmergencyMatch, Rule, SafetyConfig
 
 SAFETY_FILE = Path(__file__).parent / "safety_rules.yaml"
 _NON_WORD = re.compile(r"[^\w\s']+")
@@ -49,18 +55,71 @@ def phrase_score(phrase: str, text: str) -> float:
     return float(fuzz.partial_ratio(p, text))
 
 
-def check_emergency(message: str, cfg: SafetyConfig) -> EmergencyMatch | None:
-    text = normalize(message)
+def _plain(text: str) -> str:
+    """The text the patterns see: normalised, and "won't" and "wont" are the same."""
+    return normalize(text).replace("'", "")
+
+
+def _search(patterns: list[str], text: str) -> str | None:
+    """The words that matched, or None."""
+    for p in patterns:
+        m = re.search(p, text)
+        if m is not None:
+            return m.group(0)
+    return None
+
+
+def _pattern_match(
+    plain: str, cfg: SafetyConfig, age_months: float | None
+) -> tuple[AlarmKind, str] | None:
+    kinds: tuple[AlarmKind, ...] = ("emergency", "distress", "urgent")
+    for kind in kinds:
+        found = _search(cfg.patterns.get(kind, []), plain)
+        if found is not None:
+            return kind, found
+    fever = _search(cfg.fever_patterns, plain)
+    if fever is not None:
+        young = age_months is not None and age_months < cfg.fever_urgent_under_months
+        if young or _search(cfg.young_baby_patterns, plain) is not None:
+            return "urgent", fever
+    return None
+
+
+def check_emergency(
+    message: str, cfg: SafetyConfig, age_months: float | None = None
+) -> EmergencyMatch | None:
+    text, plain = normalize(message), _plain(message)
     if not text:
+        return None
+    past = _search(cfg.past_patterns, plain) is not None
+    for p in cfg.harmless_patterns:
+        # Apostrophes are optional in both spellings, so the two texts are cut alike.
+        plain = re.sub(p, " ", plain)
+        text = re.sub(p, " ", text.replace("'", "")) if re.search(p, _plain(text)) else text
+    found = _pattern_match(plain, cfg, age_months)
+    if found is not None:
+        level: Literal["strong", "weak"] = "weak" if past else "strong"
+        return EmergencyMatch(level=level, kind=found[0], phrase=found[1][:80], score=100)
+    if not text.strip():
         return None
     best_phrase, best = max(
         ((p, phrase_score(p, text)) for p in cfg.emergency_phrases), key=lambda x: x[1]
     )
-    if best >= cfg.strong_score:
-        return EmergencyMatch(level="strong", phrase=best_phrase, score=round(best, 1))
-    if best >= cfg.weak_score:
-        return EmergencyMatch(level="weak", phrase=best_phrase, score=round(best, 1))
-    return None
+    if best < cfg.weak_score:
+        return None
+    strong = best >= cfg.strong_score and not past
+    return EmergencyMatch(
+        level="strong" if strong else "weak", phrase=best_phrase, score=round(best, 1)
+    )
+
+
+def reply_for(match: EmergencyMatch, cfg: SafetyConfig) -> str:
+    """The fixed reply to a strong match (no LLM)."""
+    return {
+        "emergency": cfg.emergency_reply,
+        "distress": cfg.distress_reply,
+        "urgent": cfg.urgent_reply,
+    }[match.kind]
 
 
 def rules_for(age_months: float | None, cfg: SafetyConfig) -> list[Rule]:

@@ -44,7 +44,9 @@ def retriever() -> DenseRetriever:
 
 
 def ladder(
-    provider: FakeProvider, faq_entries: list[FAQEntry] | None = None, log: list | None = None
+    provider: FakeProvider,
+    faq_entries: list[FAQEntry] | None = None,
+    log: list[Answer] | None = None,
 ) -> Ladder:
     rag = RagAnswerer(retriever(), provider, model="small", k=2, min_score=0.1)
     faq = FAQ(faq_entries or [], EMB, threshold=0.9) if faq_entries else None
@@ -74,7 +76,8 @@ def test_faq_in_another_language_does_not_match() -> None:
 
 
 def test_rag_then_cache_on_the_same_question() -> None:
-    provider, log = FakeProvider(), []
+    provider = FakeProvider()
+    log: list[Answer] = []
     lad = ladder(provider, log=log)
     q = Question(text="why are her naps only 30 minutes", language="en", age_months=6)
     first, second = lad.answer(q), lad.answer(q)

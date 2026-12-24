@@ -58,7 +58,7 @@ def alembic_config(database_url: str) -> Config:
     alembic.ini's logging setup, which would take over pytest's logging."""
     cfg = Config()
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.cmd_opts = type("Opts", (), {"x": [f"url={database_url}"]})()  # type: ignore[assignment]
+    cfg.cmd_opts = type("Opts", (), {"x": [f"url={database_url}"]})()
     return cfg
 
 

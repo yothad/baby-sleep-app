@@ -85,7 +85,7 @@ def test_app_shell_files(client: TestClient, path: str) -> None:
     assert r.content
 
 
-def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ignore[no-untyped-def]
+def test_main_endpoints_answer(client: TestClient, signup) -> None:
     """The calls behind the main screen, the log and the dashboard, on a new baby."""
     h = signup("smoke.parent@example.com")
     baby = client.post("/api/babies", json={"name": "Smoke Baby"}, headers=h)

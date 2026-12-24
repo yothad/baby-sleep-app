@@ -11,7 +11,8 @@ from openpyxl import load_workbook
 
 from baby_sleep.models import Baby, EndReason, SleepSession
 from baby_sleep.services.export import ENDED_TEXT, _ended_text
-from tests.test_auto_stop import DAY, at, born_months_before
+from tests.helpers import born_months_before
+from tests.test_auto_stop import DAY, at
 
 
 def _add(client, world, start, end, notes=None):

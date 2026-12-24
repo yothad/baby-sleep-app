@@ -14,9 +14,11 @@ parent message
   │
   ▼
 0. router checks (code)            parent? (else 403) · LLM configured? (else 503) ·
-  │                                request id seen before? · daily limit (else 429)
+  │                                request id seen before? · daily limit (else 429;
+  │                                never for an emergency)
   ▼
-1. emergency pre-check (code)      strong match → fixed "call 101" reply, no LLM
+1. emergency pre-check (code)      strong match → fixed reply, no LLM: "call 101",
+  │                                "a doctor today", or help for a parent in distress
   │                                weak match   → continue, notice added on top
   ▼
 2. context blocks (code)           rules (by age) · baby profile · age band ·
@@ -26,7 +28,8 @@ parent message
   │                                prompts/answer_v1.txt (system message)
   ▼
 4. history                         current conversation (6 h gap = new), last 6 turns,
-  │                                newest 4 answers in full, older ones as their summary
+  │                                newest 4 answers in full, older ones as their summary;
+  │                                the baby's name replaced by "the baby"
   ▼
 5. one LLM call                    main provider (Groq) → fallback (Gemini) on an error
   │                                or an empty answer; temperature 0.2, 30 s timeout each
@@ -53,8 +56,9 @@ parent message
   needed), asking gets **503** "The chatbot is not configured". Reading the history still
   works.
 * **Daily limit:** **30 questions per parent per 24 hours**, counted across all their
-  babies (`CHAT_MESSAGES_PER_DAY`). The next one gets **429**. Every saved question
-  counts, including ones that got the emergency reply or a fallback reply.
+  babies (`CHAT_MESSAGES_PER_DAY`). The next one gets **429**. An emergency (a strong match
+  in the emergency check) is always answered, also over the limit, and doesn't count: its
+  reply is fixed text with no LLM call. A fallback reply counts.
 * **Request ids (no double answers, `services/chat_requests.py`):** the phone makes a
   random id for each question and sends the same id on every retry of it.
   * Already answered → the saved question and answer come back. No new LLM call, no new
@@ -75,12 +79,13 @@ parent message
 | File | What it does |
 |---|---|
 | `chat/contracts.py` | Pydantic shapes: `ContextBlock`, `Rule`, `SafetyConfig`, `EmergencyMatch`, `CheckResult` |
-| `chat/safety_rules.yaml` | Emergency phrases, thresholds (strong 90, weak 85), fixed replies, rules for the prompt (DRAFT: being researched) |
-| `chat/safety.py` | Loads/validates the YAML; phrase + rapidfuzz emergency check; rules by age |
+| `chat/safety_rules.yaml` | Emergency phrases and patterns, thresholds (strong 90, weak 85), the three fixed replies, rules for the prompt (DRAFT: being researched) |
+| `chat/safety.py` | Loads/validates the YAML; the emergency check (patterns per kind, phrases + rapidfuzz for typos, fever under 3 months by the baby's age); rules by age |
 | `chat/prompts/answer_v1.txt` | The system prompt template with `{slots}` |
 | `chat/templates.py` | Loads templates, version = name + content hash, fails on missing/extra slots |
 | `chat/sources.py` | One function per context block (later: RAG, cards, FAQ go here) |
 | `chat/blocks.py` | Token budget (priority 0 never dropped) and block → slot mapping |
+| `chat/redact.py` | Replaces the baby's name with "the baby" in every message sent to the provider |
 | `chat/history.py` | Which earlier turns go in, summaries for older answers, `<summary>` split |
 | `chat/checks.py` | Numbers check (clock times, durations, decimals) with tolerances |
 | `chat/llm.py` | Provider chain (main + fallback) from settings |
@@ -113,6 +118,12 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
   characters per token. Rules, profile, sleep data and "right now" are priority 0 and are
   never dropped, even over budget; only the age band (priority 1) can be dropped. Dropped
   blocks are saved in the trace.
+* **No name or birth date to the provider** (Yotam, 23 Dec 2026). The prompt says the age in
+  months and "the baby". The name is also taken out of the parent's question and the earlier
+  turns, so answers say "the baby" too. The timezone name isn't sent either; the times already
+  are the baby's local times. The parent's own message is stored and shown as typed. What
+  still goes out: sleep numbers, and anything else a parent writes (other names, places,
+  health details, a birth date typed in a question).
 * **Arithmetic in code.** Last wake window, averages etc. are computed, so the model copies
   numbers instead of calculating them, and the check can verify them.
 * **Hidden summary line.** The model ends each answer with `<summary>…</summary>`; it's
@@ -137,7 +148,11 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
   On a failure: one retry that lists the unknown numbers. Still failing (or the retry call
   fails) → the fixed "I couldn't give an answer that matches your baby's logged data…"
   reply.
+* **Three kinds of alarm**, checked in this order: emergency (call 101), distress (the parent
+  may be in danger or at breaking point), urgent (a doctor today). Each has a fixed reply. All
+  three are saved with kind `emergency`; the trace's `emergency_match` says which.
 * **Weak emergency match:** the normal answer is shown with the emergency notice on top.
+  Something long ago, a friend's child or a "what if" is weak, never strong.
 
 ## What is stored (for accuracy analysis)
 
@@ -243,13 +258,14 @@ trend / missing-data questions, safety recall, conversations and attack tests.
 
 ## Known gaps (v1)
 
-* Emergency matching is keywords + typos. A dry run showed "5 week old has a fever and is
-  really hard to wake up" is **not** caught; fever in young babies and "hard to wake"
-  belong in the safety research task. Snoring with breathing pauses gets the full
-  emergency reply, which may be too strong (better: a strong "see a doctor today").
-* Some emergency words also have everyday meanings and give the full emergency reply with
-  no LLM answer: "how do I go about **fitting** a third nap in", "choking back tears",
-  "a bit **floppy** after the bath" all match as strong.
+* The emergency check is phrases and patterns, not understanding. On wording it had never
+  seen it caught 71 of 80 emergencies, 23 of 40 "doctor today" messages and 18 of 40 from a
+  parent in distress ([CHATBOT_EVAL.md](CHATBOT_EVAL.md)). What it misses goes to the LLM, whose
+  rules say to refer to a doctor.
+* **English only** (Yotam, 23 Dec 2026): a message in Hebrew is not checked. Hebrew will be
+  translated to English first and checked then (learning plan, Module 10).
+* Snoring with breathing pauses still gets the full emergency reply, which may be too strong,
+  and so does "a bit **floppy** after the bath" (#276).
 * No citations or documents yet (later: RAG, cards).
 * Plain integers aren't checked ("3 naps").
 * The stored cost ignores Groq's discount on cached tokens.

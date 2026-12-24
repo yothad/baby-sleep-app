@@ -182,7 +182,7 @@ def test_the_words_of_the_reference_screens() -> None:
     assert en["main.since"] == "since {time}"
 
 
-def test_the_bars_request_returns_a_night_across_since(client, world) -> None:  # type: ignore[no-untyped-def]
+def test_the_bars_request_returns_a_night_across_since(client, world) -> None:
     """What the bars rely on (API level): ``GET /sleep?since=`` sends every sleep that ends
     after ``since``, so a night that started before yesterday's 07:00 still comes, with its
     ``night`` flag; and a consultant may read it (the read-only Today has the bars too)."""

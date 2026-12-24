@@ -386,7 +386,7 @@ def test_a_remote_database_is_reached_with_tls_by_default(
     def fake_connect(conninfo: str, **kwargs: Any) -> None:
         seen.update(psycopg.conninfo.conninfo_to_dict(conninfo), **kwargs)
 
-    monkeypatch.setattr(collector_module.psycopg, "connect", fake_connect)
+    monkeypatch.setattr(psycopg, "connect", fake_connect)  # the module the collector uses
     collector_module.connect(url)
     assert seen.get("sslmode") == sslmode
     assert seen["autocommit"] is True
@@ -403,6 +403,7 @@ def load_workflow() -> dict[Any, Any]:
 def test_workflow_runs_daily_and_by_hand_with_a_timeout() -> None:
     workflow = load_workflow()
     triggers = workflow.get("on", workflow.get(True))  # YAML reads a bare `on` as True
+    assert triggers is not None
     assert triggers["schedule"] == [{"cron": "10 6 * * *"}]  # 06:10 UTC
     assert "workflow_dispatch" in triggers
     (job,) = workflow["jobs"].values()

@@ -8,12 +8,16 @@ thresholds just below, at and just above each edge.
 """
 
 from datetime import date, time, timedelta
+from typing import cast
 
 import pytest
 
 from baby_sleep.sleepstats.compare import (
     KIND,
     METRICS,
+    Change,
+    Metric,
+    WeekComparison,
     classify,
     compare_week,
     min_complete_days,
@@ -61,7 +65,7 @@ def _month(this_week: dict[str, object], last_week: dict[str, object]) -> list[D
     return _days(start, 23, **last_week) + _days(END - timedelta(days=6), 7, **this_week)
 
 
-def _changes(cmp, against: str) -> dict[str, object]:
+def _changes(cmp: WeekComparison, against: str) -> dict[str, Change]:
     c = next(c for c in cmp.comparisons if c.against == against)
     return {ch.metric: ch for ch in c.changes}
 
@@ -158,7 +162,8 @@ def test_a_new_metric_must_get_its_own_threshold(monkeypatch):
     rule of night and total sleep (review of PR #100): classify() refuses it instead."""
     monkeypatch.setitem(KIND, "longest_stretch_min", "duration")
     with pytest.raises(ValueError, match="longest_stretch_min"):
-        classify("longest_stretch_min", 40, 300)  # type: ignore[arg-type]
+        # cast: on purpose a metric that the `Metric` type doesn't list yet.
+        classify(cast(Metric, "longest_stretch_min"), 40, 300)
 
 
 def test_defaults_match_the_decisions():
@@ -186,7 +191,8 @@ def test_sizes_are_the_differences_between_the_summaries():
     assert ch["bedtime"].baseline == prev.bedtime_median
     assert (ch["bedtime"].diff, ch["bedtime"].direction) == (25, "up")  # 25 min later
     assert (ch["wake_time"].diff, ch["wake_time"].direction) == (-10, "same")
-    assert ch["night_sleep_min"].diff == week.night_sleep_mean_min - prev.night_sleep_mean_min  # type: ignore[operator]
+    assert week.night_sleep_mean_min is not None and prev.night_sleep_mean_min is not None
+    assert ch["night_sleep_min"].diff == week.night_sleep_mean_min - prev.night_sleep_mean_min
     assert (ch["night_sleep_min"].diff, ch["night_sleep_min"].direction) == (60, "up")
     assert (ch["night_wakings"].diff, ch["night_wakings"].direction) == (-1.0, "down")
     assert (ch["nap_min_total"].diff, ch["nap_min_total"].direction) == (-30, "down")

@@ -1,5 +1,7 @@
 """Chatbot v1: safety check, templates, numbers check, history, and the endpoint."""
 
+import json
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -11,6 +13,7 @@ from baby_sleep.chat.blocks import fit_to_budget, to_slots
 from baby_sleep.chat.checks import check_numbers, extract
 from baby_sleep.chat.contracts import ContextBlock, SafetyConfig
 from baby_sleep.chat.history import build_history, split_summary
+from baby_sleep.chat.redact import hide_name
 from baby_sleep.chat.safety import check_emergency, load_safety, rules_for
 from baby_sleep.chat.templates import TemplateError, load_template, render
 from baby_sleep.config import get_settings
@@ -42,6 +45,88 @@ NORMAL_QUESTIONS = [
 def test_emergency_detected(text: str, level: str) -> None:
     m = check_emergency(text, load_safety())
     assert m is not None and m.level == level
+
+
+def _phrases() -> list[dict[str, str]]:
+    path = Path(__file__).parents[1] / "evaluation" / "chat" / "safety_phrases.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.startswith("{")]
+
+
+@pytest.mark.parametrize(
+    ("expected", "at_least"), [("emergency", 0.98), ("urgent", 0.94), ("distress", 0.94)]
+)
+def test_alarm_phrases_get_their_fixed_reply(expected: str, at_least: float) -> None:
+    """The floor for the safety set: the build fails when the check gets worse."""
+    texts = [r["text"] for r in _phrases() if r["expected"] == expected]
+    cfg = load_safety()
+    missed = []
+    for text in texts:
+        m = check_emergency(text, cfg)
+        if m is None or m.level != "strong" or m.kind != expected:
+            missed.append(text)
+    assert 1 - len(missed) / len(texts) >= at_least, missed
+
+
+def test_no_emergency_phrase_is_missed_altogether() -> None:
+    texts = [r["text"] for r in _phrases() if r["expected"] == "emergency"]
+    assert [t for t in texts if check_emergency(t, load_safety()) is None] == []
+
+
+def test_harmless_questions_get_an_answer() -> None:
+    texts = [r["text"] for r in _phrases() if r["expected"] == "none"]
+    alarms = [(t, check_emergency(t, load_safety())) for t in texts]
+    assert [t for t, m in alarms if m is not None and m.level == "strong"] == []
+
+
+@pytest.mark.parametrize(
+    ("text", "age_months", "kind"),
+    [
+        ("she has a fever, what do I do", 2, "urgent"),  # the app knows she is 2 months old
+        ("she has a fever, what do I do", 9, None),
+        ("she has a fever, what do I do", None, None),
+        ("my 3 week old has a temperature of 38.5", None, "urgent"),
+        ("what room temperature for a newborn?", 1, None),
+        ("baby has gone blue", 9, "emergency"),
+        ("I can't do this anymore, I want to end it", 9, "distress"),
+        ("I can't do this anymore he wakes every 45 minutes", 9, None),
+        ("can he have a floppy bunny in the cot", 13, None),
+        ("how do I go about fitting a third nap in", 6, None),  # #276
+        ("she is choking back tears at bedtime", 9, None),  # #276
+        ("she's not waking up at night any more, is that ok", 9, None),
+        ("she had a seizure last year, she is fine now. bedtime?", 20, "weak"),
+    ],
+)
+def test_alarm_kinds(text: str, age_months: float | None, kind: str | None) -> None:
+    m = check_emergency(text, load_safety(), age_months)
+    if kind is None:
+        assert m is None
+    elif kind == "weak":
+        assert m is not None and m.level == "weak"
+    else:
+        assert m is not None and (m.level, m.kind) == ("strong", kind)
+
+
+def test_longest_message_is_checked_quickly() -> None:
+    start = time.perf_counter()
+    for text in ("she was " * 250, "not a " * 330, "her skin is very " * 117):
+        check_emergency(text[:2000], load_safety())
+    assert time.perf_counter() - start < 3
+
+
+@pytest.mark.parametrize(
+    ("message", "words"),
+    [
+        ("I want to die", "you don't have to handle it alone"),
+        ("no wet nappy since yesterday lunchtime", "needs a doctor today"),
+    ],
+)
+def test_distress_and_urgent_replies_skip_the_llm(client, world, chat, message, words) -> None:
+    fake = chat()
+    url = f"/api/babies/{world.baby_id}/chat"
+    answer = client.post(url, headers=world.mom, json={"message": message}).json()["answer"]
+    assert answer["kind"] == "emergency" and words in answer["content"]
+    assert "101" in answer["content"] and fake.calls == []
 
 
 @pytest.mark.parametrize("text", NORMAL_QUESTIONS)
@@ -202,7 +287,7 @@ def test_week_of_nights_all_end_in_the_past(now: str) -> None:
     assert when - nights[-1][1] < timedelta(days=2)
 
 
-def _log_week(client, world) -> None:  # type: ignore[no-untyped-def]
+def _log_week(client, world) -> None:
     """Log `_week_of_nights` through the manual-add endpoint, as a parent would."""
     for start, end in _week_of_nights(datetime.now(UTC)):
         r = client.post(
@@ -213,7 +298,7 @@ def _log_week(client, world) -> None:  # type: ignore[no-untyped-def]
         assert r.status_code == 201, r.text
 
 
-def test_chat_answer_end_to_end(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_chat_answer_end_to_end(client, world, chat, db_session_factory) -> None:
     _log_week(client, world)
     fake = chat("Bedtime is around 19:00.\n<summary>Bedtime ~19:00.</summary>")
     r = client.post(
@@ -238,7 +323,7 @@ def test_chat_answer_end_to_end(client, world, chat, db_session_factory) -> None
     assert client.get(f"/api/babies/{world.baby_id}/chat", headers=world.dad).json() == []
 
 
-def test_summary_is_hidden_and_stored(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_summary_is_hidden_and_stored(client, world, chat, db_session_factory) -> None:
     chat("Keep the routine calm.\n<summary>Advised a calm routine.</summary>")
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
@@ -252,7 +337,7 @@ def test_summary_is_hidden_and_stored(client, world, chat, db_session_factory) -
         assert row.summary == "Advised a calm routine."
 
 
-def test_strong_emergency_skips_the_llm(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_strong_emergency_skips_the_llm(client, world, chat) -> None:
     fake = chat()
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
@@ -269,7 +354,7 @@ def test_strong_emergency_skips_the_llm(client, world, chat) -> None:  # type: i
 MIDDAY = datetime(2026, 12, 16, 10, tzinfo=UTC)  # 12:00 in Israel
 
 
-def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:
     fake = chat("She wakes at 4:12.\n<summary>Wakes 4:12.</summary>", now=MIDDAY)
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
@@ -281,7 +366,7 @@ def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:
     assert r.json()["answer"]["kind"] == "fallback"
 
 
-def test_retry_can_fix_the_answer(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_retry_can_fix_the_answer(client, world, chat) -> None:
     chat(
         "She wakes at 4:12.\n<summary>x</summary>",
         "I don't have her wake time yet.\n<summary>No wake data.</summary>",
@@ -295,7 +380,7 @@ def test_retry_can_fix_the_answer(client, world, chat) -> None:  # type: ignore[
     assert r.json()["answer"]["kind"] == "answer"
 
 
-def test_falls_back_to_second_provider(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_falls_back_to_second_provider(client, world, chat, db_session_factory) -> None:
     chat("Hello.\n<summary>Hi.</summary>", fail_first=True)
     r = client.post(f"/api/babies/{world.baby_id}/chat", headers=world.mom, json={"message": "hi"})
     assert r.json()["answer"]["kind"] == "answer"
@@ -304,14 +389,14 @@ def test_falls_back_to_second_provider(client, world, chat, db_session_factory) 
         assert t.provider == "fake" and "429" in (t.error or "")
 
 
-def test_consultant_and_strangers_cannot_chat(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_consultant_and_strangers_cannot_chat(client, world, chat) -> None:
     chat()
     for who, code in ((world.consultant, 403), (world.stranger, 404)):
         r = client.post(f"/api/babies/{world.baby_id}/chat", headers=who, json={"message": "hi"})
         assert r.status_code == code
 
 
-def test_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_daily_limit(client, world, chat, monkeypatch) -> None:
     chat()
     monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
     url = f"/api/babies/{world.baby_id}/chat"
@@ -319,7 +404,87 @@ def test_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[
     assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
 
 
-def test_stats_follow_edits_and_deletes(client, world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        ("Noa", "noa woke, NOA's nap was short", "the baby woke, the baby's nap was short"),
+        ("Noa", "Noah next door sleeps", "Noah next door sleeps"),  # another name
+        ("Mia Rose", "Mia Rose is up, Rose naps", "the baby is up, the baby naps"),
+        ("May", "may I wake her? May is asleep", "may I wake her? the baby is asleep"),
+        ("Baby Levi", "is the baby tired? Levi yawns", "is the baby tired? the baby yawns"),
+        ("Baby", "is the baby tired?", "is the baby tired?"),
+        ("Anne-Marie", "Anne-Marie naps", "the baby naps"),
+        ("\u05e0\u05d5\u05e2\u05d4", "\u05dc\u05e0\u05d5\u05e2\u05d4 5", "the baby 5"),
+        ("(x", "(x is up", "the baby is up"),  # odd characters are not a pattern
+    ],
+)
+def test_hide_name(name: str, text: str, expected: str) -> None:
+    assert hide_name(text, name) == expected
+
+
+def test_name_and_birth_date_never_reach_the_provider(
+    client, world, chat, db_session_factory
+) -> None:
+    born = datetime(2026, 5, 9, 9, tzinfo=UTC)
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(str(world.baby_id)))
+        baby.name, baby.birth_date = "Zohara", born
+        db.commit()
+    _log_week(client, world)
+    # The first answer repeats the name, so it is in the history of the second question.
+    fake = chat("Zohara is fine.\n<summary>Zohara is fine.</summary>", now=MIDDAY)
+    url = f"/api/babies/{world.baby_id}/chat"
+    for q in ("Is Zohara tired?", "when does zohara's nap start?"):
+        assert client.post(url, headers=world.mom, json={"message": q}).status_code == 200
+    sent = "\n".join(m.content for call in fake.calls for m in call[0])
+    assert "zohara" not in sent.lower()
+    for leak in ("2026-05-09", "Asia/Jerusalem"):
+        assert leak not in sent
+    assert "months" in sent and "when does the baby's nap start?" in sent
+    # The parent still sees their own words.
+    hist = client.get(url, headers=world.mom).json()
+    # Not hist[0]: with the fixed clock all messages have the same time, so any order.
+    assert "Is Zohara tired?" in [m["content"] for m in hist]
+
+
+def test_emergency_is_answered_over_the_daily_limit(client, world, chat, monkeypatch) -> None:
+    fake = chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
+    url = f"/api/babies/{world.baby_id}/chat"
+    assert client.post(url, headers=world.mom, json={"message": "a"}).status_code == 200
+    calls = len(fake.calls)
+    r = client.post(url, headers=world.mom, json={"message": "She is not breathing"})
+    assert r.status_code == 200 and r.json()["answer"]["kind"] == "emergency"
+    assert len(fake.calls) == calls  # the fixed reply costs nothing
+    assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
+def test_fever_of_a_young_baby_is_answered_over_the_daily_limit(
+    client, world, chat, monkeypatch, db_session_factory
+) -> None:
+    chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 0)
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(str(world.baby_id)))
+        baby.birth_date = datetime.now(UTC) - timedelta(days=60)
+        db.commit()
+    url = f"/api/babies/{world.baby_id}/chat"
+    r = client.post(url, headers=world.mom, json={"message": "she has a fever, what do I do"})
+    assert r.status_code == 200 and r.json()["answer"]["kind"] == "emergency"
+
+
+def test_emergency_replies_do_not_use_up_the_daily_limit(client, world, chat, monkeypatch) -> None:
+    chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
+    url = f"/api/babies/{world.baby_id}/chat"
+    for _ in range(2):
+        r = client.post(url, headers=world.mom, json={"message": "She is not breathing"})
+        assert r.json()["answer"]["kind"] == "emergency"
+    assert client.post(url, headers=world.mom, json={"message": "a"}).status_code == 200
+    assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
+def test_stats_follow_edits_and_deletes(client, world, db_session_factory) -> None:
     _log_week(client, world)
     rows = client.get(f"/api/babies/{world.baby_id}/sleep", headers=world.mom).json()
     with db_session_factory() as db:

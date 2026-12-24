@@ -28,7 +28,10 @@ BOXES_JS = """(sel) => [...document.querySelectorAll(sel)]
 
 
 def _current_tab(page: Page) -> list[str]:
-    return page.locator('#tabbar [aria-current="page"]').evaluate_all("els => els.map(e => e.id)")
+    ids: list[str] = page.locator('#tabbar [aria-current="page"]').evaluate_all(
+        "els => els.map(e => e.id)"
+    )
+    return ids
 
 
 def _open_more(page: Page) -> None:
