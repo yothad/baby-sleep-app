@@ -238,7 +238,7 @@ def add_member(
         if len(active_members(db, baby_id, role)) >= cap:
             raise typer.BadParameter(f"{baby.name} already has {cap} active {role.value}(s)")
         access_until = None
-        if role == Role.CONSULTANT and last_day:
+        if role == Role.CONSULTANT and last_day is not None:
             try:
                 access_until = end_of_local_day(last_day, baby.timezone)
             except ValueError as exc:

@@ -233,10 +233,15 @@ def test_list_shows_the_end_date_on_the_babys_clock(
     run_cli: RunCli, db_session_factory: sessionmaker[Session]
 ) -> None:
     """New York is behind UTC: the last day 2099-01-31 ends at 04:59:59 UTC on 1 February,
-    so printing the UTC date would show the day after."""
+    so printing the UTC date would show the day after. The end is stored directly, so this
+    tests ``list`` on its own, not together with ``add-member`` (review on #464)."""
     baby_id = _baby(db_session_factory, "Sam", timezone="America/New_York")
     _ok(run_cli("create-user", "coach@x.com", "Dana", "--type", "consultant"))
-    _ok(run_cli("add-member", baby_id, "coach@x.com", "consultant", "--until", "2099-01-31"))
+    _ok(run_cli("add-member", baby_id, "coach@x.com", "consultant"))
+    with db_session_factory() as db:
+        m = db.scalars(select(BabyMember)).one()
+        m.access_until = datetime(2099, 2, 1, 4, 59, 59, tzinfo=UTC)
+        db.commit()
     line = next(ln for ln in _ok(run_cli("list")).splitlines() if "coach@x.com" in ln)
     assert "(until 2099-01-31)" in line
 

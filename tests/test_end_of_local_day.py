@@ -26,18 +26,20 @@ from baby_sleep.timezones import end_of_local_day, local_date
         (date(2027, 10, 31), "Asia/Jerusalem", datetime(2027, 10, 31, 21, 59, 59, tzinfo=UTC)),
         # Behind UTC (New York, winter UTC-5): the last second falls on the next UTC date.
         (date(2027, 1, 31), "America/New_York", datetime(2027, 2, 1, 4, 59, 59, tzinfo=UTC)),
-        # Clock changes near midnight (QA on #464). Nuuk jumps 23:00 -> 00:00: the day's
-        # last second is 22:59:59 at UTC-2.
-        (date(2027, 3, 27), "America/Nuuk", datetime(2027, 3, 28, 0, 59, 59, tzinfo=UTC)),
+        # Clock changes near midnight (QA on #464). These use past (2025) dates: the tz
+        # database's rules for future years are predictions, and Chile and Greenland have
+        # changed theirs recently, so a tzdata update could move a future date (review on
+        # #464). Nuuk jumps 23:00 -> 00:00: the day's last second is 22:59:59 at UTC-2.
+        (date(2025, 3, 29), "America/Nuuk", datetime(2025, 3, 30, 0, 59, 59, tzinfo=UTC)),
         # Nuuk goes back 00:00 -> 23:00: the hour 23:00-23:59 comes twice; the day ends
         # after the second one (UTC-2).
-        (date(2027, 10, 30), "America/Nuuk", datetime(2027, 10, 31, 1, 59, 59, tzinfo=UTC)),
+        (date(2025, 10, 25), "America/Nuuk", datetime(2025, 10, 26, 1, 59, 59, tzinfo=UTC)),
         # Santiago goes back at midnight (24:00 -> 23:00): the day ends at UTC-4.
-        (date(2027, 4, 3), "America/Santiago", datetime(2027, 4, 4, 3, 59, 59, tzinfo=UTC)),
+        (date(2025, 4, 5), "America/Santiago", datetime(2025, 4, 6, 3, 59, 59, tzinfo=UTC)),
         # Santiago jumps at midnight (00:00 -> 01:00): the day still ends at 23:59:59 UTC-4.
-        (date(2027, 9, 4), "America/Santiago", datetime(2027, 9, 5, 3, 59, 59, tzinfo=UTC)),
+        (date(2025, 9, 6), "America/Santiago", datetime(2025, 9, 7, 3, 59, 59, tzinfo=UTC)),
         # Beirut jumps at midnight (00:00 -> 01:00): 23:59:59 at UTC+2.
-        (date(2027, 3, 27), "Asia/Beirut", datetime(2027, 3, 27, 21, 59, 59, tzinfo=UTC)),
+        (date(2025, 3, 29), "Asia/Beirut", datetime(2025, 3, 29, 21, 59, 59, tzinfo=UTC)),
         # UTC itself.
         (date(2027, 1, 31), "Etc/UTC", datetime(2027, 1, 31, 23, 59, 59, tzinfo=UTC)),
     ],
