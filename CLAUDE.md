@@ -56,7 +56,7 @@ uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/
 | Business logic | `src/baby_sleep/services/` |
 | Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
 | Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
-| Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py` (secrets and per-server settings stay in `config.py`) |
+| Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py`; the phone app's waits and timeouts in `src/baby_sleep/static/tuning.js` (secrets and per-server settings stay in `config.py`) |
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
 | Browser tests, fake sign-in, live server | `tests/e2e/` (`harness.py`, `fake_supabase.js`), `tests/live_server.py` |
 | QA families (for tests and QA scripts) | `src/baby_sleep/services/qa_seed.py`, `uv run baby-sleep qa-seed` |
