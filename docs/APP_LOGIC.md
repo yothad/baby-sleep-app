@@ -231,7 +231,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **The question:** 1–2,000 characters, not blank. **30 questions per parent per 24 h** across their babies (`CHAT_MESSAGES_PER_DAY`), then **429**. An emergency message is always answered and doesn't count.
 - **No double answers:** each question carries a request id; a resend returns the saved answer without a new LLM call or a new count; one still being answered → 409 (the phone checks every 3 s for up to 2 min; after 3 min the server lets the same id ask again); the same id with another baby or question → 422. A late answer stays saved and shows the next time the chat opens.
 - **Each answer:**
-  1. **Emergency check without an LLM:** a strong match gives a fixed "call 101" reply; a weak one adds an emergency notice to a normal answer.
+  1. **Emergency check without an LLM:** a strong match gives a fixed reply ("call 101", "a doctor today", or help for a parent in distress), English messages only; a weak one adds an emergency notice to a normal answer.
   2. **Context:** age rules, the baby's profile and age band, the sleep numbers of the last 1–30 days (§7), "right now", fitted into about 3,000 tokens.
   3. **History:** the last 6 turns; a 6-hour gap starts a new conversation.
   4. **One LLM call** (temperature 0.2, at most 1,200 output tokens): the main provider (Groq), then the optional fallback (Gemini) on an error or empty answer; 30 s timeout per call.
