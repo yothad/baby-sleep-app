@@ -20,11 +20,6 @@ from baby_sleep.config import Settings
 from baby_sleep.llm.provider import LLMError, Message, OpenAICompatibleProvider
 from baby_sleep.models import Baby, ChatTrace, LLMCall
 from baby_sleep.services.usage import (
-    DATABASE_LIMIT_BYTES,
-    GEMINI_REQUESTS_PER_DAY,
-    GROQ_REQUESTS_PER_DAY,
-    GROQ_TOKENS_PER_DAY,
-    NEAR_LIMIT_SHARE,
     Status,
     UsageLine,
     UsageReport,
@@ -32,6 +27,13 @@ from baby_sleep.services.usage import (
     provider_for,
     rate_limit_errors,
     rate_limits_in,
+)
+from baby_sleep.tuning import (
+    DATABASE_LIMIT_BYTES,
+    GEMINI_REQUESTS_PER_DAY,
+    GROQ_REQUESTS_PER_DAY,
+    GROQ_TOKENS_PER_DAY,
+    NEAR_LIMIT_SHARE,
 )
 
 RunCli = Callable[..., Result]
@@ -464,7 +466,7 @@ def test_database_size(db_session_factory: sessionmaker[Session]) -> None:
         bind = db.get_bind()
         if bind.dialect.name == "sqlite":
             assert line.what == "size (local SQLite file)"
-            assert line.used == Path(str(bind.url.database)).stat().st_size
+            assert line.used == Path(str(bind.engine.url.database)).stat().st_size
         else:
             assert line.what == "size (Postgres)"
             assert line.used > 0
@@ -517,7 +519,9 @@ def test_usage_command_writes_nothing(
             bind = db.get_bind()
             digest = ""
             if bind.dialect.name == "sqlite":
-                digest = hashlib.sha256(Path(str(bind.url.database)).read_bytes()).hexdigest()
+                digest = hashlib.sha256(
+                    Path(str(bind.engine.url.database)).read_bytes()
+                ).hexdigest()
         return rows, digest
 
     before = snapshot()

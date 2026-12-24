@@ -1,6 +1,7 @@
 """Production hardening: rate limiter, health check, headers, prod settings."""
 
 import warnings
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +13,7 @@ from baby_sleep.main import create_app
 from baby_sleep.services.rate_limit import RateLimiter
 
 PG_URL = "postgresql://u:p@h:5432/db"
-PROD_OK = {
+PROD_OK: dict[str, Any] = {
     "environment": "prod",
     "database_url": PG_URL,
     "supabase_url": "https://abc.supabase.co",

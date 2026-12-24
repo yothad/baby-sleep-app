@@ -21,7 +21,7 @@ def doc(
     return Document(
         source_id=source_id,
         title=source_id,
-        language=language,  # type: ignore[arg-type]
+        language=language,
         age_min_months=age[0] if age else None,
         age_max_months=age[1] if age else None,
         sections=[Section(heading="h", text=text)],

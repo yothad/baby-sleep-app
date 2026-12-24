@@ -94,4 +94,6 @@ def test_rows_invalid_is_a_422_listing_every_problem() -> None:
     ]
     e = rows_invalid(sleep_bulk.BulkRowsInvalid(problems))
     assert e.status_code == 422
-    assert e.detail == [p.model_dump() for p in problems]
+    # Starlette types ``detail`` as text, but FastAPI sends any JSON value: here a list.
+    detail: object = e.detail
+    assert detail == [p.model_dump() for p in problems]
