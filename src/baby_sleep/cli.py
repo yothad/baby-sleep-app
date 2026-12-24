@@ -55,7 +55,6 @@ import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
@@ -145,7 +144,7 @@ from baby_sleep.services.qa_seed import FULL_LOG_DAYS, PEOPLE, QASeeder, QASeedE
 from baby_sleep.services.usage import UsageService
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
-from baby_sleep.timezones import canonical_timezone, end_of_local_day
+from baby_sleep.timezones import canonical_timezone, end_of_local_day, local_date
 
 # Never show local variables in a traceback: a command's locals may hold a connection
 # string or a token (#380, security review), and some logs are public.
@@ -217,10 +216,12 @@ def add_member(
 ) -> None:
     """Give a user access to a baby as 'parent' or 'consultant'.
 
-    A consultant's ``--until`` is their last day on the baby's clock: access ends at
-    23:59:59 that day in the baby's timezone (#183).
+    A consultant's ``--until`` is their last day on the baby's clock: access ends at the
+    end of that day in the baby's timezone (#183).
     """
-    last_day = _parse_day(until, "--until") if until else None
+    # "is not None", not truthiness: an empty --until (an unset shell variable) is refused,
+    # instead of silently giving a consultant access for good (QA on #464).
+    last_day = _parse_day(until, "--until") if until is not None else None
     s = get_settings()
     with get_sessionmaker()() as db:
         baby = db.get(Baby, baby_id)
@@ -238,7 +239,10 @@ def add_member(
             raise typer.BadParameter(f"{baby.name} already has {cap} active {role.value}(s)")
         access_until = None
         if role == Role.CONSULTANT and last_day:
-            access_until = end_of_local_day(last_day, baby.timezone)
+            try:
+                access_until = end_of_local_day(last_day, baby.timezone)
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc), param_hint="--until") from exc
         db.add(BabyMember(baby_id=baby_id, user_id=user.id, role=role, access_until=access_until))
         db.commit()
         typer.echo(f"{email} is now {role.value} of {baby.name}")
@@ -271,7 +275,7 @@ def list_all() -> None:
                 if m.access_until:
                     state = "until" if m.has_access() else "ENDED"
                     # The last day on the baby's clock, the day typed in --until (#183).
-                    last_day = m.access_until.astimezone(ZoneInfo(baby.timezone))
+                    last_day = local_date(m.access_until, baby.timezone)
                     extra = f"  ({state} {last_day:%Y-%m-%d})"
                 linked = "" if m.user.auth_id else "  [not signed up yet]"
                 typer.echo(f"   - {m.user.email:35} {m.role.value}{extra}{linked}")

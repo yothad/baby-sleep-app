@@ -190,16 +190,29 @@ def test_until_today_on_the_babys_clock_still_gives_access_tonight(
     assert _consultant_has_access(db_session_factory, "coach@x.com")
 
 
-@pytest.mark.parametrize("bad", ["31/01/2027", "2027-02-30", "20270131", "2027-01-31T10:00"])
+@pytest.mark.parametrize(
+    ("bad", "tz"),
+    [
+        ("31/01/2027", "Asia/Jerusalem"),
+        ("2027-02-30", "Asia/Jerusalem"),
+        ("20270131", "Asia/Jerusalem"),
+        ("2027-01-31T10:00", "Asia/Jerusalem"),
+        # An unset shell variable: would otherwise mean "no end date", access for good.
+        ("", "Asia/Jerusalem"),
+        # Past the last date Python can hold (QA on #464).
+        ("9999-12-31", "America/New_York"),
+        ("9999-12-31", "Asia/Jerusalem"),
+    ],
+)
 def test_until_that_is_not_a_yyyy_mm_dd_date_is_refused_without_a_traceback(
-    run_cli: RunCli, db_session_factory: sessionmaker[Session], bad: str
+    run_cli: RunCli, db_session_factory: sessionmaker[Session], bad: str, tz: str
 ) -> None:
-    baby_id = _baby(db_session_factory, "Gili")
+    baby_id = _baby(db_session_factory, "Gili", timezone=tz)
     _ok(run_cli("create-user", "coach@x.com", "Dana", "--type", "consultant"))
     r = run_cli("add-member", baby_id, "coach@x.com", "consultant", "--until", bad)
     # Typer's usual "Invalid value" error (exit code 2), not a traceback (exit code 1).
     assert r.exit_code == 2, r.output
-    assert "YYYY-MM-DD" in r.output
+    assert "Invalid value" in r.output and "--until" in r.output
     with db_session_factory() as db:
         assert db.scalars(select(BabyMember)).all() == []
 
@@ -226,6 +239,22 @@ def test_list_shows_the_end_date_on_the_babys_clock(
     _ok(run_cli("add-member", baby_id, "coach@x.com", "consultant", "--until", "2099-01-31"))
     line = next(ln for ln in _ok(run_cli("list")).splitlines() if "coach@x.com" in ln)
     assert "(until 2099-01-31)" in line
+
+
+def test_list_survives_an_end_at_the_end_of_pythons_range(
+    run_cli: RunCli, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The old CLI stored 9999-12-31 23:59 UTC for ``--until 9999-12-31``. On an Israeli
+    clock that is past year 9999; ``list`` prints the UTC date instead of crashing."""
+    baby_id = _baby(db_session_factory, "Gili")
+    _ok(run_cli("create-user", "coach@x.com", "Dana", "--type", "consultant"))
+    _ok(run_cli("add-member", baby_id, "coach@x.com", "consultant"))
+    with db_session_factory() as db:
+        m = db.scalars(select(BabyMember)).one()
+        m.access_until = datetime(9999, 12, 31, 23, 59, tzinfo=UTC)
+        db.commit()
+    line = next(ln for ln in _ok(run_cli("list")).splitlines() if "coach@x.com" in ln)
+    assert "(until 9999-12-31)" in line
 
 
 # ---------- recompute-stats ----------
