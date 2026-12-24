@@ -272,3 +272,34 @@ def test_add_a_baby_back_and_again_keeps_the_answers(app: App) -> None:
     expect(form.locator("input[name=name]")).to_have_value("Second")
     expect(form.locator("select[name=milk]")).to_have_value("bottle")
     expect(form.locator("textarea[name=note]")).to_have_value("Kept after Back")
+
+
+def test_a_forced_sign_out_forgets_the_answers_on_screen(app: App) -> None:
+    """On a shared phone, a sign-out the app didn't ask for (Supabase refused the session)
+    closes the "About {baby}" sheet and empties "Add a baby" (review on #466)."""
+    family = app.new_family("Lior")
+    page = app.open(family.parent)
+    page.click("#tab-more")
+    page.click("#more-add-baby")
+    form = page.locator("#add-baby-form")
+    form.locator("input[name=name]").fill("Second")
+    form.locator("select[name=milk]").select_option("bottle")
+    form.locator("textarea[name=note]").fill("Typed before the sign-out")
+    page.click("#add-baby-back")
+    _open_about(page)
+    page.evaluate("window.__e2eForceSignOut()")  # Supabase refused the session
+    expect(page.locator("#view-auth")).to_be_visible()
+    expect(page.locator("#details-dialog")).to_be_hidden()
+    # The next person signs in on the same phone, same page, and opens "Add a baby":
+    # nothing is left.
+    other = app.new_family("Maya")
+    page.fill("#login-form input[name=email]", other.parent.email)
+    page.fill("#login-form input[name=password]", other.parent.password)
+    page.click("#login-form button[type=submit]")
+    expect(page.locator("#view-main")).to_be_visible()
+    page.click("#tab-more")
+    page.click("#more-add-baby")
+    form = page.locator("#add-baby-form")
+    expect(form.locator("input[name=name]")).to_have_value("")
+    expect(form.locator("select[name=milk]")).to_have_value("")
+    expect(form.locator("textarea[name=note]")).to_have_value("")

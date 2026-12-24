@@ -8,6 +8,7 @@ marker ``details_saved_at``, which slice 2's pop-up reads) even with every answe
 """
 
 import logging
+import re
 import threading
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -27,6 +28,7 @@ from baby_sleep.schemas import BabyDetailsIn
 from baby_sleep.services import baby_details
 from baby_sleep.services.private_events import carries_private_text, drop_private_text
 from tests.conftest import World
+from tests.helpers import static_text
 
 NOT_ANSWERED: dict[str, Any] = {"sex": None, "milk": None, "solids": None, "note": None}
 ANSWERS: dict[str, Any] = {
@@ -200,6 +202,13 @@ def test_the_note_is_trimmed_and_blank_is_not_answered(client: TestClient, world
     assert r.json()["note"] is None
     r = client.put(_url(world), headers=world.mom, json={**ANSWERS, "note": " two\nlines "})
     assert r.json()["note"] == "two\nlines"  # line breaks inside are kept
+
+
+def test_the_app_note_limit_is_the_servers() -> None:
+    """The phone's maxlength (BABY_DETAILS_NOTE_MAX in app.js) copies tuning's value; changing
+    only one of them would let the app send notes the server refuses, or cut them too short."""
+    found = re.search(r"const BABY_DETAILS_NOTE_MAX = (\d+);", static_text("app.js"))
+    assert found and int(found.group(1)) == tuning.BABY_DETAILS_NOTE_MAX
 
 
 def test_a_422_does_not_echo_the_note(client: TestClient, world: World) -> None:

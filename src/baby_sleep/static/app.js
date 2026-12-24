@@ -645,7 +645,17 @@ function onAuthChange(event) {
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
   // So does the "Log out?" question (#261): it was for the person no longer signed in.
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // And the baby details typed or shown (review on #466), for the next person on the phone.
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+}
+/** On sign-out, the baby details (#455) typed or shown go: the "About {baby}" sheet closes
+ *  (show() doesn't close dialogs, so it would stay over the log-in screen) and "Add a baby"
+ *  forgets its answers, so the next person on a shared phone doesn't see them. Without the
+ *  language mark, openAddBaby() draws the questions again, in the next person's language. */
+function forgetBabyDetailsForms() {
+  $("details-dialog").close();
+  $("add-baby-form").reset();
+  delete $("add-baby-details").dataset.lang;
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -944,9 +954,10 @@ function onDeclineInvite() { store.del("pendingInvite"); route(); }
 
 // ---------------- baby details (#455) ----------------
 // Four optional answers per baby: sex, milk, started solids and a free note. The same fields
-// are on "Add a baby" and in the Family screen's "About {baby}" sheet. Every question can be
+// are on "Add a baby" and in the "About {baby}" sheet (More → Baby details). Every question can be
 // set back to "Not answered" (the empty option), which the server stores as null.
-/** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming). */
+/** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming;
+ *  tests/test_baby_details.py keeps the two equal). */
 const BABY_DETAILS_NOTE_MAX = 500;
 /** Each question's answers, in the order shown; the values are the API's. */
 const DETAIL_CHOICES = { sex: ["girl", "boy"], milk: ["breast", "bottle", "both"], solids: ["yes", "no"] };

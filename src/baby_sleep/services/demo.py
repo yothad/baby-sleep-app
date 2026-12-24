@@ -194,7 +194,7 @@ class DemoService:
                     SleepSession.notes != FAKE_NOTE,
                 ),
             )
-        # The answers too: whatever was changed on the Family screen during a demo goes back.
+        # The answers too: whatever was changed in More → Baby details during a demo goes back.
         BabyDetailsService(self.db).apply(baby, DEMO_DETAILS)
         # Trim before the fill too: after a gap longer than the window the whole old log
         # goes, so the fill starts at the window's first day instead of the old last day.

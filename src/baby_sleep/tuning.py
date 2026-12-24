@@ -93,8 +93,8 @@ NOTES_MAX = 2000
 # spaces and line breaks around it. Unit: characters. Safe range: 200 to 2,000. It is also
 # the size of the database column (babies.details_note, VARCHAR(500)): a higher value needs
 # a migration that widens it. The app's own copy is maxlength in static/app.js
-# (BABY_DETAILS_NOTE_MAX). The chatbot will read the note (#456), so a short limit keeps
-# its prompt small.
+# (BABY_DETAILS_NOTE_MAX; tests/test_baby_details.py keeps the two equal). The chatbot will
+# read the note (#456), so a short limit keeps its prompt small.
 BABY_DETAILS_NOTE_MAX = 500
 
 # ---------- adding several sleeps at once, and uploading a file of them (#38) ----------

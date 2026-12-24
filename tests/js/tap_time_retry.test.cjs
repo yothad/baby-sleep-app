@@ -254,6 +254,8 @@ function sandbox({ store = null, userId = null } = {}) {
     // `store`: localStorage for the offline queue (#26). The default keeps nothing, like a
     // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
     store: store ?? { get: () => null, set() {}, del() {} }, fillBabyList() {}, applyTheme() {},
+    // Sign-out's clean-up of the baby details forms (#455): tested in e2e/test_baby_details.py.
+    forgetBabyDetailsForms() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {}, isParent: () => true,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)

@@ -233,7 +233,7 @@ class Baby(TimestampMixin, Base):
     # analysis of real families' data. The server default fills existing rows with false.
     is_demo: Mapped[bool] = mapped_column(default=False, server_default=false())
     # Baby details (#455), all optional, NULL = not answered. Parents set them on "Add a
-    # baby" or the Family screen (services/baby_details.py); consultants only read them.
+    # baby" or More → Baby details (services/baby_details.py); consultants only read them.
     # They live on this row so they go with it (no second table holds them). Short text with
     # a CHECK, not native Postgres enums, as for the sleep tags (_tag_column_type).
     sex: Mapped[BabySex | None] = mapped_column(_tag_column_type(BabySex, "baby_sex", 8))
