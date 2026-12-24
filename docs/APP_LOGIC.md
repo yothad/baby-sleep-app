@@ -228,7 +228,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 
 - **Who:** parents only (consultants 403; a consultant whose access has ended 404). Each parent has their own conversation per baby (the Ask tab).
 - **Off switch:** with no LLM configured (`LLM_BASE_URL`, `LLM_MODEL_SMALL`), asking → **503**.
-- **The question:** 1–2,000 characters, not blank. **30 questions per parent per 24 h** across their babies (`CHAT_MESSAGES_PER_DAY`), then **429**.
+- **The question:** 1–2,000 characters, not blank. **30 questions per parent per 24 h** across their babies (`CHAT_MESSAGES_PER_DAY`), then **429**. An emergency message is always answered and doesn't count.
 - **No double answers:** each question carries a request id; a resend returns the saved answer without a new LLM call or a new count; one still being answered → 409 (the phone checks every 3 s for up to 2 min; after 3 min the server lets the same id ask again); the same id with another baby or question → 422. A late answer stays saved and shows the next time the chat opens.
 - **Each answer:**
   1. **Emergency check without an LLM:** a strong match gives a fixed "call 101" reply; a weak one adds an emergency notice to a normal answer.
