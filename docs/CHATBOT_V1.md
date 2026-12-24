@@ -28,7 +28,8 @@ parent message
   │                                prompts/answer_v1.txt (system message)
   ▼
 4. history                         current conversation (6 h gap = new), last 6 turns,
-  │                                newest 4 answers in full, older ones as their summary
+  │                                newest 4 answers in full, older ones as their summary;
+  │                                the baby's name replaced by "the baby"
   ▼
 5. one LLM call                    main provider (Groq) → fallback (Gemini) on an error
   │                                or an empty answer; temperature 0.2, 30 s timeout each
@@ -84,6 +85,7 @@ parent message
 | `chat/templates.py` | Loads templates, version = name + content hash, fails on missing/extra slots |
 | `chat/sources.py` | One function per context block (later: RAG, cards, FAQ go here) |
 | `chat/blocks.py` | Token budget (priority 0 never dropped) and block → slot mapping |
+| `chat/redact.py` | Replaces the baby's name with "the baby" in every message sent to the provider |
 | `chat/history.py` | Which earlier turns go in, summaries for older answers, `<summary>` split |
 | `chat/checks.py` | Numbers check (clock times, durations, decimals) with tolerances |
 | `chat/llm.py` | Provider chain (main + fallback) from settings |
@@ -116,6 +118,12 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
   characters per token. Rules, profile, sleep data and "right now" are priority 0 and are
   never dropped, even over budget; only the age band (priority 1) can be dropped. Dropped
   blocks are saved in the trace.
+* **No name or birth date to the provider** (Yotam, 23 Dec 2026). The prompt says the age in
+  months and "the baby". The name is also taken out of the parent's question and the earlier
+  turns, so answers say "the baby" too. The timezone name isn't sent either; the times already
+  are the baby's local times. The parent's own message is stored and shown as typed. What
+  still goes out: sleep numbers, and anything else a parent writes (other names, places,
+  health details, a birth date typed in a question).
 * **Arithmetic in code.** Last wake window, averages etc. are computed, so the model copies
   numbers instead of calculating them, and the check can verify them.
 * **Hidden summary line.** The model ends each answer with `<summary>…</summary>`; it's

@@ -13,6 +13,7 @@ from baby_sleep.chat.blocks import fit_to_budget, to_slots
 from baby_sleep.chat.checks import check_numbers, extract
 from baby_sleep.chat.contracts import ContextBlock, SafetyConfig
 from baby_sleep.chat.history import build_history, split_summary
+from baby_sleep.chat.redact import hide_name
 from baby_sleep.chat.safety import check_emergency, load_safety, rules_for
 from baby_sleep.chat.templates import TemplateError, load_template, render
 from baby_sleep.config import get_settings
@@ -401,6 +402,49 @@ def test_daily_limit(client, world, chat, monkeypatch) -> None:
     url = f"/api/babies/{world.baby_id}/chat"
     assert client.post(url, headers=world.mom, json={"message": "a"}).status_code == 200
     assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "expected"),
+    [
+        ("Noa", "noa woke, NOA's nap was short", "the baby woke, the baby's nap was short"),
+        ("Noa", "Noah next door sleeps", "Noah next door sleeps"),  # another name
+        ("Mia Rose", "Mia Rose is up, Rose naps", "the baby is up, the baby naps"),
+        ("May", "may I wake her? May is asleep", "may I wake her? the baby is asleep"),
+        ("Baby Levi", "is the baby tired? Levi yawns", "is the baby tired? the baby yawns"),
+        ("Baby", "is the baby tired?", "is the baby tired?"),
+        ("Anne-Marie", "Anne-Marie naps", "the baby naps"),
+        ("\u05e0\u05d5\u05e2\u05d4", "\u05dc\u05e0\u05d5\u05e2\u05d4 5", "the baby 5"),
+        ("(x", "(x is up", "the baby is up"),  # odd characters are not a pattern
+    ],
+)
+def test_hide_name(name: str, text: str, expected: str) -> None:
+    assert hide_name(text, name) == expected
+
+
+def test_name_and_birth_date_never_reach_the_provider(
+    client, world, chat, db_session_factory
+) -> None:
+    born = datetime(2026, 5, 9, 9, tzinfo=UTC)
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(str(world.baby_id)))
+        baby.name, baby.birth_date = "Zohara", born
+        db.commit()
+    _log_week(client, world)
+    # The first answer repeats the name, so it is in the history of the second question.
+    fake = chat("Zohara is fine.\n<summary>Zohara is fine.</summary>", now=MIDDAY)
+    url = f"/api/babies/{world.baby_id}/chat"
+    for q in ("Is Zohara tired?", "when does zohara's nap start?"):
+        assert client.post(url, headers=world.mom, json={"message": q}).status_code == 200
+    sent = "\n".join(m.content for call in fake.calls for m in call[0])
+    assert "zohara" not in sent.lower()
+    for leak in ("2026-05-09", "Asia/Jerusalem"):
+        assert leak not in sent
+    assert "months" in sent and "when does the baby's nap start?" in sent
+    # The parent still sees their own words.
+    hist = client.get(url, headers=world.mom).json()
+    # Not hist[0]: with the fixed clock all messages have the same time, so any order.
+    assert "Is Zohara tired?" in [m["content"] for m in hist]
 
 
 def test_emergency_is_answered_over_the_daily_limit(client, world, chat, monkeypatch) -> None:
