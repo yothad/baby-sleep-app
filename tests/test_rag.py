@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from baby_sleep.planning.rules import sources
 from baby_sleep.rag.chunking import FixedSizeChunker, chunk_all
-from baby_sleep.rag.documents import Document, Section, load_card, load_jsonl
+from baby_sleep.rag.documents import Chunk, Document, Section, load_card, load_cards, load_jsonl
 from baby_sleep.rag.embedding import HashingEmbedder
 from baby_sleep.rag.evaluation import EvalQuestion, evaluate_retrieval, load_eval_set
 from baby_sleep.rag.retrieval import DenseRetriever
@@ -155,6 +156,41 @@ def test_load_card_template() -> None:
     assert card.source_id == "card:early-waking" and card.doc_type == "card"
     assert card.topics == ["early_waking", "circadian"]
     assert [s.heading for s in card.sections][-1] == "When to get help"
+    assert card.cites == ["aasm_2016_consensus", "convention_consultant_practice"]
+    assert card.trigger == "median_wake_time < 06:00"
+    assert card.reviewed_by == ""
+
+
+def test_chunks_keep_what_a_citation_needs() -> None:
+    card = doc("card:x", "Some text.").model_copy(
+        update={"cites": ["aasm_2016_consensus"], "reviewed_by": "A. Consultant"}
+    )
+    paper = doc("pmc:1", "Some text.").model_copy(update={"authors": "Smith J.", "year": 2019})
+    card_chunk, paper_chunk = chunk_all(FixedSizeChunker(), [card, paper])
+    assert (card_chunk.cites, card_chunk.reviewed_by) == (["aasm_2016_consensus"], "A. Consultant")
+    assert (paper_chunk.authors, paper_chunk.year) == ("Smith J.", 2019)
+
+
+def test_chunk_saved_before_the_citation_fields_still_loads() -> None:
+    (chunk,) = chunk_all(FixedSizeChunker(), [doc("d", "Some text.")])
+    old = chunk.model_dump(exclude={"authors", "year", "cites", "reviewed_by"})
+    assert Chunk.model_validate(old) == chunk
+
+
+def test_every_knowledge_card_is_complete_and_cites_known_sources() -> None:
+    cards = list(load_cards(REPO / "knowledge" / "cards"))
+    assert cards
+    assert len({c.source_id for c in cards}) == len(cards)
+    for card in cards:
+        assert card.cites and set(card.cites) <= set(sources()), card.source_id
+        assert card.trigger, card.source_id
+        assert card.age_min_months is not None and card.age_max_months is not None
+        assert [s.heading for s in card.sections] == [
+            "The problem",
+            "What to check",
+            "What to try, in this order",
+            "When to get help",
+        ], card.source_id
 
 
 def test_load_jsonl_uses_abstract_and_sections(tmp_path: Path) -> None:
@@ -169,9 +205,12 @@ def test_load_jsonl_uses_abstract_and_sections(tmp_path: Path) -> None:
         ],
         "licence": "CC BY 4.0",
         "source_url": "https://example.org",
+        "authors": "Smith J, Levi R.",
+        "year": "2019",  # Europe PMC sends the year as text
     }
     path = tmp_path / "c.jsonl"
     path.write_text(json.dumps(rec) + "\n", encoding="utf-8")
     (d,) = list(load_jsonl(path))
     assert [s.heading for s in d.sections] == ["Abstract", "Methods"]
     assert d.url == "https://example.org"
+    assert (d.authors, d.year) == ("Smith J, Levi R.", 2019)

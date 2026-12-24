@@ -986,7 +986,7 @@ The chatbot's logic has not changed since 7 Dec; releases 0.3.0 and 0.4.0 change
 
 | Module | Status | What exists | What is missing for "done when" |
 | --- | --- | --- | --- |
-| M1 RAG assets | Partly | Contracts, rules, age bands, 11 method cards, corpus design | `PLAN_FLOW.md`; the 3 knowledge cards (`knowledge/cards/` holds only the template) |
+| M1 RAG assets | Built, Yotam's check left | Contracts, rules, age bands, 11 method cards, corpus design; since 23 Dec also `docs/PLAN_FLOW.md` and 3 knowledge cards (early waking, short naps, feeding to sleep), not reviewed by a consultant | Yotam reads the cards and the flow and makes them his own; then tick M1 below |
 | M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log, both live in chat v1 | Redaction (the profile block still sends the baby's name); the `Intake` test |
 | M3 Evaluation harness | Partly | `chat_eval.py` and `chateval/` with 6 suites; their tests run in CI without API calls; safety set of 37 phrases | `tests/eval` in CI; a new set as one YAML file |
 | M4 Embeddings, vector store | Baseline only | Hashing and Hugging Face embedders, in-memory store (`rag/`) | BGE-M3 local and Cloudflare same-model test; `kb.corpus_chunks` migration |

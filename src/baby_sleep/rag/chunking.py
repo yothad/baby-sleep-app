@@ -33,6 +33,10 @@ def make_chunk(doc: Document, n: int, heading: str, text: str) -> Chunk:
         age_max_months=doc.age_max_months,
         licence=doc.licence,
         url=doc.url,
+        authors=doc.authors,
+        year=doc.year,
+        cites=doc.cites,
+        reviewed_by=doc.reviewed_by,
     )
 
 
