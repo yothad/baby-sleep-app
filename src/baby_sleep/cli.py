@@ -55,6 +55,7 @@ import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 import httpx
 import psycopg
@@ -144,7 +145,7 @@ from baby_sleep.services.qa_seed import FULL_LOG_DAYS, PEOPLE, QASeeder, QASeedE
 from baby_sleep.services.usage import UsageService
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
-from baby_sleep.timezones import canonical_timezone
+from baby_sleep.timezones import canonical_timezone, end_of_local_day
 
 # Never show local variables in a traceback: a command's locals may hold a connection
 # string or a token (#380, security review), and some logs are public.
@@ -188,16 +189,38 @@ def create_baby(
         typer.echo(f"Created baby {name}  id={baby.id}")
 
 
+def _parse_day(value: str, option: str) -> date:
+    """A ``YYYY-MM-DD`` option as a date, or the command's usual "Invalid value" error.
+
+    Exactly that form: ``date.fromisoformat`` alone would also take "20270131".
+    """
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        day = None
+    if day is None or day.isoformat() != value:
+        raise typer.BadParameter(
+            f"{value!r} is not a date in the form YYYY-MM-DD", param_hint=option
+        )
+    return day
+
+
 @app.command()
 def add_member(
     baby_id: uuid.UUID,
     email: str,
     role: Role,
     until: Annotated[
-        str | None, typer.Option(help="Consultants: last day of access, YYYY-MM-DD")
+        str | None,
+        typer.Option(help="Consultants: last day of access on the baby's clock, YYYY-MM-DD"),
     ] = None,
 ) -> None:
-    """Give a user access to a baby as 'parent' or 'consultant'."""
+    """Give a user access to a baby as 'parent' or 'consultant'.
+
+    A consultant's ``--until`` is their last day on the baby's clock: access ends at
+    23:59:59 that day in the baby's timezone (#183).
+    """
+    last_day = _parse_day(until, "--until") if until else None
     s = get_settings()
     with get_sessionmaker()() as db:
         baby = db.get(Baby, baby_id)
@@ -214,8 +237,8 @@ def add_member(
         if len(active_members(db, baby_id, role)) >= cap:
             raise typer.BadParameter(f"{baby.name} already has {cap} active {role.value}(s)")
         access_until = None
-        if role == Role.CONSULTANT and until:
-            access_until = datetime.fromisoformat(until).replace(hour=23, minute=59, tzinfo=UTC)
+        if role == Role.CONSULTANT and last_day:
+            access_until = end_of_local_day(last_day, baby.timezone)
         db.add(BabyMember(baby_id=baby_id, user_id=user.id, role=role, access_until=access_until))
         db.commit()
         typer.echo(f"{email} is now {role.value} of {baby.name}")
@@ -247,7 +270,9 @@ def list_all() -> None:
                 extra = ""
                 if m.access_until:
                     state = "until" if m.has_access() else "ENDED"
-                    extra = f"  ({state} {m.access_until:%Y-%m-%d})"
+                    # The last day on the baby's clock, the day typed in --until (#183).
+                    last_day = m.access_until.astimezone(ZoneInfo(baby.timezone))
+                    extra = f"  ({state} {last_day:%Y-%m-%d})"
                 linked = "" if m.user.auth_id else "  [not signed up yet]"
                 typer.echo(f"   - {m.user.email:35} {m.role.value}{extra}{linked}")
 

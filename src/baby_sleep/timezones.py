@@ -4,6 +4,9 @@ A baby's timezone is used for every sleep write (sleep days, night/nap), so a na
 server can't load would make the baby unusable. Names are checked once, when the baby is
 created (API and CLI), and stored in a form this server can load.
 
+``end_of_local_day`` turns a date into the last second of that day on a baby's clock, for
+an end date typed as a day (the CLI's ``add-member --until``, #183).
+
 Phones send ``Intl.DateTimeFormat().resolvedOptions().timeZone``, which is sometimes an
 old (backward-compatible) name such as "Asia/Calcutta" or "US/Eastern". Some systems,
 e.g. Ubuntu 24.04 and Debian 13 without the ``tzdata-legacy`` package, don't ship those
@@ -11,6 +14,7 @@ old names, so ``ZoneInfo("Asia/Calcutta")`` fails there. They are always transla
 with ``LEGACY_ALIASES`` below and stored under their current name.
 """
 
+from datetime import UTC, date, datetime, time
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -216,3 +220,18 @@ def canonical_timezone(name: str) -> str:
     elif _loads(name):
         return name
     raise ValueError(f"Unknown timezone {name!r}: use an IANA name such as 'Asia/Jerusalem'")
+
+
+def end_of_local_day(day: date, tz: str) -> datetime:
+    """23:59:59 on ``day`` in the timezone ``tz``, as a UTC time.
+
+    A consultant's last day ends on the baby's clock, not in UTC (#183, Yotam's decision of
+    22 Dec 2026): for a baby in Israel, ``--until 2027-01-31`` ends at 21:59:59 UTC.
+    23:59:59, like the app's own end dates (``endOfDayIso`` in ``static/app.js``). Access is
+    allowed while now is *before* this moment (``BabyMember.has_access``).
+
+    ``ZoneInfo`` picks the offset of that evening itself, so the days the clock changes are
+    right (summer time never starts or ends at 23:59).
+    """
+    local = datetime.combine(day, time(23, 59, 59), tzinfo=ZoneInfo(tz))
+    return local.astimezone(UTC)
