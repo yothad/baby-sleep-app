@@ -953,31 +953,38 @@ async function onAcceptInvite() {
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
 
 // ---------------- baby details (#455) ----------------
-// Four optional answers per baby: sex, milk, started solids and a free note. The same fields
-// are on "Add a baby" and in the "About {baby}" sheet (More → Baby details). Every question can be
-// set back to "Not answered" (the empty option), which the server stores as null.
+// Five optional answers per baby: sex, what milk (breast milk / formula / both), how it is given
+// (breast / bottle / both), started solids and a free note. The two milk questions were one until
+// Yotam split them (24 Dec on #466). The same fields are on "Add a baby" and in the "About {baby}"
+// sheet (More → Baby details). Every question can be set back to "Not answered" (the empty option), which the server stores as null.
 /** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming;
  *  tests/test_baby_details.py keeps the two equal). */
 const BABY_DETAILS_NOTE_MAX = 500;
 /** Each question's answers, in the order shown; the values are the API's. */
-const DETAIL_CHOICES = { sex: ["girl", "boy"], milk: ["breast", "bottle", "both"], solids: ["yes", "no"] };
-/** The four fields as HTML, in the app's language, for a form's container. */
+const DETAIL_CHOICES = {
+  sex: ["girl", "boy"],
+  milk: ["breast_milk", "formula", "both"],
+  feeding: ["breast", "bottle", "both"],
+  solids: ["yes", "no"],
+};
+/** The five fields as HTML, in the app's language, for a form's container. */
 function detailsFieldsHtml() {
   const select = (name) => `<label><span>${t(`details.${name}`)}</span><select name="${name}">`
     + `<option value="">${t("details.notAnswered")}</option>`
     + DETAIL_CHOICES[name].map((v) => `<option value="${v}">${t(`details.${name}.${v}`)}</option>`).join("")
     + "</select></label>";
-  return select("sex") + select("milk") + select("solids")
+  return select("sex") + select("milk") + select("feeding") + select("solids")
     + `<label><span>${t("details.note")}</span><textarea name="note" dir="auto" rows="3" maxlength="${BABY_DETAILS_NOTE_MAX}"></textarea>`
     + `<span class="hint">${t("details.noteHint")}</span></label>`;
 }
-/** The request body from a form with detailsFieldsHtml()'s fields: all four keys, null for
+/** The request body from a form with detailsFieldsHtml()'s fields: all five keys, null for
  *  "Not answered" (an empty note, or only spaces, too). */
 function detailsFromForm(f) {
   const solids = f.elements.solids.value;
   return {
     sex: f.elements.sex.value || null,
     milk: f.elements.milk.value || null,
+    feeding: f.elements.feeding.value || null,
     solids: solids === "yes" ? true : solids === "no" ? false : null,
     note: f.elements.note.value.trim() || null,
   };
@@ -986,6 +993,7 @@ function detailsFromForm(f) {
 function fillDetailsForm(f, d) {
   f.elements.sex.value = d.sex || "";
   f.elements.milk.value = d.milk || "";
+  f.elements.feeding.value = d.feeding || "";
   f.elements.solids.value = d.solids === true ? "yes" : d.solids === false ? "no" : "";
   f.elements.note.value = d.note || "";
 }
@@ -4234,7 +4242,7 @@ async function renderFamily() {
 /** Counts the openings of the sheet, so a save that answers late (slow connection) knows
  *  whether the sheet it came from is still the one shown (QA on #466). */
 let detailsOpening = 0;
-/** More's "Baby details": the four answers in their sheet, loaded fresh each time. Parents
+/** More's "Baby details": the five answers in their sheet, loaded fresh each time. Parents
  *  can change them and Save; an active consultant sees the same fields read-only (disabled),
  *  with Close instead of Cancel, no Save and no "don't write names" hint (that's for the
  *  parents who write). A failed load opens nothing and says why. */

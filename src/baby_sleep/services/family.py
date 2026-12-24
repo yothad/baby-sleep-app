@@ -81,7 +81,7 @@ def create_baby(
 ) -> tuple[Baby, BabyMember]:
     """The creator joins as parent (parent account) or consultant (consultant account).
 
-    ``details``: the four answers from the parent's "Add a baby" form (#455), saved with the
+    ``details``: the five answers from the parent's "Add a baby" form (#455), saved with the
     baby. A consultant may not give them (403, as for any change only parents may make):
     the family's parents answer for themselves.
     """

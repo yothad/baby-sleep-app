@@ -1,4 +1,4 @@
-"""Baby details (#455 slice 1) in a real browser at 360 px: the four questions on "Add a
+"""Baby details (#455 slice 1) in a real browser at 360 px: the questions on "Add a
 baby" and in the "About {baby}" sheet (More, "Baby details").
 
 A parent adds a baby with the questions blank or answered; from More, parents see the
@@ -81,9 +81,8 @@ def test_add_a_baby_with_every_question_blank(app: App, lang: str) -> None:
     api = app.api(parent)
     [baby] = api.get("/api/me")["babies"]
     details = api.get(f"/api/babies/{baby['id']}/details")
-    assert {k: details[k] for k in ("sex", "milk", "solids", "note")} == dict.fromkeys(
-        ("sex", "milk", "solids", "note")
-    )
+    answers = ("sex", "milk", "feeding", "solids", "note")
+    assert {k: details[k] for k in answers} == dict.fromkeys(answers)
     assert details["saved_at"] is not None  # asked once, on the form: counts as answered
 
 
@@ -92,7 +91,8 @@ def test_add_a_baby_with_the_answers(app: App) -> None:
     page = app.open(parent)
     page.fill("#add-baby-form input[name=name]", "Noa")
     page.select_option("#add-baby-form select[name=sex]", "boy")
-    page.select_option("#add-baby-form select[name=milk]", "bottle")
+    page.select_option("#add-baby-form select[name=milk]", "formula")
+    page.select_option("#add-baby-form select[name=feeding]", "bottle")
     page.select_option("#add-baby-form select[name=solids]", "no")
     page.fill("#add-baby-form textarea[name=note]", "  Sleeps best with a fan on.  ")
     page.click("#add-baby-form button[type=submit]")
@@ -101,8 +101,10 @@ def test_add_a_baby_with_the_answers(app: App) -> None:
     api = app.api(parent)
     [baby] = api.get("/api/me")["babies"]
     details = api.get(f"/api/babies/{baby['id']}/details")
-    assert (details["sex"], details["milk"], details["solids"], details["note"]) == (
+    got = tuple(details[k] for k in ("sex", "milk", "feeding", "solids", "note"))
+    assert got == (
         "boy",
+        "formula",
         "bottle",
         False,
         "Sleeps best with a fan on.",
@@ -123,7 +125,21 @@ def test_a_parent_changes_the_answers(app: App, lang: str) -> None:
     expect(page.locator("#details-form select[name=sex]")).to_have_value("")
 
     page.select_option("#details-form select[name=sex]", "girl")
-    page.select_option("#details-form select[name=milk]", "both")
+    # Two questions about milk (Yotam, 24 Dec): what milk, and how it is given.
+    milk = page.locator("#details-form select[name=milk]")
+    feeding = page.locator("#details-form select[name=feeding]")
+    expect(page.locator("#details-form")).to_contain_text(_t(lang, "details.milk"))
+    expect(page.locator("#details-form")).to_contain_text(_t(lang, "details.feeding"))
+    for value in ("breast_milk", "formula", "both"):
+        expect(milk.locator(f"option[value={value}]")).to_have_text(
+            _t(lang, f"details.milk.{value}")
+        )
+    for value in ("breast", "bottle", "both"):
+        expect(feeding.locator(f"option[value={value}]")).to_have_text(
+            _t(lang, f"details.feeding.{value}")
+        )
+    milk.select_option("both")
+    feeding.select_option("breast")
     page.select_option("#details-form select[name=solids]", "yes")
     page.fill("#details-form textarea[name=note]", "Two short lines.\nSecond line.")
     for target in ("#details-form", "#details-cancel", "#details-form button[type=submit]"):
@@ -134,35 +150,37 @@ def test_a_parent_changes_the_answers(app: App, lang: str) -> None:
 
     # The other parent sees what the first saved, and the sheet opens with it.
     seen = partner_api.get(f"/api/babies/{family.baby_id}/details")
-    assert (seen["sex"], seen["milk"], seen["solids"]) == ("girl", "both", True)
+    got = (seen["sex"], seen["milk"], seen["feeding"], seen["solids"])
+    assert got == ("girl", "both", "breast", True)
     assert seen["note"] == "Two short lines.\nSecond line."
     page.click("#more-details")
-    expect(page.locator("#details-form select[name=milk]")).to_have_value("both")
+    expect(milk).to_have_value("both")
+    expect(feeding).to_have_value("breast")
     expect(page.locator("#details-form textarea[name=note]")).to_have_value(
         "Two short lines.\nSecond line."
     )
     # Every answer can be cleared again.
-    for name in ("sex", "milk", "solids"):
+    for name in ("sex", "milk", "feeding", "solids"):
         page.select_option(f"#details-form select[name={name}]", "")
     page.fill("#details-form textarea[name=note]", "   ")
     page.click("#details-form button[type=submit]")
     expect(page.locator("#details-dialog")).to_be_hidden()
     cleared = _details(family)
-    assert [cleared[k] for k in ("sex", "milk", "solids", "note")] == [None] * 4
+    assert [cleared[k] for k in ("sex", "milk", "feeding", "solids", "note")] == [None] * 5
 
 
 def test_offline_save_says_it_needs_a_connection_and_keeps_the_text(app: App) -> None:
     family = app.new_family("Lior")
     page = app.open(family.parent)
     _open_about(page)
-    page.select_option("#details-form select[name=milk]", "breast")
+    page.select_option("#details-form select[name=milk]", "breast_milk")
     page.fill("#details-form textarea[name=note]", "Typed while offline")
     page.route(API, lambda route: route.abort())
     page.click("#details-form button[type=submit]")
     expect(page.locator("#details-error")).to_have_text(en("details.err.offline"))
     expect(page.locator("#details-dialog")).to_be_visible()
     expect(page.locator("#details-form textarea[name=note]")).to_have_value("Typed while offline")
-    expect(page.locator("#details-form select[name=milk]")).to_have_value("breast")
+    expect(page.locator("#details-form select[name=milk]")).to_have_value("breast_milk")
     page.unroute(API)
     assert _details(family)["milk"] is None
 
@@ -187,15 +205,23 @@ def test_an_active_consultant_sees_the_answers_read_only(app: App, lang: str) ->
     family = app.new_family("Lior")
     family.api.client.put(
         f"/api/babies/{family.baby_id}/details",
-        json={"sex": "girl", "milk": "bottle", "solids": True, "note": "A synthetic note."},
+        json={
+            "sex": "girl",
+            "milk": "formula",
+            "feeding": "bottle",
+            "solids": True,
+            "note": "A synthetic note.",
+        },
     ).raise_for_status()
     consultant = app.add_consultant(family)
     page = app.open(consultant, lang=lang)
     page.locator("#client-list .client").first.click()
     _open_about(page)
     form = page.locator("#details-form")
-    expect(form.locator("select[name=milk]")).to_have_value("bottle")
+    expect(form.locator("select[name=milk]")).to_have_value("formula")
     expect(form.locator("select[name=milk]")).to_be_disabled()
+    expect(form.locator("select[name=feeding]")).to_have_value("bottle")
+    expect(form.locator("select[name=feeding]")).to_be_disabled()
     expect(form.locator("textarea[name=note]")).to_have_value("A synthetic note.")
     expect(form.locator("textarea[name=note]")).to_be_disabled()
     expect(form.locator("button[type=submit]")).to_be_hidden()
@@ -264,13 +290,15 @@ def test_add_a_baby_back_and_again_keeps_the_answers(app: App) -> None:
     page.click("#more-add-baby")
     form = page.locator("#add-baby-form")
     form.locator("input[name=name]").fill("Second")
-    form.locator("select[name=milk]").select_option("bottle")
+    form.locator("select[name=milk]").select_option("formula")
+    form.locator("select[name=feeding]").select_option("bottle")
     form.locator("textarea[name=note]").fill("Kept after Back")
     page.click("#add-baby-back")
     expect(page.locator("#view-more")).to_be_visible()
     page.click("#more-add-baby")
     expect(form.locator("input[name=name]")).to_have_value("Second")
-    expect(form.locator("select[name=milk]")).to_have_value("bottle")
+    expect(form.locator("select[name=milk]")).to_have_value("formula")
+    expect(form.locator("select[name=feeding]")).to_have_value("bottle")
     expect(form.locator("textarea[name=note]")).to_have_value("Kept after Back")
 
 
@@ -283,7 +311,8 @@ def test_a_forced_sign_out_forgets_the_answers_on_screen(app: App) -> None:
     page.click("#more-add-baby")
     form = page.locator("#add-baby-form")
     form.locator("input[name=name]").fill("Second")
-    form.locator("select[name=milk]").select_option("bottle")
+    form.locator("select[name=milk]").select_option("formula")
+    form.locator("select[name=feeding]").select_option("bottle")
     form.locator("textarea[name=note]").fill("Typed before the sign-out")
     page.click("#add-baby-back")
     _open_about(page)
@@ -302,4 +331,5 @@ def test_a_forced_sign_out_forgets_the_answers_on_screen(app: App) -> None:
     form = page.locator("#add-baby-form")
     expect(form.locator("input[name=name]")).to_have_value("")
     expect(form.locator("select[name=milk]")).to_have_value("")
+    expect(form.locator("select[name=feeding]")).to_have_value("")
     expect(form.locator("textarea[name=note]")).to_have_value("")

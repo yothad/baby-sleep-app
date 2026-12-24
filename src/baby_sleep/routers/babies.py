@@ -82,13 +82,13 @@ def create_baby(db: DB, user: CurrentUser, body: BabyCreate) -> BabyOut:
 
 @router.get("/{baby_id}/details")
 def get_details(access: ReadAccess) -> BabyDetailsOut:
-    """The baby's four answers (#455): parents, and consultants while their access lasts."""
+    """The baby's five answers (#455): parents, and consultants while their access lasts."""
     return details_out(access.baby)
 
 
 @router.put("/{baby_id}/details")
 def save_details(db: DB, access: WriteAccess, body: BabyDetailsIn) -> BabyDetailsOut:
-    """Replace the baby's four answers (parents only; ``null`` = not answered)."""
+    """Replace the baby's five answers (parents only; ``null`` = not answered)."""
     return details_out(BabyDetailsService(db).save(access.baby, body))
 
 

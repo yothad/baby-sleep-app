@@ -1,8 +1,9 @@
 """baby details
 
-Four optional answers about a baby (#455), and when a parent saved them, all on ``babies``:
+Five optional answers about a baby (#455), and when a parent saved them, all on ``babies``:
 * ``sex``: girl / boy
-* ``milk``: breast / bottle / both
+* ``milk``: what milk, breast_milk / formula / both
+* ``feeding``: how it is given, breast / bottle / both
 * ``solids``: started solids, true / false
 * ``details_note``: "Anything else we should know?", up to 500 characters
 * ``details_saved_at``: when a parent last saved the answers (slice 2's pop-up asks only
@@ -30,7 +31,8 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 SEX = ('girl', 'boy')
-MILK = ('breast', 'bottle', 'both')
+MILK = ('breast_milk', 'formula', 'both')
+FEEDING = ('breast', 'bottle', 'both')
 
 
 def upgrade() -> None:
@@ -52,6 +54,14 @@ def upgrade() -> None:
             sa.Column(
                 'milk',
                 sa.Enum(*MILK, name=op.f('ck_babies_baby_milk'), native_enum=False,
+                        create_constraint=True, length=16),
+                nullable=True,
+            )
+        )
+        batch_op.add_column(
+            sa.Column(
+                'feeding',
+                sa.Enum(*FEEDING, name=op.f('ck_babies_baby_feeding'), native_enum=False,
                         create_constraint=True, length=8),
                 nullable=True,
             )
@@ -66,10 +76,12 @@ def downgrade() -> None:
     # The CHECKs go first: SQLite's table copy would otherwise carry them over and fail on
     # the missing columns. Their full names (op.f) are the same on both databases.
     with op.batch_alter_table('babies', schema=None) as batch_op:
+        batch_op.drop_constraint(op.f('ck_babies_baby_feeding'), type_='check')
         batch_op.drop_constraint(op.f('ck_babies_baby_milk'), type_='check')
         batch_op.drop_constraint(op.f('ck_babies_baby_sex'), type_='check')
         batch_op.drop_column('details_saved_at')
         batch_op.drop_column('details_note')
         batch_op.drop_column('solids')
+        batch_op.drop_column('feeding')
         batch_op.drop_column('milk')
         batch_op.drop_column('sex')

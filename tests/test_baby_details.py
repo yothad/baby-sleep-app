@@ -1,6 +1,6 @@
-"""Baby details (#455 slice 1): sex, milk, solids and a free note, per baby.
+"""Baby details (#455 slice 1): sex, milk, feeding, solids and a free note, per baby.
 
-The four answers live on the ``babies`` row. Parents read and change them; an active
+The answers live on the ``babies`` row. Parents read and change them; an active
 consultant reads them (a change is 403); an ended consultant and an outsider get 404, and
 an ended consultant's ``/api/me`` entry carries none of them. A parent who adds a baby
 through the new form may send them with the baby, and that counts as "answered" (the
@@ -30,10 +30,17 @@ from baby_sleep.services.private_events import carries_private_text, drop_privat
 from tests.conftest import World
 from tests.helpers import static_text
 
-NOT_ANSWERED: dict[str, Any] = {"sex": None, "milk": None, "solids": None, "note": None}
+NOT_ANSWERED: dict[str, Any] = {
+    "sex": None,
+    "milk": None,
+    "feeding": None,
+    "solids": None,
+    "note": None,
+}
 ANSWERS: dict[str, Any] = {
     "sex": "girl",
-    "milk": "both",
+    "milk": "both",  # breast milk and formula
+    "feeding": "bottle",
     "solids": True,
     "note": "Sleeps with white noise.\nStarted daycare.",
 }
@@ -63,7 +70,7 @@ def _baby(factory: sessionmaker[Session], baby_id: str) -> Baby:
 # ---------- reading and changing, per role ----------
 
 
-def test_a_baby_from_before_has_all_four_not_answered(client: TestClient, world: World) -> None:
+def test_a_baby_from_before_has_nothing_answered(client: TestClient, world: World) -> None:
     r = client.get(_url(world), headers=world.mom)
     assert r.status_code == 200, r.text
     assert r.json() == {**NOT_ANSWERED, "saved_at": None}
@@ -92,6 +99,18 @@ def test_solids_no_is_kept_apart_from_not_answered(client: TestClient, world: Wo
     r = client.put(_url(world), headers=world.mom, json={**NOT_ANSWERED, "solids": False})
     assert r.json()["solids"] is False
     assert client.get(_url(world), headers=world.dad).json()["solids"] is False
+
+
+def test_milk_and_feeding_are_two_separate_answers(client: TestClient, world: World) -> None:
+    """What milk (breast milk / formula / both) and how it is given (breast / bottle / both)
+    are two questions (Yotam, 24 Dec on #466): every pair is kept as sent."""
+    for milk in ("breast_milk", "formula", "both"):
+        for feeding in ("breast", "bottle", "both"):
+            body = {**NOT_ANSWERED, "milk": milk, "feeding": feeding}
+            r = client.put(_url(world), headers=world.mom, json=body)
+            assert r.status_code == 200, r.text
+            got = client.get(_url(world), headers=world.dad).json()
+            assert (got["milk"], got["feeding"]) == (milk, feeding)
 
 
 def test_an_active_consultant_reads_but_cannot_change(client: TestClient, world: World) -> None:
@@ -125,7 +144,7 @@ def test_an_ended_consultants_me_entry_has_no_answers(
     assert me.status_code == 200
     (entry,) = me.json()["babies"]
     assert entry["has_access"] is False
-    assert not {"sex", "milk", "solids", "note", "details"} & entry.keys()
+    assert not {"sex", "milk", "feeding", "solids", "note", "details"} & entry.keys()
     assert PRIVATE not in me.text and "girl" not in me.text
 
 
@@ -150,7 +169,10 @@ def test_signed_out_gets_401(client: TestClient, world: World) -> None:
     [
         {"sex": "other"},
         {"sex": "Girl"},
-        {"milk": "formula"},
+        {"milk": "breast"},  # a feeding answer, not a milk one
+        {"milk": "cow"},
+        {"feeding": "formula"},  # a milk answer, not a feeding one
+        {"feeding": "breast_milk"},
         {"solids": "maybe"},
         {"note": "x" * (tuning.BABY_DETAILS_NOTE_MAX + 1)},
         {"note": "a\0b"},
@@ -161,7 +183,10 @@ def test_signed_out_gets_401(client: TestClient, world: World) -> None:
     ids=[
         "sex",
         "sex-case",
-        "milk",
+        "milk-breast",
+        "milk-cow",
+        "feeding-formula",
+        "feeding-breast_milk",
         "solids",
         "note-long",
         "note-nul",
@@ -180,14 +205,16 @@ def test_a_lone_surrogate_in_the_note_is_422(client: TestClient, world: World) -
     """Sent as raw bytes: httpx can't encode the character itself (#145)."""
     r = client.put(
         _url(world),
-        content=b'{"sex": null, "milk": null, "solids": null, "note": "a\\ud800b"}',
+        content=(
+            b'{"sex": null, "milk": null, "feeding": null, "solids": null, "note": "a\\ud800b"}'
+        ),
         headers={**world.mom, "Content-Type": "application/json"},
     )
     assert r.status_code == 422, r.text
 
 
 def test_every_field_must_be_sent(client: TestClient, world: World) -> None:
-    """The form always sends all four; a missing one is a mistake, not "clear it"."""
+    """The form always sends every answer; a missing one is a mistake, not "clear it"."""
     r = client.put(_url(world), headers=world.mom, json={"sex": "boy"})
     assert r.status_code == 422
 
@@ -225,13 +252,13 @@ def test_a_parent_adds_a_baby_with_the_answers(client: TestClient, signup: Any) 
     r = client.post("/api/babies", headers=mom, json={"name": "Noa", "details": ANSWERS})
     assert r.status_code == 201, r.text
     baby_id = r.json()["id"]
-    assert not {"sex", "milk", "solids", "note", "details"} & r.json().keys()
+    assert not {"sex", "milk", "feeding", "solids", "note", "details"} & r.json().keys()
     details = client.get(f"/api/babies/{baby_id}/details", headers=mom).json()
     assert {k: details[k] for k in ANSWERS} == ANSWERS
     assert details["saved_at"] is not None
 
 
-def test_a_baby_added_with_all_four_blank_counts_as_answered(
+def test_a_baby_added_with_every_answer_blank_counts_as_answered(
     client: TestClient, signup: Any
 ) -> None:
     mom = signup("mom@x.com")
@@ -290,7 +317,13 @@ def test_two_parents_saving_at_once_last_save_wins(
 ) -> None:
     """Both saves answer 200 and the row holds one of the two whole sets, never a mix."""
     first = {**ANSWERS, "sex": "girl", "note": "from mom"}
-    second = {**NOT_ANSWERED, "sex": "boy", "milk": "bottle", "note": "from dad"}
+    second = {
+        **NOT_ANSWERED,
+        "sex": "boy",
+        "milk": "formula",
+        "feeding": "breast",
+        "note": "from dad",
+    }
     answers: list[int] = []
     start = threading.Barrier(2)
 
@@ -311,7 +344,7 @@ def test_two_parents_saving_at_once_last_save_wins(
     assert {k: got[k] for k in first} in (first, second)
 
 
-def test_a_save_writes_all_four_even_the_unchanged_ones(
+def test_a_save_writes_every_answer_even_the_unchanged_ones(
     world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
     """The race above, step by step: dad's screen loaded the row before mom saved. His save
@@ -325,12 +358,19 @@ def test_a_save_writes_all_four_even_the_unchanged_ones(
             moms_baby = mom_db.get(Baby, baby_id)
             assert moms_baby is not None
             baby_details.BabyDetailsService(mom_db).save(moms_baby, BabyDetailsIn(**ANSWERS))
-        dads = {**NOT_ANSWERED, "sex": "boy", "milk": "bottle", "note": "from dad"}
+        dads = {
+            **NOT_ANSWERED,
+            "sex": "boy",
+            "milk": "formula",
+            "feeding": "breast",
+            "note": "from dad",
+        }
         baby_details.BabyDetailsService(dad_db).save(dads_baby, BabyDetailsIn(**dads))
     saved = _baby(db_session_factory, world.baby_id)
-    assert (saved.sex, saved.milk, saved.solids, saved.details_note) == (
+    assert (saved.sex, saved.milk, saved.feeding, saved.solids, saved.details_note) == (
         "boy",
-        "bottle",
+        "formula",
+        "breast",
         None,
         "from dad",
     )
@@ -458,9 +498,10 @@ def test_the_answers_live_on_the_baby_row(
     """No second table holds them, so they go when the baby's row goes (#280 later)."""
     client.put(_url(world), headers=world.mom, json={**ANSWERS, "note": PRIVATE})
     baby = _baby(db_session_factory, world.baby_id)
-    assert (baby.sex, baby.milk, baby.solids, baby.details_note) == (
+    assert (baby.sex, baby.milk, baby.feeding, baby.solids, baby.details_note) == (
         "girl",
         "both",
+        "bottle",
         True,
         PRIVATE,
     )
@@ -472,4 +513,4 @@ def test_the_answers_live_on_the_baby_row(
             if t.name == "babies":
                 continue
             for col in t.columns:
-                assert col.name not in {"sex", "milk", "solids", "details_note"}, t.name
+                assert col.name not in {"sex", "milk", "feeding", "solids", "details_note"}, t.name

@@ -25,6 +25,7 @@ from pydantic_core import PydanticCustomError
 from baby_sleep import tuning
 from baby_sleep.models import (
     AccountType,
+    BabyFeeding,
     BabyMilk,
     BabySex,
     EndReason,
@@ -249,17 +250,18 @@ BabyDetailsNote = Annotated[str, AfterValidator(check_text), AfterValidator(baby
 
 
 class BabyDetailsIn(BaseModel):
-    """The four optional answers about a baby (#455), as the form sends them.
+    """The five optional answers about a baby (#455), as the form sends them.
 
     Every field must be sent (``null`` = not answered), so a body that forgets one is a
-    422 rather than a silent "clear it": saving replaces all four. ``note`` is left out of
+    422 rather than a silent "clear it": saving replaces all five. ``note`` is left out of
     the model's repr, so it never shows in a Sentry event's local variables.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     sex: BabySex | None
-    milk: BabyMilk | None
+    milk: BabyMilk | None  # what milk: breast milk / formula / both
+    feeding: BabyFeeding | None  # how it is given: breast / bottle / both
     # Strict: true / false / null only, not Pydantic's lax "yes", 1 or "off".
     solids: StrictBool | None  # started solids
     note: BabyDetailsNote | None = Field(repr=False)
@@ -270,6 +272,7 @@ class BabyDetailsOut(BaseModel):
 
     sex: BabySex | None
     milk: BabyMilk | None
+    feeding: BabyFeeding | None
     solids: bool | None
     note: str | None = Field(repr=False)
     saved_at: datetime | None
@@ -281,7 +284,7 @@ class BabyCreate(BaseModel):
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
     access_until: FutureDatetime | None = None
-    # The parent's "Add a baby" form sends the four answers (#455), even all blank, which
+    # The parent's "Add a baby" form sends the five answers (#455), even all blank, which
     # marks them as answered. Parents only: a consultant sending them gets 403. Left out
     # (older app versions, a consultant's "Add a family"): nothing is saved.
     details: BabyDetailsIn | None = None

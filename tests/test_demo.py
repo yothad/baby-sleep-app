@@ -137,14 +137,15 @@ def test_setup_marks_the_baby_as_demo_and_is_repeatable(db: Session, demo: Baby)
 
 
 def _details(baby: Baby) -> tuple[object, ...]:
-    return (baby.sex, baby.milk, baby.solids, baby.details_note)
+    return (baby.sex, baby.milk, baby.feeding, baby.solids, baby.details_note)
 
 
 def test_setup_gives_the_demo_baby_its_details(db: Session, demo: Baby) -> None:
-    """The demo baby has all four answers (#455), synthetic, and counts as answered."""
+    """The demo baby has every answer (#455), synthetic, and counts as answered."""
     assert _details(demo) == (
         DEMO_DETAILS.sex,
         DEMO_DETAILS.milk,
+        DEMO_DETAILS.feeding,
         DEMO_DETAILS.solids,
         DEMO_DETAILS.note,
     )
@@ -166,7 +167,7 @@ def test_refresh_leaves_a_real_babys_details_alone(
     db: Session, demo: Baby, real_baby: Baby
 ) -> None:
     DemoService(db, window_days=WINDOW).refresh(demo, now=_morning(1))
-    assert _details(real_baby) == (None, None, None, None)
+    assert _details(real_baby) == (None,) * 5
 
 
 def test_new_babies_are_not_demo(db: Session, real_baby: Baby) -> None:

@@ -169,7 +169,18 @@ class BabySex(enum.StrEnum):
 
 
 class BabyMilk(enum.StrEnum):
-    """How a baby is fed milk, as a parent answered it (#455). NULL = not answered."""
+    """What milk a baby drinks, as a parent answered it (#455). NULL = not answered.
+
+    One of two milk questions: Yotam split "breast / bottle / both" into what milk and how
+    it is given (24 Dec on #466); this one is what milk."""
+
+    BREAST_MILK = "breast_milk"
+    FORMULA = "formula"
+    BOTH = "both"
+
+
+class BabyFeeding(enum.StrEnum):
+    """How a baby is given milk, as a parent answered it (#455). NULL = not answered."""
 
     BREAST = "breast"
     BOTTLE = "bottle"
@@ -237,7 +248,10 @@ class Baby(TimestampMixin, Base):
     # They live on this row so they go with it (no second table holds them). Short text with
     # a CHECK, not native Postgres enums, as for the sleep tags (_tag_column_type).
     sex: Mapped[BabySex | None] = mapped_column(_tag_column_type(BabySex, "baby_sex", 8))
-    milk: Mapped[BabyMilk | None] = mapped_column(_tag_column_type(BabyMilk, "baby_milk", 8))
+    milk: Mapped[BabyMilk | None] = mapped_column(_tag_column_type(BabyMilk, "baby_milk", 16))
+    feeding: Mapped[BabyFeeding | None] = mapped_column(
+        _tag_column_type(BabyFeeding, "baby_feeding", 8)
+    )
     solids: Mapped[bool | None]  # started solids: True yes, False no
     # Free text, trimmed, at most tuning.BABY_DETAILS_NOTE_MAX characters. Personal data:
     # never logged and kept out of Sentry (services/private_events.py).

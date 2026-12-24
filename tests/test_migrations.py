@@ -824,11 +824,11 @@ def test_password_hash_is_dropped_and_comes_back_empty(db_url: str) -> None:
 
 
 DETAILS_REV, BEFORE_DETAILS = "a4254ae1825a", "d5a8e9370f6e"
-DETAILS_COLUMNS = {"sex", "milk", "solids", "details_note", "details_saved_at"}
+DETAILS_COLUMNS = {"sex", "milk", "feeding", "solids", "details_note", "details_saved_at"}
 
 
 def test_baby_details_columns_are_add_only(db_url: str) -> None:
-    """a4254ae1825a (#455) adds five nullable columns to babies. A baby saved before it comes
+    """a4254ae1825a (#455) adds six nullable columns to babies. A baby saved before it comes
     back with all of them empty (no backfill) and loads through the model; going down and
     up keeps every baby and its children (SQLite rebuilds babies in batch mode); the CHECKs
     refuse values outside the lists; Postgres keeps row level security on."""
@@ -851,10 +851,12 @@ def test_baby_details_columns_are_add_only(db_url: str) -> None:
         _same_rows(at_head, _counts(engine), "up")
         with engine.connect() as c:
             rows = c.execute(
-                text("SELECT sex, milk, solids, details_note, details_saved_at FROM babies")
+                text(
+                    "SELECT sex, milk, feeding, solids, details_note, details_saved_at FROM babies"
+                )
             ).all()
             assert len(rows) == at_head["babies"]
-            assert set(rows) == {(None, None, None, None, None)}  # no backfill
+            assert set(rows) == {(None,) * 6}  # no backfill
             if engine.dialect.name == "postgresql":
                 rls = c.execute(
                     text("SELECT relrowsecurity FROM pg_class WHERE relname = 'babies'")
@@ -863,15 +865,22 @@ def test_baby_details_columns_are_add_only(db_url: str) -> None:
         with Session(engine) as db:  # an old baby loads through the model: "not answered"
             baby = db.scalars(select(Baby)).first()
             assert baby is not None
-            assert (baby.sex, baby.milk, baby.solids, baby.details_note) == (None,) * 4
+            assert (baby.sex, baby.milk, baby.feeding, baby.solids, baby.details_note) == (
+                None,
+            ) * 5
 
-        for col, bad in (("sex", "other"), ("milk", "formula")):
+        for col, bad in (
+            ("sex", "other"),
+            ("milk", "bottle"),  # a feeding answer
+            ("feeding", "formula"),  # a milk answer
+        ):
             with pytest.raises(IntegrityError), engine.begin() as c:
                 c.execute(text(f"UPDATE babies SET {col} = :v"), {"v": bad})  # noqa: S608
         with engine.begin() as c:  # allowed values are fine
             c.execute(
                 text(
-                    "UPDATE babies SET sex = 'girl', milk = 'both', solids = :t, details_note = 'n'"
+                    "UPDATE babies SET sex = 'girl', milk = 'breast_milk', feeding = 'both',"
+                    " solids = :t, details_note = 'n'"
                 ),
                 {"t": True},
             )

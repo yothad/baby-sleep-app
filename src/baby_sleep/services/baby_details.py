@@ -1,6 +1,6 @@
-"""Baby details (#455): sex, milk, solids and a free note, as a parent answered them.
+"""Baby details (#455): sex, milk, feeding, solids and a free note, as a parent answered them.
 
-The four answers are columns of the ``babies`` row (``models.Baby``), so they go with it.
+The five answers are columns of the ``babies`` row (``models.Baby``), so they go with it.
 Who may do what is decided before this service runs: reading needs ``read_access``
 (parents, and consultants until their access ends), saving needs ``write_access``
 (parents only). Adding a baby with the answers is ``family.create_baby``, which uses
@@ -19,14 +19,15 @@ from baby_sleep.models import Baby, utcnow
 from baby_sleep.schemas import BabyDetailsIn, BabyDetailsOut
 
 # The columns one save writes, always all together (see ``BabyDetailsService.apply``).
-_SAVED_TOGETHER = ("sex", "milk", "solids", "details_note", "details_saved_at")
+_SAVED_TOGETHER = ("sex", "milk", "feeding", "solids", "details_note", "details_saved_at")
 
 
 def details_out(baby: Baby) -> BabyDetailsOut:
-    """The baby's four answers and when a parent last saved them."""
+    """The baby's five answers and when a parent last saved them."""
     return BabyDetailsOut(
         sex=baby.sex,
         milk=baby.milk,
+        feeding=baby.feeding,
         solids=baby.solids,
         note=baby.details_note,
         saved_at=baby.details_saved_at,
@@ -40,11 +41,12 @@ class BabyDetailsService:
         self.db = db
 
     def apply(self, baby: Baby, details: BabyDetailsIn) -> None:
-        """Copy all four answers onto ``baby`` (a ``None`` clears one) and mark them saved
+        """Copy all five answers onto ``baby`` (a ``None`` clears one) and mark them saved
         now, also when every answer is blank: the parent was asked and chose to skip, so
         slice 2's pop-up won't ask again. Doesn't commit."""
         baby.sex = details.sex
         baby.milk = details.milk
+        baby.feeding = details.feeding
         baby.solids = details.solids
         baby.details_note = details.note
         baby.details_saved_at = utcnow()
