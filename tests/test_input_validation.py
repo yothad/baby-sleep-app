@@ -46,7 +46,7 @@ def no_legacy_files(monkeypatch: pytest.MonkeyPatch) -> None:
         "posixrules",
     ],
 )
-def test_unknown_timezone_rejected(client, world, tz: str) -> None:  # type: ignore[no-untyped-def]
+def test_unknown_timezone_rejected(client, world, tz: str) -> None:
     r = client.post("/api/babies", json={"name": "Zed", "timezone": tz}, headers=world.mom)
     assert r.status_code == 422, r.text
     assert "Unknown timezone" in r.text
@@ -106,7 +106,7 @@ def test_legacy_alias_map_points_at_current_names() -> None:
 
 
 @pytest.mark.parametrize("tz", ["Asia/Jerusalem", "Europe/London", "UTC", "America/New_York"])
-def test_known_timezone_accepted(client, world, tz: str) -> None:  # type: ignore[no-untyped-def]
+def test_known_timezone_accepted(client, world, tz: str) -> None:
     r = client.post("/api/babies", json={"name": "Zed", "timezone": tz}, headers=world.mom)
     assert r.status_code == 201, r.text
     baby_id = r.json()["id"]
@@ -170,14 +170,14 @@ def test_baby_already_stored_with_bad_timezone_still_listed(
 
 
 @pytest.mark.parametrize("param", ["since", "until"])
-def test_naive_since_until_is_422(client, world, param: str) -> None:  # type: ignore[no-untyped-def]
+def test_naive_since_until_is_422(client, world, param: str) -> None:
     url = f"/api/babies/{world.baby_id}/sleep?{param}=2026-11-01T00:00:00"
     r = client.get(url, headers=world.mom)
     assert r.status_code == 422, r.text
     assert NAIVE_MSG in r.text
 
 
-def test_aware_since_until_still_filter(client, world) -> None:  # type: ignore[no-untyped-def]
+def test_aware_since_until_still_filter(client, world) -> None:
     base = f"/api/babies/{world.baby_id}/sleep"
     for start, end in [
         ("2026-11-01T20:00:00Z", "2026-11-02T05:00:00Z"),
@@ -202,14 +202,14 @@ def test_aware_since_until_still_filter(client, world) -> None:  # type: ignore[
 @pytest.mark.parametrize("text", ["   \n\t ", " ", "\x1f", " \x1c\x1d\x1e\x1f\n", ""])
 def test_whitespace_only_question_is_refused(
     client, world, chat, db_session_factory, text: str
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     fake = chat(REPLY)
     r = _ask(client, world, text)
     assert r.status_code == 422, (r.status_code, r.json())
     assert len(fake.calls) == 0 and _count(db_session_factory, ChatMessage) == 0
 
 
-def test_question_is_stripped_before_saving(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_question_is_stripped_before_saving(client, world, chat, db_session_factory) -> None:
     chat(REPLY)
     r = _ask(client, world, "  How did she sleep?\n")
     assert r.status_code == 200, r.text
@@ -241,7 +241,7 @@ def test_question_is_stripped_before_saving(client, world, chat, db_session_fact
 )
 def test_invisible_only_question_is_refused(
     client, world, chat, db_session_factory, text: str
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     fake = chat(REPLY)
     r = _ask(client, world, text)
     assert r.status_code == 422, (r.status_code, r.json())
@@ -262,7 +262,7 @@ def test_invisible_only_question_is_refused(
         "bed\N{SOFT HYPHEN}time?",
     ],
 )
-def test_visible_question_with_invisible_characters_is_kept(client, world, chat, text: str) -> None:  # type: ignore[no-untyped-def]
+def test_visible_question_with_invisible_characters_is_kept(client, world, chat, text: str) -> None:
     chat(REPLY)
     r = _ask(client, world, text)
     assert r.status_code == 200, r.text

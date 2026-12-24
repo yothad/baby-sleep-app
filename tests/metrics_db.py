@@ -240,7 +240,7 @@ def readers_fixture(
     try:
         with names.connect(names.owner) as conn:
             for environment in ("prod", "dev"):
-                sql = reader_setup_sql(environment, verifier=verifier)  # type: ignore[arg-type]
+                sql = reader_setup_sql(environment, verifier=verifier)
                 conn.execute(sql.replace(READER_ROLE, names.role(environment)).encode())
         share_counting_functions(admin, names)
         yield names

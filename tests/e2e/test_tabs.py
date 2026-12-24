@@ -30,7 +30,10 @@ TAB_BOXES_JS = """() => [...document.querySelectorAll("#tabbar button")]
 
 def _current(page: Page) -> list[str]:
     """The ids of the tabs marked as the current page."""
-    return page.locator('#tabbar [aria-current="page"]').evaluate_all("els => els.map(e => e.id)")
+    ids: list[str] = page.locator('#tabbar [aria-current="page"]').evaluate_all(
+        "els => els.map(e => e.id)"
+    )
+    return ids
 
 
 def _check_tabs_fit(page: Page, where: str) -> None:

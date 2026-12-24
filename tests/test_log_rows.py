@@ -25,9 +25,16 @@ from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (
 
 HTML = static_text("index.html")
 APP_JS = static_text("app.js")
-NEW_IDS = ("log-weekly", "log-add", "log-more", "log-menu", "log-bulk", "log-import")
+NEW_IDS: tuple[str, ...] = (
+    "log-weekly",
+    "log-add",
+    "log-more",
+    "log-menu",
+    "log-bulk",
+    "log-import",
+)
 NEW_IDS += ("log-excel", "log-csv")
-NEW_KEYS = ("log.menu", "log.import", "log.nap", "log.night")
+NEW_KEYS: tuple[str, ...] = ("log.menu", "log.import", "log.nap", "log.night")
 NEW_KEYS += ("log.comments", "log.comments.one")
 
 

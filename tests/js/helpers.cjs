@@ -6,7 +6,9 @@
 //   - topLevel("name"): a top-level `function name` / `async function name`, from its first
 //     line to the first `}` at the start of a line (app.js's layout: a top-level function ends
 //     with a `}` in column 0);
-//   - constLine("name"): a one-line top-level `const name = ...;`;
+//   - constLine("name"): a one-line top-level `const name = ...;`. The waits and limits that
+//     moved to static/tuning.js (#152) are found there too, as `const name = ...;` (without
+//     their `export`), so a sandbox gets the same line it got when they were in app.js;
 //   - constDecl("name"): a top-level `const name = ...;` on one line, or an object literal
 //     from `const name = {` to the `};` at the start of a line;
 //   - helpers(): the whole "helpers" block of app.js (the formatters, escapeHtml, the
@@ -14,6 +16,7 @@
 //     `// ---------------- sign-in session` heading, whatever the helpers in it are called;
 //   - sharedJs(): the code of static/shared.js (the helpers app.js imports from it, #129) with
 //     its `export` words taken out, so a sandbox can run it next to pieces of app.js.
+//   - tuningJs(): the code of static/tuning.js (#152) without its `export` words, likewise.
 // They fail the test with "<name> not found in app.js" when the piece is missing, so a renamed
 // function shows up as a clear failure instead of a confusing error in the sandbox.
 //
@@ -31,6 +34,7 @@ const path = require("node:path");
 const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
 const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
 const SHARED_JS = fs.readFileSync(path.join(STATIC, "shared.js"), "utf8");
+const TUNING_JS = fs.readFileSync(path.join(STATIC, "tuning.js"), "utf8");
 const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 
 /**
@@ -67,7 +71,8 @@ function sourceHelpers(source, fileName) {
   return { topLevel, constLine, constDecl, helpers };
 }
 
-const { topLevel, constLine, constDecl, helpers } = sourceHelpers(APP_JS, "app.js");
+const app = sourceHelpers(APP_JS, "app.js");
+const { topLevel, constDecl, helpers } = app;
 
 /**
  * The code of a module (`source`) as a plain script: each top-level `export ` is taken out, so
@@ -79,6 +84,17 @@ function withoutExports(source) {
 }
 /** static/shared.js as a plain script (see withoutExports). */
 const sharedJs = () => withoutExports(SHARED_JS);
+
+/** static/tuning.js as a plain script (see withoutExports): the app's tunable values (#152). */
+const tuningJs = () => withoutExports(TUNING_JS);
+const tuning = sourceHelpers(tuningJs(), "tuning.js");
+
+/** A one-line top-level `const name = ...;` from app.js, or else from tuning.js (#152), where
+ *  app.js imports its waits and limits from. The failure message names app.js, as before. */
+function constLine(name) {
+  const inTuning = new RegExp(`^const ${name} = .*;$`, "m").test(tuningJs());
+  return inTuning ? tuning.constLine(name) : app.constLine(name);
+}
 
 /** An English string with its {placeholders} filled in; a missing key comes back as the key. */
 function t(key, vars = {}) {
@@ -98,4 +114,4 @@ function fakeClassList() {
   };
 }
 
-module.exports = { STATIC, APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, withoutExports, sharedJs, t, tn, fakeClassList };
+module.exports = { STATIC, APP_JS, EN, sourceHelpers, topLevel, constLine, constDecl, helpers, withoutExports, sharedJs, tuningJs, t, tn, fakeClassList };

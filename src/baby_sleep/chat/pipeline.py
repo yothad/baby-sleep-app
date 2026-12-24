@@ -3,7 +3,8 @@
 1. emergency pre-check (strong match -> fixed reply, no LLM)
 2. gather context blocks (rules by age, profile, age band, sleep windows, now)
 3. fit to the token budget, render the template (system message)
-4. history (current conversation, older answers as summaries) + the parent's message
+4. history (current conversation, older answers as summaries) + the parent's message,
+   with the baby's name replaced by "the baby"
 5. one LLM call (main provider, fallback on error)
 6. split off the hidden <summary>, numbers check; on failure one retry, then a
    safe fallback reply
@@ -24,7 +25,8 @@ from baby_sleep.chat.checks import check_numbers
 from baby_sleep.chat.contracts import CheckResult, ContextBlock, SafetyConfig
 from baby_sleep.chat.history import build_history, split_summary
 from baby_sleep.chat.llm import NamedProvider, complete
-from baby_sleep.chat.safety import check_emergency, load_safety, rules_for
+from baby_sleep.chat.redact import hide_name
+from baby_sleep.chat.safety import check_emergency, load_safety, reply_for, rules_for
 from baby_sleep.chat.templates import load_template, render
 from baby_sleep.config import Settings
 from baby_sleep.llm.provider import LLMError, LLMResult, Message, cost_usd
@@ -78,13 +80,14 @@ def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -
     trace = ChatTrace(baby_id=baby.id, user_id=user.id, question=question, created_at=now)
 
     # 1. emergency pre-check
-    match = check_emergency(question, deps.safety)
+    months = sources.age_months(baby, now.astimezone(ZoneInfo(baby.timezone)).date())
+    match = check_emergency(question, deps.safety, months)
     trace.emergency_match = match.model_dump() if match else None
     if match is not None and match.level == "strong":
-        return _finish(db, trace, baby, user, now, deps.safety.emergency_reply, None, "emergency")
+        reply = reply_for(match, deps.safety)
+        return _finish(db, trace, baby, user, now, reply, None, "emergency")
 
     # 2-3. context -> prompt
-    months = sources.age_months(baby, now.astimezone(ZoneInfo(baby.timezone)).date())
     rules = rules_for(months, deps.safety)
     blocks = sources.gather(db, baby, rules, months, now)
     kept, dropped = fit_to_budget(blocks, s.chat_context_budget_tokens)
@@ -99,8 +102,10 @@ def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -
         s.chat_full_answers,
         timedelta(hours=s.chat_session_gap_hours),
     )
-    messages = [Message(role="system", content=system), *history]
-    messages.append(Message(role="user", content=question))
+    # The baby's name never goes to the provider: not in this question, not in earlier turns.
+    turns = [*history, Message(role="user", content=question)]
+    turns = [Message(role=m.role, content=hide_name(m.content, baby.name)) for m in turns]
+    messages = [Message(role="system", content=system), *turns]
 
     trace.prompt_version = template.version
     trace.rule_ids = [r.id for r in rules]
@@ -121,7 +126,7 @@ def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -
     usage = [result]
 
     # 6. summary + numbers check (+ one retry)
-    allowed = "\n".join([*(b.text for b in kept), question, *(m.content for m in history)])
+    allowed = "\n".join([*(b.text for b in kept), *(m.content for m in turns)])
     text, summary, check = _split_and_check(result.text, allowed)
     if not check.passed:
         retry_msgs = [

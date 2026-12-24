@@ -564,6 +564,7 @@ def test_thats_right_resolves_it_for_both_parents(
 ) -> None:
     _review(client, world, world.mom)
     end = _row(db_session_factory, stopped_nap).end_at
+    assert end is not None  # the nap was stopped automatically
     body = {"sleep_id": stopped_nap, "answer": "right"}
     r = client.post(f"{_base(world)}/prompt/review", json=body, headers=world.dad)
     assert r.status_code == 204, r.text
@@ -572,7 +573,7 @@ def test_thats_right_resolves_it_for_both_parents(
     assert (row.end_at, row.end_reason) == (end, EndReason.AUTO_LIMIT)
     assert _review(client, world, world.mom) is None and _review(client, world, world.dad) is None
     # The other parent's late answer: already answered, nothing changes.
-    late = {"sleep_id": stopped_nap, "answer": "woke_at", "woke_at": (end - H).isoformat()}  # type: ignore[operator]
+    late = {"sleep_id": stopped_nap, "answer": "woke_at", "woke_at": (end - H).isoformat()}
     r = client.post(f"{_base(world)}/prompt/review", json=late, headers=world.mom)
     assert r.status_code == 409 and r.json()["detail"] == "This question has already been answered"
     assert _row(db_session_factory, stopped_nap).end_at == end
@@ -654,7 +655,8 @@ def _answer(client: TestClient, world: World, sid: str, answer: str, who: dict[s
     r = client.post(
         f"{_base(world)}/prompt/review", json={"sleep_id": sid, "answer": answer}, headers=who
     )
-    return r.status_code
+    status: int = r.status_code
+    return status
 
 
 def test_still_asleep_reopens_and_stops_again_later(
@@ -959,7 +961,8 @@ def _skip_night(client: TestClient, world: World, who: dict[str, str]) -> int:
         json={"gap_key": D.isoformat(), "answer": "no"},
         headers=who,
     )
-    return r.status_code
+    status: int = r.status_code
+    return status
 
 
 def test_missing_night_skip_also_answers_the_time_awake(
@@ -1101,11 +1104,11 @@ def test_a_consultants_read_never_closes_a_sleep_through_any_prompt_path(
         calls.append("close")
         return real(db, baby, now)
 
-    auto_stop.close_overdue = spy  # type: ignore[assignment]
+    auto_stop.close_overdue = spy
     try:
         _prompt(client, world, world.consultant)
         assert calls == []
         _prompt(client, world, world.mom)
         assert calls == ["close"]
     finally:
-        auto_stop.close_overdue = real  # type: ignore[assignment]
+        auto_stop.close_overdue = real

@@ -68,7 +68,7 @@ FORGET_AFTER = timedelta(days=1)
 # (Yotam, 6 Dec) the same id may be sent again, instead of getting 409 until the row is
 # forgotten a day later. That an answer never takes this long is what prevents a double
 # answer; should one ever run longer anyway, its late finish()/fail() can't overwrite the
-# retry's row (#94). The phone's 409 wait (CHAT_ANSWERING_MAX_WAIT_MS in app.js, 2 minutes)
+# retry's row (#94). The phone's 409 wait (CHAT_ANSWERING_MAX_WAIT_MS in tuning.js, 2 min)
 # is only about what the parent sees: it is counted from the phone's first 409, not from
 # the start of the attempt, so it is not what keeps this safe.
 STALE_AFTER = timedelta(minutes=3)
