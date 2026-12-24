@@ -179,7 +179,17 @@ def run_cli(
     ``run_cli("recompute-stats", "--baby-id", id)``. Shared by test_demo.py and test_cli.py."""
     monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
     runner = CliRunner()
-    return lambda *args: runner.invoke(cli.app, list(args))
+    # Plain, wide output whatever the terminal: CI sets FORCE_COLOR and a narrow width, and
+    # Rich then colours and cuts Typer's error box, so a test looking for "Invalid value"
+    # passed locally and failed in CI (#464). ``None`` removes the variable for the run.
+    plain = {
+        "FORCE_COLOR": None,
+        "GITHUB_ACTIONS": None,
+        "NO_COLOR": "1",
+        "COLUMNS": "200",
+        "TERMINAL_WIDTH": "200",
+    }
+    return lambda *args: runner.invoke(cli.app, list(args), env=plain)
 
 
 @pytest.fixture
