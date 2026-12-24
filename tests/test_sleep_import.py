@@ -1262,7 +1262,8 @@ def test_semicolons_with_old_mac_line_endings(client: TestClient, world: World) 
 # (text: Excel dates can't go that far back), and year 1 with an offset, which is before year
 # 1 in UTC. Year 1 overflowed (500) before the year check; 1999 was a 500 once the API's
 # check reached the service's own SleepBulkRow (review on #233).
-EARLY_LINES = {
+# Each line as CSV text cells, and as Excel cells (dates or text).
+EARLY_LINES: dict[str, tuple[list[str], list[Any]]] = {
     "1999": (
         ["1999-12-31 21:00", "1999-12-31 22:00"],
         [datetime(1999, 12, 31, 21), datetime(1999, 12, 31, 22)],

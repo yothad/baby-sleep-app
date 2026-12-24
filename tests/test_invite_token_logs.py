@@ -21,7 +21,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from baby_sleep import main
+from baby_sleep import config, main, security
 from baby_sleep.security import INVITE_TOKEN_LENGTH
 from baby_sleep.services import family, invite_redaction
 from baby_sleep.services.invite_redaction import (
@@ -42,7 +42,7 @@ ESCAPED_TOKEN = FAKE_TOKEN.replace("_", "%5F").replace("-", "%2D")
 DOUBLE_ENCODED = f"redirect_to=https%253A%252F%252Fapp%252F%253Finvite%253D{FAKE_TOKEN}&x=1"
 
 
-def _invite_token(client: TestClient, signup) -> str:  # type: ignore[no-untyped-def]
+def _invite_token(client: TestClient, signup) -> str:
     """A real pending invitation token, made through the API (synthetic family)."""
     mom = signup("mom@example.com", "Mom")
     baby = client.post("/api/babies", headers=mom, json={"name": "Noa"}).json()
@@ -51,7 +51,8 @@ def _invite_token(client: TestClient, signup) -> str:  # type: ignore[no-untyped
         headers=mom,
         json={"email": "partner@example.com", "role": "parent"},
     )
-    return parse_qs(urlparse(r.json()["link"]).query)["invite"][0]
+    link: str = r.json()["link"]
+    return parse_qs(urlparse(link).query)["invite"][0]
 
 
 @pytest.fixture
@@ -111,11 +112,11 @@ def test_sentry_event_of_invitation_request_has_no_token(sentry, client, monkeyp
     """An error while answering an invitation URL becomes a Sentry event with the request
     URL and query, and the stack frames' local variables; none may hold the token."""
 
-    def broken_lookup(db, raw_token):  # type: ignore[no-untyped-def]
+    def broken_lookup(db, raw_token):
         raise RuntimeError("database hiccup")
 
     monkeypatch.setattr(family, "get_invitation_by_token", broken_lookup)
-    app: FastAPI = client.app  # type: ignore[assignment]
+    app: FastAPI = client.app
     with TestClient(app, raise_server_exceptions=False) as c:
         assert c.get(f"/api/invitations/{FAKE_TOKEN}?invite={FAKE_TOKEN}").status_code == 500
     sentry_sdk.flush()
@@ -240,7 +241,7 @@ def test_failed_scrub_sends_a_stripped_event(sentry, monkeypatch):
     """If masking fails, the error still reaches Sentry, without request data, local
     variables, breadcrumbs or the error message (any of which may hold a token)."""
 
-    def broken_scrub(event):  # type: ignore[no-untyped-def]
+    def broken_scrub(event):
         raise ValueError("scrub bug")
 
     monkeypatch.setattr(main, "scrub_invite_tokens", broken_scrub)
@@ -264,8 +265,8 @@ def test_token_of_a_new_invitation_not_in_sentry(sentry, client, signup, monkeyp
     filters (``TOKEN_VARIABLE_NAMES``)."""
     made: list[str] = []
     token_made: list[bool] = []  # a separate flag: the failing frame mustn't see `made`
-    real_new_token = family.new_invite_token
-    real_get_settings = family.get_settings
+    real_new_token = security.new_invite_token
+    real_get_settings = config.get_settings
 
     def recording_new_token() -> tuple[str, str]:
         raw, token_hash = real_new_token()
@@ -273,7 +274,7 @@ def test_token_of_a_new_invitation_not_in_sentry(sentry, client, signup, monkeyp
         token_made.append(True)
         return raw, token_hash
 
-    def settings_failing_after_the_token():  # type: ignore[no-untyped-def]
+    def settings_failing_after_the_token():
         if token_made:  # the next step after the token is made reads the settings
             raise RuntimeError("settings unavailable")
         return real_get_settings()
@@ -282,7 +283,7 @@ def test_token_of_a_new_invitation_not_in_sentry(sentry, client, signup, monkeyp
     monkeypatch.setattr(family, "get_settings", settings_failing_after_the_token)
     mom = signup("mom@example.com", "Mom")
     baby = client.post("/api/babies", headers=mom, json={"name": "Noa"}).json()
-    app: FastAPI = client.app  # type: ignore[assignment]
+    app: FastAPI = client.app
     with TestClient(app, raise_server_exceptions=False) as c:
         r = c.post(
             f"/api/babies/{baby['id']}/invitations",
@@ -320,7 +321,7 @@ def test_stripped_event_never_raises(event):
 def test_stripped_event_falls_back_to_fixed_event(monkeypatch):
     """Even an error inside the stripping itself still gives an event to send."""
 
-    def broken(exc):  # type: ignore[no-untyped-def]
+    def broken(exc):
         raise TypeError("unexpected")
 
     monkeypatch.setattr(invite_redaction, "_stripped_exception", broken)

@@ -43,7 +43,7 @@ from baby_sleep.project_metrics.schema import (
 )
 from tests.fake_github import FakeGitHub
 from tests.metrics_db import Logins, needs_postgres
-from tests.test_night_usage import assistant, nu, write_jsonl
+from tests.test_night_usage import TokenCounts, assistant, nu, write_jsonl
 
 SESSION_MARKER = "<!-- session-usage v1 -->"
 
@@ -57,7 +57,7 @@ DAY_SESSION = "bbbbbbbb-0000-4000-8000-000000000002"
 
 
 def session_files(
-    root: Path, session: str, main_at: str, agents: dict[str, tuple[str, str, dict[str, int]]]
+    root: Path, session: str, main_at: str, agents: dict[str, tuple[str, str, TokenCounts]]
 ) -> Path:
     """A synthetic session: a main transcript with one opus message (1,000 cache read, 100
     output) at ``main_at``, and one subagent per entry of ``agents``:

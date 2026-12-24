@@ -91,8 +91,10 @@ def pinned_clock(monkeypatch: pytest.MonkeyPatch) -> datetime:
     noon = datetime.combine(TODAY, time(12, 0), tzinfo=TZ).astimezone(UTC)
 
     class _Pinned(datetime):
+        # No return type: `datetime.now` is typed to return the subclass (`_Pinned`), but
+        # this returns a plain `datetime`, which is all the demo service needs.
         @classmethod
-        def now(cls, tz: tzinfo | None = None) -> datetime:
+        def now(cls, tz: tzinfo | None = None):
             return noon.astimezone(tz) if tz else noon.replace(tzinfo=None)
 
     monkeypatch.setattr(demo_module, "datetime", _Pinned)
@@ -294,7 +296,7 @@ def test_days_vary_but_are_the_same_on_every_run(db: Session, demo: Baby) -> Non
 # ---- command line (the ``run_cli`` fixture is in conftest.py) -------------------------
 
 
-def test_cli_demo_setup_then_refresh(run_cli, db_session_factory, pinned_clock) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_setup_then_refresh(run_cli, db_session_factory, pinned_clock) -> None:
     r = run_cli("demo-setup", "--no-login")
     assert r.exit_code == 0, r.output
     r = run_cli("demo-refresh", "--window-days", "5")
@@ -308,13 +310,13 @@ def test_cli_demo_setup_then_refresh(run_cli, db_session_factory, pinned_clock) 
     assert days == [today - timedelta(days=k) for k in range(5, 0, -1)]
 
 
-def test_cli_demo_refresh_without_a_demo_baby_fails(run_cli) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_refresh_without_a_demo_baby_fails(run_cli) -> None:
     r = run_cli("demo-refresh")
     assert r.exit_code != 0
     assert "No demo baby" in r.output
 
 
-def test_cli_demo_refresh_refuses_a_real_baby(run_cli, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_refresh_refuses_a_real_baby(run_cli, db_session_factory) -> None:
     with db_session_factory() as s:
         _, baby = ensure_app_user(s, "parent@x.com", "Parent", None, date(2026, 3, 1))
         s.commit()
@@ -372,7 +374,9 @@ def test_from_scratch_undoes_every_edit_made_during_a_demo(db: Session, demo: Ba
         select(SleepSession).where(SleepSession.baby_id == demo.id).order_by(SleepSession.start_at)
     ).all()
     db.delete(rows[3])
-    rows[5].end_at = rows[5].end_at + timedelta(minutes=17)  # type: ignore[operator]
+    edited = rows[5]
+    assert edited.end_at is not None  # a generated sleep always has an end
+    edited.end_at = edited.end_at + timedelta(minutes=17)
     db.flush()
     svc.refresh(demo, now=_morning(1))
     assert _sleeps(db, demo) != fresh
@@ -395,7 +399,7 @@ def test_from_scratch_never_touches_other_babies(db: Session, demo: Baby, real_b
     assert _sleeps(db, real_baby) == sleeps
 
 
-def test_cli_demo_refresh_from_scratch(run_cli, db_session_factory, pinned_clock) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_refresh_from_scratch(run_cli, db_session_factory, pinned_clock) -> None:
     assert run_cli("demo-setup", "--no-login").exit_code == 0
     assert run_cli("demo-refresh", "--window-days", "5").exit_code == 0
     r = run_cli("demo-refresh", "--window-days", "5", "--from-scratch")
@@ -410,12 +414,12 @@ def test_cli_demo_refresh_from_scratch(run_cli, db_session_factory, pinned_clock
     assert "not a demo baby" in r.output
 
 
-def test_cli_demo_setup_never_prints_a_password(run_cli, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_cli_demo_setup_never_prints_a_password(run_cli, monkeypatch) -> None:
     """The demo logins get long random passwords that nobody sees; Yotam sets his own
     with "Forgot password?". Rerunning setup must not reset the password he chose."""
     calls: list[dict[str, object]] = []
 
-    def fake_auth_user(s, email, password, name, account_type="parent", reset_password=True):  # type: ignore[no-untyped-def]
+    def fake_auth_user(s, email, password, name, account_type="parent", reset_password=True):
         calls.append({"email": email, "password": password, "reset": reset_password})
         return uuid.uuid4()
 
@@ -431,7 +435,7 @@ def test_cli_demo_setup_never_prints_a_password(run_cli, monkeypatch) -> None:  
     assert len({c["password"] for c in calls}) == 2
 
 
-def test_ensure_auth_user_can_leave_an_existing_password_alone(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_ensure_auth_user_can_leave_an_existing_password_alone(monkeypatch) -> None:
     import httpx
 
     from baby_sleep import devtools

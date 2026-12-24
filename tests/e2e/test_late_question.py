@@ -12,15 +12,15 @@ offline, an undo, an added sleep): ``tests/js/tap_time_retry.test.cjs`` and
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from playwright.sync_api import Page, Response, Route, expect
+from playwright.sync_api import APIResponse, Page, Route, expect
 
 from tests.e2e.harness import App
 
 
-def _hold_question(page: Page) -> list[tuple[Route, Response]]:
+def _hold_question(page: Page) -> list[tuple[Route, APIResponse]]:
     """Let ``GET …/sleep/prompt`` reach the server, but hold its answer until the test passes
     it on (``route.fulfill``): a slow connection, as in the issue's steps."""
-    held: list[tuple[Route, Response]] = []
+    held: list[tuple[Route, APIResponse]] = []
 
     def hold(route: Route) -> None:
         held.append((route, route.fetch()))

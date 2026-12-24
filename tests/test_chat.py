@@ -202,7 +202,7 @@ def test_week_of_nights_all_end_in_the_past(now: str) -> None:
     assert when - nights[-1][1] < timedelta(days=2)
 
 
-def _log_week(client, world) -> None:  # type: ignore[no-untyped-def]
+def _log_week(client, world) -> None:
     """Log `_week_of_nights` through the manual-add endpoint, as a parent would."""
     for start, end in _week_of_nights(datetime.now(UTC)):
         r = client.post(
@@ -213,7 +213,7 @@ def _log_week(client, world) -> None:  # type: ignore[no-untyped-def]
         assert r.status_code == 201, r.text
 
 
-def test_chat_answer_end_to_end(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_chat_answer_end_to_end(client, world, chat, db_session_factory) -> None:
     _log_week(client, world)
     fake = chat("Bedtime is around 19:00.\n<summary>Bedtime ~19:00.</summary>")
     r = client.post(
@@ -238,7 +238,7 @@ def test_chat_answer_end_to_end(client, world, chat, db_session_factory) -> None
     assert client.get(f"/api/babies/{world.baby_id}/chat", headers=world.dad).json() == []
 
 
-def test_summary_is_hidden_and_stored(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_summary_is_hidden_and_stored(client, world, chat, db_session_factory) -> None:
     chat("Keep the routine calm.\n<summary>Advised a calm routine.</summary>")
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
@@ -252,7 +252,7 @@ def test_summary_is_hidden_and_stored(client, world, chat, db_session_factory) -
         assert row.summary == "Advised a calm routine."
 
 
-def test_strong_emergency_skips_the_llm(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_strong_emergency_skips_the_llm(client, world, chat) -> None:
     fake = chat()
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
@@ -269,7 +269,7 @@ def test_strong_emergency_skips_the_llm(client, world, chat) -> None:  # type: i
 MIDDAY = datetime(2026, 12, 16, 10, tzinfo=UTC)  # 12:00 in Israel
 
 
-def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:
     fake = chat("She wakes at 4:12.\n<summary>Wakes 4:12.</summary>", now=MIDDAY)
     r = client.post(
         f"/api/babies/{world.baby_id}/chat",
@@ -281,7 +281,7 @@ def test_made_up_number_is_retried_then_falls_back(client, world, chat) -> None:
     assert r.json()["answer"]["kind"] == "fallback"
 
 
-def test_retry_can_fix_the_answer(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_retry_can_fix_the_answer(client, world, chat) -> None:
     chat(
         "She wakes at 4:12.\n<summary>x</summary>",
         "I don't have her wake time yet.\n<summary>No wake data.</summary>",
@@ -295,7 +295,7 @@ def test_retry_can_fix_the_answer(client, world, chat) -> None:  # type: ignore[
     assert r.json()["answer"]["kind"] == "answer"
 
 
-def test_falls_back_to_second_provider(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_falls_back_to_second_provider(client, world, chat, db_session_factory) -> None:
     chat("Hello.\n<summary>Hi.</summary>", fail_first=True)
     r = client.post(f"/api/babies/{world.baby_id}/chat", headers=world.mom, json={"message": "hi"})
     assert r.json()["answer"]["kind"] == "answer"
@@ -304,14 +304,14 @@ def test_falls_back_to_second_provider(client, world, chat, db_session_factory) 
         assert t.provider == "fake" and "429" in (t.error or "")
 
 
-def test_consultant_and_strangers_cannot_chat(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_consultant_and_strangers_cannot_chat(client, world, chat) -> None:
     chat()
     for who, code in ((world.consultant, 403), (world.stranger, 404)):
         r = client.post(f"/api/babies/{world.baby_id}/chat", headers=who, json={"message": "hi"})
         assert r.status_code == code
 
 
-def test_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_daily_limit(client, world, chat, monkeypatch) -> None:
     chat()
     monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
     url = f"/api/babies/{world.baby_id}/chat"
@@ -319,7 +319,7 @@ def test_daily_limit(client, world, chat, monkeypatch) -> None:  # type: ignore[
     assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
 
 
-def test_stats_follow_edits_and_deletes(client, world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_stats_follow_edits_and_deletes(client, world, db_session_factory) -> None:
     _log_week(client, world)
     rows = client.get(f"/api/babies/{world.baby_id}/sleep", headers=world.mom).json()
     with db_session_factory() as db:

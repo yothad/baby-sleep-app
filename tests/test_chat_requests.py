@@ -81,7 +81,7 @@ def _user_id(factory: sessionmaker[Session], email: str) -> uuid.UUID:
 # ---------------- the same id twice ----------------
 
 
-def test_same_request_id_twice_saves_once(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_same_request_id_twice_saves_once(client, world, chat, db_session_factory) -> None:
     fake = chat(REPLY)
     rid = uuid.uuid4()
     first = _ask(client, world, "Any tips for bedtime?", rid)
@@ -100,7 +100,7 @@ def test_same_request_id_twice_saves_once(client, world, chat, db_session_factor
 
 def test_replayed_request_id_counts_once_against_the_daily_limit(
     client, world, chat, monkeypatch, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     chat(REPLY)
     monkeypatch.setattr(get_settings(), "chat_messages_per_day", 1)
     rid = uuid.uuid4()
@@ -112,7 +112,7 @@ def test_replayed_request_id_counts_once_against_the_daily_limit(
     assert _count(db_session_factory, ChatRequest) == 1
 
 
-def test_whitespace_around_the_question_is_the_same_question(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_whitespace_around_the_question_is_the_same_question(client, world, chat) -> None:
     fake = chat(REPLY)
     rid = uuid.uuid4()
     assert _ask(client, world, "hello", rid).status_code == 200
@@ -127,7 +127,7 @@ def _turn_ids(r: Any) -> tuple[str, str]:
     return r.json()["question"]["id"], r.json()["answer"]["id"]
 
 
-def test_the_question_id_is_stored_with_the_answer(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_the_question_id_is_stored_with_the_answer(client, world, chat, db_session_factory) -> None:
     chat(REPLY)
     first = _ask(client, world, "Any tips for bedtime?", uuid.uuid4())
     assert first.status_code == 200, first.text
@@ -135,10 +135,10 @@ def test_the_question_id_is_stored_with_the_answer(client, world, chat, db_sessi
     with db_session_factory() as db:
         row = db.scalars(select(ChatRequest)).one()
         assert (str(row.question_message_id), str(row.message_id)) == (q_id, a_id)
-        assert db.get(ChatMessage, row.question_message_id).role == "user"  # type: ignore[union-attr]
+        assert db.get(ChatMessage, row.question_message_id).role == "user"
 
 
-def test_replay_returns_the_exact_pair_after_the_co_parent_asked(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_replay_returns_the_exact_pair_after_the_co_parent_asked(client, world, chat) -> None:
     """Dad asks his own question between mom's first try and her retry: mom still gets her
     own question and answer back, not dad's."""
     fake = chat(REPLY)
@@ -155,7 +155,7 @@ def test_replay_returns_the_exact_pair_after_the_co_parent_asked(client, world, 
 
 def test_replay_returns_the_exact_pair_when_another_question_is_saved_in_between(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """Another question of mom's saved between her question and its answer (another phone,
     or two workers' clocks a little apart) used to be paired with the answer by time. With
     the question's id stored, the replay is exact."""
@@ -185,7 +185,7 @@ def test_replay_returns_the_exact_pair_when_another_question_is_saved_in_between
 
 def test_the_question_saved_by_this_request_is_used_not_the_latest_by_time(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """Another question of mom's saved between this question's time and its answer's time
     (her other phone, or two workers' clocks a little apart) must not be taken for this
     request's question. Finding the question by time would pick that one; the request
@@ -217,7 +217,7 @@ def test_the_question_saved_by_this_request_is_used_not_the_latest_by_time(
 
 def test_a_row_from_before_93_falls_back_to_finding_the_question_by_time(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """Rows saved before the column existed have no question id (nothing was backfilled):
     their replay finds the question from the answer by time, as before #93."""
     fake = chat(REPLY)
@@ -235,7 +235,7 @@ def test_a_row_from_before_93_falls_back_to_finding_the_question_by_time(
 
 def test_a_retried_failed_request_stores_the_new_question_id(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """A failed request asked again stores the question saved by the attempt that worked."""
     chat(provider=BrokenOnce())
     rid = uuid.uuid4()
@@ -268,7 +268,7 @@ def _msg(
     return ChatMessage(baby_id=baby_id, user_id=user_id, role=role, content=text, created_at=at)
 
 
-def test_watch_returns_the_one_question_saved_inside_it(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_watch_returns_the_one_question_saved_inside_it(world, db_session_factory) -> None:
     ids, t = Ids(db_session_factory, world), utcnow()
     with db_session_factory() as db:
         later = _msg(ids.mom, ids.baby, t + timedelta(microseconds=500), text="Later, by time")
@@ -284,7 +284,7 @@ def test_watch_returns_the_one_question_saved_inside_it(world, db_session_factor
         assert watch.question_for(a) is q  # by time it would be ``later``
 
 
-def test_a_watch_cannot_be_nested_on_the_same_session(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_a_watch_cannot_be_nested_on_the_same_session(world, db_session_factory) -> None:
     """An inner watch would replace the outer one and remove it on exit, so the outer one
     would silently miss the question (review of PR #101). It is refused instead."""
     ids = Ids(db_session_factory, world)
@@ -297,7 +297,7 @@ def test_a_watch_cannot_be_nested_on_the_same_session(world, db_session_factory)
         assert outer.saved == [q]  # the outer watch still works
 
 
-def test_watch_ignores_other_parents_and_other_babies(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_watch_ignores_other_parents_and_other_babies(world, db_session_factory) -> None:
     """Only this parent's question for this baby counts: other rows flushed through the same
     session don't turn "exactly one" into "several"."""
     ids, t = Ids(db_session_factory, world), utcnow()
@@ -311,7 +311,7 @@ def test_watch_ignores_other_parents_and_other_babies(world, db_session_factory)
         assert watch.question_for(a) is q
 
 
-def test_watch_with_no_question_falls_back_to_finding_it_by_time(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_watch_with_no_question_falls_back_to_finding_it_by_time(world, db_session_factory) -> None:
     ids, t = Ids(db_session_factory, world), utcnow()
     with db_session_factory() as db:
         q = _msg(ids.mom, ids.baby, t)
@@ -327,7 +327,7 @@ def test_watch_with_no_question_falls_back_to_finding_it_by_time(world, db_sessi
 
 def test_watch_with_two_questions_falls_back_to_finding_it_by_time(
     world, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """If the chatbot ever saved two questions, the watch doesn't guess between them."""
     ids, t = Ids(db_session_factory, world), utcnow()
     with db_session_factory() as db, QuestionWatch(db, ids.mom, ids.baby) as watch:
@@ -345,7 +345,7 @@ def test_watch_with_two_questions_falls_back_to_finding_it_by_time(
         assert watch.question_for(a) is second  # the latest up to the answer, by time
 
 
-def test_watch_skips_a_question_that_was_rolled_back(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_watch_skips_a_question_that_was_rolled_back(world, db_session_factory) -> None:
     """A question flushed and then rolled back was never saved: it's not returned (storing
     its id would fail on the foreign key). The one saved afterwards is."""
     ids, t = Ids(db_session_factory, world), utcnow()
@@ -365,7 +365,7 @@ def test_watch_skips_a_question_that_was_rolled_back(world, db_session_factory) 
         assert watch.question_for(a) is q
 
 
-def test_watch_stops_at_the_end_of_the_with_even_after_an_error(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_watch_stops_at_the_end_of_the_with_even_after_an_error(world, db_session_factory) -> None:
     ids, t = Ids(db_session_factory, world), utcnow()
     with db_session_factory() as db:
         with pytest.raises(RuntimeError), QuestionWatch(db, ids.mom, ids.baby) as watch:
@@ -378,7 +378,7 @@ def test_watch_stops_at_the_end_of_the_with_even_after_an_error(world, db_sessio
 
 def test_finish_with_a_question_that_is_not_saved_still_marks_the_request_done(
     world, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """If the question's id ever pointed nowhere, the foreign key refuses it: the request is
     still marked done (with the answer alone, so a replay finds the question by time)
     instead of staying "in progress" for 3 minutes."""
@@ -440,7 +440,7 @@ class AsksAgainWhileAnswering:
 
 def test_same_request_id_while_still_answering_gets_409(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     rid = uuid.uuid4()
     llm = AsksAgainWhileAnswering(lambda: _ask(client, world, "Any tips?", rid))
     chat(provider=llm)
@@ -490,7 +490,7 @@ def test_a_stuck_request_may_be_asked_again_after_3_minutes() -> None:
 )
 def test_a_request_stuck_in_progress_can_be_retried_after_3_minutes(
     client, world, chat, db_session_factory, age: timedelta, status: int
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """A request whose server died mid-answer (a restart) stays "in progress". Once it is
     clearly dead (STALE_AFTER, 3 minutes), the same id may be asked again instead of 409."""
     fake = chat(REPLY)
@@ -607,13 +607,13 @@ class LateAttempt:
 
 
 @pytest.fixture
-def late(world, db_session_factory, monkeypatch) -> Any:  # type: ignore[no-untyped-def]
+def late(world, db_session_factory, monkeypatch) -> Any:
     attempts = LateAttempt(db_session_factory, world, monkeypatch)
     yield attempts
     attempts.close()
 
 
-def test_a_late_finish_does_not_overwrite_the_newer_attempt(late, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_a_late_finish_does_not_overwrite_the_newer_attempt(late, db_session_factory) -> None:
     """The first attempt finishes after the retry took over: the row stays the retry's
     ("in progress"), and the retry then records its own question and answer."""
     assert late.finish_old() is False
@@ -624,7 +624,7 @@ def test_a_late_finish_does_not_overwrite_the_newer_attempt(late, db_session_fac
 
 def test_a_late_finish_after_the_newer_attempt_finished_changes_nothing(
     late, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     """The replay keeps returning the retry's turn, not the late one's."""
     assert late.finish_new() is True
     assert late.finish_old() is False
@@ -635,7 +635,7 @@ def test_a_late_finish_after_the_newer_attempt_finished_changes_nothing(
         assert (saved.question.id, saved.answer.id) == (late.new_q, late.new_a)
 
 
-def test_a_late_fail_does_not_mark_the_newer_attempt_failed(late, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_a_late_fail_does_not_mark_the_newer_attempt_failed(late, db_session_factory) -> None:
     """The first attempt crashes after the retry took over: the retry is still answering,
     so the id must not become "failed" (that would let a third attempt start at once)."""
     assert late.old.fail(late.old_attempt) is False
@@ -647,7 +647,7 @@ def test_a_late_fail_does_not_mark_the_newer_attempt_failed(late, db_session_fac
     assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
 
 
-def test_a_late_attempt_logs_one_warning_with_only_the_row_id(late, caplog) -> None:  # type: ignore[no-untyped-def]
+def test_a_late_attempt_logs_one_warning_with_only_the_row_id(late, caplog) -> None:
     """The late attempt leaves a trace for whoever reads the logs, but never chat content
     (rule 4; review of PR #111): one warning, naming only the chat request row."""
     with caplog.at_level("WARNING", logger="baby_sleep.services.chat_requests"):
@@ -663,13 +663,13 @@ def test_a_late_attempt_logs_one_warning_with_only_the_row_id(late, caplog) -> N
 
 def test_a_late_fail_after_the_newer_attempt_finished_changes_nothing(
     late, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     assert late.finish_new() is True
     assert late.old.fail(late.old_attempt) is False
     assert late.row(db_session_factory) == (ChatRequestStatus.DONE, late.new_a, late.new_q)
 
 
-def test_the_same_attempt_cannot_change_its_row_twice(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_the_same_attempt_cannot_change_its_row_twice(world, db_session_factory) -> None:
     """The "still in progress" half of the guard (#94): once an attempt has finished, a
     second finish() or a fail() from that same attempt returns False and changes nothing."""
     ids, t, rid = Ids(db_session_factory, world), utcnow(), uuid.uuid4()
@@ -699,7 +699,7 @@ def test_the_same_attempt_cannot_change_its_row_twice(world, db_session_factory)
 
 def test_same_request_id_with_different_text_is_refused(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     fake = chat(REPLY)
     rid = uuid.uuid4()
     assert _ask(client, world, "Any tips for bedtime?", rid).status_code == 200
@@ -712,7 +712,7 @@ def test_same_request_id_with_different_text_is_refused(
 
 def test_same_request_id_for_another_baby_is_refused(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     fake = chat(REPLY)
     mom = _user_id(db_session_factory, "mom@x.com")
     with db_session_factory() as db:  # mom has a second baby
@@ -733,7 +733,7 @@ def test_same_request_id_for_another_baby_is_refused(
 
 def test_a_failed_request_id_cannot_be_reused_for_another_question(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     llm = BrokenOnce()
     chat(provider=llm)
     rid = uuid.uuid4()
@@ -744,7 +744,7 @@ def test_a_failed_request_id_cannot_be_reused_for_another_question(
 
 def test_another_users_same_request_id_does_not_collide(
     client, world, chat, db_session_factory
-) -> None:  # type: ignore[no-untyped-def]
+) -> None:
     fake = chat(REPLY)
     rid = uuid.uuid4()
     mom = _ask(client, world, "Any tips?", rid)
@@ -758,7 +758,7 @@ def test_another_users_same_request_id_does_not_collide(
     assert [m["id"] for m in dad_hist] == [dad.json()["question"]["id"], dad.json()["answer"]["id"]]
 
 
-def test_ids_are_per_user_even_for_a_different_question(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_ids_are_per_user_even_for_a_different_question(client, world, chat) -> None:
     """Mom's id says nothing about dad's: the same id with other text is fine for him (only
     the same user reusing an id for another question is refused), and he gets his own answer."""
     chat(REPLY)
@@ -794,7 +794,7 @@ class BrokenOnce:
         return FakeProvider(REPLY).complete(messages, model, max_tokens, temperature)
 
 
-def test_a_failed_request_can_be_retried(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_a_failed_request_can_be_retried(client, world, chat, db_session_factory) -> None:
     llm = BrokenOnce()
     chat(provider=llm)
     rid = uuid.uuid4()
@@ -814,7 +814,7 @@ def test_a_failed_request_can_be_retried(client, world, chat, db_session_factory
 # ---------------- old apps and bad ids ----------------
 
 
-def test_requests_without_an_id_work_as_before(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_requests_without_an_id_work_as_before(client, world, chat, db_session_factory) -> None:
     fake = chat(REPLY)
     assert _ask(client, world, "Any tips?").status_code == 200
     assert _ask(client, world, "Any tips?").status_code == 200
@@ -842,7 +842,7 @@ def test_requests_without_an_id_work_as_before(client, world, chat, db_session_f
         "2026-12-06T10:00:00Z",  # a time
     ],
 )
-def test_request_id_must_be_a_random_uuid(client, world, chat, bad: str) -> None:  # type: ignore[no-untyped-def]
+def test_request_id_must_be_a_random_uuid(client, world, chat, bad: str) -> None:
     fake = chat(REPLY)
     r = client.post(
         _url(world.baby_id), headers=world.mom, json={"message": "hi", "request_id": bad}
@@ -852,7 +852,7 @@ def test_request_id_must_be_a_random_uuid(client, world, chat, bad: str) -> None
 
 
 @pytest.mark.parametrize("bad", [12345, 1.5, True, ["1b4e28ba-2fa1-41d2-883f-0016d3cca427"], {}])
-def test_request_id_must_be_a_string(client, world, chat, db_session_factory, bad: object) -> None:  # type: ignore[no-untyped-def]
+def test_request_id_must_be_a_string(client, world, chat, db_session_factory, bad: object) -> None:
     """A number, a boolean, a list or an object is refused too, and nothing is recorded."""
     fake = chat(REPLY)
     r = client.post(
@@ -864,7 +864,7 @@ def test_request_id_must_be_a_string(client, world, chat, db_session_factory, ba
     assert _count(db_session_factory, ChatMessage) == 0
 
 
-def test_an_old_request_id_is_ignored_after_a_day(client, world, chat, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_an_old_request_id_is_ignored_after_a_day(client, world, chat, db_session_factory) -> None:
     """Rows older than a day are ignored (plan point 5): the id starts afresh."""
     fake = chat(REPLY)
     mom = _user_id(db_session_factory, "mom@x.com")
@@ -909,7 +909,7 @@ def _failed_row(factory: sessionmaker[Session], world: Any, rid: uuid.UUID, text
         db.commit()
 
 
-def test_claim_loses_the_insert_race_with_409(world, db_session_factory, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_claim_loses_the_insert_race_with_409(world, db_session_factory, monkeypatch) -> None:
     """Both workers saw no row; the second insert hits the unique constraint -> 409."""
     rid = uuid.uuid4()
     _failed_row(db_session_factory, world, rid, "q")  # the other worker's row
@@ -922,7 +922,7 @@ def test_claim_loses_the_insert_race_with_409(world, db_session_factory, monkeyp
     assert _count(db_session_factory, ChatRequest, request_id=rid) == 1
 
 
-def test_claim_loses_the_restart_race_with_409(world, db_session_factory) -> None:  # type: ignore[no-untyped-def]
+def test_claim_loses_the_restart_race_with_409(world, db_session_factory) -> None:
     """Two retries of a failed request: the one whose conditional update matches 0 rows
     (the other already restarted it) gets 409 and does not ask again."""
     rid = uuid.uuid4()
@@ -942,7 +942,7 @@ def test_claim_loses_the_restart_race_with_409(world, db_session_factory) -> Non
 # ---------------- access ----------------
 
 
-def test_others_cannot_use_moms_request_id_on_her_baby(client, world, chat) -> None:  # type: ignore[no-untyped-def]
+def test_others_cannot_use_moms_request_id_on_her_baby(client, world, chat) -> None:
     """Access is checked before the id: a stranger gets 404 and the consultant 403, never
     mom's saved turn. The stranger's own baby with the same id is their own request."""
     fake = chat(REPLY)

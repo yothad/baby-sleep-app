@@ -18,6 +18,6 @@ def test_pyproject_and_package_versions_match() -> None:
     assert baby_sleep.__version__ == project_version
 
 
-def test_health_reports_the_package_version(client) -> None:  # type: ignore[no-untyped-def]
+def test_health_reports_the_package_version(client) -> None:
     """`/api/health` is how Yotam checks which release is live."""
     assert client.get("/api/health").json()["version"] == baby_sleep.__version__
