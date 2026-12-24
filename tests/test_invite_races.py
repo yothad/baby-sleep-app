@@ -222,7 +222,7 @@ def test_end_date_change_when_the_consultants_account_is_deleted_meanwhile(
     """
     real_update = family.update_consultant_access
 
-    def update_then_account_deleted(*args, **kwargs):  # type: ignore[no-untyped-def]
+    def update_then_account_deleted(*args, **kwargs):
         target = real_update(*args, **kwargs)
         with db_session_factory() as other:
             other.execute(delete(User).where(User.email == "consultant@x.com"))

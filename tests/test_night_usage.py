@@ -9,7 +9,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 
@@ -27,6 +27,17 @@ def _load() -> ModuleType:
 nu = _load()
 
 SID = "11111111-2222-3333-4444-555555555555"
+
+
+class TokenCounts(TypedDict, total=False):
+    """Token counts for ``assistant()``, by its keyword names (to pass as ``**counts``)."""
+
+    inp: int
+    read: int
+    write_5m: int
+    write_1h: int
+    out: int
+    thinking: int
 
 
 def assistant(

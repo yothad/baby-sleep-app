@@ -10,6 +10,7 @@ showed as 290; per sleep it is 62 + 61 + 48 + 54 + 64 = 289, as the dashboard sh
 
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from tests.conftest import ClockAt
@@ -22,7 +23,7 @@ def at(d: str, hms: str) -> datetime:
     return datetime.fromisoformat(f"{d}T{hms}").replace(tzinfo=IL).astimezone(UTC)
 
 
-def _add(client, world, start: datetime, end: datetime | None = None) -> None:  # type: ignore[no-untyped-def]
+def _add(client, world, start: datetime, end: datetime | None = None) -> None:
     base = f"/api/babies/{world.baby_id}/sleep"
     if end is None:
         r = client.post(f"{base}/start", json={"at": start.isoformat()}, headers=world.mom)
@@ -32,12 +33,13 @@ def _add(client, world, start: datetime, end: datetime | None = None) -> None:  
     assert r.status_code == 201, r.text
 
 
-def _log(client, world, who: str = "mom") -> list[dict]:  # type: ignore[no-untyped-def]
+def _log(client, world, who: str = "mom") -> list[dict[str, Any]]:
     r = client.get(
         f"/api/babies/{world.baby_id}/sleep", params={"limit": 500}, headers=getattr(world, who)
     )
     assert r.status_code == 200, r.text
-    return r.json()
+    rows: list[dict[str, Any]] = r.json()
+    return rows
 
 
 # The issue's naps (sleep day 26 Oct): 61.8, 61.4, 47.7, 54.5 and 64.1 minutes.
@@ -50,7 +52,7 @@ ISSUE_NAPS = [
 ]
 
 
-def _seed(client, world) -> None:  # type: ignore[no-untyped-def]
+def _seed(client, world) -> None:
     """Four nights and three days of naps, 23-27 Oct 2026, with lengths whose seconds round
     up, down and on a half minute; nights that cross midnight and 07:00; and the night of
     24 Oct, when the clocks go back (a 19:00-06:00 night is 12 real hours)."""
@@ -74,7 +76,7 @@ def _seed(client, world) -> None:  # type: ignore[no-untyped-def]
         _add(client, world, at("2026-10-26", a), at("2026-10-26", b))
 
 
-def test_whole_minutes_add_up_to_the_stats_daily_totals(client, world, clock_at: ClockAt) -> None:  # type: ignore[no-untyped-def]
+def test_whole_minutes_add_up_to_the_stats_daily_totals(client, world, clock_at: ClockAt) -> None:
     clock_at(at("2026-10-28", "12:00:00"))
     _seed(client, world)
     rows = _log(client, world)
@@ -112,7 +114,7 @@ def test_whole_minutes_add_up_to_the_stats_daily_totals(client, world, clock_at:
     assert night["2026-10-24"] == 541 + 166
 
 
-def test_open_sleep_has_no_whole_minutes(client, world, clock_at: ClockAt) -> None:  # type: ignore[no-untyped-def]
+def test_open_sleep_has_no_whole_minutes(client, world, clock_at: ClockAt) -> None:
     clock_at(at("2026-10-28", "12:00:00"))
     _add(client, world, at("2026-10-27", "19:00:00"), at("2026-10-28", "06:15:00"))
     _add(client, world, at("2026-10-28", "11:40:00"))

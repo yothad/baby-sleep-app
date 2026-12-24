@@ -81,3 +81,16 @@ python_version = "3.12"
 plugins = ["pydantic.mypy"]
 strict = true
 ignore_missing_imports = true
+# Look up `baby_sleep` in src/, so `mypy tests` checks the tests against the app's
+# real types (#249). Without it the installed package has no `py.typed` marker and
+# every `baby_sleep` import in tests was silently `Any`.
+mypy_path = "src"
+
+# Tests (#249, option A): bodies are still type-checked (`check_untyped_defs`
+# stays on from `strict`), but test functions and fixtures don't need type
+# hints. `src` stays fully strict.
+[[tool.mypy.overrides]]
+module = ["tests", "tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false

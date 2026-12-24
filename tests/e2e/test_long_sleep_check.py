@@ -9,11 +9,13 @@ real screens and the real server.
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from playwright.sync_api import Page, expect
 
 from tests.e2e.harness import (
     App,
+    Family,
     assert_fits,
     days_ago_at,
     en,
@@ -100,7 +102,9 @@ def test_exactly_16_hours_saves_at_once(app: App) -> None:
     assert sleep["duration_minutes"] == 16 * 60
 
 
-def _open_edit(app: App, start_days: int, hours: int, lang: str = "en") -> tuple:
+def _open_edit(
+    app: App, start_days: int, hours: int, lang: str = "en"
+) -> tuple[Family, Page, datetime, Any]:
     """A family with one sleep of ``hours`` from 19:00 ``start_days`` ago, and its Edit sheet."""
     family = app.new_family()
     start = days_ago_at(start_days, 19)

@@ -24,7 +24,7 @@ def _headers(key: str) -> dict[str, str]:
     return auth_headers(p.auth_id, p.email)
 
 
-def _sleeps(factory, baby_id: str) -> int:  # type: ignore[no-untyped-def]
+def _sleeps(factory, baby_id: str) -> int:
     with factory() as db:
         q = select(func.count()).where(SleepSession.baby_id == uuid.UUID(baby_id))
         return db.scalar(q) or 0
