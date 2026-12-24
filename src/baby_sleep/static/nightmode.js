@@ -4,7 +4,7 @@
 // (tests/js/night_mode.test.cjs); app.js reads the clock and the saved choice and sets the page.
 //
 // "Night" is the baby's night: the same window the sleep numbers use (19:00 to 07:00,
-// sleepstats/rules.py, DayNightRules; a test checks the two agree), on the baby's clock, so a
+// NIGHT_START / NIGHT_END in tuning.py; a test checks the two agree), on the baby's clock, so a
 // parent travelling, or a consultant in another timezone, sees the baby's night.
 
 /** The baby's night starts at this hour (19:00)... */

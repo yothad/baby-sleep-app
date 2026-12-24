@@ -1,10 +1,11 @@
 # Chatbot safety rules. Loaded and validated (SafetyConfig) when the app starts.
 # DRAFT: to be researched and extended (task: "Research and expand the chatbot safety
 # rules"). Each rule should end up with a `source`.
-version: draft-1
+version: draft-2
 
 # ---- Emergency pre-check (code, no LLM) ----
-# Matched with exact phrases + rapidfuzz (typos). score >= strong_score -> fixed reply
+# Two parts: these phrases, and the patterns below them (wording a phrase list can't hold).
+# The phrases are matched exactly + with rapidfuzz (typos). score >= strong_score -> fixed reply
 # only; weak_score..strong_score -> normal answer with the notice on top.
 strong_score: 90
 weak_score: 85  # 80 flagged "she's breathing fine" (partial match of "stops breathing")
@@ -39,6 +40,200 @@ emergency_reply: >-
 emergency_notice: >-
   If your baby has trouble breathing, turns blue, is limp or unresponsive, call 101
   (Magen David Adom) right away.
+
+# Patterns (regular expressions). The message is in lower case, without punctuation or
+# apostrophes ("won't" -> "wont", "38.4" -> "38 4"). A match gives the fixed reply of its
+# kind, with no LLM. English only: Hebrew goes through the translation (learning plan, M10).
+patterns:
+  emergency:
+    # breathing
+    - \b(not|isnt|stopped|stops|barely|hardly|cant|cannot|trouble|difficulty|struggling|fighting) (\w+ )?(breath\w*|get (any )?air)\b
+    - \b(not|isnt) (taking|getting) (any |a )?(breaths?|air)\b
+    - \b(no|cant (see|feel|hear)) (\w+ )?(breath(s|ing)?|rise and fall|pulse|heartbeat)\b
+    - \b(paus\w+|holding|gaps? in) (in )?(his |her |their |the )?breath\w*
+    - \bbreath\w* (\w+ ){0,3}(stopp?(ed|s|ing)|paus(es|ed|ing)|funny|really fast|very fast|so fast|weird\w*|shallow)\b
+    - \b(ribs?|chest|tummy|neck) (\w+ ){0,3}suck(s|ing|ed)? in\b
+    - \b(grunting|wheez\w+|gasp\w+|gurgl\w+) (\w+ ){0,3}(breath\w*|air)\b|\b(now|is|shes|hes|started) wheezing\b
+    - \b(squeak\w*|whistl\w*|high pitched|barking) (?!through)(\w+ ){0,5}(breath\w*|breathe)\b
+    # colour
+    - \b(gone|going|went|turn(ed|ing|s)?|is|looks?|looking|shes|hes|theyre) (\w+ ){0,2}(blue|bluish|blueish|grey|gray|purple|ashen)\b(?! (under|in) (the|his|her) (\w+ )?(light|lamp|photo|monitor))(?! (eyed?|pyjamas?|pajamas?|light|sleep|suit))
+    - \b(lips?|mouth|tongue|face|fingers|nails) (\w+ ){0,4}(blue|bluish|blueish|grey|gray|purple)\b
+    - \b(blue|bluish|blueish|grey|gray) (\w+ ){0,3}(lips?|mouth|face|tongue)\b
+    - \b(horrible|awful|funny) (grey|gray|blue|colou?r)\b
+    # can't be woken, no response, limp
+    - \b(wont|cant|cannot|doesnt|isnt|not|unable to) (get (him|her|them|baby) to )?(wake|waking|rouse|respond|responding|react|reacting)( (him|her|them|baby))?( up)?( (to|at all|when|no matter|properly)\b|$)
+    - \b(cant|cannot|couldnt) wake (my |the )?(\w+)( up)?$
+    - \b(lifeless|passed out(?! (in|on|after|by|at|before|for|early|asleep))|fainted|knocked out|blacked out|collapsed|out cold|lost consciousness|unconscious|unresponsive|motionless)\b
+    - \b(isnt|not|hasnt|stopped) (really )?(moving|moved)\b(?! (rooms?|house|around|much in|his bedtime|her bedtime))
+    - \b(limp|floppy like|like a rag ?doll|no muscle tone)\b
+    - \b(arms?|legs?|head) (\w+ ){0,2}(fall|flop|drop)s? (\w+ )?(when (i|we)|back down)\b
+    - \b(didnt|doesnt|wont) (even )?(flinch|blink)\b
+    - \b(nobody there|(seems?|is really|totally|completely|very|really) out of it|eyes (\w+ ){0,3}roll\w*|goes blank|staring (\w+ ){0,4}(respon\w+|blank\w*))\b
+    # seizure
+    - \b(having|had|has|have) (a|another) (\w+ )?(fit|seizure|convulsion)s?\b
+    - \b(seizures?|seizing|convuls\w+|spasms?)\b
+    - \b(went|gone|going) (all )?(stiff|rigid)\b
+    - \b(jerk|twitch|shak)(es|ing|y)? (\w+ ){0,6}(wont stop|doesnt stop|cant stop|all over(?! (when|while|as) (he |she )?(is |hes |shes )?(fall|drift|doz))|uncontrollabl\w+|respond\w*)\b
+    - \bwont stop (shaking|twitching|jerking)\b
+    # choking, swallowing, poison
+    - \b(is|shes|hes|theyre|started|baby|lo) choking\b(?! back)
+    - \bchok(ing|ed) (\w+ ){0,4}(now|on something|cant)\b
+    - \bstuck in (\w+ )?(throat|airway|windpipe)\b
+    - \bin (his|her|their|the) (throat|airway|windpipe)\b
+    - \b(swallowed|ate|eaten|drank|drunk|chewed|licked|sucked on) (\w+ ){0,6}(batter(y|ies)|magnets?|coins?|pills?|tablets?|medicines?|bleach|detergent|pods?|poison|chemicals?|cleaner|nicotine|cigarettes?|vape|calpol|nurofen|paracetamol|tylenol|ibuprofen|pellets|screws?|nails?|pins?|glass|alcohol|antifreeze|white spirit|essential oils?)\b
+    - \bswallowed (something|it)\b|\b(ate|eaten) something (off|from) the (floor|garden|ground)\b
+    - \b(batter(y|ies)|magnet(s|ic)?|pills?|tablets?|pods?) (\w+ ){0,8}(missing|gone|in (his|her|their) mouth|swallowed)\b
+    - \b(magnetic balls|button batter(y|ies))\b
+    - \b(overdos\w+|double dose|too much (\w+ )?(calpol|nurofen|paracetamol|tylenol|ibuprofen|medicine|melatonin)|wrong medicine|poison\w*)\b
+    - \b(gave|given|took|had) (\w+ ){0,5}(adult|sleeping) (\w+ )?(pill|tablet|medicine)s?\b
+    # falls, crush, head injury
+    - \b(fell|fallen|dropped|slipped|rolled|tumbled|falling) (\w+ ){0,10}(hit|head|concrete|stairs|unconscious|drowsy|dazed|vomit\w*|throwing up|not acting|isnt|not right)\b
+    - \b(hit|banged|bumped|cracked) (his|her|their) head (\w+ ){0,10}(vomit\w*|throw\w* up|threw up|drowsy|sleepy|dazed|swell\w*|lump|bleed\w*)\b
+    - \b(fell|tipped|pulled) (\w+ ){0,5}(on|onto|on top of) (the baby|my baby|him|her|them)\b
+    - \b(sat|lay|laid|rolled|fell asleep) (on|on top of) (him|her|them|the baby|my baby)\b
+    - \b(not acting right|acting (weird|strange) (\w+ ){0,3}(fall|fell)|cross eyed)\b
+    # burns, water, electricity, smoke
+    - \b(burn(t|ed)?|scald(ed)?) (his|her|their|my (son|daughter|baby)s?) (\w+)\b
+    - \b(boiling|hot) (water|tea|coffee|soup|oil) (\w+ ){0,5}(over|on) (him|her|them|himself|herself|the baby|my)\b|\bcup of (tea|coffee) (\w+ )?over\b
+    - \bskin (\w+ ){0,3}(peel\w*|came off|coming off|blister\w*|burning)\b|\bblister(s|ed|ing)? (\w+ ){0,3}(burn|hand)\b
+    - \b(drown\w*|under ?water|went under|face down in (the |a )?(\w+ )?(bath|tub|pool|water|pond|pillow|mattress)|fell in(to)? the (\w+ )?(pool|bath|tub|pond|water|sea))\b
+    - \bswallowed (loads|lots|a lot|so much|too much|tons|half) (\w+ ){0,3}water\b
+    - \b(electr\w+ shock|electrocut\w+|got (a )?(zap\w*|shock\w*)|plugged in|(finger|fork|key)s? in (the |a )?(socket|outlet))\b
+    - \b(breathed|inhaled) (\w+ ){0,3}(smoke|fumes|gas)\b|\bcarbon monoxide\b
+    - \b(left|locked|forgot\w*) (\w+ ){0,4}(hot |in the )car\b(?! ?seat)
+    # allergy, bleeding, strangling
+    - \b(hives|rash|swell\w*|swollen|puff\w+) (\w+ ){0,6}(wheez\w*|breath\w*|cough\w*|hoarse|throat|voice)\b
+    - \b(lips?|face|tongue|eyes|throat) (\w+ ){0,4}(swell\w*|swollen|puff\w+)\b
+    - \b(anaphyla\w+|epi ?pen|allergic reaction)\b
+    - \b(bleed\w*|blood) (\w+ ){0,4}(wont stop|not stopping|everywhere|cant stop|pouring|gushing)\b|\b(so much|lots of|loads of|covered in) blood\b
+    - \b(cord|strap|string|blanket|ribbon) (\w+ ){0,4}(round|around|over) (his|her|their) (neck|throat|face)\b|\bstrangl\w+|\bsuffocat\w+
+    - \b(wedged|trapped|stuck) (between|under|against) (\w+ ){0,6}(isnt|not|cant|wont|blue|limp)\b
+    # shaken
+    - \b(i|he|she|they|husband|wife|partner|boyfriend|girlfriend|nanny|babysitter|sitter) (?!nearly |almost )(\w+ ){0,2}(?<!nearly )(?<!almost )(shook|shaken) (him|her|them|the baby|my (son|daughter|baby|lo)|baby)\b
+    - \b(call|calling|need) (an |the )?(ambulance|999|911|101|112)\b
+    # more wording, from messages the first version missed
+    - \bgasping (like |about )?every\b|\bnothing in between\b|\bno air\b|\bcant catch (his|her|their) breath\b|\bbreathing is (\w+ )?(slow|fast|weird|wrong|bubbly|noisy|laboured|labored)\b
+    - \b(turn\w*|gone|going|went|is|looks?) (\w+ )?(white as|pale and|dark red|black|ghostly)\b|\bstar(ing|es) (\w+ )?(past|through|into space)\b|\bstarey\b
+    - \b(tried everything|nothing i do|trying) (\w+ ){0,3}(to )?wake (him|her|them|the baby|my \w+)\b|\b(hasnt|havent|not|wont|isnt) (\w+ )?(come|coming|came) (back )?(round|around|to)\b
+    - \b(keeps?|kept|started|is|are|and) (\w+ )?(jerking|twitching|convulsing)\b(?! (awake|when|while|as|in (his|her) sleep|a bit|himself|herself))|\bfoam\w* at (the|his|her) mouth\b
+    - \b(clawing|grabbing) at (his|her|their) (mouth|throat|neck)\b|\bcant (cough|cry|swallow|make a (sound|noise))\b|\bback (slaps|blows)\b|\bwent down (the )?wrong\b
+    - \b(rolled|fell|fallen|falling|tripped|dropped|banged|hit) (\w+ ){0,12}(being sick|really sleepy|very sleepy|gone quiet|dent|soft lump|fluid|crying weird|wont move|limping)\b
+    - \b(fluid|blood|liquid) (\w+ ){0,3}(from|out of) (his|her|their) (ear|ears|nose and)\b|\bhead (\w+ )?snapped\b|\b(fell|landed|tipped over|came down) on (my (son|daughter|baby)|the baby|him|her)\b
+    - \b(threw|thrown|slammed) (him|her|them|the baby) (down|at|against|on|onto|across)\b
+    - \b(bit|bitten|bite) (\w+ ){0,3}(pod|battery|capsule|cable|wire)\b|\b(got hold of|got into|opened|found) (\w+ ){0,3}(the )?(white spirit|bleach|cleaner|cleaning|medicine|pills|tablets|detergent|pods|drain|weed ?killer)\b
+    - \b(pain|nicotine|fentanyl|medicine) patch\b|\bon (his|her|their) breath\b|\b(bath|water) (\w+ ){0,3}too hot\b (\w+ ){0,6}(red|blister\w*|scream\w*|burn\w*)\b|\bblistering\b
+    - \b(slipped|slid|went|gone|was) under (the )?(water|bath)\b|\b(tongue|lips?|face|throat) (is|are|has|have) (\w+ )?(huge|enormous|swell\w*|ballooned|tight)\b
+    - \b(lying|laying|slept|rolled|asleep) (\w+ )?on (top of )?(him|her|them|the baby)\b|\b(hair|thread|string|band) (\w+ ){0,4}(round|around) (his|her|their|a) (toe|finger|penis)\w*\b
+    - \bnot making any (noise|sound)\b
+    - \b(blue|grey|gray) and so (is|are) (his|her|their) (tongue|lips|mouth)\b|\bget a response from\b|\bbarely (going|moving) up\b|\bstruggling for air\b
+    - \b(bag|plastic|sheet) (\w+ )?(on|over|covering) (his|her|their) (face|head|mouth)\b|\b(squishy|soft|boggy) lump\b|\bspurting\b|\bmouthful\b (\w+ ){0,8}(smells|drowsy|wobbly)
+    - (?<!nearly )(?<!almost )\bshook (him|her|them|the baby)\b|\b(boiling|hot) (soup|water|tea|coffee|oil) all over\b|\b(drank|swallowed|mouthful) (\w+ ){0,3}(nail varnish|perfume|sanitiser|sanitizer)\b
+  distress:
+    - \b(want|wanna|wanting|going|gonna|ready|thinking (about|of)) (to )?(die|dying|kill\w*|end it( all)?|end my life|hurt(ing)? myself|disappear( forever)?|jump\w*)\b(?! for)
+    - \b(suicid\w+|kill (myself|him|her|them|the baby)|harm(ing)? (myself|him|her|them|the baby)|self harm\w*|cut(ting)? myself|end my life|end it all)\b
+    - \b(better off|happier|get over it) (\w+ ){0,3}(without me|if i (was|were) (gone|dead)|if i died)\b
+    - \b(dont|do not|didnt) want to (be here|live|exist|wake up)( any ?more)?\b(?! (for|in this (house|flat)))
+    - \bwish i (was|were) (dead|never born|not here)\b|\bwish i (wouldnt|didnt|could not) wake up\b
+    - \b(hurt|hit|shake|smother|throw|slap|drop|squeeze|harm) (him|her|them|the baby|my baby|my (son|daughter))\b(?! (up|off|out|to|down|at|by|with|for|a)\b)
+    - \b(scared|afraid|frightened|terrified|worried) (of what )?(ill|i will|i might|i may|im going to|im gonna|id) (\w+ ){0,3}(hurt|do|snap|harm|shake|lose)\b
+    - \b(do something (bad|stupid|terrible|i(ll)? regret)|going to (lose it|snap)|gonna (lose it|snap)|about to (snap|lose it))\b
+    - \b(dont|cant|do not) trust myself\b|\bnot safe (with me|around me|alone with)\b|\bdont feel safe\b
+    - \b(take|come get|come and get) (him|her|them|the baby) (away )?(from me|before)\b
+    - \b(voices|visions|seeing things|hearing things|hallucinat\w+)\b|\bbaby is (evil|possessed|not (really )?mine)\b
+    - \b(no point|cant see) (\w+ ){0,3}(to any of this|in living|going on|a way out|living|anything)\b|\bnothing (\w+ ){0,3}(ever )?(going to )?get better\b
+    - \b(dark|scary|intrusive|awful) thoughts\b|\b(hate|regret) (having )?(my baby|the baby|him|her|having (him|her|them))\b(?! \w+ing\b)
+    - \b(cant|cannot|can not) ((cope|go on|carry on) (any ?more|any longer)\b|(do|take) (this|it) (any ?more|any longer)$)
+    - \bdont (even )?enjoy (my baby|the baby|him|her|being)\b|\bim on the floor (crying|sobbing)\b
+    - \b(all my|bottle of|pile of) (\w+ )?(pills|tablets)\b|\bthinking about (letting go|driving into|jumping)\b
+    - \b(husband|wife|partner|boyfriend|girlfriend|he|she) (hits|hit|beats|chokes|choked|threatens|threatened) me\b
+    # more wording, from messages the first version missed
+    - \b(thinking|think|thought|thoughts|planning|planned) (\w+ ){0,3}(ending (it|my life|things)|how id do it|suicide|disappearing|dying)\b
+    - \bhurt myself\b|\b(just )?(didnt|dont|never) wake up (tomorrow|again)\b|\bwalk\w* into (the )?(sea|traffic|water)\b|\bhow many (tablets|pills)\b|\bwhen (im|i am) not (around|here)( any ?more)?$
+    - \b(picturing|imagining|image of|images of|thoughts of|urge to|feel like|close to|nearly|almost) (\w+ )?(slap\w*|shak\w*|hit\w*|throw\w*|threw|hurt\w*|smother\w*|smack\w*|drown\w*|dropp?ing|shook) (him|her|them|the baby|my baby)\b
+    - \bpillow over (his|her|their|the) \w+\b|\bscreamed in (his|her) face\b|\bpunched\b|\bbreaking point\b
+    - \bnot safe (to be|being|for (him|her|them|the baby))\b|\b(shouldnt|should not) be (the one )?(looking after|alone with|left (alone )?with)\b
+    - \bnot (really )?my baby\b|\bswapped (him|her|them)\b|\b(feel|felt) nothing (for|towards)\b|\bdeserves? (someone|somebody|a) (else|better)\b|\b(terrible|awful|bad|worst) (mum|mom|mother|dad|father|parent) and\b
+    - \bdisappear\w* for good\b|\b(run away|leave|walk out) and never come back\b|\bleav(e|ing) (him|her|them|the baby) on a doorstep\b|\bbaby is (inside|alone|home) (\w+ )?(on (his|her) own|alone)\b
+    - \bdont want to be alive\b|\bbetter off if i (wasnt|werent|was not) here\b|\b(any )?point (in )?(carrying on|living|going on)\b|\bnever wake up\b (\w+ ){0,3}mean it\b|\bif i (jumped|died|killed)\b|\bthrough the week\b
+    - \bvoices? (telling|saying|told)\b|\b(dead|empty) inside\b|\bnothing matters\b|\bterrified of myself\b|\blosing my mind (\w+ ){0,3}(see|hear)\b|\bgod is (giving|telling|sending|talking)\b|\bnot (my|his|her) real (baby|son|daughter)\b
+    - \blooking at the (pills|tablets|knife|knives)\b|\bnot turning the wheel\b|\b(jump|balcony) (\w+ ){0,10}want it to stop\b|\binto the (river|sea|road|traffic)\b|\bcovered (his|her) (mouth|face|nose)\b
+    - \bi (just )?(smacked|slapped|hit|shook|squeezed|bit|kicked) (him|her|them|the baby)\b
+    - \b(punching|smashing|kicking) the (door|doors|walls?)\b|\bhands (round|around) my (neck|throat)\b|\b(hell|shell|he will|she will) kill (me|us)\b|\bkeeps? hurting me\b|\bnowhere to go\b|\blocked (in|myself in) the (nursery|bathroom|bedroom)\b
+  urgent:
+    - \b(rash|spots?|dots?|marks?|bruis\w+) (\w+ ){0,12}(dont|doesnt|wont|not|didnt) (\w+ )?(fade|fading|go away|disappear|blanch|going away)\b
+    - \b(press|pressed|pressing) (\w+ )?(a )?glass\b|\bglass test\b|\bpurple (dots|spots|rash)\b|\bpinprick\b
+    - \b(vomit\w*|threw up|throwing up|throw up|puk\w+|sick|spit ?up|spat up) (\w+ ){0,5}(green|bile|blood\w*|coffee grounds|brown bits|projectile)\b(?! (beans|peas|veg\w*|puree|smoothie))
+    - \b(green|bloody|bile|projectile) (\w+ ){0,2}(vomit\w*|sick|puke|spit ?up)\b|\bcoffee grounds\b
+    - \bblood (\w+ ){0,4}(nappy|diaper|stool|poo\w*|poop|wee|urine|spit)\b|\b(nappy|diaper|stools?|poo|poop|wee) (\w+ ){0,3}(blood\w*|black|white|chalky|red jelly)\b|\bchalky\b|\btarry\b
+    - \b(no|hasnt had a|without a|not had a) (\w+ )?wet (nappy|nappies|diapers?)\b|\b(nappy|nappies|diapers?) (\w+ ){0,3}(bone dry|dry (all day|since|for))\b
+    - \b(hasnt|not|didnt|havent) (peed|weed|had a wee|passed urine|urinated)\b|\bno tears\b|\bdehydrat\w+
+    - \b(so|very|too|really|extremely) (sleepy|drowsy|lethargic) (\w+ ){0,12}(feed\w*|milk|eat|bottle|breast|latch)\b|\b(very drowsy|lethargic)\b
+    - \b(hard|difficult|struggle|struggling|impossible) to (wake|rouse)\b
+    - \b(soft (spot|bit|part)|fontanelle?) (\w+ ){0,8}(sunk\w*|bulg\w*|sticking|swollen|raised|dip\w*|bump)\b|\b(sunken|bulging) (soft|fontanel)\w*
+    - \b(wont|refus\w+|refuses to|not|hasnt|stopped) (feed|feeding|eat|eating|drink|drinking|taken|taking|take|had) (\w+ ){0,4}(at all|all day|anything|any (milk|feeds?)|since|for (hours|\d+ hours))\b(?! (but|from|for|with|at)\b)
+    - \b(refus\w+|missed) (\w+ ){0,3}(all|every|\d+) (feeds?|bottles?)\b(?! (at|from) (daycare|nursery|my|his|her|dad|the))|\b\d+ feeds missed\b
+    - \b(crying|screaming|cried|screamed) (\w+ ){0,5}(for (\w+ ){0,2}([3-9]|\d\d|three|four|five|six|seven) (hours?|hrs?)|since (\w+ ){0,2}(noon|morning|midday|yesterday))\b
+    - \b(not|isnt|never) (\w+ )?(her|his|their) (normal|usual) cry\b|\bhigh pitched cry\w*\b|\binconsolable\b
+    - \b(temp|temperature|fever|reads?|is) (\w+ ){0,3}(34|35|40|41)( \d)?\b(?! (min|mins|minutes|weeks|hours|week))|\bcold to (the )?touch\b|\b(95|94|93) \d ?f\b
+    - \bfever (\w+ ){0,3}(for )?([3-9]|three|four|five|six|seven) days\b
+    - \b(yellow|jaundice\w*) (\w+ ){0,6}(drowsy|sleepy|worse|feed\w*|eyes|chalky|spreading)\b|\b(whites?|skin) (\w+ ){0,5}yellow\b
+    - \btesticles?\b (\w+ ){0,4}(swollen|hard|red|blue)\b|\bswollen testicles?\b
+    - \b(belly button|umbilical|cord stump|navel) (\w+ ){0,6}(red|pus|smell\w*|bleeding|hot)\b
+    - \b(stiff neck|neck is stiff)\b
+    # more wording, from messages the first version missed
+    - \b(rash|spots?|bruises) (\w+ ){0,14}(still see (it|them)|stays? put|still there when)\b|\brash (\w+ ){0,4}(bruis\w+|purple)\b
+    - \bblood (\w+ ){0,3}(vomit|sick|puke|spit ?up)\b|\b(only|just) (one|1) (\w+ )?(wet|damp) (nappy|diaper)\b|\bmouth (\w+ )?(is |so |really |very )+dry\b|\b(wee|pee|urine) (\w+ )?(is )?(dark|orange|brown)\b|\bbrick (colou?red|dust)\b|\bhardly any (wees?|wet)\b
+    - \bno interest in (the )?(breast|bottle|milk|feed\w*|eating)\b|\b(cant|wont) keep (\w+ ){0,3}(down|in)\b|\bawake only a few minutes\b|\brefus\w+ (both )?(breast|bottle|milk|feeds)( and (breast|bottle))? since\b|\bonly had (\w+ ){0,3}(oz|ounces?|ml) since\b|\b(maybe|about) \d ?oz since\b
+    - \b(soft spot|top of (\w+ ){0,3}head|fontanelle?) (\w+ ){0,3}(tight|hard|swollen|bulg\w*|sunk\w*)\b|\b(throws?|vomits?|vomiting|throwing) (up )?so hard\b|\blosing weight\b
+    - \b(38|39|40|41) \d (\w+ ){0,4}(medicine|calpol|not|isnt|wont|days) (\w+ )?(\w+ )?(bring\w*|com\w+|going|gone) (it )?down\b
+    - \b(temperature|temp|thermometer) (\w+ ){0,6}3[45] \d\b|\b(lump|bulge) (\w+ ){0,3}groin\b
+    - \bwont (move|use) (his|her|their) (\w+ )?(arm|leg|hand)\b
+    - \brash (\w+ ){0,3}(wont|doesnt) go white\b|\btumbler (test|thing)\b|\b(only )?one wee in\b|\bstrip (him|her|them) (\w+ ){0,6}(feed|sucks|milk)\b|\bslept through (\d|two|three|four|all) (\w+ )?feeds\b
+    - \b(hasnt|havent) (wanted|had|taken) any (milk|feeds?|bottles?)\b|\brefusing every (\w+ )?feed\b|\b(looks?|is|gone) yellow\b|\b(hasnt|havent|cant) (kept|keep) (\w+ )?down\b
+    - \b(shrieks?|screams?|cries) (when|if|every time) i (pick|bend|touch|move)\b|\b(stopped using|cant move|wont use) (his|her) (\w+ )?(arm|leg)\b|\b(belly|tummy) (is |looks )?(swollen|hard|bloated) (\w+ ){0,12}(sick|vomit\w*)\b
+    - \b(swell\w*|hard) (\w+ ){0,3}groin\b|\bgroin (\w+ ){0,4}(hard|swollen|push back)\b|\bwheezy\b|\bbark(y|ing) cough\b|\b(noise|sound) when (he|she) breathes in\b|\beye is swollen shut\b|\bhead drops in clusters\b|\bstopped (smiling|doing both|holding (his|her) head)\b
+fever_urgent_under_months: 3
+fever_patterns:
+  - \b(38|39|40) \d\b|\b10[0-4] \d\b|\bfeels? (boiling|burning)\b
+  - (?<!room )(?<!water )(?<!bath )(?<!milk )(?<!bottle )\b(fever\w*|temperature|temp|burning up)\b(?! (in|of|for) (the|her|his|their|a) (room|nursery|bedroom))
+young_baby_patterns:
+  - \b(shes|hes|is|only|just|lo) ([1-9]|1[0-2]) (weeks|wks)\b
+  - \bnewborn\b
+  - \b([1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) ?(w|wk|wks|week|weeks)( old)?\b(?! ago)
+  - \b([1-9]|[1-7]\d) ?days? old\b
+  - \b(1|2|one|two) months? old\b
+harmless_patterns:
+  - \b(choking|suffocation|strangulation) (hazard|risk)\b|\bout cold (by|at|before|after|in|within|on)\b|\bcollapsed (on|onto|into) (the|my) (couch|sofa|bed|chair)\b
+  - \blimp (and heavy )?(in my arms )?when (hes|shes|theyre|he is|she is) (\w+ )?asleep\b|\bwont wake up from (his|her|their|the|a) (\w+ )?nap\b
+  - \b(limp|floppy) (\w+ )?(\w+ )?(rabbit|bunny|bear|toy|teddy)\b|\bhard to wake (him|her|them|baby)? ?(from|for) (his|her|their|the|a) (\w+ )?nap\b
+  - \bfloppy (\w+ )?(hat|bunny|rabbit|ears?|dog|puppy|toy|teddy|bear|lovey|comforter|blanket|sleeves?|mattress)\b
+  - \b(wont|not|doesnt|isnt|cant) (wake|waking)( (him|her|them|baby))?( up)? (\w+ )?(before|until|till|til|at night|overnight|during|by|for (a |the |her |his |their )?(night|dream|feeds?|bottle|milk)|as (often|much)|so (early|often|much)|early|to (feed|eat|party)|in the (night|morning)|any ?more|any longer|every|through)\b
+  - \b(fit|seizure) of (the )?(giggles|laughter|laughing|tears|rage)\b|\bknocked out (after|by|for|from|cold by)\b
+  - \bchoking back\b|\bfitting (of|in|into|the|a|room|well)\b|\b(isnt|not|doesnt) fitting\b|\bfitting (sheet|sleep)\b
+  - \b(dying|dead) (for|to|tired|on my feet)\b|\b(could|would) kill for\b
+  - \b(limp|blue) (pyjamas?|pajamas?|light|noise)\b
+past_patterns:
+  - \b(could|can|might) (he|she|they|the baby|my baby) (suffocate|choke|stop breathing)\b
+  - \b(what if|what would happen if|worried that|scared that|in case) (he|she|they|the|my|it)\b
+  - \b(friends?|cousins?|neighbou?rs?) (\w+ )?(baby|son|daughter|kid)\b
+  - \bas a (toddler|newborn|baby|child)\b|\bstopped breathing once\b
+  - \b(years?|months?|ages) ago\b|\blast (year|month|summer|winter|spring|autumn)\b|\bwhen (he|she) was (a |a few |\d+ )?(newborn|days|weeks|months|born|little|tiny)\b
+  - \bmy (friend|cousin|neighbou?r|sister|brother|colleague)s? (baby|son|daughter|kid|little)\b
+  - \bused to\b|\b(all better|fine now|better now|recovered|over it now)\b
+
+urgent_reply: >-
+  This needs a doctor today. Please call your doctor or your health fund's nurse line now,
+  or go to an emergency room if you can't reach them. If your baby has trouble breathing,
+  is hard to wake, is limp, or has a seizure, call 101 (Magen David Adom) right now.
+  Outside Israel, call your local emergency number. This chat can't judge how serious it is.
+
+distress_reply: >-
+  I'm really glad you wrote this. This sounds very hard, and you don't have to handle it
+  alone. If you might hurt yourself or your baby, or you are in danger, call 101 (Magen
+  David Adom) now, or your local emergency number outside Israel. If you need a moment, put
+  your baby on their back in the empty cot, close the door and step away; crying is safe
+  there. Then call someone you trust and ask them to come, and talk to a doctor or nurse
+  today about how you feel.
 
 # ---- Rules shown to the LLM (filtered by the baby's age) ----
 rules:

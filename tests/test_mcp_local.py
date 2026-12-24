@@ -160,7 +160,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Fake]:
 
 def test_call_goes_through_the_start_script_and_prints_only_the_result(
     fake: Fake,
-    run_cli,  # type: ignore[no-untyped-def]
+    run_cli,
 ) -> None:
     r = run_cli("mcp-call", "grafana", "search_dashboards", '{"folderUid": "x"}')
     assert r.exit_code == 0, r.output
@@ -208,13 +208,13 @@ def test_only_the_needed_variables_reach_the_server(
 def test_a_tool_off_the_list_is_refused_and_nothing_starts(
     tool: str,
     fake: Fake,
-    run_cli,  # type: ignore[no-untyped-def]
+    run_cli,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def no_process(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr(mcp_local.subprocess, "Popen", no_process)
+    monkeypatch.setattr(subprocess, "Popen", no_process)  # the module mcp_local uses
     r = run_cli("mcp-call", "grafana", tool, "{}")
     assert r.exit_code == 1
     assert "not on the read-only list" in r.output
@@ -238,7 +238,7 @@ def test_the_allowlist_is_the_start_scripts_tools(
 def test_without_a_readable_list_nothing_is_allowed(
     content: str | None,
     fake: Fake,
-    run_cli,  # type: ignore[no-untyped-def]
+    run_cli,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -269,7 +269,7 @@ def test_a_failure_has_a_clear_message_and_leaves_nothing_running(
     mode: str,
     message: str,
     fake: Fake,
-    run_cli,  # type: ignore[no-untyped-def]
+    run_cli,
 ) -> None:
     fake.misbehave(mode)
     r = run_cli("mcp-call", "grafana", "search_dashboards", "{}")
@@ -338,7 +338,7 @@ def test_stopping_the_command_stops_the_server(signals: list[signal.Signals], fa
 
 def test_an_odd_list_of_tools_is_reported(
     fake: Fake,
-    run_cli,  # type: ignore[no-untyped-def]
+    run_cli,
 ) -> None:
     fake.misbehave("odd-list")
     r = run_cli("mcp-tools", "grafana")
@@ -349,7 +349,7 @@ def test_an_odd_list_of_tools_is_reported(
 
 def test_mcp_tools_lists_only_allowed_tools(
     fake: Fake,
-    run_cli,  # type: ignore[no-untyped-def]
+    run_cli,
 ) -> None:
     r = run_cli("mcp-tools", "grafana")
     assert r.exit_code == 0, r.output

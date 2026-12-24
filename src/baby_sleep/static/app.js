@@ -7,6 +7,9 @@ import { TapQueue, DroppedTaps, projectStatus, statusAfterSync, syncQueue } from
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings, earlierDay } from "/todaybars.js";
 import { noonUtc, typicalLine } from "/shared.js";
+// The waits, timeouts and small limits Yotam may tune live in tuning.js, each with its unit and
+// safe range (#152).
+import { UNDO_MS, LOADING_SLOW_MS, LOADING_STUCK_MS, SIGN_IN_WAIT_MS, STATUS_RETRY_MS, MISTAP_MINUTES, TAP_RETRY_MS, TAP_TIMEOUT_MS, TAP_CHECK_WAIT_MS, TAP_CHECK_TIMEOUT_MS, TAP_RECHECK_MS, TAP_MAX_AGE_MS, SYNC_RETRY_MS, SYNC_RETRY_MAX_MS, DASH_DAYS, DASH_MIN_COMPLETE, TAGS_SAVE_TIMEOUT_MS, UNREAD_SHOWN, CHAT_RETRY_DELAY_MS, CHAT_ANSWERING_POLL_MS, CHAT_ANSWERING_MAX_WAIT_MS } from "/tuning.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -102,8 +105,7 @@ function onSheetClose(ev) {
   const box = $("toast");
   if (!box.hidden && ev.target.contains(box)) toastHome().append(box);
 }
-// How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
-const UNDO_MS = 8000;
+// How long a toast with an Undo button stays: UNDO_MS (tuning.js); a plain toast is shorter.
 /** Show a short message under the top bar, inside the open sheet if there is one (toastHome,
  *  #151). ``action`` ({ label, run }) adds a button (the Undo after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
  *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
@@ -553,8 +555,7 @@ function stopOfflineRetry() {
 // usual and shows "Try again", which reloads the app: the requests a waking server is holding
 // have no time limit, so starting over is the clean way to retry. A request that fails outright
 // still opens the "can't reach the server" screen (#62), which retries by itself.
-const LOADING_SLOW_MS = 2500;
-const LOADING_STUCK_MS = 60000;
+// LOADING_SLOW_MS and LOADING_STUCK_MS are in tuning.js.
 const loadingNotice = { slow: null, stuck: null };
 /** Starts the two timers above; called once, at boot, while the loading screen shows.
  *  `sinceOpenMs`: how long ago the app was opened (performance.now()). The waits count from
@@ -665,8 +666,7 @@ function forgetBabyDetailsForms() {
 // than sending a second refresh: on first open by waiting for supabase-js's start-up
 // (`initializePromise`, which runs that refresh), afterwards through its running-refresh marker
 // (`refreshingDeferred`; tests/js/session_refresh.test.cjs checks both). So "Try again" can show
-// "Connecting…" for up to 10 s while a refresh is still being tried.
-const SIGN_IN_WAIT_MS = 10000;
+// "Connecting…" for up to SIGN_IN_WAIT_MS (tuning.js, 10 s) while a refresh is still being tried.
 
 async function route() {
   if (state.recovering) return show("reset");
@@ -1135,9 +1135,8 @@ function drawBigLinks(asleep) {
   $("manual-btn").hidden = !parent || asleep === true;
   $("fix-start-btn").hidden = !parent || asleep !== true;
 }
-// After a failed status, one automatic retry this long after (#96); then "Try again" waits
-// for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
-const STATUS_RETRY_MS = 5000;
+// After a failed status, one automatic retry STATUS_RETRY_MS after (tuning.js, #96); then "Try
+// again" waits for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
 /** Load the selected baby's status, then draw the button, and load the bars. ``auto``: this
  *  is the automatic retry, which doesn't schedule another one. ``quiet``: a failure (and its
  *  retry's) shows no error toast, so the caller's own toast stays (a dropped tap's, #263). */
@@ -1384,8 +1383,8 @@ function toastLogged(isSleeping, sleep, undo) {
 // Yotam (6 Dec): fix the seconds-long "nap" with an undo, not a stats rule. So only a WAKE UP
 // that ended a sleep under a minute old gets Undo, and Undo removes that sleep: nothing is
 // saved. No Undo after SLEEP, and none after a real wake-up (#18 kept reopen in the log).
-// Same minute as MISTAP_MAX in services/sleep.py, which refuses anything longer.
-const MISTAP_MINUTES = 1;
+// The minute is MISTAP_MINUTES (tuning.js), the same as MISTAP_MAX in services/sleep.py, which
+// refuses anything longer.
 /** Whether a just-stopped sleep is a mistaken tap Undo may remove: under a minute, with no
  *  note and no comments (those are only deleted through the log, which asks first, #18). */
 function isMistap(sleep) {
@@ -1424,19 +1423,8 @@ async function undoMistap(sleep) {
 // back on those would turn a real conflict (the other parent tapped meanwhile) into a wrong
 // saved sleep. They are shown as the server's message, or, on the retry, first checked against
 // the first request having landed (see saveTap).
-// Wait before the one retry.
-const TAP_RETRY_MS = 3000;
-// Give up waiting for an answer after this long and count it as failed (then retry once).
-const TAP_TIMEOUT_MS = 15000;
-// After the retry also failed, look once more whether the tap was saved after all (a slow
-// server finishing the first request late, QA on #122): this long after, with its own limit.
-const TAP_CHECK_WAIT_MS = 2000;
-const TAP_CHECK_TIMEOUT_MS = 8000;
-// After "Couldn't confirm", reload the status once more this long after: a request still on its
-// way (a slow server) then shows up without a tap (QA on #122).
-const TAP_RECHECK_MS = 8000;
-// No retry for a tap older than this (the phone was locked during the wait, which pauses timers).
-const TAP_MAX_AGE_MS = 60_000;
+// The waits of a tap (TAP_RETRY_MS, TAP_TIMEOUT_MS, TAP_CHECK_WAIT_MS, TAP_CHECK_TIMEOUT_MS,
+// TAP_RECHECK_MS, TAP_MAX_AGE_MS) are in tuning.js, each with what it does.
 // The server's messages (services/sleep.py) for a time later than the server's clock.
 const FUTURE_REFUSALS = ["Start time cannot be in the future", "Wake-up time cannot be in the future"];
 // The server's 409s a retry gets when the first request landed after all (only its answer was
@@ -1739,8 +1727,8 @@ function hideTapRetrying() {
 const tapQueue = new TapQueue(store);
 // Waiting taps the server refused, listed on this phone only until dismissed (Yotam on #231).
 const droppedTaps = new DroppedTaps(store);
-// After a sync that left taps waiting, try again this long after, doubling each time up to the max.
-const SYNC_RETRY_MS = 5000, SYNC_RETRY_MAX_MS = 60_000;
+// After a sync that left taps waiting, try again SYNC_RETRY_MS after, doubling each time up to
+// SYNC_RETRY_MAX_MS (both in tuning.js).
 // forgets: how many times Log out deleted someone's taps (#261); a sync compares it before and after.
 const sync = { running: false, timer: null, delayMs: 0, forgets: 0 };
 
@@ -2232,10 +2220,8 @@ async function refreshInviteCard() {
 // ---------------- "Last night" card + "today so far" (#32) ----------------
 // Every number comes from GET /stats (sleepstats, docs/SLEEP_METRICS.md); this code only
 // picks which ones to show and formats them. Read-only, so the consultant sees it too.
-const DASH_DAYS = 7;
-// Below this many complete days in the window, show "n of 7 days complete" instead of an
-// average that would mostly reflect one or two days (shared dashboard rule).
-const DASH_MIN_COMPLETE = 3;
+// The window (DASH_DAYS) and the complete days an average needs (DASH_MIN_COMPLETE) are in
+// tuning.js.
 const dashCenter = () => (store.get("dashCenter") === "mean" ? "mean" : "median"); // default: median
 
 /** The baby's calendar date today and yesterday, as "YYYY-MM-DD". */
@@ -2381,7 +2367,7 @@ function unsavedStopHtml(stop) {
 
 // ---------------- this week vs last week, in plain words (#34) ----------------
 // GET /stats/compare (sleepstats.compare) gives every change and whether it is big enough
-// to report ("up" / "down") or "same" (below the thresholds in sleepstats/rules.py); this
+// to report ("up" / "down") or "same" (below the thresholds in tuning.py, STABLE_*); this
 // code only turns them into words. Wording keys: week.<metric>.<up|down|same|none>.
 
 /** "25m" / "1h 05m" for clock times and durations; "0.7" for wakings per night. */
@@ -2850,9 +2836,7 @@ async function openChat() {
   scrollChatToEnd();
 }
 
-/** Wait before resending or checking a failed question: long enough for a short network blip or
- * a restarting server to come back, short enough that the parent is still waiting. */
-const CHAT_RETRY_DELAY_MS = 1500;
+// Before resending or checking a failed question the chat waits CHAT_RETRY_DELAY_MS (tuning.js).
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** If the server has saved `text` since the chat opened, return that turn ({ question, answer }),
@@ -2883,9 +2867,8 @@ const CHAT_RESEND_STATUSES = new Set([500, 503]);
  * then stop and let the parent tap "Try again". The server treats a request still "in progress"
  * after 3 minutes as dead (its server restarted) and lets the same id ask again (STALE_AFTER in
  * services/chat_requests.py), so it must stay longer than this wait: a "Try again" between 2 and
- * 3 minutes waits again, and one from 3 minutes on is answered. */
-const CHAT_ANSWERING_POLL_MS = 3000;
-const CHAT_ANSWERING_MAX_WAIT_MS = 120000;
+ * 3 minutes waits again, and one from 3 minutes on is answered. The poll (CHAT_ANSWERING_POLL_MS)
+ * and the wait (CHAT_ANSWERING_MAX_WAIT_MS) are in tuning.js. */
 
 /** A new id for one question (#71): 122 random bits from the browser's secure random source,
  * never made from the text, the time or a counter, so it can't match another question's.
@@ -3296,9 +3279,8 @@ function fillTagChips(box, sleep, onPick = null) {
   }));
 }
 
-// Give up on a chip's save after this long (as if no answer came): the saves of one card run one
+// A chip's save gives up after TAGS_SAVE_TIMEOUT_MS (tuning.js): the saves of one card run one
 // after another, so a request that hangs must not hold back every later tap.
-const TAGS_SAVE_TIMEOUT_MS = 10000;
 
 /** Show the chips card for ``sleep`` (just ended), or hide it (null): a new sleep started,
  *  another baby or screen, or a wake-up that may be a mistaken tap (it offers Undo instead). */
@@ -3443,8 +3425,7 @@ async function postComment(form, el, params, errEl) {
 // since the member last opened their thread (GET /comments/unread; the rule, with "never
 // your own" and "never an ended consultant's", is in services/unread_comments.py). Each
 // thread links to its sleep or to the general notes; opening a thread marks it read.
-// Threads listed in the badge; the rest are counted in "and n more".
-const UNREAD_SHOWN = 3;
+// Threads listed in the badge: UNREAD_SHOWN (tuning.js); the rest are counted in "and n more".
 const UNREAD_BADGES = ["unread-main", "unread-log"];
 
 /** The badge's HTML for GET /comments/unread's answer, or "" when nothing is new. */
@@ -3681,7 +3662,7 @@ function onDeleteManual() {
 // log is skipped and marked "Duplicate, skipped". The times are on the baby's clock, like
 // the Add sheet (#12): fromBabyInput() turns each into an instant, DST nights included.
 
-/** The most rows one save may carry: BULK_MAX_ROWS in schemas.py (tests keep them equal). */
+/** The most rows one save may carry: BULK_MAX_ROWS in tuning.py (tests keep them equal). */
 const BULK_MAX_ROWS = 200;
 /** A sleep longer than this (minutes) is questioned before sending, on Add several and on the
  *  Add / Edit sheet (#236): "14:30 → 14:15" typed for 15:15 would otherwise become a 23 h 45 min

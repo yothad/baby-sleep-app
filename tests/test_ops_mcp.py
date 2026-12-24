@@ -137,7 +137,7 @@ def test_no_write_tool_is_on_the_list() -> None:
         assert "list_environment_variables" not in tools
 
 
-def test_cli_refuses_a_write_tool_and_bad_json(run_cli) -> None:  # type: ignore[no-untyped-def]
+def test_cli_refuses_a_write_tool_and_bad_json(run_cli) -> None:
     r = run_cli("mcp-call", "render", "trigger_deploy", "{}")
     assert r.exit_code == 1
     assert "not on the read-only list" in r.output

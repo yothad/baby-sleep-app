@@ -36,8 +36,8 @@ def test_mistap_minute_matches_the_server() -> None:
     """The toast chooses "remove" vs "reopen" with the same minute the server enforces."""
     from baby_sleep.services.sleep import MISTAP_MAX
 
-    js = static_text("app.js")
-    m = re.search(r"^const MISTAP_MINUTES = (\d+);", js, flags=re.M)
+    js = static_text("tuning.js")  # app.js imports it from there (#152)
+    m = re.search(r"^export const MISTAP_MINUTES = (\d+);", js, flags=re.M)
     assert m and int(m.group(1)) * 60 == MISTAP_MAX.total_seconds()
 
 

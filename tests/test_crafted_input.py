@@ -281,7 +281,7 @@ def _request_text_fields() -> list[tuple[str, Any]]:
             todo += _models_in(field.annotation)
             if _mentions_str(field.annotation):
                 # The field's type plus its Field(...) constraints, as Pydantic checks them.
-                kind = field.annotation
+                kind: Any = field.annotation
                 if field.metadata:
                     kind = typing.Annotated[(kind, *field.metadata)]
                 found.append((f"{model.__name__}.{name}", kind))

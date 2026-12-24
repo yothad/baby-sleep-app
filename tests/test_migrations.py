@@ -56,7 +56,7 @@ def _alembic(url: str) -> Config:
     alembic.ini's logging setup, which would take over pytest's logging."""
     cfg = Config()
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.cmd_opts = type("Opts", (), {"x": [f"url={url}"]})()  # type: ignore[assignment]
+    cfg.cmd_opts = type("Opts", (), {"x": [f"url={url}"]})()
     return cfg
 
 
@@ -604,9 +604,10 @@ def test_comments_seen_at_has_a_database_default(db_url: str) -> None:
 
         def seen_at(member_id: uuid.UUID) -> datetime:
             with engine.connect() as c:
-                return c.execute(
+                seen: datetime = c.execute(
                     select(members.c.comments_seen_at).where(members.c.id == member_id)
                 ).scalar_one()
+                return seen
 
         def nullable() -> bool:
             cols = {c["name"]: c for c in inspect(engine).get_columns("baby_members")}

@@ -125,7 +125,8 @@ src/baby_sleep/
   timezones.py       which baby timezone names are accepted
   tuning.py          fixed values that may need tuning (token clock leeway, auto-stop limits,
                      when the app asks about the log, night/nap and week-comparison
-                     numbers, row and note limits, free-tier limits)
+                     numbers, row and note limits, free-tier limits; the phone app's
+                     own values are in static/tuning.js)
   routers/           HTTP endpoints (me, babies + members + invitations, sleep, questions
                      about the log, comments, stats, chat)
   services/          business logic: family rules, sleep log (one or several at once),
@@ -143,6 +144,7 @@ src/baby_sleep/
   chat/ rag/ llm/ …  the chatbot (Track B, docs/DEVELOPMENT.md §2)
   static/            the PWA: index.html, app.js, i18n.js, styles.css, sw.js, manifest,
                      trends.js (trends charts), summary.js (weekly summary page),
+                     tuning.js (the app's waits and timeouts that may need tuning),
                      locales/, icons, vendor/ (bundled supabase-js)
 migrations/          Alembic
 grafana/dashboards/  the project dashboards' JSON files (copied to Grafana, #376)

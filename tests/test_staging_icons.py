@@ -10,7 +10,7 @@ from baby_sleep.main import ICON_FILES, STATIC_DIR, create_app
 
 
 def _client(variant: str) -> TestClient:
-    return TestClient(create_app(Settings(app_variant=variant)))  # type: ignore[arg-type]
+    return TestClient(create_app(Settings(app_variant=variant)))
 
 
 def _icon_bytes(*parts: str) -> bytes:

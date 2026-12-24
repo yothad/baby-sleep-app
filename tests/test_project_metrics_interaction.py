@@ -401,10 +401,10 @@ def test_a_row_whose_counts_of_people_contradict_each_other_is_refused() -> None
     fine = {"day": TODAY, "environment": "prod", "new_signups": 0, "active_people": 1,
             "active_people_7d": 2, "sleeps_logged": 3, "comments_written": 0,
             "chat_questions": 1, "chat_askers": 1}  # fmt: skip
-    InteractionRow(**fine)  # type: ignore[arg-type]
+    InteractionRow(**fine)
     for wrong in ({"chat_askers": 2}, {"active_people_7d": 0}, {"sleeps_logged": -1}):
         with pytest.raises(ValueError):
-            InteractionRow(**{**fine, **wrong})  # type: ignore[arg-type]
+            InteractionRow(**{**fine, **wrong})
 
 
 # ---------- the collector: stored rows ----------
@@ -1263,12 +1263,12 @@ def test_the_counts_sql_gives_no_right_on_any_table() -> None:
         assert selected not in body
     # The full files keep #382's table grants and nothing else (the removal covers all).
     for environment in ("prod", "dev"):
-        full = READER_SQL[environment].read_text()  # type: ignore[index]
+        full = READER_SQL[environment].read_text()
         tables = {t for t, _ in SLICE_4_COLUMNS[environment]}
         assert {
             g.split(" ON public.")[1].split()[0] for g in run_lines(full, "GRANT SELECT")
         } == tables
-        removal = READER_REMOVE_SQL[environment].read_text()  # type: ignore[index]
+        removal = READER_REMOVE_SQL[environment].read_text()
         assert f"DROP SCHEMA IF EXISTS {COUNTS_SCHEMA};" in removal
         for function in ("version()", "interaction_daily(date, date)", "chat_answers(date, date)"):
             assert f"DROP FUNCTION IF EXISTS {COUNTS_SCHEMA}.{function};" in removal

@@ -12,6 +12,9 @@ between staging and production stay in ``config.py`` (environment variables).
 Some values are also importable under their old names from the module that uses them
 (``services/usage.py``, ``sleepstats/rules.py``, ``schemas.py``, ``services/sleep_import.py``),
 so code and tests that import them from there keep working (#152). They are defined only here.
+
+The phone app's own values (its timeouts, retry waits, how long a toast stays...) live in
+``static/tuning.js``, with the same kind of comments: the app can't import Python (#152).
 """
 
 from datetime import time
