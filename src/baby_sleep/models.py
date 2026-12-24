@@ -161,6 +161,21 @@ def _tag_column_type(enum_cls: type[enum.StrEnum], name: str, length: int = 16) 
     )
 
 
+class BabySex(enum.StrEnum):
+    """A baby's sex, as a parent answered it (#455). NULL = not answered."""
+
+    GIRL = "girl"
+    BOY = "boy"
+
+
+class BabyMilk(enum.StrEnum):
+    """How a baby is fed milk, as a parent answered it (#455). NULL = not answered."""
+
+    BREAST = "breast"
+    BOTTLE = "bottle"
+    BOTH = "both"
+
+
 class EndReason(enum.StrEnum):
     """How a sleep ended (#29). NULL while the sleep is still open."""
 
@@ -217,6 +232,20 @@ class Baby(TimestampMixin, Base):
     # (and their old data deleted) by `baby-sleep demo-refresh`; leave them out of any
     # analysis of real families' data. The server default fills existing rows with false.
     is_demo: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Baby details (#455), all optional, NULL = not answered. Parents set them on "Add a
+    # baby" or the Family screen (services/baby_details.py); consultants only read them.
+    # They live on this row so they go with it (no second table holds them). Short text with
+    # a CHECK, not native Postgres enums, as for the sleep tags (_tag_column_type).
+    sex: Mapped[BabySex | None] = mapped_column(_tag_column_type(BabySex, "baby_sex", 8))
+    milk: Mapped[BabyMilk | None] = mapped_column(_tag_column_type(BabyMilk, "baby_milk", 8))
+    solids: Mapped[bool | None]  # started solids: True yes, False no
+    # Free text, trimmed, at most tuning.BABY_DETAILS_NOTE_MAX characters. Personal data:
+    # never logged and kept out of Sentry (services/private_events.py).
+    details_note: Mapped[str | None] = mapped_column(String(500))
+    # When a parent last saved the answers (even all blank), or NULL if nobody has: slice 2's
+    # pop-up asks only about babies where this is NULL. A baby added with the new "Add a baby"
+    # form has it set from the start; one added by a consultant, or before #455, doesn't.
+    details_saved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     members: Mapped[list["BabyMember"]] = relationship(
         back_populates="baby", cascade="all, delete-orphan"

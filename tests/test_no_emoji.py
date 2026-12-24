@@ -175,7 +175,7 @@ def test_more_rows_end_in_a_drawn_chevron() -> None:
     html = _without_comments("index.html")
     more = html.split('<section id="view-more"')[1].split("</section>")[0]
     rows = [inner for tag, inner in _buttons(more) if 'class="more-row' in tag]
-    assert len(rows) == 8
+    assert len(rows) == 9  # "Baby details" added by #455
     for row in rows:
         assert re.search(r'<svg class="more-chev icon-dir"[^>]*>', row), row
 

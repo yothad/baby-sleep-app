@@ -9,11 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 
 from baby_sleep.config import get_settings
-from baby_sleep.deps import DB, CurrentUser, MemberAccess, ReadAccess
+from baby_sleep.deps import DB, CurrentUser, MemberAccess, ReadAccess, WriteAccess
 from baby_sleep.models import BabyMember, Invitation, Role, User
 from baby_sleep.routers.me import baby_out
 from baby_sleep.schemas import (
     BabyCreate,
+    BabyDetailsIn,
+    BabyDetailsOut,
     BabyOut,
     InvitationCreate,
     InvitationOut,
@@ -22,6 +24,7 @@ from baby_sleep.schemas import (
     MemberUpdate,
 )
 from baby_sleep.services import family
+from baby_sleep.services.baby_details import BabyDetailsService, details_out
 from baby_sleep.services.invite_delivery import InviteMessage, InviteSender, get_invite_sender
 from baby_sleep.services.rate_limit import RateLimiter
 
@@ -70,10 +73,23 @@ def create_baby(db: DB, user: CurrentUser, body: BabyCreate) -> BabyOut:
             family.birth_date_to_dt(body.birth_date),
             body.timezone,
             body.access_until,
+            body.details,
         )
     except family.FamilyError as e:
         raise _http(e) from e
     return baby_out(baby, member)
+
+
+@router.get("/{baby_id}/details")
+def get_details(access: ReadAccess) -> BabyDetailsOut:
+    """The baby's four answers (#455): parents, and consultants while their access lasts."""
+    return details_out(access.baby)
+
+
+@router.put("/{baby_id}/details")
+def save_details(db: DB, access: WriteAccess, body: BabyDetailsIn) -> BabyDetailsOut:
+    """Replace the baby's four answers (parents only; ``null`` = not answered)."""
+    return details_out(BabyDetailsService(db).save(access.baby, body))
 
 
 @router.get("/{baby_id}/members")

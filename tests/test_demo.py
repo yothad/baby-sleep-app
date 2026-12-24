@@ -32,6 +32,7 @@ from baby_sleep.services import demo as demo_module
 from baby_sleep.services.demo import (
     DEMO_BABY,
     DEMO_CONSULTANT_EMAIL,
+    DEMO_DETAILS,
     DEMO_EMAIL,
     DemoError,
     DemoService,
@@ -131,6 +132,39 @@ def test_setup_marks_the_baby_as_demo_and_is_repeatable(db: Session, demo: Baby)
     assert roles == {(DEMO_EMAIL, Role.PARENT), (DEMO_CONSULTANT_EMAIL, Role.CONSULTANT)}
     consultant = db.scalar(select(User).where(User.email == DEMO_CONSULTANT_EMAIL))
     assert consultant is not None and consultant.account_type == AccountType.CONSULTANT
+
+
+def _details(baby: Baby) -> tuple[object, ...]:
+    return (baby.sex, baby.milk, baby.solids, baby.details_note)
+
+
+def test_setup_gives_the_demo_baby_its_details(db: Session, demo: Baby) -> None:
+    """The demo baby has all four answers (#455), synthetic, and counts as answered."""
+    assert _details(demo) == (
+        DEMO_DETAILS.sex,
+        DEMO_DETAILS.milk,
+        DEMO_DETAILS.solids,
+        DEMO_DETAILS.note,
+    )
+    assert None not in _details(demo)
+    assert demo.details_saved_at is not None
+
+
+def test_refresh_keeps_the_details_and_undoes_a_demo_change(db: Session, demo: Baby) -> None:
+    svc = DemoService(db, window_days=WINDOW)
+    svc.refresh(demo, now=_morning(2))
+    kept = _details(demo)
+    demo.sex, demo.details_note = None, "typed during a demo"  # someone showing the form
+    db.flush()
+    svc.refresh(demo, now=_morning(1))
+    assert _details(demo) == kept
+
+
+def test_refresh_leaves_a_real_babys_details_alone(
+    db: Session, demo: Baby, real_baby: Baby
+) -> None:
+    DemoService(db, window_days=WINDOW).refresh(demo, now=_morning(1))
+    assert _details(real_baby) == (None, None, None, None)
 
 
 def test_new_babies_are_not_demo(db: Session, real_baby: Baby) -> None:

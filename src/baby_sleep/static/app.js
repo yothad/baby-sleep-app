@@ -942,6 +942,43 @@ async function onAcceptInvite() {
 }
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
 
+// ---------------- baby details (#455) ----------------
+// Four optional answers per baby: sex, milk, started solids and a free note. The same fields
+// are on "Add a baby" and in the Family screen's "About {baby}" sheet. Every question can be
+// set back to "Not answered" (the empty option), which the server stores as null.
+/** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming). */
+const BABY_DETAILS_NOTE_MAX = 500;
+/** Each question's answers, in the order shown; the values are the API's. */
+const DETAIL_CHOICES = { sex: ["girl", "boy"], milk: ["breast", "bottle", "both"], solids: ["yes", "no"] };
+/** The four fields as HTML, in the app's language, for a form's container. */
+function detailsFieldsHtml() {
+  const select = (name) => `<label><span>${t(`details.${name}`)}</span><select name="${name}">`
+    + `<option value="">${t("details.notAnswered")}</option>`
+    + DETAIL_CHOICES[name].map((v) => `<option value="${v}">${t(`details.${name}.${v}`)}</option>`).join("")
+    + "</select></label>";
+  return select("sex") + select("milk") + select("solids")
+    + `<label><span>${t("details.note")}</span><textarea name="note" dir="auto" rows="3" maxlength="${BABY_DETAILS_NOTE_MAX}"></textarea>`
+    + `<span class="hint">${t("details.noteHint")}</span></label>`;
+}
+/** The request body from a form with detailsFieldsHtml()'s fields: all four keys, null for
+ *  "Not answered" (an empty note, or only spaces, too). */
+function detailsFromForm(f) {
+  const solids = f.elements.solids.value;
+  return {
+    sex: f.elements.sex.value || null,
+    milk: f.elements.milk.value || null,
+    solids: solids === "yes" ? true : solids === "no" ? false : null,
+    note: f.elements.note.value.trim() || null,
+  };
+}
+/** Puts the saved answers `d` (GET …/details) into the form's fields. */
+function fillDetailsForm(f, d) {
+  f.elements.sex.value = d.sex || "";
+  f.elements.milk.value = d.milk || "";
+  f.elements.solids.value = d.solids === true ? "yes" : d.solids === false ? "no" : "";
+  f.elements.note.value = d.note || "";
+}
+
 // ---------------- onboarding (parent) ----------------
 function openAddBaby() {
   show("add-baby");
@@ -949,13 +986,16 @@ function openAddBaby() {
   $("add-baby-back").hidden = !state.me?.babies.some((b) => b.has_access);
   $("add-baby-error").textContent = "";
   $("add-baby-form").birth_date.max = toDateInput(new Date());
+  $("add-baby-details").innerHTML = detailsFieldsHtml(); // in the language chosen now
 }
 async function onAddBaby(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]");
   busy(btn, true);
   try {
-    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    // The answers go with the baby, even all blank: that counts as answered (#455), so the
+    // pop-up for existing babies (slice 2) won't ask about this one.
+    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, details: detailsFromForm(f) } });
     f.reset(); store.set("babyId", baby.id);
     await route();
   } catch (e) { $("add-baby-error").textContent = e.message; }
@@ -4195,6 +4235,42 @@ async function renderFamily() {
   $("pending-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onRevoke(b.dataset.id)));
 }
 
+// ---------------- About {baby} (#455) ----------------
+/** More's "Baby details": the four answers in their sheet, loaded fresh each time. Parents
+ *  can change them and Save; an active consultant sees the same fields read-only (disabled),
+ *  with Close instead of Cancel and no Save. A failed load opens nothing and says why. */
+async function openDetails() {
+  const babyId = state.baby.id, btn = $("more-details");
+  let d;
+  busy(btn, true);
+  try { d = await api(babyPath("/details")); }
+  catch (e) { toast(e.message); return; }
+  finally { busy(btn, false); }
+  if (state.baby?.id !== babyId) return; // another baby was chosen meanwhile
+  const f = $("details-form"), parent = isParent();
+  $("details-title").textContent = t("details.title", { baby: isolate(state.baby.name) });
+  $("details-fields").innerHTML = detailsFieldsHtml();
+  fillDetailsForm(f, d);
+  for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
+  f.querySelector("button[type=submit]").hidden = !parent;
+  $("details-cancel").textContent = t(parent ? "common.cancel" : "common.close");
+  $("details-error").textContent = "";
+  $("details-dialog").showModal();
+}
+async function onSaveDetails(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  busy(btn, true); $("details-error").textContent = "";
+  try {
+    await api(babyPath("/details"), { method: "PUT", body: detailsFromForm(f) });
+    $("details-dialog").close();
+    toast(t("details.saved"));
+  } catch (e) {
+    // The sheet stays open with what was typed; offline, say that a connection is needed.
+    $("details-error").textContent = e.status === 0 ? t("details.err.offline") : e.message;
+  } finally { busy(btn, false); }
+}
+
 // ---------------- invite sheet ----------------
 /** Opens "Invite someone" (#318) over the Family sheet, or alone from the invite card, with
  *  `preselectRole` chosen when this person may invite it. `m`: the family's GET …/members
@@ -4571,6 +4647,9 @@ window.addEventListener("online", syncTaps); // waiting taps go as soon as the p
 $("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
+$("more-details").addEventListener("click", openDetails);
+$("details-form").addEventListener("submit", onSaveDetails);
+$("details-cancel").addEventListener("click", () => $("details-dialog").close());
 $("add-family-btn").addEventListener("click", openAddFamily);
 $("add-family-back").addEventListener("click", openClients);
 $("add-family-form").addEventListener("submit", onAddFamily);
