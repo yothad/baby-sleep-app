@@ -18,7 +18,7 @@ from baby_sleep.llm.provider import FakeProvider
 
 
 @pytest.fixture(scope="module")
-def world():  # type: ignore[no-untyped-def]
+def world():
     with tempfile.TemporaryDirectory() as tmp:
         w = World(str(Path(tmp) / "w.db"))
         yield w

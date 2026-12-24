@@ -13,7 +13,8 @@ from baby_sleep.models import Comment, SleepSession
 def _sleep(client, world) -> str:
     body = {"start_at": "2026-10-01T10:00:00+00:00", "end_at": "2026-10-01T11:00:00+00:00"}
     r = client.post(f"/api/babies/{world.baby_id}/sleep", json=body, headers=world.mom)
-    return r.json()["id"]
+    sleep_id: str = r.json()["id"]
+    return sleep_id
 
 
 def test_consultant_and_parents_comment_on_a_sleep(client, world):
@@ -109,7 +110,7 @@ def test_comment_on_a_sleep_deleted_mid_request_gets_404(
     sid = _sleep(client, world)
     real_get = Session.get
 
-    def get_then_delete(self, entity, ident, **kw):  # type: ignore[no-untyped-def]
+    def get_then_delete(self, entity, ident, **kw):
         found = real_get(self, entity, ident, **kw)
         if entity is SleepSession:
             with db_session_factory() as other:  # the other parent's request
@@ -141,7 +142,7 @@ def test_general_note_database_error_is_not_turned_into_sleep_404(
     no sleep to have vanished, so a database error on it is a real error, not "Sleep
     entry not found"."""
 
-    def failing_commit(self):  # type: ignore[no-untyped-def]
+    def failing_commit(self):
         raise IntegrityError("INSERT INTO comments", None, Exception("simulated"))
 
     monkeypatch.setattr(Session, "commit", failing_commit)

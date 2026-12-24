@@ -123,7 +123,7 @@ def test_production_shows_the_band_although_it_needs_review(client, world, db_se
     """Yotam, 10 Dec: in production now, with the file as it is (validated in #215). The
     test app is the production variant, with the real switch."""
     assert TYPICAL_RANGES_IN_PRODUCTION is True
-    client.app.dependency_overrides[get_now] = lambda: CLOCK  # type: ignore[attr-defined]
+    client.app.dependency_overrides[get_now] = lambda: CLOCK
     _set_birth(db_session_factory, world, _months_before(TODAY, 7))
     assert band_for(7).needs_review, "the band is still unreviewed in the file"
     r = _get(client, world)["range"]
@@ -137,7 +137,7 @@ def test_the_off_switch_hides_the_ranges_in_production(
     from baby_sleep.routers import stats
 
     monkeypatch.setattr(stats, "TYPICAL_RANGES_IN_PRODUCTION", False)
-    client.app.dependency_overrides[get_now] = lambda: CLOCK  # type: ignore[attr-defined]
+    client.app.dependency_overrides[get_now] = lambda: CLOCK
     _set_birth(db_session_factory, world, _months_before(TODAY, 7))
     assert _get(client, world) == {"age_months": 7, "range": None}
 

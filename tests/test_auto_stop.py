@@ -24,6 +24,7 @@ import threading
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -59,6 +60,7 @@ from baby_sleep.services.sleep import (
     stop_sleep,
     update_session,
 )
+from baby_sleep.sleepstats import store
 from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NO_AGE
 from tests.conftest import World, assert_stats_match_recompute
 from tests.helpers import born_months_before
@@ -428,7 +430,12 @@ def test_status_works_out_the_stop_time_once(
     _start(client, world, start)
     calls: list[int] = []
     real = auto_stop.auto_stop_at
-    monkeypatch.setattr(auto_stop, "auto_stop_at", lambda *a: (calls.append(1), real(*a))[1])
+
+    def counting(*a: Any) -> datetime:
+        calls.append(1)
+        return real(*a)
+
+    monkeypatch.setattr(auto_stop, "auto_stop_at", counting)
     status = client.get(f"{_base(world)}/status", headers=getattr(world, who)).json()
     assert len(calls) == times
     assert status["is_sleeping"] is not overdue
@@ -575,7 +582,8 @@ def test_a_consultants_card_can_tell_the_overdue_sleep_is_not_counted_yet(
 
 def _sleep_sheet_last_row(content: bytes) -> tuple[object, ...]:
     wb = load_workbook(io.BytesIO(content))
-    return list(wb["Sleep log"].iter_rows(values_only=True))[-1]
+    rows: list[tuple[object, ...]] = list(wb["Sleep log"].iter_rows(values_only=True))
+    return rows[-1]
 
 
 def test_a_consultants_export_shows_the_automatic_stop(
@@ -722,13 +730,14 @@ def test_two_readers_at_once_stop_it_once(
         return real_lock(db, sleep_id)
 
     rebuilds: list[int] = []
-    real_refresh = auto_stop.refresh_for_change
+    real_refresh = store.refresh_for_change
+
+    def counting_refresh(*a: Any) -> None:
+        rebuilds.append(1)
+        real_refresh(*a)
+
     monkeypatch.setattr(auto_stop, "_lock_open", lock_after_both_looked)
-    monkeypatch.setattr(
-        auto_stop,
-        "refresh_for_change",
-        lambda *a: (rebuilds.append(1), real_refresh(*a))[1],
-    )
+    monkeypatch.setattr(auto_stop, "refresh_for_change", counting_refresh)
     results: list[SleepSession | None] = []
     errors: list[BaseException] = []
 

@@ -27,8 +27,8 @@ class _ParentsOf(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = dict(attrs)
         label = " ".join(filter(None, [f"#{a['id']}" if a.get("id") else "", a.get("class")]))
-        if a.get("id"):
-            self.parents[a["id"]] = list(self.stack)
+        if element_id := a.get("id"):
+            self.parents[element_id] = list(self.stack)
         if tag not in self.VOID:
             self.stack.append(label)
 

@@ -18,12 +18,13 @@ RESERVED = "grandma@family.test"
 def _add_grandma(db_session_factory, baby_id: str) -> dict[str, str]:
     """A parent added by the CLI with a reserved-domain email; returns her auth headers."""
     with db_session_factory() as db:
-        u = User(auth_id=uuid.uuid4(), email=RESERVED, display_name="Grandma")
+        auth_id = uuid.uuid4()
+        u = User(auth_id=auth_id, email=RESERVED, display_name="Grandma")
         db.add(u)
         db.flush()
         db.add(BabyMember(baby_id=uuid.UUID(baby_id), user_id=u.id, role=Role.PARENT))
         db.commit()
-        return auth_headers(u.auth_id, RESERVED)
+        return auth_headers(auth_id, RESERVED)
 
 
 def _add_invitation(db_session_factory, baby_id: str) -> str:

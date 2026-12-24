@@ -18,7 +18,7 @@ from typing import Literal, Protocol
 import numpy as np
 from pydantic import BaseModel, Field
 
-from baby_sleep.llm.prompts import GROUNDED_ANSWER_VERSION, format_sources, grounded_system_prompt
+from baby_sleep.llm.prompts import GROUNDED_ANSWER_VERSION, GROUNDED_SYSTEM_PROMPT, format_sources
 from baby_sleep.llm.provider import LLMProvider, LLMResult, Message
 from baby_sleep.rag.documents import Language
 from baby_sleep.rag.embedding import Embedder, Vector
@@ -165,7 +165,7 @@ class RagAnswerer:
         if not hits:
             return Answer(text="", step="no_sources")
         messages = [
-            Message(role="system", content=grounded_system_prompt(q.language)),
+            Message(role="system", content=GROUNDED_SYSTEM_PROMPT),
             Message(
                 role="user", content=f"Sources:\n\n{format_sources(hits)}\n\nQuestion: {q.text}"
             ),

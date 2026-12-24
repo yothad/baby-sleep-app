@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -130,13 +131,20 @@ def test_the_same_writes_work_for_a_parent(
     assert r.status_code < 300 or r.status_code == 409, r.text
 
 
+def _methods(route: APIRoute) -> set[str]:
+    """The route's HTTP methods (typed as optional, but FastAPI fills them for every route)."""
+    assert route.methods is not None
+    return route.methods
+
+
 def test_every_sleep_write_route_is_for_parents_only() -> None:
     routes = [
         (path, r)
         for path, r in served_api_routes(create_app())
-        if path.startswith("/api/babies/{baby_id}/sleep") and r.methods - {"GET", "HEAD", "OPTIONS"}
+        if path.startswith("/api/babies/{baby_id}/sleep")
+        and _methods(r) - {"GET", "HEAD", "OPTIONS"}
     ]
-    checked = {(m, path) for path, r in routes for m in r.methods}
+    checked = {(m, path) for path, r in routes for m in _methods(r)}
     assert {
         ("POST", "/api/babies/{baby_id}/sleep/start"),
         ("POST", "/api/babies/{baby_id}/sleep/bulk"),
