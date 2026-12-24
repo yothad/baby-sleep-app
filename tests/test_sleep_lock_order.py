@@ -59,8 +59,10 @@ def events(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         # function (``auto_stop`` before #299) simply never records it.
         real = getattr(module, name, None)
 
-        def record(*args: Any, _real: Callable[..., Any] = real, **kwargs: Any) -> Any:
+        def record(*args: Any, _real: Callable[..., Any] | None = real, **kwargs: Any) -> Any:
             seen.append(label)
+            # Only reached when the module has the function, so ``_real`` is never None here.
+            assert _real is not None
             return _real(*args, **kwargs)
 
         monkeypatch.setattr(module, name, record, raising=False)
