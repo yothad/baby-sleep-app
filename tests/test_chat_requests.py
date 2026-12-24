@@ -543,7 +543,7 @@ def test_the_phone_stops_waiting_before_the_server_allows_a_retry() -> None:
     409, not from when the server started answering. A double answer is prevented by an
     answer never taking 3 minutes and, should one ever run longer, by its late finish()
     or fail() not overwriting the retry's row (#94, tests below)."""
-    js = static_text("app.js")
+    js = static_text("tuning.js")  # app.js imports these from there (#152)
     poll = re.search(r"const CHAT_ANSWERING_POLL_MS = (\d+);", js)
     wait = re.search(r"const CHAT_ANSWERING_MAX_WAIT_MS = (\d+);", js)
     assert poll and wait
