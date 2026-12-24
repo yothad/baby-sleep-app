@@ -3,8 +3,8 @@
 // Bump on EVERY change to a file in SHELL (or anything else under static/): a page that opens
 // from the saved copy takes all its files from it (#137), which is only safe because each version
 // saves a full, matching set at install and the old set is deleted at activate.
-const CACHE = "sleep-log-v104";
-const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/trends.js", "/nightmode.js", "/summary.js", "/tapqueue.js", "/todaybars.js", "/shared.js", "/locales/en.json", "/locales/he.json", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/vendor/supabase-2.117.3.js"];
+const CACHE = "sleep-log-v105";
+const SHELL = ["/", "/index.html", "/styles.css", "/app.js", "/i18n.js", "/trends.js", "/nightmode.js", "/summary.js", "/tapqueue.js", "/todaybars.js", "/shared.js", "/tuning.js", "/locales/en.json", "/locales/he.json", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png", "/vendor/supabase-2.117.3.js"];
 // The trends screen's chart library (#33, about 1 MB) is not in SHELL: most visits never open
 // that screen, and SHELL is downloaded again on every version. It is saved the first time the
 // screen opens, in a cache of its own that a new version keeps, so it works offline from then
@@ -30,6 +30,7 @@ self.addEventListener("activate", (e) => {
 // plan an idle server sleeps and takes up to about a minute to answer; without this the phone
 // showed nothing (not even the loading screen) for all that time. A server that is awake answers
 // well within this, so new versions still show up at once.
+// Tunable, but kept here rather than in tuning.js: this worker is one plain script (#152).
 const SHELL_WAIT_MS = 3000;
 const TIMED_OUT = Symbol("timed out");
 

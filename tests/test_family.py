@@ -1,6 +1,7 @@
 """Sign-up funnels A-D, invitations, members, and consultant access end dates."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -17,12 +18,13 @@ def token_from(link: str) -> str:
     return parse_qs(urlparse(link).query)["invite"][0]
 
 
-def add_baby(client, h, name="Gili", **extra) -> dict:
+def add_baby(client, h, name="Gili", **extra) -> dict[str, Any]:
     r = client.post(
         "/api/babies", json={"name": name, "birth_date": "2026-02-18", **extra}, headers=h
     )
     assert r.status_code == 201, r.text
-    return r.json()
+    baby: dict[str, Any] = r.json()
+    return baby
 
 
 def invite(client, h, baby_id, email, role="parent", **extra):

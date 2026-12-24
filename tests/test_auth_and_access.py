@@ -75,7 +75,8 @@ def frozen_clock(monkeypatch):
             return datetime.fromtimestamp(now, tz)
 
     monkeypatch.setattr(jwt.api_jwt, "datetime", FrozenDatetime)
-    monkeypatch.setattr(security.time, "time", lambda: float(now))
+    # security.py reads the clock as `time.time()`, so this freezes its clock too.
+    monkeypatch.setattr(time, "time", lambda: float(now))
     return now
 
 

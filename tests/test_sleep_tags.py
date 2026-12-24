@@ -8,6 +8,7 @@ reads them. Synthetic babies only.
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -37,7 +38,7 @@ def _add(client: TestClient, world: World, **tags: str | None) -> dict:  # type:
 def _log_row(client: TestClient, world: World, sleep_id: str, headers: dict[str, str]) -> dict:  # type: ignore[type-arg]
     r = client.get(_base(world), headers=headers)
     assert r.status_code == 200, r.text
-    return next(row for row in r.json() if row["id"] == sleep_id)  # type: ignore[no-any-return]
+    return next(row for row in r.json() if row["id"] == sleep_id)
 
 
 # ---------- setting ----------
@@ -220,15 +221,17 @@ def test_a_tag_only_edit_rebuilds_no_stats(
     """Each chip tap is a PATCH; it moves no time, so no stats row is rebuilt (review on #154).
     A time change still rebuilds them."""
     from baby_sleep.services import sleep as sleep_service
+    from baby_sleep.sleepstats import store
 
     s = _add(client, world)
     rebuilt: list[object] = []
-    real = sleep_service.refresh_for_change
-    monkeypatch.setattr(
-        sleep_service,
-        "refresh_for_change",
-        lambda *a, **kw: rebuilt.append(a) or real(*a, **kw),
-    )
+    real = store.refresh_for_change  # services/sleep.py imports it from here
+
+    def recording(*a: Any, **kw: Any) -> None:
+        rebuilt.append(a)
+        real(*a, **kw)
+
+    monkeypatch.setattr(sleep_service, "refresh_for_change", recording)
     url = f"{_base(world)}/{s['id']}"
     assert (
         client.patch(url, json={"fell_asleep_where": "crib"}, headers=world.mom).status_code == 200

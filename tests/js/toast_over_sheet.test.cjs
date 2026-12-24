@@ -28,14 +28,14 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-const { topLevel } = require("./helpers.cjs");
+const { topLevel, constLine } = require("./helpers.cjs");
 
 /** The start-up line that gives every sheet the close listener. */
 const WIRING = APP_JS.split("\n").filter((line) => line.includes('addEventListener("close", onSheetClose)'));
 assert.equal(WIRING.length, 1, "every dialog gets onSheetClose once, at start-up");
 
 const CODE = [
-  /^const UNDO_MS = .*;$/m.exec(APP_JS)[0],
+  constLine("UNDO_MS"), // in tuning.js since #152
   /^const when = .*;$/m.exec(APP_JS)[0],
   ...["toastHome", "toast", "onSheetClose", "saveWhen", "logChanged", "onWhenQuick"].map(topLevel),
   ...WIRING,
