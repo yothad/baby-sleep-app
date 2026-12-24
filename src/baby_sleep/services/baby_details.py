@@ -8,13 +8,18 @@ Who may do what is decided before this service runs: reading needs ``read_access
 
 Privacy: the note is a parent's free text about their child. Nothing here logs it, and it
 is kept out of Sentry (``services.private_events`` drops the request body and the frame
-variables of these requests; ``schemas.BabyDetailsIn`` also hides it from its repr).
+variables of these requests; ``schemas.BabyDetailsIn`` also hides it from its repr; and the
+engine leaves a failed statement's values out of the error message, ``db.make_engine``).
 """
 
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from baby_sleep.models import Baby, utcnow
 from baby_sleep.schemas import BabyDetailsIn, BabyDetailsOut
+
+# The columns one save writes, always all together (see ``BabyDetailsService.apply``).
+_SAVED_TOGETHER = ("sex", "milk", "solids", "details_note", "details_saved_at")
 
 
 def details_out(baby: Baby) -> BabyDetailsOut:
@@ -43,6 +48,11 @@ class BabyDetailsService:
         baby.solids = details.solids
         baby.details_note = details.note
         baby.details_saved_at = utcnow()
+        # SQLAlchemy's UPDATE leaves out a column whose value didn't change since the row was
+        # loaded. If the other parent saved in between, that column would keep their answer
+        # next to ours: a mix of two saves. Marking them all changed writes the whole set.
+        for column in _SAVED_TOGETHER:
+            flag_modified(baby, column)
 
     def save(self, baby: Baby, details: BabyDetailsIn) -> Baby:
         """Replace the baby's answers and commit. Two parents saving at once: each save is

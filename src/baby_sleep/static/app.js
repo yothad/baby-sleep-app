@@ -986,7 +986,10 @@ function openAddBaby() {
   $("add-baby-back").hidden = !state.me?.babies.some((b) => b.has_access);
   $("add-baby-error").textContent = "";
   $("add-baby-form").birth_date.max = toDateInput(new Date());
-  $("add-baby-details").innerHTML = detailsFieldsHtml(); // in the language chosen now
+  // Drawn again only when the language changed, so the answers stay after Back and
+  // "Add a baby" again, as the name and birth date do (QA on #466); a save clears all.
+  const fields = $("add-baby-details"), lang = document.documentElement.lang;
+  if (fields.dataset.lang !== lang) { fields.innerHTML = detailsFieldsHtml(); fields.dataset.lang = lang; }
 }
 async function onAddBaby(ev) {
   ev.preventDefault();
@@ -4236,9 +4239,13 @@ async function renderFamily() {
 }
 
 // ---------------- About {baby} (#455) ----------------
+/** Counts the openings of the sheet, so a save that answers late (slow connection) knows
+ *  whether the sheet it came from is still the one shown (QA on #466). */
+let detailsOpening = 0;
 /** More's "Baby details": the four answers in their sheet, loaded fresh each time. Parents
  *  can change them and Save; an active consultant sees the same fields read-only (disabled),
- *  with Close instead of Cancel and no Save. A failed load opens nothing and says why. */
+ *  with Close instead of Cancel, no Save and no "don't write names" hint (that's for the
+ *  parents who write). A failed load opens nothing and says why. */
 async function openDetails() {
   const babyId = state.baby.id, btn = $("more-details");
   let d;
@@ -4247,11 +4254,14 @@ async function openDetails() {
   catch (e) { toast(e.message); return; }
   finally { busy(btn, false); }
   if (state.baby?.id !== babyId) return; // another baby was chosen meanwhile
+  if ($("view-more").hidden) return; // another screen was opened while it loaded
+  detailsOpening += 1;
   const f = $("details-form"), parent = isParent();
   $("details-title").textContent = t("details.title", { baby: isolate(state.baby.name) });
   $("details-fields").innerHTML = detailsFieldsHtml();
   fillDetailsForm(f, d);
   for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
+  f.querySelector(".hint").hidden = !parent;
   f.querySelector("button[type=submit]").hidden = !parent;
   $("details-cancel").textContent = t(parent ? "common.cancel" : "common.close");
   $("details-error").textContent = "";
@@ -4259,15 +4269,20 @@ async function openDetails() {
 }
 async function onSaveDetails(ev) {
   ev.preventDefault();
-  const f = ev.target, btn = f.querySelector("button[type=submit]");
+  const f = ev.target, btn = f.querySelector("button[type=submit]"), opening = detailsOpening;
+  // Still the sheet this save came from? Not when it was closed (Cancel, back) or opened
+  // again while the save was on its way: then it's neither closed nor written into.
+  const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
   busy(btn, true); $("details-error").textContent = "";
   try {
     await api(babyPath("/details"), { method: "PUT", body: detailsFromForm(f) });
-    $("details-dialog").close();
+    if (sameSheet()) $("details-dialog").close();
     toast(t("details.saved"));
   } catch (e) {
     // The sheet stays open with what was typed; offline, say that a connection is needed.
-    $("details-error").textContent = e.status === 0 ? t("details.err.offline") : e.message;
+    // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
+    if (sameSheet()) $("details-error").textContent = e.status === 0 ? t("details.err.offline") : e.message;
+    else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
   } finally { busy(btn, false); }
 }
 

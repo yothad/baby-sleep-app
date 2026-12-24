@@ -4,12 +4,13 @@ baby" and in the "About {baby}" sheet (More, "Baby details").
 A parent adds a baby with the questions blank or answered; from More, parents see the
 saved answers in the sheet with Save, an active consultant sees them read-only without
 Save. Offline, Save says it needs a connection and keeps what was typed; the phone's back
-button (the dialog's cancel, Escape here) closes the sheet. English and Hebrew fit 360 px.
-Synthetic data only.
+button (the dialog's cancel, Escape here) closes the sheet. On a slow connection, an answer
+that comes after the sheet was closed or opened again neither closes it nor is lost silently.
+English and Hebrew fit 360 px. Synthetic data only.
 """
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 
 from tests.e2e.harness import App, Family, assert_fits, en, he, new_person
 
@@ -24,6 +25,33 @@ def _t(lang: str, key: str, **values: object) -> str:
 def _details(family: Family) -> dict[str, object]:
     got: dict[str, object] = family.api.get(f"/api/babies/{family.baby_id}/details")
     return got
+
+
+DETAILS_URL = "**/api/babies/*/details"
+
+
+def _hold(page: Page, method: str) -> list[Route]:
+    """Holds every ``method`` request to the details URL (a slow connection) until the
+    test answers it; the list fills as they come."""
+    held: list[Route] = []
+
+    def handle(route: Route) -> None:
+        if route.request.method == method:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(DETAILS_URL, handle)
+    return held
+
+
+def _wait_for(page: Page, held: list[Route], count: int = 1) -> None:
+    """Waits until ``count`` requests are held (the browser's events run meanwhile)."""
+    for _ in range(100):
+        if len(held) >= count:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"expected {count} held request(s), got {len(held)}")
 
 
 def _open_about(page: Page) -> None:
@@ -171,7 +199,76 @@ def test_an_active_consultant_sees_the_answers_read_only(app: App, lang: str) ->
     expect(form.locator("textarea[name=note]")).to_have_value("A synthetic note.")
     expect(form.locator("textarea[name=note]")).to_be_disabled()
     expect(form.locator("button[type=submit]")).to_be_hidden()
+    expect(form.locator(".hint")).to_be_hidden()  # "don't write names" is for parents
     expect(page.locator("#details-cancel")).to_have_text(_t(lang, "common.close"))
     assert_fits(page, "#details-form", f"about the baby, consultant ({lang})")
     page.click("#details-cancel")
     expect(page.locator("#details-dialog")).to_be_hidden()
+
+
+def test_a_save_that_fails_after_cancel_says_so(app: App) -> None:
+    family = app.new_family("Lior")
+    page = app.open(family.parent)
+    _open_about(page)
+    expect(page.locator("#details-form .hint")).to_be_visible()  # parents see the hint
+    page.fill("#details-form textarea[name=note]", "Lost on a slow line")
+    held = _hold(page, "PUT")
+    page.click("#details-form button[type=submit]")
+    _wait_for(page, held)
+    page.click("#details-cancel")
+    held[0].fulfill(status=500, json={"detail": "Something went wrong"})
+    expect(page.locator("#toast")).to_contain_text(en("details.err.notSaved"))
+    expect(page.locator("#details-dialog")).to_be_hidden()
+    assert _details(family)["note"] is None
+
+
+def test_an_older_save_does_not_close_a_reopened_sheet(app: App) -> None:
+    family = app.new_family("Lior")
+    page = app.open(family.parent)
+    _open_about(page)
+    page.select_option("#details-form select[name=sex]", "girl")
+    held = _hold(page, "PUT")
+    page.click("#details-form button[type=submit]")
+    _wait_for(page, held)
+    page.click("#details-cancel")
+    page.click("#more-details")
+    expect(page.locator("#details-dialog")).to_be_visible()
+    page.fill("#details-form textarea[name=note]", "Typed in the new sheet")
+    held[0].continue_()  # the first save arrives now
+    expect(page.locator("#toast")).to_contain_text(en("details.saved"))
+    expect(page.locator("#details-dialog")).to_be_visible()
+    expect(page.locator("#details-form textarea[name=note]")).to_have_value(
+        "Typed in the new sheet"
+    )
+    assert _details(family)["sex"] == "girl"
+
+
+def test_a_slow_load_does_not_open_the_sheet_over_another_screen(app: App) -> None:
+    family = app.new_family("Lior")
+    page = app.open(family.parent)
+    page.click("#tab-more")
+    held = _hold(page, "GET")
+    page.click("#more-details")
+    _wait_for(page, held)
+    page.click("#tab-today")
+    expect(page.locator("#view-main")).to_be_visible()
+    held[0].continue_()
+    page.wait_for_timeout(300)  # the answer has come and been handled
+    expect(page.locator("#details-dialog")).to_be_hidden()
+
+
+def test_add_a_baby_back_and_again_keeps_the_answers(app: App) -> None:
+    family = app.new_family("Lior")
+    page = app.open(family.parent)
+    page.click("#tab-more")
+    page.click("#more-add-baby")
+    form = page.locator("#add-baby-form")
+    form.locator("input[name=name]").fill("Second")
+    form.locator("select[name=milk]").select_option("bottle")
+    form.locator("textarea[name=note]").fill("Kept after Back")
+    page.click("#add-baby-back")
+    expect(page.locator("#view-more")).to_be_visible()
+    page.click("#more-add-baby")
+    expect(form.locator("input[name=name]")).to_have_value("Second")
+    expect(form.locator("select[name=milk]")).to_have_value("bottle")
+    expect(form.locator("textarea[name=note]")).to_have_value("Kept after Back")

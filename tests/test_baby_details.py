@@ -17,10 +17,13 @@ import pytest
 import sentry_sdk
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep import tuning
+from baby_sleep.db import make_engine
 from baby_sleep.models import Baby, BabyMember
+from baby_sleep.schemas import BabyDetailsIn
 from baby_sleep.services import baby_details
 from baby_sleep.services.private_events import carries_private_text, drop_private_text
 from tests.conftest import World
@@ -299,6 +302,31 @@ def test_two_parents_saving_at_once_last_save_wins(
     assert {k: got[k] for k in first} in (first, second)
 
 
+def test_a_save_writes_all_four_even_the_unchanged_ones(
+    world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """The race above, step by step: dad's screen loaded the row before mom saved. His save
+    must write every answer, also those equal to what he loaded (solids still not answered),
+    or mom's solids would stay next to dad's other answers: a mix of the two."""
+    baby_id = uuid.UUID(world.baby_id)
+    with db_session_factory() as dad_db:
+        dads_baby = dad_db.get(Baby, baby_id)  # loaded before mom saves
+        assert dads_baby is not None
+        with db_session_factory() as mom_db:
+            moms_baby = mom_db.get(Baby, baby_id)
+            assert moms_baby is not None
+            baby_details.BabyDetailsService(mom_db).save(moms_baby, BabyDetailsIn(**ANSWERS))
+        dads = {**NOT_ANSWERED, "sex": "boy", "milk": "bottle", "note": "from dad"}
+        baby_details.BabyDetailsService(dad_db).save(dads_baby, BabyDetailsIn(**dads))
+    saved = _baby(db_session_factory, world.baby_id)
+    assert (saved.sex, saved.milk, saved.solids, saved.details_note) == (
+        "boy",
+        "bottle",
+        None,
+        "from dad",
+    )
+
+
 # ---------- the note stays out of logs and Sentry ----------
 
 
@@ -333,6 +361,50 @@ def test_the_note_is_not_in_a_sentry_event(
     sentry_sdk.flush()
     text = sentry.text()
     assert text.count("database hiccup") >= 2  # both events were sent
+    assert "PRIVATE-NOTE" not in text
+
+
+def test_the_engine_hides_statement_parameters() -> None:
+    """SQLAlchemy writes a failed statement's parameters into the error message, which
+    Sentry and the server log keep; the engine must leave them out."""
+    assert make_engine("sqlite://").hide_parameters
+
+
+def test_a_database_error_does_not_carry_the_note(
+    sentry: Any,
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+) -> None:
+    """Given a parent saving the note PRIVATE, when the database refuses the UPDATE of
+    ``babies`` with a real driver error, then the answer is 500, a Sentry event is sent, and
+    PRIVATE is in neither that event nor the text of the error that was raised."""
+    engine = db_session_factory.kw["bind"]
+    raised: list[BaseException] = []
+
+    def refuse_update(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        if statement.lstrip().upper().startswith("UPDATE BABIES"):
+            # The driver's own error class, so SQLAlchemy wraps it as it would a real one.
+            raise engine.dialect.loaded_dbapi.OperationalError("connection dropped")
+
+    def keep_error(context: Any) -> None:
+        raised.append(context.sqlalchemy_exception)
+
+    event.listen(engine, "before_cursor_execute", refuse_update)
+    event.listen(engine, "handle_error", keep_error)
+    app: FastAPI = client.app  # type: ignore[assignment]
+    try:
+        with TestClient(app, raise_server_exceptions=False) as c:
+            answer = c.put(_url(world), headers=world.mom, json={**ANSWERS, "note": PRIVATE})
+    finally:
+        event.remove(engine, "before_cursor_execute", refuse_update)
+        event.remove(engine, "handle_error", keep_error)
+    assert answer.status_code == 500
+    assert raised  # the database error really happened
+    assert all("PRIVATE-NOTE" not in str(e) for e in raised)
+    sentry_sdk.flush()
+    text = sentry.text()
+    assert "OperationalError" in text  # the event was sent
     assert "PRIVATE-NOTE" not in text
 
 

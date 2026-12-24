@@ -498,6 +498,7 @@
   "details.noteHint": "The sleep assistant reads this to answer you. Please don't write names.",
   "details.saved": "Saved",
   "details.err.offline": "Not saved: this needs a connection. What you typed is still here.",
+  "details.err.notSaved": "Baby details weren't saved.",
   "until.title": "Consultant access",
   "until.selfText": "Until when you can see this family's log. The parents can change this too.",
   "until.otherText": "Until when {name} can see {baby}'s log.",

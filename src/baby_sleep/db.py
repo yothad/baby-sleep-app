@@ -11,12 +11,19 @@ from baby_sleep.config import get_settings
 
 
 def make_engine(url: str) -> Engine:
+    """The app's engine for ``url`` (SQLite locally, Postgres in production).
+
+    ``hide_parameters=True`` on both: by default SQLAlchemy writes a failed statement's
+    values into the error message ("[parameters: ...]"), and that message reaches Sentry
+    and the server log. The values can be a parent's free text (the baby details note,
+    sleep notes, comments, chat), so they are left out; the error type and SQL stay (#455).
+    """
     if url.startswith("sqlite"):
         # Make sure the folder for a file-based SQLite DB exists.
         db_path = url.split("///", 1)[-1]
         if db_path and db_path != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        engine = create_engine(url, connect_args={"check_same_thread": False})
+        engine = create_engine(url, hide_parameters=True, connect_args={"check_same_thread": False})
 
         @event.listens_for(engine, "connect")
         def _sqlite_pragmas(dbapi_conn, _record):  # type: ignore[no-untyped-def]
@@ -27,6 +34,7 @@ def make_engine(url: str) -> Engine:
         return engine
     return create_engine(
         url,
+        hide_parameters=True,  # see the docstring: no parent text in error messages
         pool_pre_ping=True,  # survive connections dropped by the hosted DB / pooler
         pool_recycle=300,
         pool_size=3,
