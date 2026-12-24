@@ -447,7 +447,7 @@ def _delete_locked(db: Session, session: SleepSession) -> None:
 # A sleep this short is a mistaken tap (#76): SLEEP then WAKE UP a second later. Only such a
 # sleep may be removed by the toast's Undo; deleting any other goes through the log's
 # confirmation (#18). The app offers Undo with the same minute (MISTAP_MINUTES in
-# static/app.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
+# static/tuning.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
 MISTAP_MAX = timedelta(minutes=1)
 
 

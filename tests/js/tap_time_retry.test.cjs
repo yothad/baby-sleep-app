@@ -79,7 +79,7 @@ const CODE = [
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
     "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "TAP_REFUSAL_KEYS", "when",
-    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync",
+    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "SYNC_RETRY_MAX_MS", "sync",
     // The questions about the log (#30), for a question that arrives after a tap (#194).
     "ALREADY_ANSWERED", "promptKey", "promptPath"].map(constLine),
   constDecl("BULK_PROBLEM_KEYS"),
