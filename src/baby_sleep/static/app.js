@@ -2821,8 +2821,30 @@ function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
  *  left to right with "?" at its end also in Hebrew, and a Hebrew one right to left (#44).
  *  A "not sent" line added later (markChatFailed) sits outside the text, in the app's language. */
 function chatBubble(m) {
-  const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
-  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(m.content)}</div></div>`;
+  const fallback = m.role === "assistant" && m.kind === "fallback";
+  const kind = m.kind === "emergency" ? " emergency" : fallback ? " fallback" : "";
+  const cls = m.role === "user" ? "user" : `assistant${kind}`;
+  // A "can't answer" reply (#294): the server's canned text is English and comes in two kinds
+  // (the assistant is unavailable / its numbers didn't match the log) that the screen can't
+  // tell apart, so it shows its own words, which fit both, in the app's language (option A).
+  const text = fallback ? t("chat.fallback") : m.content;
+  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(text)}</div></div>`;
+}
+/** Give the newest question a "Try again" button if its answer is a "can't answer" reply (#294),
+ * and take it away from any older one: only the newest question offers it. Called whenever the
+ * end of the chat changes (history loaded, an answer arrived). Try again asks the question as a
+ * new one (onChatSend gives it a new request id, as it isn't a "not sent" bubble): the failed
+ * turn is saved, so its own id would only bring the same reply back (#71). */
+function offerChatRetry(list) {
+  list.querySelectorAll(".chat-msg.can-retry").forEach((el) => {
+    el.classList.remove("can-retry");
+    el.querySelector(".chat-failed")?.remove();
+  });
+  const answer = list.lastElementChild, question = answer?.previousElementSibling;
+  if (!answer?.matches(".chat-msg.assistant.fallback") || !question?.matches(".chat-msg.user")) return;
+  question.classList.add("can-retry");
+  question.dataset.text = question.querySelector(".chat-text").textContent;
+  question.insertAdjacentHTML("beforeend", `<span class="chat-failed"><button type="button" class="chat-retry">${t("chat.retry")}</button></span>`);
 }
 /** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
  * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
@@ -2869,6 +2891,7 @@ async function openChat() {
   // Messages already on screen, so a failed send can tell a new saved question from old ones.
   state.chatIds = new Set(rows.map((r) => r.id));
   list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
+  offerChatRetry(list);
   busy(btn, false);
   scrollChatToEnd();
 }
@@ -2988,6 +3011,7 @@ function showLateChatTurn(turn, babyId) {
     state.chatIds.add(turn.answer.id);
     list.insertAdjacentHTML("beforeend", chatBubble(turn.answer));
   }
+  offerChatRetry(list);
   scrollChatToEnd();
 }
 
@@ -3018,6 +3042,7 @@ async function onChatSend(ev) {
   list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing">${t("chat.typing")}</div>`);
   // Kept as an element, not looked up by id later: a newer visit has its own "typing" bubble.
   const typing = list.lastElementChild;
+  offerChatRetry(list); // an older question's Try again goes: this one is now the newest
   scrollChatToEnd();
   form.message.value = "";
   try {
@@ -3030,6 +3055,7 @@ async function onChatSend(ev) {
     chat.ids?.add(turn.question.id);
     if (turn.answer) { chat.ids?.add(turn.answer.id); typing.outerHTML = chatBubble(turn.answer); }
     else typing.remove();
+    offerChatRetry(list);
   } catch (e) {
     // The parent has left this visit: the error line and the text box now belong to another
     // chat (maybe another baby's), so say nothing and never put the question back (#102).
@@ -3040,9 +3066,10 @@ async function onChatSend(ev) {
     form.message.value = text;
   } finally { if (!over()) { busy(btn, false); scrollChatToEnd(); } }
 }
-/** "Try again" on a failed question: send its text again. */
+/** "Try again" on a question that wasn't sent, or that got a "can't answer" reply (#294): send
+ * its text again. */
 function onChatListClick(ev) {
-  const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed");
+  const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed, .chat-msg.can-retry");
   const form = $("chat-form");
   if (!bubble || form.querySelector("button").disabled) return;
   form.message.value = bubble.dataset.text;

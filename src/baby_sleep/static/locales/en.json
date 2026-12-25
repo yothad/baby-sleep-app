@@ -530,6 +530,7 @@
   "chat.typing": "Thinking…",
   "chat.notSent": "Not sent",
   "chat.retry": "Try again",
+  "chat.fallback": "I couldn't answer that right now. Try again, or ask it in a different way.",
   "chat.err.limit": "You've reached today's question limit. Please try again tomorrow.",
   "chat.err.stillAnswering": "Still working on your answer. Please tap Try again in a moment.",
   "trends.title": "Trends",

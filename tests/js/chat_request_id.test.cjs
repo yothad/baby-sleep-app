@@ -95,6 +95,7 @@ function sandbox({ crypto, respond, clock }) {
     babyPath: (p) => `/api/babies/b1${p}`,
     chatBubble: (m) => `<div class="chat-msg ${m.role}">${m.content}</div>`,
     scrollChatToEnd: () => {},
+    offerChatRetry: () => {}, // the "can't answer" Try again (#294): e2e/test_chat_fallback.py
     $: (id) => (id === "chat-list" ? list : id === "chat-error" ? error : list.children.find((c) => c.id === id) || null),
     Date: clock ? { now: () => clock.now } : Date, Promise, JSON, Set, Error, Boolean,
   };
