@@ -180,7 +180,7 @@ def _invitation_for(app: App, person: Person) -> str:
         f"/api/babies/{inviting.baby_id}/invitations",
         json={"email": person.email, "role": "parent"},
     )
-    [token] = parse_qs(urlparse(invite["link"]).query)["invite"]
+    [token] = parse_qs(urlparse(str(invite["link"])).query)["invite"]
     return token
 
 
