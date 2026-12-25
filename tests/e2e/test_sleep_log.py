@@ -139,3 +139,34 @@ def test_edit_a_sleep_from_the_log(app: App) -> None:
     expect(page.locator(f'.entry[data-id="{sleep["id"]}"] .dur')).to_contain_text(
         en("dur.hm", h=1, m=30)
     )
+
+
+def test_emptying_the_note_in_edit_clears_it(app: App) -> None:
+    """Edit a sleep with a note, empty the Notes field, Save: the note is gone, in the log
+    row and on the server (#271; the sheet sends ``null`` and the server used to keep it)."""
+    family = app.new_family()
+    day = days_ago_at(3, 0)
+    start, end = day + timedelta(hours=9), day + timedelta(hours=10)
+    body = {"start_at": start.isoformat(), "end_at": end.isoformat(), "notes": "fussy"}
+    sleep = family.api.post(f"/api/babies/{family.baby_id}/sleep", json=body)
+    page = app.open(family.parent)
+
+    page.click("#log-btn")
+    show_log_day(page, start)
+    row = page.locator(f'.entry[data-id="{sleep["id"]}"]')
+    expect(row.locator(".meta")).to_contain_text("fussy")
+    row.click()
+    page.click("#sleep-edit")
+    notes = page.locator("#manual-form textarea[name=notes]")
+    expect(notes).to_have_value("fussy")
+    notes.fill("")
+    page.click("#manual-form button[type=submit]")
+    expect(page.locator("#manual-dialog")).to_be_hidden()
+    expect(page.locator("#toast")).to_have_text(en("manual.updated"))
+
+    [saved] = family.api.sleeps(family.baby_id)
+    assert saved["notes"] is None
+    assert (_when(saved["start_at"]), _when(saved["end_at"])) == (start, end)
+    # The row has no note: no second line at all (no tags, not part of a night, not auto).
+    expect(row).to_be_visible()
+    expect(row.locator(".meta")).to_have_count(0)

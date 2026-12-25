@@ -439,9 +439,25 @@ class SleepManualCreate(SleepTags):
 
 
 class SleepUpdate(SleepTags):
+    """Body of an edit (``PATCH …/sleep/{id}``): only the fields sent change.
+
+    ``notes`` works like the tags (#271): left out keeps the note; ``null``, ``""`` or only
+    spaces clear it; text replaces it. The edit sheet sends ``null`` for an emptied field.
+    """
+
     start_at: SleepTime | None = None
     end_at: SleepTime | None = None
     notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
+
+    def note_change(self) -> str | None:
+        """The note as ``update_session`` takes it: None = not sent (keep), ``""`` = clear.
+
+        ``model_fields_set`` tells "not sent" apart from an explicit ``null``, which the edit
+        sheet sends when the parent empties the field: that ``null`` becomes ``""`` (clear).
+        """
+        if "notes" not in self.model_fields_set:
+            return None
+        return self.notes or ""
 
 
 # The 409 for a new Supabase account whose email is on a row linked to another one (#289).
