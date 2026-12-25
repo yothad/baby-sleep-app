@@ -235,6 +235,9 @@
          hidden while offline or when a request failed. The bars are pictures of the line under
          them (aria-hidden); the line is the text. -->
     <div class="today-bars" id="today-bars" hidden>
+      <!-- The grid sits inside the box so the box can be a size container: with large text
+           (#356) the names go above the bars (styles.css). -->
+      <div class="today-bars-grid">
       <div class="bar-ticks-row" aria-hidden="true"><span></span><span class="bar-ticks" id="bar-ticks"></span><span></span></div>
       <div class="bar-row">
         <span class="bar-name" data-i18n="today.today">Today</span>
@@ -247,6 +250,7 @@
         <span class="bar-note"></span><!-- an empty Yesterday says "no naps" in the line below -->
       </div>
       <p class="yesterday-line" id="yesterday-line" hidden></p>
+      </div>
     </div>
 
     <div class="big-wrap">
