@@ -146,6 +146,20 @@
   <!-- ===== Parent onboarding: add your baby ===== -->
   <!-- The time zone is still taken from the phone without asking (no picker, as before #317).
        "Account" stays: it is a new parent's only way to log out or change the language. -->
+  <!-- "Which baby?" (#363): on opening the app with two or more babies and no remembered one
+       (after Log out, on a new phone). Rows filled by openPickBaby(), like More's list. -->
+  <section id="view-pick-baby" class="view start" hidden>
+    <header class="topbar">
+      <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
+      <button class="link account-open" data-i18n="nav.account">Account</button>
+    </header>
+    <div class="card-narrow start-body">
+      <h2 class="start-title" data-i18n="pickBaby.title">Which baby?</h2>
+      <p class="start-text" data-i18n="pickBaby.intro">You can switch baby any time on More.</p>
+      <div id="pick-baby-list" class="baby-list"></div>
+    </div>
+  </section>
+
   <section id="view-add-baby" class="view start" hidden>
     <header class="topbar">
       <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->

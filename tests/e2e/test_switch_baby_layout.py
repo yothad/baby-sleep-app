@@ -119,7 +119,7 @@ def test_big_button_moves_at_most_once_on_a_switch(app: App, lang: str, width: i
     _log_days(family, family.baby_id)
     other = _add_baby(family, "Synthetic Ben", logged=True)
 
-    page = app.open(family.parent, width=width, lang=lang)
+    page = app.open(family.parent, width=width, lang=lang, baby_id=family.baby_id)
     expect(page.locator("#today-bars")).to_be_visible()
     before, tops, after = _switch_and_sample(page, other)
 
@@ -138,7 +138,7 @@ def test_switch_to_a_baby_with_no_card_puts_the_button_where_it_belongs(app: App
     _log_days(family, family.baby_id)
     empty = _add_baby(family, "Synthetic Cal", logged=False)
 
-    page = app.open(family.parent)
+    page = app.open(family.parent, baby_id=family.baby_id)
     expect(page.locator("#today-bars")).to_be_visible()
     before, tops, after = _switch_and_sample(page, empty)
 

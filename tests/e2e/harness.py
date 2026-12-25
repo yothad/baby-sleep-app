@@ -430,11 +430,14 @@ class App:
         lang: str = "en",
         clock: bool = False,
         phone: bool = False,
+        baby_id: str | None = None,
     ) -> Page:
         """A phone-sized page of the app, signed in as ``person`` (or signed out), loaded
         and past the loading screen. ``clock=True`` installs Playwright's fake clock (it
         runs on time until the test pauses it with ``page.clock.pause_at``). ``phone=True``
-        emulates a touch phone (a finger as the main pointer), for what differs on a phone."""
+        emulates a touch phone (a finger as the main pointer), for what differs on a phone.
+        ``baby_id``: the baby this phone remembers as the last one chosen, so a person with
+        two or more babies opens it at once instead of the "Which baby?" screen (#363)."""
         ctx = self.browser.new_context(
             viewport={"width": width, "height": height},
             has_touch=phone,
@@ -464,6 +467,8 @@ class App:
               if (s) localStorage.setItem("{SESSION_KEY}", JSON.stringify(s));
               localStorage.setItem("lang", "{lang}");
               localStorage.setItem("installHintDismissed", "1");
+              const babyId = {json.dumps(baby_id)};
+              if (babyId) localStorage.setItem("babyId", babyId);
             }}"""
         )
         page = ctx.new_page()

@@ -113,12 +113,15 @@ def test_the_baby_list_replaced_both_pickers() -> None:
     for text in (HTML, APP_JS):
         assert "baby-select" not in text
     assert "fillBabySelects" not in APP_JS
-    # One function fills the list (and the names in the top bars).
+    # One function fills the list (and the names in the top bars); since #476 it builds the
+    # rows with babyRows(), which the "Which baby?" screen shares.
     body = _function("fillBabyList")
     assert "has_access" in body
-    assert 'aria-current="true"' in body
-    assert 'dir="auto"' in body
-    assert "escapeHtml(b.name)" in body
+    assert "babyRows(" in body
+    rows = _function("babyRows")
+    assert 'aria-current="true"' in rows
+    assert 'dir="auto"' in rows
+    assert "escapeHtml(b.name)" in rows
 
 
 def test_top_lines_show_the_baby_and_notes_not_account() -> None:

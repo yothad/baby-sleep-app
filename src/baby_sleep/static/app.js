@@ -60,7 +60,7 @@ applyTheme();
 setInterval(applyTheme, 60_000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") applyTheme(); });
 
-const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
+const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "pick-baby", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary", "more"];
 // The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
 const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
@@ -694,11 +694,33 @@ async function route() {
   const usable = state.me.babies.filter((b) => b.has_access);
   if (isConsultantAccount()) return openClients();
   if (!usable.length) return openAddBaby();
-  const saved = store.get("babyId");
-  state.baby = usable.find((b) => b.id === saved) || usable[0];
+  const saved = usable.find((b) => b.id === store.get("babyId"));
+  // No baby remembered on this phone (Log out deletes it, a new phone never had it): with two
+  // or more babies, ask which one rather than guess (#363, Yotam's answer on PR #476).
+  if (!saved && usable.length > 1) return openPickBaby(usable);
+  openBaby(saved || usable[0]);
+}
+/** Open ``baby``'s Today, as the current baby (from route() or the "Which baby?" screen). */
+function openBaby(baby) {
+  state.baby = baby;
   fillBabyList();
   applyTheme(); // the baby's night, now that the baby is known
   openMain(); // Today, also for a consultant: read-only there (#309)
+}
+/** The "Which baby?" screen (#363): one row per baby with access, as on More's list but none
+ *  marked current. A tap opens that baby and remembers it, so the next opening skips this. */
+function openPickBaby(babies) {
+  state.baby = null;
+  applyTheme(); // no baby yet: the phone's own night, not a previous baby's
+  $("pick-baby-list").innerHTML = babyRows(babies, null);
+  show("pick-baby");
+}
+function onPickBabyClick(ev) {
+  const row = ev.target.closest(".baby-row");
+  const baby = row && state.me?.babies.find((b) => b.id === row.dataset.id);
+  if (!baby) return;
+  store.set("babyId", baby.id);
+  openBaby(baby);
 }
 
 /** Show which baby is current (#310): its name on Today's and the Log's top line and above
@@ -708,9 +730,13 @@ async function route() {
  *  Hebrew (#73). Replaces the two baby pickers. */
 function fillBabyList() {
   for (const id of ["today-baby", "log-baby", "more-baby-name"]) $(id).textContent = state.baby?.name ?? "";
-  const babies = state.me.babies.filter((b) => b.has_access);
-  $("baby-list").innerHTML = babies.map((b) => {
-    const current = b.id === state.baby?.id;
+  $("baby-list").innerHTML = babyRows(state.me.babies.filter((b) => b.has_access), state.baby?.id);
+}
+/** The buttons of a list of babies (More's list, the "Which baby?" screen): each name with its
+ *  age when the birth date is known; ``currentId``'s marked with aria-current and a tick. */
+function babyRows(babies, currentId) {
+  return babies.map((b) => {
+    const current = b.id === currentId;
     const age = b.birth_date ? `<span class="baby-age"> · ${babyAge(b.birth_date)}</span>` : "";
     const tick = current ? `<svg class="baby-tick" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>` : "";
     return `<button type="button" class="more-row baby-row" data-id="${b.id}"${current ? ' aria-current="true"' : ""}>`
@@ -3332,6 +3358,7 @@ function onSameTags() {
 function saveOfferedTags(changes) {
   const target = state.tagsFor;
   if (!target) return Promise.resolve();
+  const person = state.me?.id;
   $("tags-same").hidden = true;
   const groups = Object.keys(changes);
   const body = {};
@@ -3341,7 +3368,9 @@ function saveOfferedTags(changes) {
     try {
       await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body, timeoutMs: TAGS_SAVE_TIMEOUT_MS });
       Object.assign(target.saved, changes);
-      rememberSleepTags(target.babyId, changes);
+      // Not if the person logged out meanwhile (or is logging out): Log out has just deleted
+      // this baby's tags from the phone and nothing of theirs may come back (#363).
+      if (state.me?.id === person && !state.loggingOut) rememberSleepTags(target.babyId, changes);
     } catch { ok = false; }
     for (const group of groups) target.pending[group]--;
     if (ok || state.tagsFor !== target) return;
@@ -4408,6 +4437,7 @@ async function onMemberAction(act, id, me) {
     if (act === "leave") {
       $("family-dialog").close();
       toast(t("family.left", { baby: isolate(state.baby.name) }));
+      forgetBabyOnPhone(state.baby.id);
       store.del("babyId");
       return route();
     }
@@ -4606,15 +4636,38 @@ function forgetPhoneTaps(userId) {
   droppedTaps.forgetUser(userId);
   sync.forgets += 1; // a sync running now adds none of its refused taps back (syncTaps)
 }
-/** The Log out button, once confirmed: deletes this person's waiting taps and not-saved list
- *  from the phone (#261), then ends the session on Supabase and on this phone. Only a
- *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps the
- *  taps, so they sync after signing in again. */
+/** Delete what the phone keeps of ``me`` (the signed-in person, /api/me) on a deliberate Log
+ *  out, so the next person on a shared phone finds nothing of theirs (#261, #363): their
+ *  waiting taps and not-saved list, the invitation they opened and didn't accept (else the next
+ *  person to sign in would be offered it), the last baby chosen, and for each of their babies
+ *  the last sleep tags and the hidden invite card. These keys don't name a person, so a baby's
+ *  keys go only for the babies ``me`` belongs to: another family's stay. The phone's settings
+ *  (language, night mode, trends days, dashboard centre, install hint) are nobody's and stay. */
+function forgetPerson(me) {
+  forgetPhoneTaps(me.id);
+  store.del("pendingInvite");
+  store.del("babyId");
+  for (const baby of me.babies ?? []) forgetBabyOnPhone(baby.id);
+  // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
+  try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
+}
+/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time") and the
+ *  hidden invite card. On Log out for each of the person's babies, and on leaving a baby: once
+ *  left, the baby isn't in /api/me any more, so a later Log out wouldn't find these (#363). */
+function forgetBabyOnPhone(babyId) {
+  store.del(`sleepTags:${babyId}`);
+  store.del(`inviteCardDismissed:${babyId}`);
+}
+/** The Log out button, once confirmed: deletes this person's items from the phone (waiting
+ *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
+ *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps them,
+ *  so the taps sync after signing in again. */
 async function logOut() {
   // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
   state.loggingOut = true;
-  // Before signing out: the SIGNED_OUT handler forgets who was signed in.
-  if (state.me?.id) forgetPhoneTaps(state.me.id);
+  // Before signing out: the SIGNED_OUT handler forgets who was signed in, and the log-in
+  // screen it shows looks for an opened invitation.
+  if (state.me?.id) forgetPerson(state.me);
   try {
     const { error } = await state.sb.auth.signOut();
     // Offline with an expired access token, signOut() first tries to refresh it, fails, and
@@ -4703,6 +4756,7 @@ $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter
 $("tab-today").addEventListener("click", openMain); // the tabs (#309)
 $("tab-more").addEventListener("click", openMore); // the More screen (#310)
 $("baby-list").addEventListener("click", onBabyListClick);
+$("pick-baby-list").addEventListener("click", onPickBabyClick);
 $("more-add-baby").addEventListener("click", openAddBaby);
 $("add-baby-back").addEventListener("click", openMore);
 $("more-account").addEventListener("click", openAccount);
