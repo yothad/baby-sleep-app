@@ -273,6 +273,8 @@ test("headline: two ups make the large line; the rest is about the same", async 
   // In the server's order, with its sizes as sent.
   assert.equal(h.big, "night_sleep_min.up(48). wake_time.up(30).");
   assert.equal(h.small, "<trends.headlineRest>.");
+  // The small label above says what the changes are against (#355).
+  assert.equal(h.label, "<trends.headlineCompared>");
 });
 
 test("headline: further changes go on the small line, before 'everything else'", async () => {
@@ -292,6 +294,7 @@ test("headline: one down, the rest the same", async () => {
   ]), HOPTS);
   assert.equal(h.big, "night_sleep_min.down(35).");
   assert.equal(h.small, "<trends.headlineRest>.");
+  assert.equal(h.label, "<trends.headlineCompared>");
 });
 
 test("headline: nothing moved says 'about the same as last week'", async () => {
@@ -299,6 +302,8 @@ test("headline: nothing moved says 'about the same as last week'", async () => {
   const h = buildHeadline(compareWeek([change("bedtime", "same", 3), change("wake_time", "same", 2), change("night_sleep_min", null, null)]), HOPTS);
   assert.equal(h.big, "<trends.headlineSame>");
   assert.equal(h.small, "");
+  // "About the same as last week" already names last week: no label, so it's said once (#355).
+  assert.equal(h.label, "");
 });
 
 test("headline: hidden without enough to compare, or when the request failed", async () => {

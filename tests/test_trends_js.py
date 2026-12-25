@@ -70,7 +70,7 @@ def test_trends_strings_exist_in_both_languages() -> None:
 @pytest.mark.parametrize("lang", ["en", "he"])
 def test_headline_has_its_words(lang: str) -> None:
     strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
-    for key in ("trends.headlineSame", "trends.headlineRest"):
+    for key in ("trends.headlineCompared", "trends.headlineSame", "trends.headlineRest"):
         assert strings.get(key), f"{lang}: {key} is missing"
 
 
