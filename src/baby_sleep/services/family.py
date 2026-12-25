@@ -19,7 +19,9 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.config import get_settings
 from baby_sleep.models import AccountType, Baby, BabyMember, Invitation, Role, User, utcnow
+from baby_sleep.schemas import BabyDetailsIn
 from baby_sleep.security import hash_invite_token, new_invite_token
+from baby_sleep.services.baby_details import BabyDetailsService
 
 InviteStatus = Literal["pending", "accepted", "expired", "revoked"]
 
@@ -75,14 +77,24 @@ def create_baby(
     birth_date: datetime | None,
     tz: str,
     access_until: datetime | None,
+    details: BabyDetailsIn | None = None,
 ) -> tuple[Baby, BabyMember]:
-    """The creator joins as parent (parent account) or consultant (consultant account)."""
+    """The creator joins as parent (parent account) or consultant (consultant account).
+
+    ``details``: the five answers from the parent's "Add a baby" form (#455), saved with the
+    baby. A consultant may not give them (403, as for any change only parents may make):
+    the family's parents answer for themselves.
+    """
     role = Role.CONSULTANT if user.account_type == AccountType.CONSULTANT else Role.PARENT
+    if role == Role.CONSULTANT and details is not None:
+        raise FamilyError("Parents only", 403)
     if role == Role.CONSULTANT and access_until is None:
         raise FamilyError("Choose until when you'll have access to this family", 422)
     if role == Role.PARENT:
         access_until = None
     baby = Baby(name=name.strip(), birth_date=birth_date, timezone=tz, created_by_id=user.id)
+    if details is not None:
+        BabyDetailsService(db).apply(baby, details)
     db.add(baby)
     db.flush()
     member = BabyMember(

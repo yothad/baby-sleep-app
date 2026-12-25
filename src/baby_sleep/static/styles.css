@@ -663,6 +663,12 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 .invite-form .sheet-actions .grow { flex: 1 1 auto; }
 #invite-result { margin: 0; }
 #invite-result .act { margin-top: 2px; }
+/* Baby details (#455): the questions on "Add a baby" under a small legend, and the same
+   fields in the "About {baby}" sheet, Cancel next to Save (both may shrink and wrap). */
+.details-fields { display: grid; gap: 10px; min-width: 0; }
+.details-fields legend { padding: 0; margin-bottom: 4px; font-size: .9rem; color: var(--muted); }
+#details-dialog .sheet-actions button { flex: 0 1 auto; min-width: 0; white-space: normal; }
+#details-dialog .sheet-actions .grow { flex: 1 1 auto; }
 /* Change date: End now, Cancel and Save in one row; each shrinks and wraps "Tap to confirm". */
 .sheet-actions.until-actions { align-items: stretch; }
 .sheet-actions.until-actions button { flex: 1 1 auto; min-width: 0; white-space: normal; padding-inline: 12px; }

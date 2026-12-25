@@ -160,6 +160,12 @@
         <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
         <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date">
           <span class="hint" data-i18n="addBaby.birthHint">Used to show what is typical at this age.</span></label>
+        <!-- The five optional baby questions (#455), drawn by detailsFieldsHtml() in app.js (the
+             same fields as the "About {baby}" sheet, More → Baby details). -->
+        <fieldset class="details-fields">
+          <legend data-i18n="details.addLegend">A few questions, all optional</legend>
+          <div id="add-baby-details" class="stack"></div>
+        </fieldset>
         <button type="submit" class="btn-primary" data-i18n="addBaby.start">Start logging</button>
         <p class="error" id="add-baby-error" role="alert"></p>
       </form>
@@ -524,6 +530,10 @@
     <h1 class="more-title" data-i18n="tabs.more">More</h1>
     <h2 class="more-label" id="more-baby-name" dir="auto"></h2>
     <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
+    <!-- "About {baby}" (#455): the five baby questions. Parents change them; an active consultant
+         sees them read-only. Here and not in the Family sheet, which must fit a 360 x 568 phone
+         (QA on #348). -->
+    <button type="button" class="more-row" id="more-details"><span class="more-text" data-i18n="more.details">Baby details</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -756,6 +766,23 @@
         </div>
       </form>
     </div>
+  </dialog>
+
+  <!-- ===== About {baby}: the five baby questions (#455) ===== -->
+  <!-- From More's "Baby details". Parents: the questions with the saved answers, Cancel and
+       Save; a failed save keeps what was typed and says why (offline: it needs a connection).
+       An active consultant: the same fields, read-only, and Close. The phone's back button
+       closes it like Cancel (the dialog's own cancel). -->
+  <dialog id="details-dialog" class="sheet">
+    <form id="details-form" class="stack" novalidate>
+      <h3 id="details-title"></h3>
+      <div id="details-fields" class="stack"></div>
+      <p class="error" id="details-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="details-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- ===== Change a consultant's end date ===== -->
