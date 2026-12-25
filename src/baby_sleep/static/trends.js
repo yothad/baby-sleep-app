@@ -278,9 +278,11 @@ const sentences = (phrases) => phrases.map((p) => `${p}.`).join(" ");
  * way the card's "vs last week" list does (changeText in app.js), so both say the same.
  *
  * @returns null when there isn't enough to compare (this week below its minimum of complete
- *          days, or last week's comparison without enough data); otherwise `{big, small}`:
- *          the first two changes that went up or down, then the further ones and "everything
- *          else about the same"; "about the same as last week" when nothing moved.
+ *          days, or last week's comparison without enough data); otherwise `{label, big, small}`:
+ *          "Compared with last week" (#355: a bare "Bedtime 16m later" read as being about the
+ *          last-night numbers right under it), the first two changes that went up or down, then
+ *          the further ones and "everything else about the same". When nothing moved: no label
+ *          and "about the same as last week", so "last week" is said once.
  */
 export function buildHeadline(week, opts) {
   const { phrase, translate: t } = opts;
@@ -288,8 +290,12 @@ export function buildHeadline(week, opts) {
   const vsLastWeek = week.comparisons?.find((c) => c.against === "previous_week");
   if (!vsLastWeek?.enough_data) return null;
   const moved = vsLastWeek.changes.filter((ch) => ch.direction === "up" || ch.direction === "down");
-  if (!moved.length) return { big: t("trends.headlineSame"), small: "" };
+  if (!moved.length) return { label: "", big: t("trends.headlineSame"), small: "" };
   const rest = moved.slice(HEADLINE_BIG).map(phrase);
   if (vsLastWeek.changes.some((ch) => ch.direction === "same")) rest.push(t("trends.headlineRest"));
-  return { big: sentences(moved.slice(0, HEADLINE_BIG).map(phrase)), small: sentences(rest) };
+  return {
+    label: t("trends.headlineCompared"),
+    big: sentences(moved.slice(0, HEADLINE_BIG).map(phrase)),
+    small: sentences(rest),
+  };
 }
