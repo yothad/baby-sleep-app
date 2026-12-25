@@ -207,3 +207,41 @@ def test_a_stale_edit_sheet_keeps_the_other_parents_note(app: App) -> None:
     [saved] = family.api.sleeps(family.baby_id)
     assert _when(saved["end_at"]) == new_end
     assert saved["notes"] == "B: had a fever"
+
+
+def test_a_time_edit_keeps_a_note_with_windows_line_breaks(app: App) -> None:
+    """A note stored with "\\r\\n" (sent by another client) shows in the textarea with "\\n".
+    The sheet compares the two the same way, so a time-only edit still leaves ``notes`` out
+    and the stored note is kept byte for byte (reviewer's note on #474)."""
+    family = app.new_family()
+    day = days_ago_at(3, 0)
+    start, end, new_end = (
+        day + timedelta(hours=9),
+        day + timedelta(hours=10),
+        day + timedelta(hours=10, minutes=20),
+    )
+    sleep = family.api.add_sleep(family.baby_id, start, end)
+    note = "woke twice\r\nback to sleep fast"
+    r = family.api.client.patch(
+        f"/api/babies/{family.baby_id}/sleep/{sleep['id']}", json={"notes": note}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["notes"] == note  # the server keeps the "\r\n"
+    page = app.open(family.parent)
+
+    page.click("#log-btn")
+    show_log_day(page, start)
+    page.locator(f'.entry[data-id="{sleep["id"]}"]').click()
+    page.click("#sleep-edit")
+    expect(page.locator("#manual-form textarea[name=notes]")).to_have_value(
+        "woke twice\nback to sleep fast"
+    )
+
+    page.fill("#manual-form input[name=end_at]", local_input(new_end))
+    page.click("#manual-form button[type=submit]")
+    expect(page.locator("#manual-dialog")).to_be_hidden()
+    expect(page.locator("#toast")).to_have_text(en("manual.updated"))
+
+    [saved] = family.api.sleeps(family.baby_id)
+    assert _when(saved["end_at"]) == new_end
+    assert saved["notes"] == note
