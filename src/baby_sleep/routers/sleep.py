@@ -361,7 +361,7 @@ def edit(db: DB, access: WriteAccess, sleep_id: uuid.UUID, body: SleepUpdate) ->
     s = _get_owned(db, access.baby.id, sleep_id)
     try:
         s = svc.update_session(
-            db, s, body.start_at, body.end_at, body.notes, tags=body.tag_changes()
+            db, s, body.start_at, body.end_at, body.note_change(), tags=body.tag_changes()
         )
     except svc.SleepError as e:
         raise _conflict(e) from e
