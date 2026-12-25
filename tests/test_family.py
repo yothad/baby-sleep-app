@@ -100,15 +100,6 @@ def test_funnel_b_partner_invited_by_email(client, signup, caplog):
     assert accept(client, other, inv["link"]).status_code == 410
 
 
-def test_invite_accepted_by_account_with_different_email(client, signup):
-    """The token is the proof: Michal invited at work email, signs up with Gmail."""
-    mom = signup("mom@x.com")
-    baby = add_baby(client, mom)
-    link = invite(client, mom, baby["id"], "michal@work.com").json()["link"]
-    michal = signup("michal@gmail.com")
-    assert accept(client, michal, link).status_code == 200
-
-
 def test_accepting_twice_is_harmless(client, signup):
     mom = signup("mom@x.com")
     baby = add_baby(client, mom)

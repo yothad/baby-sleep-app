@@ -32,6 +32,7 @@ from baby_sleep.routers import (
     stats,
     unread_comments,
 )
+from baby_sleep.routers.invitations import InvitationRefused
 from baby_sleep.routers.sleep import SleepConflict
 from baby_sleep.schemas import RefusalOut
 from baby_sleep.services.invite_redaction import (
@@ -150,12 +151,16 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     )
 
 
-async def refused_with_code(request: Request, exc: SleepConflict | AccountConflict) -> JSONResponse:
-    """409 for a refused sleep change or sign-in: ``{"detail": <English text>, "code": <code>}``.
+async def refused_with_code(
+    request: Request, exc: SleepConflict | AccountConflict | InvitationRefused
+) -> JSONResponse:
+    """A refused sleep change or sign-in (409), or invitation accept (403):
+    ``{"detail": <English text>, "code": <code>}``.
 
     FastAPI's own handler would send only ``detail``. The ``code`` lets the app show its own
-    translated words (the Add / Edit sheet, #112; the log-in screen, #289) instead of the
-    English text. A refusal with no code yet answers exactly as before, ``{"detail": ...}``.
+    translated words (the Add / Edit sheet, #112; the log-in screen, #289; the invitation
+    screen, #478) instead of the English text. A refusal with no code yet answers exactly as
+    before, ``{"detail": ...}``.
     """
     body = RefusalOut(detail=str(exc.detail), code=exc.code)
     return JSONResponse(
@@ -180,6 +185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.exception_handler(RequestValidationError)(validation_error)
     app.exception_handler(SleepConflict)(refused_with_code)
     app.exception_handler(AccountConflict)(refused_with_code)
+    app.exception_handler(InvitationRefused)(refused_with_code)
 
     @app.middleware("http")
     async def security_headers(
