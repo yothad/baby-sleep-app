@@ -60,7 +60,7 @@ applyTheme();
 setInterval(applyTheme, 60_000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") applyTheme(); });
 
-const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
+const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "pick-baby", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary", "more"];
 // The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
 const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
@@ -646,7 +646,17 @@ function onAuthChange(event) {
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
   // So does the "Log out?" question (#261): it was for the person no longer signed in.
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // And the baby details typed or shown (review on #466), for the next person on the phone.
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+}
+/** On sign-out, the baby details (#455) typed or shown go: the "About {baby}" sheet closes
+ *  (show() doesn't close dialogs, so it would stay over the log-in screen) and "Add a baby"
+ *  forgets its answers, so the next person on a shared phone doesn't see them. Without the
+ *  language mark, openAddBaby() draws the questions again, in the next person's language. */
+function forgetBabyDetailsForms() {
+  $("details-dialog").close();
+  $("add-baby-form").reset();
+  delete $("add-baby-details").dataset.lang;
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -684,11 +694,33 @@ async function route() {
   const usable = state.me.babies.filter((b) => b.has_access);
   if (isConsultantAccount()) return openClients();
   if (!usable.length) return openAddBaby();
-  const saved = store.get("babyId");
-  state.baby = usable.find((b) => b.id === saved) || usable[0];
+  const saved = usable.find((b) => b.id === store.get("babyId"));
+  // No baby remembered on this phone (Log out deletes it, a new phone never had it): with two
+  // or more babies, ask which one rather than guess (#363, Yotam's answer on PR #476).
+  if (!saved && usable.length > 1) return openPickBaby(usable);
+  openBaby(saved || usable[0]);
+}
+/** Open ``baby``'s Today, as the current baby (from route() or the "Which baby?" screen). */
+function openBaby(baby) {
+  state.baby = baby;
   fillBabyList();
   applyTheme(); // the baby's night, now that the baby is known
   openMain(); // Today, also for a consultant: read-only there (#309)
+}
+/** The "Which baby?" screen (#363): one row per baby with access, as on More's list but none
+ *  marked current. A tap opens that baby and remembers it, so the next opening skips this. */
+function openPickBaby(babies) {
+  state.baby = null;
+  applyTheme(); // no baby yet: the phone's own night, not a previous baby's
+  $("pick-baby-list").innerHTML = babyRows(babies, null);
+  show("pick-baby");
+}
+function onPickBabyClick(ev) {
+  const row = ev.target.closest(".baby-row");
+  const baby = row && state.me?.babies.find((b) => b.id === row.dataset.id);
+  if (!baby) return;
+  store.set("babyId", baby.id);
+  openBaby(baby);
 }
 
 /** Show which baby is current (#310): its name on Today's and the Log's top line and above
@@ -698,9 +730,13 @@ async function route() {
  *  Hebrew (#73). Replaces the two baby pickers. */
 function fillBabyList() {
   for (const id of ["today-baby", "log-baby", "more-baby-name"]) $(id).textContent = state.baby?.name ?? "";
-  const babies = state.me.babies.filter((b) => b.has_access);
-  $("baby-list").innerHTML = babies.map((b) => {
-    const current = b.id === state.baby?.id;
+  $("baby-list").innerHTML = babyRows(state.me.babies.filter((b) => b.has_access), state.baby?.id);
+}
+/** The buttons of a list of babies (More's list, the "Which baby?" screen): each name with its
+ *  age when the birth date is known; ``currentId``'s marked with aria-current and a tick. */
+function babyRows(babies, currentId) {
+  return babies.map((b) => {
+    const current = b.id === currentId;
     const age = b.birth_date ? `<span class="baby-age"> · ${babyAge(b.birth_date)}</span>` : "";
     const tick = current ? `<svg class="baby-tick" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>` : "";
     return `<button type="button" class="more-row baby-row" data-id="${b.id}"${current ? ' aria-current="true"' : ""}>`
@@ -942,6 +978,52 @@ async function onAcceptInvite() {
 }
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
 
+// ---------------- baby details (#455) ----------------
+// Five optional answers per baby: sex, what milk (breast milk / formula / both), how it is given
+// (breast / bottle / both), started solids and a free note. The two milk questions were one until
+// Yotam split them (24 Dec on #466). The same fields are on "Add a baby" and in the "About {baby}"
+// sheet (More → Baby details). Every question can be set back to "Not answered" (the empty option), which the server stores as null.
+/** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming;
+ *  tests/test_baby_details.py keeps the two equal). */
+const BABY_DETAILS_NOTE_MAX = 500;
+/** Each question's answers, in the order shown; the values are the API's. */
+const DETAIL_CHOICES = {
+  sex: ["girl", "boy"],
+  milk: ["breast_milk", "formula", "both"],
+  feeding: ["breast", "bottle", "both"],
+  solids: ["yes", "no"],
+};
+/** The five fields as HTML, in the app's language, for a form's container. */
+function detailsFieldsHtml() {
+  const select = (name) => `<label><span>${t(`details.${name}`)}</span><select name="${name}">`
+    + `<option value="">${t("details.notAnswered")}</option>`
+    + DETAIL_CHOICES[name].map((v) => `<option value="${v}">${t(`details.${name}.${v}`)}</option>`).join("")
+    + "</select></label>";
+  return select("sex") + select("milk") + select("feeding") + select("solids")
+    + `<label><span>${t("details.note")}</span><textarea name="note" dir="auto" rows="3" maxlength="${BABY_DETAILS_NOTE_MAX}"></textarea>`
+    + `<span class="hint">${t("details.noteHint")}</span></label>`;
+}
+/** The request body from a form with detailsFieldsHtml()'s fields: all five keys, null for
+ *  "Not answered" (an empty note, or only spaces, too). */
+function detailsFromForm(f) {
+  const solids = f.elements.solids.value;
+  return {
+    sex: f.elements.sex.value || null,
+    milk: f.elements.milk.value || null,
+    feeding: f.elements.feeding.value || null,
+    solids: solids === "yes" ? true : solids === "no" ? false : null,
+    note: f.elements.note.value.trim() || null,
+  };
+}
+/** Puts the saved answers `d` (GET …/details) into the form's fields. */
+function fillDetailsForm(f, d) {
+  f.elements.sex.value = d.sex || "";
+  f.elements.milk.value = d.milk || "";
+  f.elements.feeding.value = d.feeding || "";
+  f.elements.solids.value = d.solids === true ? "yes" : d.solids === false ? "no" : "";
+  f.elements.note.value = d.note || "";
+}
+
 // ---------------- onboarding (parent) ----------------
 function openAddBaby() {
   show("add-baby");
@@ -949,13 +1031,19 @@ function openAddBaby() {
   $("add-baby-back").hidden = !state.me?.babies.some((b) => b.has_access);
   $("add-baby-error").textContent = "";
   $("add-baby-form").birth_date.max = toDateInput(new Date());
+  // Drawn again only when the language changed, so the answers stay after Back and
+  // "Add a baby" again, as the name and birth date do (QA on #466); a save clears all.
+  const fields = $("add-baby-details"), lang = document.documentElement.lang;
+  if (fields.dataset.lang !== lang) { fields.innerHTML = detailsFieldsHtml(); fields.dataset.lang = lang; }
 }
 async function onAddBaby(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]");
   busy(btn, true);
   try {
-    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    // The answers go with the baby, even all blank: that counts as answered (#455), so the
+    // pop-up for existing babies (slice 2) won't ask about this one.
+    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, details: detailsFromForm(f) } });
     f.reset(); store.set("babyId", baby.id);
     await route();
   } catch (e) { $("add-baby-error").textContent = e.message; }
@@ -3297,6 +3385,7 @@ function onSameTags() {
 function saveOfferedTags(changes) {
   const target = state.tagsFor;
   if (!target) return Promise.resolve();
+  const person = state.me?.id;
   $("tags-same").hidden = true;
   const groups = Object.keys(changes);
   const body = {};
@@ -3306,7 +3395,9 @@ function saveOfferedTags(changes) {
     try {
       await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body, timeoutMs: TAGS_SAVE_TIMEOUT_MS });
       Object.assign(target.saved, changes);
-      rememberSleepTags(target.babyId, changes);
+      // Not if the person logged out meanwhile (or is logging out): Log out has just deleted
+      // this baby's tags from the phone and nothing of theirs may come back (#363).
+      if (state.me?.id === person && !state.loggingOut) rememberSleepTags(target.babyId, changes);
     } catch { ok = false; }
     for (const group of groups) target.pending[group]--;
     if (ok || state.tagsFor !== target) return;
@@ -4211,6 +4302,54 @@ async function renderFamily() {
   $("pending-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onRevoke(b.dataset.id)));
 }
 
+// ---------------- About {baby} (#455) ----------------
+/** Counts the openings of the sheet, so a save that answers late (slow connection) knows
+ *  whether the sheet it came from is still the one shown (QA on #466). */
+let detailsOpening = 0;
+/** More's "Baby details": the five answers in their sheet, loaded fresh each time. Parents
+ *  can change them and Save; an active consultant sees the same fields read-only (disabled),
+ *  with Close instead of Cancel, no Save and no "don't write names" hint (that's for the
+ *  parents who write). A failed load opens nothing and says why. */
+async function openDetails() {
+  const babyId = state.baby.id, btn = $("more-details");
+  let d;
+  busy(btn, true);
+  try { d = await api(babyPath("/details")); }
+  catch (e) { toast(e.message); return; }
+  finally { busy(btn, false); }
+  if (state.baby?.id !== babyId) return; // another baby was chosen meanwhile
+  if ($("view-more").hidden) return; // another screen was opened while it loaded
+  detailsOpening += 1;
+  const f = $("details-form"), parent = isParent();
+  $("details-title").textContent = t("details.title", { baby: isolate(state.baby.name) });
+  $("details-fields").innerHTML = detailsFieldsHtml();
+  fillDetailsForm(f, d);
+  for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
+  f.querySelector(".hint").hidden = !parent;
+  f.querySelector("button[type=submit]").hidden = !parent;
+  $("details-cancel").textContent = t(parent ? "common.cancel" : "common.close");
+  $("details-error").textContent = "";
+  $("details-dialog").showModal();
+}
+async function onSaveDetails(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]"), opening = detailsOpening;
+  // Still the sheet this save came from? Not when it was closed (Cancel, back) or opened
+  // again while the save was on its way: then it's neither closed nor written into.
+  const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
+  busy(btn, true); $("details-error").textContent = "";
+  try {
+    await api(babyPath("/details"), { method: "PUT", body: detailsFromForm(f) });
+    if (sameSheet()) $("details-dialog").close();
+    toast(t("details.saved"));
+  } catch (e) {
+    // The sheet stays open with what was typed; offline, say that a connection is needed.
+    // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
+    if (sameSheet()) $("details-error").textContent = e.status === 0 ? t("details.err.offline") : e.message;
+    else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
+  } finally { busy(btn, false); }
+}
+
 // ---------------- invite sheet ----------------
 /** Opens "Invite someone" (#318) over the Family sheet, or alone from the invite card, with
  *  `preselectRole` chosen when this person may invite it. `m`: the family's GET …/members
@@ -4325,6 +4464,7 @@ async function onMemberAction(act, id, me) {
     if (act === "leave") {
       $("family-dialog").close();
       toast(t("family.left", { baby: isolate(state.baby.name) }));
+      forgetBabyOnPhone(state.baby.id);
       store.del("babyId");
       return route();
     }
@@ -4523,15 +4663,38 @@ function forgetPhoneTaps(userId) {
   droppedTaps.forgetUser(userId);
   sync.forgets += 1; // a sync running now adds none of its refused taps back (syncTaps)
 }
-/** The Log out button, once confirmed: deletes this person's waiting taps and not-saved list
- *  from the phone (#261), then ends the session on Supabase and on this phone. Only a
- *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps the
- *  taps, so they sync after signing in again. */
+/** Delete what the phone keeps of ``me`` (the signed-in person, /api/me) on a deliberate Log
+ *  out, so the next person on a shared phone finds nothing of theirs (#261, #363): their
+ *  waiting taps and not-saved list, the invitation they opened and didn't accept (else the next
+ *  person to sign in would be offered it), the last baby chosen, and for each of their babies
+ *  the last sleep tags and the hidden invite card. These keys don't name a person, so a baby's
+ *  keys go only for the babies ``me`` belongs to: another family's stay. The phone's settings
+ *  (language, night mode, trends days, dashboard centre, install hint) are nobody's and stay. */
+function forgetPerson(me) {
+  forgetPhoneTaps(me.id);
+  store.del("pendingInvite");
+  store.del("babyId");
+  for (const baby of me.babies ?? []) forgetBabyOnPhone(baby.id);
+  // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
+  try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
+}
+/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time") and the
+ *  hidden invite card. On Log out for each of the person's babies, and on leaving a baby: once
+ *  left, the baby isn't in /api/me any more, so a later Log out wouldn't find these (#363). */
+function forgetBabyOnPhone(babyId) {
+  store.del(`sleepTags:${babyId}`);
+  store.del(`inviteCardDismissed:${babyId}`);
+}
+/** The Log out button, once confirmed: deletes this person's items from the phone (waiting
+ *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
+ *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps them,
+ *  so the taps sync after signing in again. */
 async function logOut() {
   // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
   state.loggingOut = true;
-  // Before signing out: the SIGNED_OUT handler forgets who was signed in.
-  if (state.me?.id) forgetPhoneTaps(state.me.id);
+  // Before signing out: the SIGNED_OUT handler forgets who was signed in, and the log-in
+  // screen it shows looks for an opened invitation.
+  if (state.me?.id) forgetPerson(state.me);
   try {
     const { error } = await state.sb.auth.signOut();
     // Offline with an expired access token, signOut() first tries to refresh it, fails, and
@@ -4587,6 +4750,9 @@ window.addEventListener("online", syncTaps); // waiting taps go as soon as the p
 $("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
+$("more-details").addEventListener("click", openDetails);
+$("details-form").addEventListener("submit", onSaveDetails);
+$("details-cancel").addEventListener("click", () => $("details-dialog").close());
 $("add-family-btn").addEventListener("click", openAddFamily);
 $("add-family-back").addEventListener("click", openClients);
 $("add-family-form").addEventListener("submit", onAddFamily);
@@ -4617,6 +4783,7 @@ $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter
 $("tab-today").addEventListener("click", openMain); // the tabs (#309)
 $("tab-more").addEventListener("click", openMore); // the More screen (#310)
 $("baby-list").addEventListener("click", onBabyListClick);
+$("pick-baby-list").addEventListener("click", onPickBabyClick);
 $("more-add-baby").addEventListener("click", openAddBaby);
 $("add-baby-back").addEventListener("click", openMore);
 $("more-account").addEventListener("click", openAccount);

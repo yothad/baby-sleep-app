@@ -14,6 +14,7 @@
 //   - a save that fails (offline, a timeout) puts the row back to what the server has, says
 //     "not saved", and isn't remembered; saves go out one at a time in tap order, each with a
 //     time limit, and a failure doesn't undo a later tap on that row;
+//   - a save confirmed once the person logged out (or while logging out) isn't remembered (#363);
 //   - openMain (a baby switch, back from the log) hides the card;
 //   - the edit sheet shows the sleep's tags, and Save sends both (null = cleared); a new sleep
 //     starts with none pressed; only the add sheet and the newest finished sleep's edit are
@@ -103,7 +104,7 @@ function sandbox() {
     syncTaps() { ctx.synced = (ctx.synced || 0) + 1; }, // the offline queue (#26) has its own tests
     isParent: () => ctx.state.baby?.role === "parent",
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
-    state: { baby: BABIES[0], tagsFor: null },
+    state: { baby: BABIES[0], tagsFor: null, me: { id: "u1" }, loggingOut: false },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     // The baby's clock is UTC here; the manual sheet's own time handling has its own tests.
     toBabyInput: (d) => new Date(d).toISOString().slice(0, 16),
@@ -315,6 +316,26 @@ test("saves go out one at a time, in tap order; a failure doesn't undo a later t
   eq(w.els["tags-chips"].pressed().where, ["car"]);
   assert.equal(JSON.parse(w.storage.get("sleepTags:baby-a")).where, "car");
 });
+
+// A save still on its way when the parent logs out (QA on #476): Log out has just deleted the
+// baby's tags from the phone (#363), and the answer must not write them back.
+for (const [when, after] of [
+  ["during Log out (signing out)", (state) => { state.loggingOut = true; }],
+  ["after Log out", (state) => { state.me = null; }],
+  ["after Log out, once another person signed in", (state) => { state.me = { id: "u2" }; }],
+]) {
+  test(`a tag save confirmed ${when} isn't remembered`, async () => {
+    const w = sandbox();
+    w.app.toastLogged(true, stopped(), true);
+    w.ctx.hold = true;
+    w.els["tags-chips"].chip("where", "crib").click();
+    await flush();
+    after(w.ctx.state);
+    w.ctx.held.shift().resolve({});
+    await flush();
+    assert.equal(w.storage.get("sleepTags:baby-a"), undefined);
+  });
+}
 
 test("opening the main screen (baby switch, back from the log) hides the card", async () => {
   const w = sandbox();

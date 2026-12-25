@@ -106,7 +106,7 @@ def test_parent_switches_baby_from_more(app: App) -> None:
     # Each baby's own state: awake since 14:30 and since 09:00, four days ago (so the line
     # also names that day, #222; only the time is checked here).
     family.api.add_sleep(second["id"], days_ago_at(4, 8), days_ago_at(4, 9))
-    page = app.open(family.parent)
+    page = app.open(family.parent, baby_id=family.baby_id)
     expect(page.locator("#status-label")).to_have_text(AWAKE)
     expect(page.locator("#status-since")).to_contain_text("14:30")
     _open_more(page)
@@ -229,7 +229,7 @@ def test_more_fits_a_small_phone(app: App, lang: str, width: int) -> None:
     )
     consultant = app.add_consultant(family)
     _comment(app, consultant, family, "Plan for this week", None)
-    page = app.open(family.parent, width=width, lang=lang)
+    page = app.open(family.parent, width=width, lang=lang, baby_id=family.baby_id)
     expect(page.locator("#today-notes .notes-count")).to_have_text("1")
     words = he if lang == "he" else en
     expect(page.locator("#today-notes")).to_contain_text(words("notes.title"))

@@ -19,7 +19,7 @@ const vm = require("node:vm");
 const { topLevel, t, tn } = require("./helpers.cjs");
 
 const CODE = [
-  ...["escapeHtml", "fillBabyList", "babyAge", "onBabyListClick"].map(topLevel),
+  ...["escapeHtml", "babyRows", "fillBabyList", "babyAge", "onBabyListClick"].map(topLevel),
   "globalThis.app = { fillBabyList, babyAge, onBabyListClick };",
 ].join("\n");
 
