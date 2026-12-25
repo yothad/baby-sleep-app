@@ -554,6 +554,7 @@
   "trends.evidence.convention": "convention",
   "trends.evidence.limited": "limited evidence",
   "trends.faded": "Faded: incomplete days, not in the average",
+  "trends.headlineCompared": "Compared with last week",
   "trends.headlineSame": "About the same as last week",
   "trends.headlineRest": "Everything else about the same",
   "weekly.back": "Back",

@@ -2487,7 +2487,10 @@ async function showHeadline(weekRequest) {
   const h = week ? figures.buildHeadline(week, { phrase: changeText, translate: (key) => t(key) }) : null;
   box.hidden = !h;
   if (!h) return;
+  const label = box.querySelector(".headline-label");
   const small = box.querySelector(".headline-small");
+  label.textContent = h.label;
+  label.hidden = !h.label;
   box.querySelector(".headline-big").textContent = h.big;
   small.textContent = h.small;
   small.hidden = !h.small;
@@ -3619,10 +3622,15 @@ async function onSaveManual(ev) {
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
   const kept = (field, stored) => (editing && f[field].value === toBabyInput(stored) ? stored : null);
+  // An emptied field clears the note (null, #271). Editing with the field still showing its
+  // prefill leaves `notes` out, so the server keeps what is stored: the other parent may
+  // have added a note while this sheet was open, and a time-only edit must not erase it.
+  // A textarea turns "\r\n" into "\n", so the stored note is compared the same way.
+  const notesUntouched = Boolean(editing) && f.notes.value === (editing.notes || "").replace(/\r\n?/g, "\n");
   const body = {
     start_at: kept("start_at", editing?.start_at) ?? new Date(startMs).toISOString(),
     end_at: kept("end_at", editing?.end_at) ?? new Date(endMs).toISOString(),
-    notes: f.notes.value.trim() || null,
+    ...(notesUntouched ? {} : { notes: f.notes.value.trim() || null }),
     // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
     ...tagsBody(readTagChips($("manual-tags"))),
   };

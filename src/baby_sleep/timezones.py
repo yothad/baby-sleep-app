@@ -4,6 +4,9 @@ A baby's timezone is used for every sleep write (sleep days, night/nap), so a na
 server can't load would make the baby unusable. Names are checked once, when the baby is
 created (API and CLI), and stored in a form this server can load.
 
+``end_of_local_day`` turns a date into the last second of that day on a baby's clock, for
+an end date typed as a day (the CLI's ``add-member --until``, #183).
+
 Phones send ``Intl.DateTimeFormat().resolvedOptions().timeZone``, which is sometimes an
 old (backward-compatible) name such as "Asia/Calcutta" or "US/Eastern". Some systems,
 e.g. Ubuntu 24.04 and Debian 13 without the ``tzdata-legacy`` package, don't ship those
@@ -11,6 +14,7 @@ old names, so ``ZoneInfo("Asia/Calcutta")`` fails there. They are always transla
 with ``LEGACY_ALIASES`` below and stored under their current name.
 """
 
+from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
@@ -216,3 +220,41 @@ def canonical_timezone(name: str) -> str:
     elif _loads(name):
         return name
     raise ValueError(f"Unknown timezone {name!r}: use an IANA name such as 'Asia/Jerusalem'")
+
+
+def end_of_local_day(day: date, tz: str) -> datetime:
+    """The last second of ``day`` in the timezone ``tz``, as a UTC time.
+
+    A consultant's last day ends on the baby's clock, not in UTC (#183, Yotam's decision of
+    22 Dec 2026): for a baby in Israel, ``--until 2027-01-31`` ends at 21:59:59 UTC.
+    On most days that is 23:59:59 local, like the app's own end dates (``endOfDayIso`` in
+    ``static/app.js``). Access is allowed while now is *before* this moment
+    (``BabyMember.has_access``).
+
+    Why "next midnight minus one second" rather than "23:59:59": in a few zones the clock
+    changes in the last hour of the day (Nuuk jumps 23:00 -> 00:00, so 23:59:59 doesn't
+    exist; Santiago goes back 24:00 -> 23:00, so it comes twice). The next day's midnight
+    is the moment the day is over in all of them; where midnight itself is skipped
+    (Beirut, 00:00 -> 01:00), ``ZoneInfo`` gives the moment of the jump, which is also
+    right.
+
+    Raises ``ValueError`` for 9999-12-31, which has no next midnight in Python.
+    """
+    try:
+        next_midnight = datetime.combine(day + timedelta(days=1), time(0), tzinfo=ZoneInfo(tz))
+        return next_midnight.astimezone(UTC) - timedelta(seconds=1)
+    except OverflowError as exc:
+        raise ValueError(f"{day} is too far in the future") from exc
+
+
+def local_date(moment: datetime, tz: str) -> date:
+    """The date of ``moment`` on the clock of the timezone ``tz``.
+
+    Falls back to the UTC date when the local time is past the last date Python can hold
+    (an end of 9999-12-31 23:59 UTC on a clock ahead of UTC, stored by the CLI before #183),
+    so a list of members never crashes on one odd value.
+    """
+    try:
+        return moment.astimezone(ZoneInfo(tz)).date()
+    except OverflowError:
+        return moment.astimezone(UTC).date()
