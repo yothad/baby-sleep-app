@@ -2425,7 +2425,10 @@ async function showHeadline(weekRequest) {
   const h = week ? figures.buildHeadline(week, { phrase: changeText, translate: (key) => t(key) }) : null;
   box.hidden = !h;
   if (!h) return;
+  const label = box.querySelector(".headline-label");
   const small = box.querySelector(".headline-small");
+  label.textContent = h.label;
+  label.hidden = !h.label;
   box.querySelector(".headline-big").textContent = h.big;
   small.textContent = h.small;
   small.hidden = !h.small;

@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Browser, Page, expect
 
-from tests.e2e.harness import TZ, App, FakeAuth, days_ago_at, en, fmt_dur, new_person
+from tests.e2e.harness import TZ, App, FakeAuth, days_ago_at, en, fmt_dur, he, new_person
 from tests.live_server import LiveServer
 
 CONSULTANT = "qa.consultant@example.com"
@@ -200,7 +200,9 @@ def test_headline_says_what_the_card_says(app: App, qa_seed: dict[str, Any]) -> 
     card = page.evaluate(CARD_LINES_JS)
     assert len(card["moved"]) == len(moved_api)
     big, small = headline.locator(".headline-big"), headline.locator(".headline-small")
+    label = headline.locator(".headline-label")
     if moved_api:
+        expect(label).to_have_text(en("trends.headlineCompared"))
         expect(big).to_have_text(_sentences(card["moved"][:2]))
         rest = card["moved"][2:] + ([en("trends.headlineRest")] if card["same"] else [])
         if rest:
@@ -208,6 +210,7 @@ def test_headline_says_what_the_card_says(app: App, qa_seed: dict[str, Any]) -> 
         else:
             expect(small).to_be_hidden()
     else:
+        expect(label).to_be_hidden()
         expect(big).to_have_text(en("trends.headlineSame"))
         expect(small).to_be_hidden()
     before = headline.inner_text()
@@ -269,6 +272,48 @@ def test_headline_hidden_without_enough_to_compare(app: App) -> None:
     page.click("#trends-btn")
     expect(page.locator("#trends-note")).to_have_text(en("trends.noData"))
     expect(page.locator("#trends-headline")).to_be_hidden()
+
+
+def _family_whose_bedtime_moved(app: App) -> Any:
+    """A family with two full weeks of nights: bedtime 19:00 last week, 20:00 this week, the
+    same 06:30 wake-up, so the week comparison has changes (bedtime 1h later, night sleep
+    shorter) and the headline always shows them, whatever day the test runs."""
+    family = app.new_family("Later Bedtime Baby")
+    # Nights from 15 to 2 days ago (last night left out, so it never ends in the future).
+    for days in range(15, 1, -1):
+        bed = days_ago_at(days, 20 if days <= 7 else 19)
+        family.api.add_sleep(family.baby_id, bed, days_ago_at(days - 1, 6, 30))
+    family.skip_log_questions()
+    return family
+
+
+def test_headline_names_what_it_compares_with(app: App) -> None:
+    """The headline compares this week with last week whatever the tab (#355), so a small
+    "Compared with last week" sits above the big line; a bare "Bedtime 1h later" would read
+    as being about last night's numbers right under it. Same words on the 30-day tab, and
+    in Hebrew."""
+    family = _family_whose_bedtime_moved(app)
+    page = app.open(family.parent)
+    page.click("#trends-btn")
+    headline = page.locator("#trends-headline")
+    label = headline.locator(".headline-label")
+    expect(headline).to_be_visible()
+    expect(label).to_have_text(en("trends.headlineCompared"))
+    expect(headline.locator(".headline-big")).to_contain_text("Bedtime")
+    # The label comes before the big line (it's read first, also by a screen reader).
+    assert headline.locator("p").first.get_attribute("class") == "headline-label"
+    page.click('#trends-days [data-days="30"]')
+    expect(page.locator("#trends-note")).to_contain_text("30")
+    expect(label).to_have_text(en("trends.headlineCompared"))
+    page.click('#trends-days [data-days="14"]')
+    expect(page.locator("#trends-note")).to_contain_text("14")
+    expect(label).to_have_text(en("trends.headlineCompared"))
+
+    he_page = app.open(family.parent, lang="he")
+    he_page.click("#trends-btn")
+    expect(he_page.locator("#trends-headline .headline-label")).to_have_text(
+        he("trends.headlineCompared")
+    )
 
 
 FITS_JS = """() => {
