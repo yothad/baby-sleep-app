@@ -41,6 +41,7 @@ from baby_sleep.services.invite_redaction import (
     scrub_invite_tokens,
     stripped_event,
 )
+from baby_sleep.services.private_events import drop_private_text
 
 STATIC_DIR = Path(__file__).parent / "static"
 # App icons that have a marked twin in static/icons/staging/ (same file names).
@@ -88,9 +89,13 @@ def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str
     in the request URL and query, and in the stack frames' local variables.
 
     If masking itself fails, a stripped-down event (error types and code locations only)
-    is sent instead: the error is still seen, and nothing that may hold a token goes out."""
+    is sent instead: the error is still seen, and nothing that may hold a token goes out.
+
+    It also drops the request body and frame variables of an event from a request that may
+    carry a baby's details note (#455, ``services.private_events``); a failure there gets
+    the same stripped-down event."""
     try:
-        return scrub_invite_tokens(event)
+        return drop_private_text(scrub_invite_tokens(event))
     except Exception:
         return stripped_event(event)
 

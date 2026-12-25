@@ -29,6 +29,7 @@ from typer.testing import CliRunner
 from baby_sleep import cli, tuning
 from baby_sleep.config import Settings
 from baby_sleep.models import Baby, ChatTrace, LLMCall
+from baby_sleep.project_metrics import app_usage
 from baby_sleep.project_metrics.actions_minutes import ActionsMinutesSource, workflow_label
 from baby_sleep.project_metrics.app_usage import (
     AppDatabase,
@@ -63,7 +64,7 @@ from baby_sleep.project_metrics.schema import (
     metrics_columns,
     privacy_problems,
 )
-from baby_sleep.services.usage import UsageService
+from baby_sleep.services.usage import UsageService, postgres_database_size
 from tests.fake_github import FakeGitHub, FakeRun
 from tests.fake_render import API_KEY, SERVICE_IDS, FakeRender
 from tests.metrics_db import Logins, Readers, libpq_url, needs_postgres, role_exists
@@ -255,17 +256,28 @@ def test_rate_limits_are_never_read_from_production() -> None:
 
 @needs_postgres
 def test_database_size_is_one_value_per_day_and_earlier_days_are_kept(
-    app_db: sessionmaker[Session], admin: psycopg.Connection
+    app_db: sessionmaker[Session], admin: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The stored values are compared with what each run measured, never with the size read
+    afterwards: a database can shrink in between, when autovacuum cuts empty pages off a
+    table or drops Postgres's cache file ``pg_internal.init`` (~160 KB)."""
+    measured: list[int] = []
+
+    def measure(db: Session) -> int:
+        # The real size, plus 0, 1, 2 bytes so that no two runs measure the same value.
+        measured.append(postgres_database_size(db) + len(measured))
+        return measured[-1]
+
+    monkeypatch.setattr(app_usage, "postgres_database_size", measure)
     source = DatabaseSizeSource(staging())
     Collector(admin, [source]).run(days_ago(1))
     Collector(admin, [source]).run(TODAY)
     Collector(admin, [source]).run(TODAY)  # a second run today replaces today's value only
-    rows = table(admin, "database_size")
-    assert [(day, env) for day, env, _ in rows] == [(days_ago(1), "dev"), (TODAY, "dev")]
-    size = admin.execute("SELECT pg_database_size(current_database())").fetchone()
-    assert size is not None
-    assert all(0 < value <= size[0] for _, _, value in rows)
+    yesterday, _replaced, today = measured
+    assert table(admin, "database_size") == [(days_ago(1), "dev", yesterday), (TODAY, "dev", today)]
+    # Plausible bytes: an empty Postgres database is about 7 MB, so a size in kB or in pages
+    # would be too small; a test database is far below the free plan's 500 MB.
+    assert all(1_000_000 < size < tuning.DATABASE_LIMIT_BYTES for size in measured)
 
 
 # ---------- the read-only logins ----------

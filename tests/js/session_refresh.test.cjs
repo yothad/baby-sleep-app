@@ -78,6 +78,7 @@ const $ = (id) => views[id];
 function show(view) { screens.push(view); }
 function cancelTap() {}
 function stopSync() {} // the offline queue (#26) has its own tests
+function forgetBabyDetailsForms() {} // the baby details forms (#455): e2e/test_baby_details.py
 function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }
 // The offline screen without its timer (tests/js/offline_retry.test.cjs covers the timer): it
 // records the step to retry, and the real retryOffline() below runs it.

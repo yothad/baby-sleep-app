@@ -646,7 +646,17 @@ function onAuthChange(event) {
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
   // So does the "Log out?" question (#261): it was for the person no longer signed in.
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // And the baby details typed or shown (review on #466), for the next person on the phone.
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+}
+/** On sign-out, the baby details (#455) typed or shown go: the "About {baby}" sheet closes
+ *  (show() doesn't close dialogs, so it would stay over the log-in screen) and "Add a baby"
+ *  forgets its answers, so the next person on a shared phone doesn't see them. Without the
+ *  language mark, openAddBaby() draws the questions again, in the next person's language. */
+function forgetBabyDetailsForms() {
+  $("details-dialog").close();
+  $("add-baby-form").reset();
+  delete $("add-baby-details").dataset.lang;
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -968,6 +978,52 @@ async function onAcceptInvite() {
 }
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
 
+// ---------------- baby details (#455) ----------------
+// Five optional answers per baby: sex, what milk (breast milk / formula / both), how it is given
+// (breast / bottle / both), started solids and a free note. The two milk questions were one until
+// Yotam split them (24 Dec on #466). The same fields are on "Add a baby" and in the "About {baby}"
+// sheet (More → Baby details). Every question can be set back to "Not answered" (the empty option), which the server stores as null.
+/** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming;
+ *  tests/test_baby_details.py keeps the two equal). */
+const BABY_DETAILS_NOTE_MAX = 500;
+/** Each question's answers, in the order shown; the values are the API's. */
+const DETAIL_CHOICES = {
+  sex: ["girl", "boy"],
+  milk: ["breast_milk", "formula", "both"],
+  feeding: ["breast", "bottle", "both"],
+  solids: ["yes", "no"],
+};
+/** The five fields as HTML, in the app's language, for a form's container. */
+function detailsFieldsHtml() {
+  const select = (name) => `<label><span>${t(`details.${name}`)}</span><select name="${name}">`
+    + `<option value="">${t("details.notAnswered")}</option>`
+    + DETAIL_CHOICES[name].map((v) => `<option value="${v}">${t(`details.${name}.${v}`)}</option>`).join("")
+    + "</select></label>";
+  return select("sex") + select("milk") + select("feeding") + select("solids")
+    + `<label><span>${t("details.note")}</span><textarea name="note" dir="auto" rows="3" maxlength="${BABY_DETAILS_NOTE_MAX}"></textarea>`
+    + `<span class="hint">${t("details.noteHint")}</span></label>`;
+}
+/** The request body from a form with detailsFieldsHtml()'s fields: all five keys, null for
+ *  "Not answered" (an empty note, or only spaces, too). */
+function detailsFromForm(f) {
+  const solids = f.elements.solids.value;
+  return {
+    sex: f.elements.sex.value || null,
+    milk: f.elements.milk.value || null,
+    feeding: f.elements.feeding.value || null,
+    solids: solids === "yes" ? true : solids === "no" ? false : null,
+    note: f.elements.note.value.trim() || null,
+  };
+}
+/** Puts the saved answers `d` (GET …/details) into the form's fields. */
+function fillDetailsForm(f, d) {
+  f.elements.sex.value = d.sex || "";
+  f.elements.milk.value = d.milk || "";
+  f.elements.feeding.value = d.feeding || "";
+  f.elements.solids.value = d.solids === true ? "yes" : d.solids === false ? "no" : "";
+  f.elements.note.value = d.note || "";
+}
+
 // ---------------- onboarding (parent) ----------------
 function openAddBaby() {
   show("add-baby");
@@ -975,13 +1031,19 @@ function openAddBaby() {
   $("add-baby-back").hidden = !state.me?.babies.some((b) => b.has_access);
   $("add-baby-error").textContent = "";
   $("add-baby-form").birth_date.max = toDateInput(new Date());
+  // Drawn again only when the language changed, so the answers stay after Back and
+  // "Add a baby" again, as the name and birth date do (QA on #466); a save clears all.
+  const fields = $("add-baby-details"), lang = document.documentElement.lang;
+  if (fields.dataset.lang !== lang) { fields.innerHTML = detailsFieldsHtml(); fields.dataset.lang = lang; }
 }
 async function onAddBaby(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]");
   busy(btn, true);
   try {
-    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    // The answers go with the baby, even all blank: that counts as answered (#455), so the
+    // pop-up for existing babies (slice 2) won't ask about this one.
+    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, details: detailsFromForm(f) } });
     f.reset(); store.set("babyId", baby.id);
     await route();
   } catch (e) { $("add-baby-error").textContent = e.message; }
@@ -4213,6 +4275,54 @@ async function renderFamily() {
   $("pending-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onRevoke(b.dataset.id)));
 }
 
+// ---------------- About {baby} (#455) ----------------
+/** Counts the openings of the sheet, so a save that answers late (slow connection) knows
+ *  whether the sheet it came from is still the one shown (QA on #466). */
+let detailsOpening = 0;
+/** More's "Baby details": the five answers in their sheet, loaded fresh each time. Parents
+ *  can change them and Save; an active consultant sees the same fields read-only (disabled),
+ *  with Close instead of Cancel, no Save and no "don't write names" hint (that's for the
+ *  parents who write). A failed load opens nothing and says why. */
+async function openDetails() {
+  const babyId = state.baby.id, btn = $("more-details");
+  let d;
+  busy(btn, true);
+  try { d = await api(babyPath("/details")); }
+  catch (e) { toast(e.message); return; }
+  finally { busy(btn, false); }
+  if (state.baby?.id !== babyId) return; // another baby was chosen meanwhile
+  if ($("view-more").hidden) return; // another screen was opened while it loaded
+  detailsOpening += 1;
+  const f = $("details-form"), parent = isParent();
+  $("details-title").textContent = t("details.title", { baby: isolate(state.baby.name) });
+  $("details-fields").innerHTML = detailsFieldsHtml();
+  fillDetailsForm(f, d);
+  for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
+  f.querySelector(".hint").hidden = !parent;
+  f.querySelector("button[type=submit]").hidden = !parent;
+  $("details-cancel").textContent = t(parent ? "common.cancel" : "common.close");
+  $("details-error").textContent = "";
+  $("details-dialog").showModal();
+}
+async function onSaveDetails(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]"), opening = detailsOpening;
+  // Still the sheet this save came from? Not when it was closed (Cancel, back) or opened
+  // again while the save was on its way: then it's neither closed nor written into.
+  const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
+  busy(btn, true); $("details-error").textContent = "";
+  try {
+    await api(babyPath("/details"), { method: "PUT", body: detailsFromForm(f) });
+    if (sameSheet()) $("details-dialog").close();
+    toast(t("details.saved"));
+  } catch (e) {
+    // The sheet stays open with what was typed; offline, say that a connection is needed.
+    // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
+    if (sameSheet()) $("details-error").textContent = e.status === 0 ? t("details.err.offline") : e.message;
+    else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
+  } finally { busy(btn, false); }
+}
+
 // ---------------- invite sheet ----------------
 /** Opens "Invite someone" (#318) over the Family sheet, or alone from the invite card, with
  *  `preselectRole` chosen when this person may invite it. `m`: the family's GET …/members
@@ -4613,6 +4723,9 @@ window.addEventListener("online", syncTaps); // waiting taps go as soon as the p
 $("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
+$("more-details").addEventListener("click", openDetails);
+$("details-form").addEventListener("submit", onSaveDetails);
+$("details-cancel").addEventListener("click", () => $("details-dialog").close());
 $("add-family-btn").addEventListener("click", openAddFamily);
 $("add-family-back").addEventListener("click", openClients);
 $("add-family-form").addEventListener("submit", onAddFamily);
