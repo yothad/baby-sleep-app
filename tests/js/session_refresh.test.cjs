@@ -18,7 +18,8 @@
 //     nothing saved; this person's waiting taps and not-saved list are deleted from the phone,
 //     another person's stay (#261); so are the invite they opened, the last baby chosen, and the
 //     sleep tags and hidden invite card of their babies, while another baby's and the phone's
-//     settings (language, night mode...) stay (#363);
+//     settings (language, night mode...) stay (#363), also for a baby whose access has ended,
+//     and this tab's emailClashSeen goes;
 //   - a forced sign-out (refresh token refused, a 401 for the new token) keeps the waiting taps,
 //     the not-saved list and the other items above (#363), so they sync after signing in again, and closes the "Log out?"
 //     question if it was open (#261);
@@ -129,6 +130,7 @@ const CODE = [
   constLine("sync"),
   topLevel("function", "forgetPhoneTaps"),
   topLevel("function", "forgetPerson"),
+  topLevel("function", "forgetBabyOnPhone"),
   topLevel("function", "retryOffline"),
   topLevel("function", "onOnline"),
   "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline, tapQueue, droppedTaps };",
@@ -169,10 +171,12 @@ function world({ refresh = "ok", session = "expired" } = {}) {
     },
   };
   const storage = new Map();
+  const tabStorage = new Map(); // sessionStorage: what this tab keeps (e.g. emailClashSeen)
   const tokens = new Map(); // access token -> expiry (ms); what our API accepts
   const requests = []; // "POST refresh", "GET /api/me access-1", ...
-  const w = { clock, timers, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set(),
-    refreshedOk: [] }; // the refresh token of each refresh that succeeded, in order
+  const w = { clock, timers, storage, tabStorage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set(),
+    refreshedOk: [], // the refresh token of each refresh that succeeded, in order
+    babies: [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" }] }; // u1's, as /api/me lists them
   /** Waits until every timer has fired (e.g. supabase-js has given up its retries) and nothing
    * else has run for a few turns (e.g. a request started without being awaited has finished). */
   w.idle = async () => {
@@ -213,7 +217,7 @@ function world({ refresh = "ok", session = "expired" } = {}) {
       requests.push(`${method} ${url} ${access || "-"}`);
       const ok = tokens.has(access) && tokens.get(access) > clock.now && !w.rotatedOut.has(access) && !w.deactivated;
       if (!ok) return json(401, { detail: "Not authenticated" });
-      if (url === "/api/me") return json(200, { id: "u1", account_type: "parent", babies: [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" }] });
+      if (url === "/api/me") return json(200, { id: "u1", account_type: "parent", babies: w.babies });
       return json(200, { is_sleeping: false });
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -228,6 +232,7 @@ function world({ refresh = "ok", session = "expired" } = {}) {
     setTimeout: (fn, ms = 0, ...a) => timers.add(fn, ms, a),
     clearTimeout: (id) => timers.clear(id), setInterval: () => 0, clearInterval: () => {},
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    sessionStorage: { getItem: (k) => (tabStorage.has(k) ? tabStorage.get(k) : null), setItem: (k, v) => tabStorage.set(k, String(v)), removeItem: (k) => tabStorage.delete(k) },
     document: { visibilityState: "visible" },
     location: { href: "https://app.test/", hash: "", search: "", origin: "https://app.test", pathname: "/" },
     addEventListener() {}, removeEventListener() {}, WebSocket: class {},
@@ -416,6 +421,30 @@ test("Log out online clears them too, before the log-in screen looks for an open
   assert.equal(w.app.screens.at(-1), "auth");
   assert.equal(w.storage.get("pendingInvite"), undefined);
   assert.deepEqual(stored(w, NOT_U1), NOT_U1);
+});
+
+test("Log out removes the items of a baby whose access has ended, and keeps another family's", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  // /api/me lists every membership, an ended one too (has_access false): its keys are u1's.
+  w.babies = [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" },
+    { id: "b3", name: "Synthetic Ended", has_access: false, role: "consultant" }];
+  await w.connect();
+  const ended = { "sleepTags:b3": '{"where":"crib","how":null}', "inviteCardDismissed:b3": "1" };
+  const others = { "sleepTags:b2": '{"where":null,"how":"rocking"}', "inviteCardDismissed:b2": "1" };
+  for (const [k, v] of Object.entries({ ...ended, ...others })) w.storage.set(k, v);
+  await w.app.logOut();
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.deepEqual(stored(w, ended), { "sleepTags:b3": null, "inviteCardDismissed:b3": null });
+  assert.deepEqual(stored(w, others), others, "b2 isn't u1's baby: byte for byte");
+});
+
+test("Log out removes this tab's emailClashSeen (it holds the person's new email)", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.tabStorage.set("emailClashSeen", "synthetic.new@example.com");
+  await w.app.logOut();
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.equal(w.tabStorage.has("emailClashSeen"), false);
 });
 
 test("a forced sign-out keeps the invite opened, the last baby and the babies' items", async () => {

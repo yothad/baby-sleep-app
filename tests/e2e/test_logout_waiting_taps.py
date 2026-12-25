@@ -11,7 +11,8 @@ question's logic is tested in node (tests/js/tap_time_retry.test.cjs).
 Log out also deletes the rest of that person from the phone (#363): an invitation they opened
 and didn't accept, the last baby chosen, and their babies' last sleep tags and hidden invite
 card. The next person signing in on the phone isn't offered that invitation; their own items
-and the phone's settings stay.
+and the phone's settings stay. Leaving a baby deletes that baby's tags and invite card at once,
+since a later Log out no longer sees it.
 """
 
 import json
@@ -276,3 +277,33 @@ def test_a_forced_sign_out_keeps_the_opened_invite_and_the_persons_items(app: Ap
     assert page.evaluate(f"localStorage.getItem('{SESSION_KEY}')") is None, "signed out"
     expect(page.locator("#invite-banner")).to_be_visible()  # still offered, as today
     assert _items(page, list(items)) == items
+
+
+def test_leaving_a_baby_forgets_that_babys_items_on_the_phone(app: App) -> None:
+    """Dad, the second parent, leaves the baby (More → Family → Leave, confirmed): its last
+    sleep tags and hidden invite card go with the last baby chosen, since a later Log out no
+    longer sees that baby in his list (#363, security on #476). Another baby's stay."""
+    family = app.new_family("Shared Baby")
+    dad = app.auth.add(new_person("dad"))
+    app.join(family, dad, "parent")
+    page = app.open(dad)
+    expect(page.locator("#big-btn")).to_be_enabled()
+    gone = {
+        "babyId": family.baby_id,
+        f"sleepTags:{family.baby_id}": '{"where":"crib","how":null}',
+        f"inviteCardDismissed:{family.baby_id}": "1",
+    }
+    kept = {"sleepTags:other-baby": '{"where":null,"how":"breast"}', **PHONE_SETTINGS}
+    page.evaluate(
+        "(items) => { for (const [k, v] of Object.entries(items)) localStorage.setItem(k, v); }",
+        {**gone, **kept},
+    )
+    page.click("#tab-more")
+    page.click("#family-btn")
+    leave = page.locator("#member-list button[data-act=leave]")
+    leave.click()  # the first tap only asks to confirm
+    expect(leave).to_have_attribute("data-confirm", "1")
+    leave.click()
+    expect(page.locator("#family-dialog")).to_be_hidden()
+    expect(page.locator("#toast")).to_contain_text("Shared Baby")
+    assert _items(page, list({**gone, **kept})) == {**dict.fromkeys(gone), **kept}

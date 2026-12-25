@@ -3267,6 +3267,7 @@ function onSameTags() {
 function saveOfferedTags(changes) {
   const target = state.tagsFor;
   if (!target) return Promise.resolve();
+  const person = state.me?.id;
   $("tags-same").hidden = true;
   const groups = Object.keys(changes);
   const body = {};
@@ -3276,7 +3277,9 @@ function saveOfferedTags(changes) {
     try {
       await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body, timeoutMs: TAGS_SAVE_TIMEOUT_MS });
       Object.assign(target.saved, changes);
-      rememberSleepTags(target.babyId, changes);
+      // Not if the person logged out meanwhile (or is logging out): Log out has just deleted
+      // this baby's tags from the phone and nothing of theirs may come back (#363).
+      if (state.me?.id === person && !state.loggingOut) rememberSleepTags(target.babyId, changes);
     } catch { ok = false; }
     for (const group of groups) target.pending[group]--;
     if (ok || state.tagsFor !== target) return;
@@ -4290,6 +4293,7 @@ async function onMemberAction(act, id, me) {
     if (act === "leave") {
       $("family-dialog").close();
       toast(t("family.left", { baby: isolate(state.baby.name) }));
+      forgetBabyOnPhone(state.baby.id);
       store.del("babyId");
       return route();
     }
@@ -4499,10 +4503,16 @@ function forgetPerson(me) {
   forgetPhoneTaps(me.id);
   store.del("pendingInvite");
   store.del("babyId");
-  for (const baby of me.babies ?? []) {
-    store.del(`sleepTags:${baby.id}`);
-    store.del(`inviteCardDismissed:${baby.id}`);
-  }
+  for (const baby of me.babies ?? []) forgetBabyOnPhone(baby.id);
+  // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
+  try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
+}
+/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time") and the
+ *  hidden invite card. On Log out for each of the person's babies, and on leaving a baby: once
+ *  left, the baby isn't in /api/me any more, so a later Log out wouldn't find these (#363). */
+function forgetBabyOnPhone(babyId) {
+  store.del(`sleepTags:${babyId}`);
+  store.del(`inviteCardDismissed:${babyId}`);
 }
 /** The Log out button, once confirmed: deletes this person's items from the phone (waiting
  *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
