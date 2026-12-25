@@ -16,9 +16,11 @@
 //     the brand-new token too signs out with "Please log in again";
 //   - Log out (also offline, hours after the token expired): log-in screen without that message,
 //     nothing saved; this person's waiting taps and not-saved list are deleted from the phone,
-//     another person's stay (#261);
-//   - a forced sign-out (refresh token refused, a 401 for the new token) keeps the waiting taps
-//     and the not-saved list, so they sync after signing in again, and closes the "Log out?"
+//     another person's stay (#261); so are the invite they opened, the last baby chosen, and the
+//     sleep tags and hidden invite card of their babies, while another baby's and the phone's
+//     settings (language, night mode...) stay (#363);
+//   - a forced sign-out (refresh token refused, a 401 for the new token) keeps the waiting taps,
+//     the not-saved list and the other items above (#363), so they sync after signing in again, and closes the "Log out?"
 //     question if it was open (#261);
 //   - back to the app after hours: the session is refreshed before the API is called;
 //   - after a refresh failed for a temporary reason, supabase-js answers every refresh of that
@@ -126,6 +128,7 @@ const CODE = [
   constLine("droppedTaps"),
   constLine("sync"),
   topLevel("function", "forgetPhoneTaps"),
+  topLevel("function", "forgetPerson"),
   topLevel("function", "retryOffline"),
   topLevel("function", "onOnline"),
   "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline, tapQueue, droppedTaps };",
@@ -379,6 +382,50 @@ test("Log out offline with 2 taps waiting: they're deleted, the other parent's s
   assert.deepEqual([...w.app.droppedTaps.all().map((x) => x.userId)], ["u2"]);
   assert.equal(w.storage.get("tapQueue"), u2.q, "u2's waiting tap, byte for byte");
   assert.equal(w.storage.get("droppedTaps"), u2.d, "u2's not-saved list, byte for byte");
+});
+
+/** u1's other items on the phone (#363): the invite they opened, the last baby chosen, and for
+ *  their baby b1 the last sleep tags and the hidden invite card; the same two for b9, a baby u1
+ *  doesn't belong to (another person's); and the phone's settings, which are nobody's. */
+const PERSONAL = { pendingInvite: "tok-opened-by-u1", babyId: "b1", "sleepTags:b1": '{"where":"crib","how":null}', "inviteCardDismissed:b1": "1" };
+const NOT_U1 = { "sleepTags:b9": '{"where":null,"how":"breast"}', "inviteCardDismissed:b9": "1",
+  lang: "he", nightMode: "always", trendsDays: "14", dashCenter: "median", installHintDismissed: "1" };
+function personalOnThePhone(w) {
+  for (const [k, v] of Object.entries({ ...PERSONAL, ...NOT_U1 })) w.storage.set(k, v);
+}
+const stored = (w, keys) => Object.fromEntries(Object.keys(keys).map((k) => [k, w.storage.get(k) ?? null]));
+
+test("Log out offline: the invite opened, the last baby and u1's babies' items go; another baby's and the settings stay", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  personalOnThePhone(w);
+  w.clock.now += 9 * HOUR;
+  w.refresh = "network"; // offline: Log out must still clear them (#28)
+  await w.app.logOut();
+  assert.equal(w.saved(), null);
+  assert.equal(w.app.screens.at(-1), "auth", w.app.screens.join(" | "));
+  assert.deepEqual(stored(w, PERSONAL), Object.fromEntries(Object.keys(PERSONAL).map((k) => [k, null])));
+  assert.deepEqual(stored(w, NOT_U1), NOT_U1, "byte for byte");
+});
+
+test("Log out online clears them too, before the log-in screen looks for an opened invite", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  personalOnThePhone(w);
+  await w.app.logOut();
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.equal(w.storage.get("pendingInvite"), undefined);
+  assert.deepEqual(stored(w, NOT_U1), NOT_U1);
+});
+
+test("a forced sign-out keeps the invite opened, the last baby and the babies' items", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  personalOnThePhone(w);
+  w.deactivated = true;
+  await assert.rejects(w.app.api("/api/babies/b1/sleep/status"), (e) => e.status === 401);
+  assert.equal(w.app.screens.at(-1), "auth: auth.err.loginAgain");
+  assert.deepEqual(stored(w, { ...PERSONAL, ...NOT_U1 }), { ...PERSONAL, ...NOT_U1 });
 });
 
 test("a forced sign-out (a 401 even for the new token) keeps the waiting taps and the not-saved list", async () => {

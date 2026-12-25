@@ -4488,15 +4488,32 @@ function forgetPhoneTaps(userId) {
   droppedTaps.forgetUser(userId);
   sync.forgets += 1; // a sync running now adds none of its refused taps back (syncTaps)
 }
-/** The Log out button, once confirmed: deletes this person's waiting taps and not-saved list
- *  from the phone (#261), then ends the session on Supabase and on this phone. Only a
- *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps the
- *  taps, so they sync after signing in again. */
+/** Delete what the phone keeps of ``me`` (the signed-in person, /api/me) on a deliberate Log
+ *  out, so the next person on a shared phone finds nothing of theirs (#261, #363): their
+ *  waiting taps and not-saved list, the invitation they opened and didn't accept (else the next
+ *  person to sign in would be offered it), the last baby chosen, and for each of their babies
+ *  the last sleep tags and the hidden invite card. These keys don't name a person, so a baby's
+ *  keys go only for the babies ``me`` belongs to: another family's stay. The phone's settings
+ *  (language, night mode, trends days, dashboard centre, install hint) are nobody's and stay. */
+function forgetPerson(me) {
+  forgetPhoneTaps(me.id);
+  store.del("pendingInvite");
+  store.del("babyId");
+  for (const baby of me.babies ?? []) {
+    store.del(`sleepTags:${baby.id}`);
+    store.del(`inviteCardDismissed:${baby.id}`);
+  }
+}
+/** The Log out button, once confirmed: deletes this person's items from the phone (waiting
+ *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
+ *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps them,
+ *  so the taps sync after signing in again. */
 async function logOut() {
   // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
   state.loggingOut = true;
-  // Before signing out: the SIGNED_OUT handler forgets who was signed in.
-  if (state.me?.id) forgetPhoneTaps(state.me.id);
+  // Before signing out: the SIGNED_OUT handler forgets who was signed in, and the log-in
+  // screen it shows looks for an opened invitation.
+  if (state.me?.id) forgetPerson(state.me);
   try {
     const { error } = await state.sb.auth.signOut();
     // Offline with an expired access token, signOut() first tries to refresh it, fails, and

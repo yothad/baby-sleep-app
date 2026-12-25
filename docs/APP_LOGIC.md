@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.5.0** (24 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.5.0 + 1 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.5.0 + 2 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.5.0, `dev` has 1 behaviour-changing PR (#464); its rules are marked dev only below.
+- Since v0.5.0, `dev` has 2 behaviour-changing PRs (#464, #NNN); their rules are marked dev only below.
 
 ## Contents
 
@@ -61,7 +61,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **Expiry:** **14 days** (`config.invitation_days`, setting `INVITATION_DAYS`, 1–90).
 - **The link** `{APP_BASE_URL}/?invite=<token>` carries a random 43-character token. Only its SHA-256 hash is stored; the token is returned once, to the inviter.
 - **The email goes through Supabase only** ([decision 0010](decisions/0010-invitations-through-supabase.md)): a new address gets "Invite user", an existing one gets a sign-in link to the same invitation; both answer "sent", so the inviter can't tell whether the address has an account. Timeouts 5 s to connect, 20 s in all (`tuning.SUPABASE_INVITE_*`). If the email can't go (Supabase down, its hourly limit, not set up), the invitation still exists and the inviter sees "The email couldn't be sent" with **Copy invite link**.
-- **Opening the link:** the app keeps the token and removes it from the address bar. `GET /api/invitations/{token}` is public (the token is the secret): baby name, inviter, role, invited email, end date and status (pending / accepted / expired / revoked); an unknown token → 404.
+- **Opening the link:** the app keeps the token on the phone (until it's accepted, declined, found gone (404/410) or the person logs out, §6) and removes it from the address bar. `GET /api/invitations/{token}` is public (the token is the secret): baby name, inviter, role, invited email, end date and status (pending / accepted / expired / revoked); an unknown token → 404.
 - **Signing up from an invitation:** the sign-up form is filled with the email and account type. From Supabase's invite email the person is already signed in and first chooses a password and name.
 - **Accepting:** needs sign-in. Whoever is signed in accepts, even with another email (the app warns). Single use; not pending → **410**; seat taken meanwhile → **409**. An ended consultant who accepts gets access back, and comments written while away show as unread.
 - **Cancelling:** parents, or the inviter. The app shows Cancel to parents only. Pending invitations are listed to everyone with read access.
@@ -128,7 +128,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 ## 6. Offline use
 
-- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v104`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
+- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v106`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
 - **Sleep data is never cached:** anything under `/api/` always goes to the server. Offline, the app opens but can't show the log or stats.
 - **Slow server** (Render's free plan waking up): opening the app waits up to **3 s** for the server, then uses the saved copy (`SHELL_WAIT_MS`). Good answers refresh the saved copy; error answers never replace it.
 - **The chart library** (about 1 MB) is saved the first time Trends opens, in its own cache, and kept across app updates.
@@ -138,7 +138,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **Today's bars hide** when the status or the bars' requests fail, and when a tap is kept on the phone (they would miss it); they come back with the next status that loads. The big button keeps working: it queues the tap as above.
 - **What the parent sees:** the button follows the last waiting tap; "N changes waiting to sync"; "No connection. Saved on this phone…"; "All changes synced".
 - **Another person on the same phone** never sends or sees someone else's taps.
-- **Log out** (Account → Log out, also offline): with taps of this person still waiting (for any of their babies), it asks first: "N taps haven't synced yet and will be deleted from this phone", **Log out anyway** or **Cancel** (Cancel, ✕ and Esc keep everything, still signed in). Log out anyway deletes that person's waiting taps, then signs out. Every Log out (with or without the question) also deletes that person's "not saved" list. Another person's taps and list on the phone are never touched. A sync running at that moment adds nothing back, and a tap failing while Log out runs isn't kept. A **forced sign-out** (the session refused: an expired refresh token, a 401, "Please log in again") never asks and keeps the queue and the list, so they sync after signing in again; if the question was open, it closes. Not covered: **a second open tab** of the app on the same phone; its own sync, running at that moment, can add a refused tap back to that person's "not saved" list.
+- **Log out** (Account → Log out, also offline): with taps of this person still waiting (for any of their babies), it asks first: "N taps haven't synced yet and will be deleted from this phone", **Log out anyway** or **Cancel** (Cancel, ✕ and Esc keep everything, still signed in). Log out anyway deletes that person's waiting taps, then signs out. Every Log out (with or without the question) also deletes that person's "not saved" list. Another person's taps and list on the phone are never touched. Every Log out (also offline) also deletes the rest of that person from the phone: an **invitation link they opened** and didn't accept (so the next person to sign in on the phone isn't offered it), the **last baby chosen**, and for each baby they belong to the **last sleep tags** ("Same as last time") and the **hidden invite card**; another family's babies keep theirs, and the phone's settings stay (language, night mode, the trends days, the dashboard's average/median, the install hint) (🟡 dev only (#NNN); on production until the next release: these four stay on the phone after Log out). A sync running at that moment adds nothing back, and a tap failing while Log out runs isn't kept. A **forced sign-out** (the session refused: an expired refresh token, a 401, "Please log in again") never asks and keeps the queue, the list and the items above, so they sync after signing in again; if the question was open, it closes. Not covered: **a second open tab** of the app on the same phone; its own sync, running at that moment, can add a refused tap back to that person's "not saved" list.
 - **Opening without a connection** shows "Can't reach the server – Your data is safe…", retrying after 3, 6, 12, 24 and 30 s, and on "Try again".
 - **Slow first load:** after **2.5 s** "Waking up the server…"; after **60 s** "This is taking longer than usual…" with Try again.
 - **Installing:** a hint bar explains how to install (Chrome, Samsung Internet, iPhone Safari) until it's dismissed or the app is installed. On staging the name gets "(staging)" and the icons an orange band.
