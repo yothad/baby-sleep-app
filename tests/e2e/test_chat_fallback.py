@@ -67,6 +67,7 @@ class FakeChat:
             route.fulfill(status=200, content_type="application/json", body=json.dumps(self.saved))
             return
         body = route.request.post_data_json
+        assert body is not None, "the app sent a POST with no JSON body"
         self.posts.append(body)
         content, kind = self.replies.pop(0)
         question = _message(len(self.saved) + 1, "user", body["message"], "answer")
