@@ -48,9 +48,12 @@ def test_editing_a_sleep_with_an_emptied_note_clears_it(client: TestClient, worl
     r = _patch(client, world, sid, {"start_at": START, "end_at": END, "notes": None})
     assert r.status_code == 200, r.text
     assert r.json()["notes"] is None
-    # The log shows no note either.
+    # The log and the export show no note either.
     [row] = client.get(_base(world), headers=world.mom).json()
     assert row["notes"] is None
+    export = client.get(f"{_base(world)}/export.csv", headers=world.mom)
+    assert export.status_code == 200, export.text
+    assert "fussy" not in export.text
 
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t \n"])
