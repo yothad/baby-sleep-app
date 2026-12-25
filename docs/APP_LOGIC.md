@@ -9,7 +9,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.5.0** (24 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.5.0 + 5 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.5.0 + 6 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
