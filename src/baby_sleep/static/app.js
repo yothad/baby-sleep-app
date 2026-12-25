@@ -60,7 +60,7 @@ applyTheme();
 setInterval(applyTheme, 60_000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") applyTheme(); });
 
-const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
+const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "pick-baby", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary", "more"];
 // The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
 const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
@@ -684,11 +684,33 @@ async function route() {
   const usable = state.me.babies.filter((b) => b.has_access);
   if (isConsultantAccount()) return openClients();
   if (!usable.length) return openAddBaby();
-  const saved = store.get("babyId");
-  state.baby = usable.find((b) => b.id === saved) || usable[0];
+  const saved = usable.find((b) => b.id === store.get("babyId"));
+  // No baby remembered on this phone (Log out deletes it, a new phone never had it): with two
+  // or more babies, ask which one rather than guess (#363, Yotam's answer on PR #476).
+  if (!saved && usable.length > 1) return openPickBaby(usable);
+  openBaby(saved || usable[0]);
+}
+/** Open ``baby``'s Today, as the current baby (from route() or the "Which baby?" screen). */
+function openBaby(baby) {
+  state.baby = baby;
   fillBabyList();
   applyTheme(); // the baby's night, now that the baby is known
   openMain(); // Today, also for a consultant: read-only there (#309)
+}
+/** The "Which baby?" screen (#363): one row per baby with access, as on More's list but none
+ *  marked current. A tap opens that baby and remembers it, so the next opening skips this. */
+function openPickBaby(babies) {
+  state.baby = null;
+  applyTheme(); // no baby yet: the phone's own night, not a previous baby's
+  $("pick-baby-list").innerHTML = babyRows(babies, null);
+  show("pick-baby");
+}
+function onPickBabyClick(ev) {
+  const row = ev.target.closest(".baby-row");
+  const baby = row && state.me?.babies.find((b) => b.id === row.dataset.id);
+  if (!baby) return;
+  store.set("babyId", baby.id);
+  openBaby(baby);
 }
 
 /** Show which baby is current (#310): its name on Today's and the Log's top line and above
@@ -698,9 +720,13 @@ async function route() {
  *  Hebrew (#73). Replaces the two baby pickers. */
 function fillBabyList() {
   for (const id of ["today-baby", "log-baby", "more-baby-name"]) $(id).textContent = state.baby?.name ?? "";
-  const babies = state.me.babies.filter((b) => b.has_access);
-  $("baby-list").innerHTML = babies.map((b) => {
-    const current = b.id === state.baby?.id;
+  $("baby-list").innerHTML = babyRows(state.me.babies.filter((b) => b.has_access), state.baby?.id);
+}
+/** The buttons of a list of babies (More's list, the "Which baby?" screen): each name with its
+ *  age when the birth date is known; ``currentId``'s marked with aria-current and a tick. */
+function babyRows(babies, currentId) {
+  return babies.map((b) => {
+    const current = b.id === currentId;
     const age = b.birth_date ? `<span class="baby-age"> · ${babyAge(b.birth_date)}</span>` : "";
     const tick = current ? `<svg class="baby-tick" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>` : "";
     return `<button type="button" class="more-row baby-row" data-id="${b.id}"${current ? ' aria-current="true"' : ""}>`
@@ -4617,6 +4643,7 @@ $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter
 $("tab-today").addEventListener("click", openMain); // the tabs (#309)
 $("tab-more").addEventListener("click", openMore); // the More screen (#310)
 $("baby-list").addEventListener("click", onBabyListClick);
+$("pick-baby-list").addEventListener("click", onPickBabyClick);
 $("more-add-baby").addEventListener("click", openAddBaby);
 $("add-baby-back").addEventListener("click", openMore);
 $("more-account").addEventListener("click", openAccount);

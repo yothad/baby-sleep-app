@@ -94,6 +94,7 @@ function fillBabyList() {}
 function applyTheme() {} // night mode: not part of these tests
 function forgetCard() {} // the "Last night" card on Trends (#315): not part of these tests
 function openMain() { screens.push("main"); }
+function openPickBaby() { screens.push("pick baby"); } // "Which baby?" (#363): its own e2e test
 async function refreshStatus() {
   try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
   catch (e) { screens.push("toast: " + e.message); }
@@ -120,6 +121,7 @@ const CODE = [
   topLevel("function", "isTemporary"),
   topLevel("function", "onAuthChange"),
   topLevel("function", "route"),
+  topLevel("function", "openBaby"), // called by route() once the baby is known (#363)
   topLevel("function", "noticeEmailClash"), // called by route(); returns at once without a clash
   topLevel("function", "onResume"),
   topLevel("function", "logOut"),

@@ -125,6 +125,8 @@
   "more.ageMonths.one": "1 month",
   "more.ageWeeks": "{n} weeks",
   "more.ageWeeks.one": "1 week",
+  "pickBaby.title": "Which baby?",
+  "pickBaby.intro": "You can switch baby any time on More.",
   "addBaby.title": "Add your baby",
   "addBaby.intro": "You can invite your partner and sleep consultant next.",
   "addBaby.start": "Start logging",
