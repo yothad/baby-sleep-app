@@ -350,6 +350,8 @@ def update_session(
 ) -> SleepSession:
     """Change a sleep's times, note and/or tags; anything not sent stays as it is.
 
+    ``notes``: None keeps the note (not sent, or the auto-stop answer in ``prompts.py``);
+    ``""`` or only spaces clear it, stored as null (#271); other text replaces it.
     ``tags`` holds only the where/how tags the request sent: None there clears a tag (#21).
 
     The row is read again under a row lock first (as in ``reopen_session``), so every check
@@ -392,7 +394,8 @@ def update_session(
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
-        session.notes = notes
+        # A blank note is no note: null, so the log, the export and the delete warning agree.
+        session.notes = notes if notes.strip() else None
     _apply_tags(session, tags)
     db.flush()
     baby = db.get(Baby, session.baby_id)
