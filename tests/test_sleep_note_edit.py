@@ -99,6 +99,30 @@ def test_a_patch_without_notes_keeps_the_note(
     assert r.json()["notes"] == "fussy"
 
 
+def test_a_stale_edit_without_notes_keeps_the_other_parents_note(
+    client: TestClient, world: World
+) -> None:
+    """QA's round-1 finding: mom adds a sleep with no note and opens Edit; dad then adds a
+    note; mom changes only the wake-up time and saves. The edit sheet leaves ``notes`` out
+    when the field still shows its prefill, so dad's note stays (only an emptied field sends
+    ``null``, which clears)."""
+    body = {"start_at": START, "end_at": END}
+    sid = client.post(_base(world), json=body, headers=world.mom).json()["id"]
+    r = client.patch(f"{_base(world)}/{sid}", json={"notes": "dad: fever"}, headers=world.dad)
+    assert r.status_code == 200, r.text
+    # What mom's sheet sends now: the times and both tags, no ``notes``.
+    stale = {
+        "start_at": START,
+        "end_at": "2026-10-01T11:15:00+00:00",
+        "fell_asleep_where": None,
+        "fell_asleep_how": None,
+    }
+    r = _patch(client, world, sid, stale)
+    assert r.status_code == 200, r.text
+    assert r.json()["notes"] == "dad: fever"
+    assert r.json()["end_at"].startswith("2026-10-01T11:15")
+
+
 def test_the_auto_stop_answer_keeps_the_note(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:

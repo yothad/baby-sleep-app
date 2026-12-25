@@ -442,7 +442,8 @@ class SleepUpdate(SleepTags):
     """Body of an edit (``PATCH …/sleep/{id}``): only the fields sent change.
 
     ``notes`` works like the tags (#271): left out keeps the note; ``null``, ``""`` or only
-    spaces clear it; text replaces it. The edit sheet sends ``null`` for an emptied field.
+    spaces clear it; text replaces it. The edit sheet sends ``null`` for an emptied field,
+    and leaves ``notes`` out when the field still shows its prefill (another parent's note stays).
     """
 
     start_at: SleepTime | None = None

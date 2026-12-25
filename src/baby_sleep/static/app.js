@@ -3560,7 +3560,10 @@ async function onSaveManual(ev) {
   const body = {
     start_at: kept("start_at", editing?.start_at) ?? new Date(startMs).toISOString(),
     end_at: kept("end_at", editing?.end_at) ?? new Date(endMs).toISOString(),
-    notes: f.notes.value.trim() || null,
+    // An emptied field clears the note (null, #271). Editing with the field still showing its
+    // prefill leaves `notes` out, so the server keeps what is stored: the other parent may
+    // have added a note while this sheet was open, and a time-only edit must not erase it.
+    ...(editing && f.notes.value === (editing.notes || "") ? {} : { notes: f.notes.value.trim() || null }),
     // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
     ...tagsBody(readTagChips($("manual-tags"))),
   };
