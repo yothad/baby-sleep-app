@@ -12,6 +12,11 @@
       "type": "stdio",
       "command": "bash",
       "args": ["scripts/playwright-mcp.sh"]
+    },
+    "grafana": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["scripts/grafana-mcp.sh"]
     }
   }
 }

@@ -32,20 +32,7 @@ const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sle
 const BARS_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "todaybars.js"), "utf8")
   .replace(/^export /gm, "");
 
-/** Source of a top-level `function name` / `async function name` in app.js: from its first
- * line to the first `}` at the start of a line (app.js's layout, as in chat_request_id.test.cjs). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { topLevel, constLine, constDecl } = require("./helpers.cjs");
 
 const CODE = [
   BARS_JS,
@@ -55,10 +42,12 @@ const CODE = [
   constLine("STATUS_RETRY_MS"),
   constLine("DASH_DAYS"),
   ...["startRequest", "selectBaby", "holdCardSpace", "releaseCardSpace", "refreshStatus", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "forgetCard", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "saveTap", "sendTap",
+    "renderStatus", "forgetCard", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "onBigButton", "logChanged", "saveTap", "sendTap",
     "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "renderDashboard", "drawBigLinks", "loadTodayBars", "drawTodayBars", "drawBarTrack", "barSegmentsHtml", "yesterdayText",
-    "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded"].map(topLevel), // cancelTap also closes the #29 questions
-  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "when"].map(constLine),
+    "askOverdue", "answerOverdue", "refusedTap", "autoStoppedSleep", "fixAutoStop", "mayHaveLanded",
+    "startStopRefusalText", "sleepRefusalText"].map(topLevel), // cancelTap also closes the #29 questions; a refusal's words (#253)
+  ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "TAP_REFUSAL_KEYS", "when"].map(constLine),
+  constDecl("BULK_PROBLEM_KEYS"),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   constLine("MISTAP_MINUTES"),
   "globalThis.app = { selectBaby, refreshStatus, onBigButton, renderDashboard };",
@@ -109,7 +98,7 @@ function sandbox() {
     // Today's bars (#311) run for real here, on the baby's clock (UTC); their numbers have their
     // own tests (today_bars.test.cjs).
     tz: () => "UTC", tn: (k) => k,
-    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`,
+    fmtTime: (iso) => iso, sinceText: (iso) => `since(${iso})`, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`,
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
     clearTimeout: (h) => { if (h) h.cleared = true; },

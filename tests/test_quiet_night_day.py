@@ -14,7 +14,8 @@ import json
 import re
 from pathlib import Path
 
-from tests.test_night_mode import STATIC, _css, _rgb, _variables
+from tests.helpers import static_text
+from tests.test_night_mode import _css, _rgb, _variables
 
 README = Path(__file__).resolve().parents[1] / "docs" / "design" / "quiet-night" / "README.md"
 
@@ -105,7 +106,7 @@ def test_night_block_is_unchanged() -> None:
 
 def test_trends_charts_have_the_same_day_colours() -> None:
     """Every colour in COLORS of trends.js is the day value of its variable in styles.css."""
-    trends = (STATIC / "trends.js").read_text("utf-8")
+    trends = static_text("trends.js")
     block = trends[trends.index("export const COLORS = {") :]
     block = block[: block.index("};")]
     day = _variables(":root")
@@ -127,9 +128,9 @@ def test_trends_charts_have_the_same_day_colours() -> None:
 def test_the_phones_own_bar_is_the_new_background() -> None:
     """``theme-color`` (the bar above the page) and the manifest (the splash screen)."""
     bg = _variables(":root")["--bg"]
-    html = (STATIC / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     assert f'<meta name="theme-color" content="{bg}">' in html
-    manifest = json.loads((STATIC / "manifest.webmanifest").read_text("utf-8"))
+    manifest = json.loads(static_text("manifest.webmanifest"))
     assert manifest["theme_color"] == bg
     assert manifest["background_color"] == bg
 
@@ -148,6 +149,6 @@ def test_service_worker_cache_was_bumped() -> None:
 
     styles.css, trends.js and index.html changed.
     """
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     found = re.search(r'"sleep-log-v(\d+)"', sw)
     assert found and int(found.group(1)) >= 73

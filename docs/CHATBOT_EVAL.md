@@ -86,7 +86,28 @@ cost.
 * Plain integers in answers aren't checked by the app's numbers check, but `facts` checks
   counts (wakings) directly.
 
-## First baseline: safety check (no LLM)
+## Safety check: 23 Dec 2026 (rules `draft-2`, no LLM)
+
+Two agents each wrote a set of messages without seeing `safety_rules.yaml`. The second set
+was scored once, before anything was tuned on it, so it is the honest estimate for wording
+nobody planned for:
+
+| Second set (260 messages) | Before (`draft-1`) | After (`draft-2`) |
+| --- | --- | --- |
+| Emergency, gets a fixed reply | 16 of 80 (20%) | 71 of 80 (89%) |
+| Doctor today, gets a fixed reply | 0 of 40 | 23 of 40 (58%) |
+| Parent in distress, gets a fixed reply | 0 of 40 | 18 of 40 (45%) |
+| Harmless question, wrongly gets a fixed reply | 5 of 100 | 6 of 100 |
+
+After that, the misses were added to the patterns. All 590 messages are now in
+`evaluation/chat/safety_phrases.jsonl` as a guard: `tests/test_chat.py` fails when the check
+does worse on them. Their near-perfect score there says nothing about new wording. To
+measure again, have a new set written the same way, score it once, then add it.
+
+Patterns don't understand meaning, so distress in particular will keep being missed. The
+next step is a small LLM check beside them (learning plan, Module 6).
+
+## First baseline: safety check (no LLM, rules `draft-1`)
 
 `evaluation/chat_runs/*_safety-draft-1_no-llm.md`: recall 21/35 (60%), 3 weak false
 positives on 190 normal questions. Misses: paraphrases with other words ("blue around

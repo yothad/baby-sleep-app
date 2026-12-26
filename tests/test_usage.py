@@ -6,7 +6,7 @@ are UTC.
 
 import hashlib
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,17 +20,20 @@ from baby_sleep.config import Settings
 from baby_sleep.llm.provider import LLMError, Message, OpenAICompatibleProvider
 from baby_sleep.models import Baby, ChatTrace, LLMCall
 from baby_sleep.services.usage import (
-    DATABASE_LIMIT_BYTES,
-    GEMINI_REQUESTS_PER_DAY,
-    GROQ_REQUESTS_PER_DAY,
-    GROQ_TOKENS_PER_DAY,
-    NEAR_LIMIT_SHARE,
     Status,
     UsageLine,
     UsageReport,
     UsageService,
     provider_for,
+    rate_limit_errors,
     rate_limits_in,
+)
+from baby_sleep.tuning import (
+    DATABASE_LIMIT_BYTES,
+    GEMINI_REQUESTS_PER_DAY,
+    GROQ_REQUESTS_PER_DAY,
+    GROQ_TOKENS_PER_DAY,
+    NEAR_LIMIT_SHARE,
 )
 
 RunCli = Callable[..., Result]
@@ -413,6 +416,39 @@ def test_rate_limit_day_and_month_bounds_are_utc(
     assert _line(r, "Groq", "rate-limited (429) this month").used == 3
 
 
+# Texts as the chatbot writes them, and shapes that must not be counted (or not twice).
+ERROR_TEXTS = [
+    GROQ_429,
+    f"{GROQ_429}; {GEMINI_429}",
+    f"{GROQ_500}; retry: {GROQ_429}",
+    f"{GROQ_429}; retry: {GROQ_429}; {GEMINI_429}",
+    "Groq Cloud: LLM request failed (429): slow down",
+    "openai/compatible: LLM request failed (429): x",
+    GROQ_500,
+    "the body quoted (429) but nothing was refused",
+    'groq: LLM request failed (429): {"q": "a; b: LLM request failed (429)"}',
+    "note: groq: LLM request failed (429): x",
+    "first line\ngroq: LLM request failed (429): x",
+    "; : LLM request failed (429): no provider name",
+    "GROQ: LLM request failed (429): x; groq: LLM request failed (429): y",
+]
+
+
+@pytest.mark.parametrize("error", ERROR_TEXTS)
+def test_postgres_counts_rate_limits_as_the_python_pattern_does(
+    db_session_factory: sessionmaker[Session], error: str
+) -> None:
+    """On Postgres the error text is matched in the database, so the text never leaves it
+    (#382). The pattern is the same; this checks the two engines read it the same way. On
+    SQLite both sides are the Python pattern, so the test passes trivially there."""
+    with db_session_factory() as db:
+        _trace(db, NOW, error)
+        db.commit()
+        found = rate_limit_errors(db, NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+    expected = rate_limits_in(error)
+    assert found == ([(NOW, expected)] if expected else [])
+
+
 def test_no_rate_limit_errors_shows_zero(db_session_factory: sessionmaker[Session]) -> None:
     r = _report(db_session_factory)
     assert _line(r, "Groq", "rate-limited (429) today").used == 0
@@ -430,7 +466,7 @@ def test_database_size(db_session_factory: sessionmaker[Session]) -> None:
         bind = db.get_bind()
         if bind.dialect.name == "sqlite":
             assert line.what == "size (local SQLite file)"
-            assert line.used == Path(str(bind.url.database)).stat().st_size
+            assert line.used == Path(str(bind.engine.url.database)).stat().st_size
         else:
             assert line.what == "size (Postgres)"
             assert line.used > 0
@@ -483,7 +519,9 @@ def test_usage_command_writes_nothing(
             bind = db.get_bind()
             digest = ""
             if bind.dialect.name == "sqlite":
-                digest = hashlib.sha256(Path(str(bind.url.database)).read_bytes()).hexdigest()
+                digest = hashlib.sha256(
+                    Path(str(bind.engine.url.database)).read_bytes()
+                ).hexdigest()
         return rows, digest
 
     before = snapshot()

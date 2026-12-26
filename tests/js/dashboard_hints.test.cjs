@@ -22,24 +22,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
 const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 
-/** Source of a top-level `function name` in app.js (as in the other node tests). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { topLevel, constLine, sharedJs } = require("./helpers.cjs");
 
 const CODE = [
+  sharedJs(),
   constLine("fmtSleepDay"),
   ...["escapeHtml", "fmtDur", "hintsHtml", "unsavedStop", "unsavedStopHtml"].map(topLevel),
   "globalThis.hintsHtml = hintsHtml;",
@@ -79,7 +67,8 @@ test("no block when there is nothing to say or the hints failed to load", () => 
 test("a long time awake names the day, the stretch and the usual limit", () => {
   const html = load()({ ...none, long_awake: [{ date: "2026-11-28", longest_awake_min: 570, usual_max_min: 330 }] }, { canEdit: true, baby: "Gili" });
   assert.match(html, /Some days look incomplete/);
-  assert.deepEqual(items(html), ["Sat 28 Nov: awake 9h 30m in one stretch (usually up to 5h 30m). A sleep may be missing from the log."]);
+  // "9h\u00a030m": a duration's spaces are no-break spaces, so it never wraps inside (#78).
+  assert.deepEqual(items(html), ["Sat 28 Nov: awake 9h\u00a030m in one stretch (usually up to 5h\u00a030m). A sleep may be missing from the log."]);
   assert.match(html, /Fixing these in the log/);
 });
 
@@ -96,16 +85,16 @@ test("automatic stops say nap or night; a parent is told how to fix them", () =>
     ],
   }, PARENT);
   assert.deepEqual(items(html), [
-    `Tue 1 Dec: a nap was stopped automatically after 3h 00m, so its end time is a guess.${FIX}`,
-    `Wed 2 Dec: the night was stopped automatically after 13h 30m, so its end time is a guess.${FIX}`,
-    `Thu 3 Dec: a nap was stopped automatically after 3h 00m, so its end time is a guess.${FIX}`,
+    `Tue 1 Dec: a nap was stopped automatically after 3h\u00a000m, so its end time is a guess.${FIX}`,
+    `Wed 2 Dec: the night was stopped automatically after 13h\u00a030m, so its end time is a guess.${FIX}`,
+    `Thu 3 Dec: a nap was stopped automatically after 3h\u00a000m, so its end time is a guess.${FIX}`,
   ]);
   assert.match(html, /Fixing these in the log/);
 });
 
 test("a consultant gets the facts only: no how-to, no footer", () => {
   const html = load()({ ...none, auto_stopped: [stop({ date: "2026-12-03", minutes: 180, running: true })] }, { canEdit: false });
-  assert.deepEqual(items(html), ["Thu 3 Dec: a nap was stopped automatically after 3h 00m, so its end time is a guess."]);
+  assert.deepEqual(items(html), ["Thu 3 Dec: a nap was stopped automatically after 3h\u00a000m, so its end time is a guess."]);
   assert.doesNotMatch(html, /Fixing these|Tap it/);
 });
 
@@ -154,6 +143,7 @@ test("no note for a parent, for saved stops only, or when the hints didn't load"
 // The card itself (dashboardHtml), for the night case. Its helpers come from app.js; the
 // baby's clock and the mean/median choice are stubbed (UTC, median).
 const CARD_CODE = [
+  sharedJs(),
   "const tz = () => 'UTC';",
   "const dashCenter = () => 'median';",
   ...["DASH_MIN_COMPLETE", "fmtTime", "dayKey", "fmtHm", "fmtSleepDay", "fmtNum"].map(constLine),

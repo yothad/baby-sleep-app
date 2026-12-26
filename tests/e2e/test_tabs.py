@@ -30,7 +30,10 @@ TAB_BOXES_JS = """() => [...document.querySelectorAll("#tabbar button")]
 
 def _current(page: Page) -> list[str]:
     """The ids of the tabs marked as the current page."""
-    return page.locator('#tabbar [aria-current="page"]').evaluate_all("els => els.map(e => e.id)")
+    ids: list[str] = page.locator('#tabbar [aria-current="page"]').evaluate_all(
+        "els => els.map(e => e.id)"
+    )
+    return ids
 
 
 def _check_tabs_fit(page: Page, where: str) -> None:
@@ -108,7 +111,7 @@ def test_parent_switching_baby_on_more_lands_on_today(app: App) -> None:
     second = family.api.post(
         "/api/babies", json={"name": "Second Baby", "timezone": "Asia/Jerusalem"}
     )
-    page = app.open(family.parent)
+    page = app.open(family.parent, baby_id=family.baby_id)
     page.click("#log-btn")
     expect(page.locator("#log-baby")).to_have_text("First Baby")
     page.click("#tab-more")

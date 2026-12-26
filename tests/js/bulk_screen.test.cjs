@@ -13,39 +13,19 @@
 //   - a second tap on Save all while saving sends nothing; the screen scrolls to the first
 //     marked row; removing a row renumbers "Overlaps sleep n" on the others;
 //   - the real apiFetch keeps a 422's per-row list on the error (e.detail), which the screen
-//     reads.
+//     reads;
+//   - a batch of duplicates only says "Nothing new to add", never "Added 0 sleeps" (#164);
+//   - the "Is this right?" footer is marked as a warning (amber), a real problem isn't (#164);
+//   - a row refused as "wake-up before the start" because a typed time is in the spring-forward
+//     gap says the time doesn't exist on the baby's clock instead (#164).
 // Run by tests/test_bulk_screen.py (skipped where node is missing): node --test <this file>
 
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
-
-/** Source of a top-level `function name` / `async function name` in app.js. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A top-level `const name = ...;` from app.js (one line, or an object literal up to `};`). */
-function constDecl(name) {
-  const m = new RegExp(`^const ${name} = (?:\\{[\\s\\S]*?^\\};|.*;)$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
-/** The "helpers" block of app.js: formatters, escapeHtml, the baby-clock picker conversions. */
-function helpers() {
-  const start = APP_JS.indexOf("// ---------------- helpers");
-  const end = APP_JS.indexOf("// ---------------- sign-in session");
-  assert.ok(start >= 0 && end > start, "helpers block not found in app.js");
-  return APP_JS.slice(start, end);
-}
+const { APP_JS, topLevel, constDecl, helpers, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),
@@ -55,9 +35,9 @@ const CODE = [
   constDecl("BULK_MAX_ROWS"),
   constDecl("BULK_PROBLEM_KEYS"),
   constDecl("CLOSE_ICON"),
-  ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkPayload", "bulkProblemText",
-    "bulkProblemLines", "bulkTimesKey", "bulkFlagLongRows", "bulkScrollToFirstMarked",
-    "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk"].map(topLevel),
+  ...["bulkEmptyRow", "bulkNextDate", "bulkRowIsBlank", "bulkRowTimes", "bulkRowValues", "bulkPayload", "bulkProblemText",
+    "bulkProblemLines", "bulkTimesKey", "longSleepQuestion", "bulkFlagLongRows", "bulkScrollToFirstMarked",
+    "noteBulkFrom", "openBulk", "closeBulk", "renderBulk", "bulkSummary", "onBulkInput", "onBulkAddRow", "onBulkRowsClick", "onSaveBulk", "logChanged"].map(topLevel),
   constDecl("BULK_LONG_MIN"),
   "globalThis.app = { bulkRowTimes, bulkPayload, bulkEmptyRow, bulkProblemLines, noteBulkFrom, openBulk, closeBulk, renderBulk, onSaveBulk, onBulkAddRow, onBulkInput, onBulkRowsClick, get bulk() { return bulk; } };",
 ].join("\n");
@@ -71,7 +51,8 @@ function sandbox({ timezone = "Asia/Jerusalem", answer = () => ({ added: 0, skip
     static now() { return NOW; }
   }
   const els = {};
-  const $ = (id) => (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", lastElementChild: null });
+  const $ = (id) => (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", lastElementChild: null,
+    classList: fakeClassList() });
   const calls = [];
   const fmt = (k, v = {}) => (v.n !== undefined ? `${k}:${v.n}` : v.dur !== undefined ? `${k}:${v.dur}` : k);
   const ctx = {
@@ -314,6 +295,8 @@ test("a sleep longer than 16 hours is flagged first, then saved when Save all is
   assert.equal(s.app.bulk.rows[0].warning, null); // a 10 h night is fine
   assert.equal(s.app.bulk.rows[1].warning, "bulk.warn.long:dur.hm");
   assert.equal(s.$("bulk-error").textContent, "bulk.err.checkLong");
+  // A question, not an error: the footer is amber like the row (#164).
+  assert.equal(s.$("bulk-error").classList.contains("is-warning"), true);
   assert.match(s.$("bulk-rows").innerHTML, /bulk-warning">bulk.warn.long:dur.hm</);
   // Changing the times asks again if the row is still long.
   s.app.onBulkInput({ target: { dataset: { i: "1", f: "end" }, value: "14:00" } });
@@ -337,6 +320,7 @@ test("exactly 16 hours is not flagged", async () => {
 function apiSandbox(answer) {
   const code = [
     topLevel("apiFetch"),
+    constDecl("API_PROBLEM_KEYS"),
     /^class ApiError[\s\S]*?^\}/m.exec(APP_JS)[0],
     "globalThis.run = { apiFetch, ApiError };",
   ].join("\n");
@@ -376,6 +360,13 @@ test("apiFetch: a time before 2000 is said once, in the app's own words (#156)",
   const { apiFetch } = apiSandbox(response(422, { detail }));
   const e = await apiFetch("/api/babies/b/sleep", { method: "POST", body: {} }).then(() => null, (x) => x);
   assert.equal(e.message, "when.err.tooEarly"); // t() is the identity here: the locale key
+});
+
+test("apiFetch: a baby name with a line break is refused in the app's own words (#246)", async () => {
+  const detail = [{ loc: ["body", "name"], type: "control_character", msg: "must not contain a line break, a tab or another control character" }];
+  const { apiFetch } = apiSandbox(response(422, { detail }));
+  const e = await apiFetch("/api/babies", { method: "POST", body: {} }).then(() => null, (x) => x);
+  assert.equal(e.message, "addBaby.err.controlChar"); // t() is the identity here: the locale key
 });
 
 test("bulkProblemLines: the same text twice on a row is shown once (#156)", () => {
@@ -436,4 +427,69 @@ test("after a save, Cancel goes: only Add more and View log stay (#314 review)",
   assert.equal(s.$("bulk-cancel").hidden, true);
   assert.equal(s.$("bulk-more").hidden, false);
   assert.equal(s.$("bulk-done").hidden, false);
+});
+
+// ---- #164: the summary for duplicates only, the footer's colour, a time in the spring gap ----
+
+/** Save `rows` against a server that answers `added` new and `skipped` duplicates. */
+async function savedSummary(added, skipped) {
+  const rows = [...Array(added).fill("added"), ...Array(skipped).fill("duplicate")]
+    .map((status, index) => ({ index, status, sleep_id: `s${index}` }));
+  const s = sandbox({ answer: () => ({ added, skipped, rows }) });
+  fill(s, rows.map((_, i) => [`2026-12-0${i + 1}`, "13:00", "14:00"]));
+  await s.app.onSaveBulk();
+  return s.$("bulk-summary").textContent;
+}
+
+test("duplicates only: 'Nothing new to add', never 'Added 0 sleeps' (#164)", async () => {
+  assert.equal(await savedSummary(0, 1), "bulk.nothingNew.one:1");
+  assert.equal(await savedSummary(0, 3), "bulk.nothingNew:3");
+});
+
+test("with something added the summary is as before (#164)", async () => {
+  assert.equal(await savedSummary(2, 1), "bulk.added:2 bulk.skipped.one:1");
+  assert.equal(await savedSummary(2, 0), "bulk.added:2");
+});
+
+test("a real problem in the footer stays red, after a warning too (#164)", async () => {
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("Can't reach the server"), { status: 0 }); } });
+  fill(s, [["2026-12-02", "14:30", "14:15"]]);
+  await s.app.onSaveBulk(); // the long-sleep question: amber
+  assert.equal(s.$("bulk-error").classList.contains("is-warning"), true);
+  await s.app.onSaveBulk(); // confirmed and sent; the server can't be reached: red
+  assert.equal(s.$("bulk-error").textContent, "Can't reach the server");
+  assert.equal(s.$("bulk-error").classList.contains("is-warning"), false);
+  s.app.bulk.rows[0].end = "";
+  await s.app.onSaveBulk(); // a half-typed row: "Fix the marked rows", red
+  assert.equal(s.$("bulk-error").textContent, "bulk.err.fixRows");
+  assert.equal(s.$("bulk-error").classList.contains("is-warning"), false);
+});
+
+/** The server's answer to a row whose wake-up isn't after its start (request row `i`). */
+const endBeforeStart = (i) => ({ loc: ["body", "rows", i, "end_at"], type: "end_before_start",
+  msg: "Wake-up time must be after the sleep start", ctx: null });
+
+test("a typed time in the spring gap: 'doesn't exist on the baby's clock', not 'after the start' (#164)", async () => {
+  // Jerusalem, 27 Mar 2026: 02:00 -> 03:00. 02:30 moves forward to 03:30, after the 03:15 wake-up.
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("…"), { status: 422, detail: [endBeforeStart(1)] }); } });
+  fill(s, [["2026-12-01", "13:00", "14:00"], ["2026-03-27", "02:30", "03:15"]]);
+  await s.app.onSaveBulk();
+  assert.deepEqual(plain(s.app.bulk.rows.map((r) => s.app.bulkProblemLines(r))), [[], ["import.err.clockGap"]]);
+  assert.equal(s.$("bulk-error").textContent, "bulk.err.fixRows");
+});
+
+test("the same refusal with real times keeps 'The wake-up must be after the sleep started' (#164)", async () => {
+  const s = sandbox({ answer: () => { throw Object.assign(new Error("…"), { status: 422, detail: [endBeforeStart(0)] }); } });
+  fill(s, [["2026-12-01", "13:00", "13:00"]]);
+  await s.app.onSaveBulk();
+  assert.deepEqual(plain(s.app.bulkProblemLines(s.app.bulk.rows[0])), ["bulk.err.endBeforeStart"]);
+});
+
+test("a gap time that still gives a valid sleep moves forward and is sent (#164)", async () => {
+  const s = sandbox({ answer: () => ({ added: 1, skipped: 0, rows: [{ index: 0, status: "added", sleep_id: "s0" }] }) });
+  fill(s, [["2026-03-27", "02:30", "04:00"]]);
+  await s.app.onSaveBulk();
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].body.rows[0].start_at, "2026-03-27T00:30:00.000Z"); // 03:30 summer time
+  assert.equal(s.app.bulk.result.added, 1);
 });

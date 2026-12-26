@@ -30,3 +30,10 @@ One file per decision that should still be understood six months from now: a pro
 | [0016](0016-baby-name-in-examples.md) | 2026-12-15 | app | The name "Gili" stays in existing examples and tests for now; nothing new adds real details |
 | [0017](0017-bug-feature-chore-in-turn.md) | 2026-12-15 | process | Bug, feature and chore in turn, inside the highest priority |
 | [0018](0018-agent-rules-review-answers.md) | 2026-12-16 | process | Rules and analysis PRs wait for Yotam outside the 2-PR limit; an analyst agent, no chore agent; ask before building when possible |
+| [0019](0019-do-first-label.md) | 2026-12-20 | process | Issues labelled `do-first` start the next cycle; Yotam sets the label from the task table |
+| [0020](0020-agents-see-production-counts.md) | 2026-12-20 | app | Agents may see production's daily counts, through staging's `metrics` schema |
+| [0021](0021-production-login-reach-and-secrets.md) | 2026-12-21 | app | The production metrics login reads four columns of `llm_calls` row by row; its secret is a repository secret |
+| [0022](0022-people-counts-through-counting-functions.md) | 2026-12-21 | app | Production's counts of people come from counting functions that return daily counts only; the emergency label is folded; the demo is counted |
+| [0023](0023-chatbot-hebrew-through-translation.md) | 2026-12-23 | chatbot | The chatbot works in English only; Hebrew goes through translation, the emergency check too |
+| [0024](0024-yotam-reviews-the-chatbot-content.md) | 2026-12-26 | chatbot | Yotam reviews the chatbot's cards, FAQ entries and plans |
+| [0025](0025-other-families-may-chat-before-the-privacy-work.md) | 2026-12-26 | chatbot | Other families may use the chat before the privacy work is finished |

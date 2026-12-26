@@ -59,6 +59,12 @@ from baby_sleep.models import (  # noqa: E402
 from baby_sleep.routers.babies import get_invite_limiter  # noqa: E402
 from baby_sleep.routers.chat import get_chat_deps  # noqa: E402
 from baby_sleep.sleepstats.store import recompute_all  # noqa: E402
+from tests.metrics_db import (  # noqa: E402, F401 (fixtures)
+    admin_fixture,
+    app_tables_fixture,
+    logins_fixture,
+    readers_fixture,
+)
 
 get_settings.cache_clear()
 
@@ -173,7 +179,17 @@ def run_cli(
     ``run_cli("recompute-stats", "--baby-id", id)``. Shared by test_demo.py and test_cli.py."""
     monkeypatch.setattr(cli, "get_sessionmaker", lambda: db_session_factory)
     runner = CliRunner()
-    return lambda *args: runner.invoke(cli.app, list(args))
+    # Plain, wide output whatever the terminal: CI sets FORCE_COLOR and a narrow width, and
+    # Rich then colours and cuts Typer's error box, so a test looking for "Invalid value"
+    # passed locally and failed in CI (#464). ``None`` removes the variable for the run.
+    plain = {
+        "FORCE_COLOR": None,
+        "GITHUB_ACTIONS": None,
+        "NO_COLOR": "1",
+        "COLUMNS": "200",
+        "TERMINAL_WIDTH": "200",
+    }
+    return lambda *args: runner.invoke(cli.app, list(args), env=plain)
 
 
 @pytest.fixture
@@ -233,7 +249,10 @@ def world(client, db_session_factory) -> World:
             ]
         )
         db.commit()
-        ids = {u.email: u.auth_id for u in (mom, dad, cons, stranger)}
+        ids: dict[str, uuid.UUID] = {}
+        for u in (mom, dad, cons, stranger):
+            assert u.auth_id is not None  # _user always sets one
+            ids[u.email] = u.auth_id
         baby_id, other_id, cm_id = str(baby.id), str(other.id), str(cm.id)
 
     return World(
@@ -250,12 +269,12 @@ def world(client, db_session_factory) -> World:
 class FailingProvider:
     """An LLM provider that is always down (the chain moves on to the next one)."""
 
-    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:  # type: ignore[no-untyped-def]
+    def complete(self, messages, model, max_tokens=400, temperature=0.2) -> LLMResult:
         raise LLMError("429 rate limit")
 
 
 @pytest.fixture
-def chat(client):  # type: ignore[no-untyped-def]
+def chat(client):
     """Returns a function that installs fake LLM providers for the chat endpoint.
 
     ``chat("reply 1", "reply 2")`` answers with those replies in order; ``fail_first`` puts a

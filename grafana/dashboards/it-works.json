@@ -1,0 +1,66 @@
+{
+  "uid": "bsp-it-works",
+  "title": "0. It works (metrics connection)",
+  "description": "Checks the connection to staging's metrics schema (#379). Shows the metrics schema version, read with Grafana's read-only login. 'No data' or an error means the data source or the login needs a look (docs/SETUP.md, Project dashboards).",
+  "tags": ["baby-sleep", "project-metrics"],
+  "editable": true,
+  "graphTooltip": 0,
+  "schemaVersion": 41,
+  "time": { "from": "now-30d", "to": "now" },
+  "timezone": "utc",
+  "refresh": "",
+  "links": [],
+  "annotations": { "list": [] },
+  "templating": {
+    "list": [
+      {
+        "name": "metrics_db",
+        "label": "Data source",
+        "type": "datasource",
+        "query": "grafana-postgresql-datasource",
+        "regex": "/^baby-sleep-metrics$/",
+        "hide": 0,
+        "includeAll": false,
+        "multi": false,
+        "refresh": 1,
+        "skipUrlSync": false,
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "metrics schema version",
+      "description": "The highest version in metrics.schema_version. 1 since #379; later slices raise it.",
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 0 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "${metrics_db}" },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "grafana-postgresql-datasource", "uid": "${metrics_db}" },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT max(version) AS \"schema version\" FROM metrics.schema_version"
+        }
+      ],
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] }
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

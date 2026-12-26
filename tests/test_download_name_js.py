@@ -6,34 +6,24 @@ The node test runs the real function. Skipped where node isn't installed (CI has
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-NODE = shutil.which("node")
+from tests.helpers import NODE, run_node_test, static_text
+
 TEST = Path(__file__).resolve().parent / "js" / "download_name.test.cjs"
-APP_JS = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static" / "app.js"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_download_name_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_downloads_use_download_name() -> None:
     """downloadFile() (Excel, CSV and the templates) takes its name from downloadName()."""
-    js = APP_JS.read_text("utf-8")
+    js = static_text("app.js")
     start = js.index("async function downloadFile(")
     body = js[start : js.index("\n}\n", start)]
     assert "downloadName(" in body
@@ -42,6 +32,6 @@ def test_downloads_use_download_name() -> None:
 
 def test_service_worker_cache_was_bumped() -> None:
     """app.js changed, so phones must fetch a fresh copy (v51 was the version before #61)."""
-    sw = (APP_JS.parent / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 52

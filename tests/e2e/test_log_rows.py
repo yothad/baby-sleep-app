@@ -20,8 +20,8 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, days_ago_at, en, he, show_log_day
-from tests.e2e.test_log_week import QA_CONSULTANT, QA_PARENT, _fmt_dur, _open_log, _today
+from tests.e2e.harness import App, days_ago_at, en, fmt_dur, he, show_log_day
+from tests.e2e.test_log_week import QA_CONSULTANT, QA_PARENT, _open_log, _today
 from tests.e2e.test_quiet_night_day import _check as _check_finger_sized
 
 # Every shown day's header as drawn: [data-day, name, total, wakings].
@@ -56,7 +56,7 @@ def _check_headers_against_stats(page: Page, daily: dict[str, dict[str, Any]]) -
         row = daily.get(day)
         if row is None or row["night_sleep_min"] is None:
             continue  # today, or a night still running: not complete
-        assert total == _fmt_dur(row["total_sleep_min"]), (day, total, row)
+        assert total == fmt_dur(row["total_sleep_min"]), (day, total, row)
         n = row["night_wakings"]
         assert wakings == (_wakings_text(n) if n else ""), (day, wakings, n)
         compared += 1
@@ -98,7 +98,7 @@ def test_rows_are_hairline_rows_that_open_the_sheet(app: App) -> None:
     expect(nap_row.locator(".comments")).to_have_text("2")
     expect(nap_row.locator(".comments svg")).to_have_attribute("aria-hidden", "true")
     expect(nap_row.locator(".comments")).to_have_attribute("aria-label", en("log.comments", n=2))
-    expect(nap_row.locator(".dur")).to_have_text("1h 30m")
+    expect(nap_row.locator(".dur")).to_have_text(fmt_dur(90))
     expect(nap_row).not_to_contain_text(en("log.addedManually"))
     for height, width, style, background, text in page.evaluate(ROWS_JS):
         assert height >= 52 - 0.01, (height, text)
@@ -111,7 +111,7 @@ def test_rows_are_hairline_rows_that_open_the_sheet(app: App) -> None:
     expect(night_row.locator(".comments")).to_have_count(0)
     # The header: name, the day's total (10h 45m night).
     [(_, _, total, wakings)] = page.evaluate(HEADERS_JS)
-    assert total == "10h 45m" and wakings == ""
+    assert total == fmt_dur(645) and wakings == ""
     # A tap opens the sheet; "added manually" is there.
     night_row.click()
     expect(page.locator("#sleep-dialog")).to_be_visible()

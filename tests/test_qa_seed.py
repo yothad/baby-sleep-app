@@ -14,6 +14,8 @@ from baby_sleep import cli
 from baby_sleep.config import Settings, get_settings
 from baby_sleep.db import make_engine
 from baby_sleep.models import Baby, BabyMember, SleepSession, User
+from baby_sleep.schemas import BabyDetailsIn
+from baby_sleep.services.baby_details import BabyDetailsService
 from baby_sleep.services.qa_seed import PERSON, QASeeder, QASeedError, check_target, qa_auth_id
 from tests.conftest import auth_headers
 
@@ -24,7 +26,7 @@ def _headers(key: str) -> dict[str, str]:
     return auth_headers(p.auth_id, p.email)
 
 
-def _sleeps(factory, baby_id: str) -> int:  # type: ignore[no-untyped-def]
+def _sleeps(factory, baby_id: str) -> int:
     with factory() as db:
         q = select(func.count()).where(SleepSession.baby_id == uuid.UUID(baby_id))
         return db.scalar(q) or 0
@@ -86,6 +88,32 @@ def test_qa_seed_consultant_dates(db_session_factory) -> None:
     assert until[PERSON["consultant"].email] == now + timedelta(days=30)
     assert until[PERSON["ended_consultant"].email] == now - timedelta(days=1)
     assert until[PERSON["parent2"].email] is None
+
+
+def test_qa_seed_saves_details_for_both_babies_and_a_rerun_keeps_them(db_session_factory) -> None:
+    """#486: both QA babies count as answered, so the "Tell us about {baby}" pop-up never
+    covers the QA parents' screens; a rerun keeps what a tester saved since."""
+    now = datetime(2026, 12, 8, 6, 0, tzinfo=UTC)  # 08:00 in Israel, when no log question shows
+    with db_session_factory() as db:
+        res = QASeeder(db, get_settings()).seed(now=now, days=3)
+        db.commit()
+        full, sparse = db.get(Baby, res.full_baby_id), db.get(Baby, res.sparse_baby_id)
+        assert full is not None and sparse is not None
+        assert full.details_saved_at is not None and sparse.details_saved_at is not None
+        assert full.sex is not None  # Full Baby has answers, Sparse Baby was asked and skipped
+        assert (sparse.sex, sparse.milk, sparse.feeding, sparse.solids) == (None,) * 4
+        # A tester changes Full Baby's answers; the next seed must leave them alone.
+        BabyDetailsService(db).save(
+            full, BabyDetailsIn(sex=None, milk=None, feeding=None, solids=None, note="kept")
+        )
+        saved_at = full.details_saved_at
+    with db_session_factory() as db:
+        QASeeder(db, get_settings()).seed(now=now + timedelta(hours=1), days=3)
+        db.commit()
+        full = db.get(Baby, res.full_baby_id)
+        assert full is not None
+        assert (full.sex, full.details_note) == (None, "kept")
+        assert full.details_saved_at == saved_at
 
 
 # A Supabase pooler address, as in a staging or production .env (never contacted here).

@@ -1,0 +1,95 @@
+# The daily collector of the project dashboards (#376, #380), the "cron job".
+#
+# Every day it recomputes the last 35 UTC days of project numbers and writes them to the
+# `metrics` schema of the STAGING database, which Grafana reads (docs/PROJECT_METRICS.md).
+# Today: code changes (PRs merged into dev) and agent tokens (the usage records posted as
+# comments on issue #344), both read from GitHub's API with this workflow's own read-only
+# token; and, from #382, free-tier use: LLM calls and tokens and the database size of
+# staging and of PRODUCTION (totals per day, through a read-only login of each), GitHub
+# Actions run time, and Render's bandwidth and running hours; and, from #383, how the app
+# is used on staging and on PRODUCTION: counts per day (sign-ups, active people, sleeps,
+# comments, chat), returned by counting functions in each app database.
+# Running it twice changes nothing; a missed day is filled by the next run.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions; docs/SETUP.md,
+# "Project dashboards"), all connection strings through Supabase's session pooler:
+#   METRICS_COLLECTOR_DB_URL     staging, the `metrics_collector` login: writes `metrics`.
+#                                Until it is set, every run fails at once and changes nothing.
+#   METRICS_STAGING_READ_DB_URL  staging, the `metrics_reader` login: reads the columns it
+#                                counts from (#382) and may call the counting functions
+#                                of `metrics_counts`, which return daily counts (#383).
+#   METRICS_PROD_READ_DB_URL     PRODUCTION, the `metrics_reader` login: may read four
+#                                columns of `llm_calls` and no other table (#382), and
+#                                may call the same counting functions: daily counts of
+#                                how the app is used, never a row (#383).
+#   RENDER_API_KEY               optional: a Render API key with "Monitoring: Read" only
+#                                (#382). Without it, or without the two service ids, the
+#                                two Render sources are skipped and the run stays green.
+#   RENDER_PRODUCTION_SERVICE_ID, RENDER_STAGING_SERVICE_ID
+#                                the ids (srv-...) of `baby-sleep` and `baby-sleep-staging`.
+# A source whose connection string is missing or wrong fails by itself: the others are
+# still written, its earlier rows stay, and the run ends red.
+#
+# The repository is public, so this log is too: the command prints row counts per source
+# only, never a row, a URL or a secret; for the sources that read an app database not even
+# the count (#382). Never run `collect-metrics --dry-run` here: it prints rows (the command
+# refuses it in GitHub Actions).
+name: Project metrics (daily, staging)
+
+on:
+  schedule:
+    # 06:10 UTC: after the nightly agent cycle has posted its token record (PRD 0004,
+    # answer 9). Off the full hour, when GitHub's scheduler is busiest.
+    - cron: "10 6 * * *"
+  workflow_dispatch: # "Run workflow" by hand, e.g. right after setting the secret
+
+# Read-only: the collector only reads PRs, their comments, the issues they close and the
+# comments of the records issue, and the workflow runs (#382). It never writes to GitHub.
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  actions: read
+
+# One run at a time; a run by hand while the scheduled one is going waits for it.
+concurrency:
+  group: project-metrics
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    # Normally under 3 minutes (about 90 of the 2,000 monthly minutes once the repository
+    # is private again, decision 0007); 10 stops a stuck run early.
+    timeout-minutes: 10
+    steps:
+      # The collector of dev: it writes the schema staging's dashboards read.
+      - uses: actions/checkout@v6
+        with:
+          ref: dev
+          # Don't leave the GitHub token in .git/config: this job never needs git.
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install the app (no dev tools)
+        run: uv sync --frozen --no-dev
+
+      # The secrets are given to this step only.
+      - name: Collect the daily counts
+        env:
+          METRICS_DATABASE_URL: ${{ secrets.METRICS_COLLECTOR_DB_URL }}
+          METRICS_STAGING_READ_DATABASE_URL: ${{ secrets.METRICS_STAGING_READ_DB_URL }}
+          METRICS_PROD_READ_DATABASE_URL: ${{ secrets.METRICS_PROD_READ_DB_URL }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_PRODUCTION_SERVICE_ID: ${{ secrets.RENDER_PRODUCTION_SERVICE_ID }}
+          RENDER_STAGING_SERVICE_ID: ${{ secrets.RENDER_STAGING_SERVICE_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$METRICS_DATABASE_URL" ]; then
+            echo "::error::Add the METRICS_COLLECTOR_DB_URL secret (docs/SETUP.md, Project dashboards)"
+            exit 1
+          fi
+          uv run --no-sync baby-sleep collect-metrics

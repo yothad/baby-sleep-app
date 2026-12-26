@@ -31,16 +31,14 @@ def rule_blocks(rules: list[Rule]) -> list[ContextBlock]:
 
 
 def profile_block(baby: Baby, months: float | None) -> ContextBlock:
-    if months is None:
-        age = "unknown (birth date not set in the app)"
-    else:
-        born = baby.birth_date.date().isoformat() if baby.birth_date else "?"
-        age = f"{months:g} months (born {born})"
+    """The baby's age in months. Never the name, birth date or timezone name: this text
+    goes to the LLM provider."""
+    age = "unknown (birth date not set in the app)" if months is None else f"{months:g} months"
     return ContextBlock(
         kind="profile",
         source_id=f"baby:{baby.id}",
         priority=0,
-        text=f"Name: {baby.name}. Age: {age}. Times are local ({baby.timezone}).",
+        text=f'Age: {age}. Call them "the baby". All times are the baby\'s local time.',
     )
 
 

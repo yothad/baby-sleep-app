@@ -103,13 +103,15 @@ def test_every_start_screen_fits(app: App, lang: str, width: int) -> None:
     expect(page.locator("#add-baby-back")).to_be_hidden()
     _check(page, "add your baby")
 
-    # A parent opens another family's invitation (sent to another address: the longest text).
+    # A parent opens another family's invitation sent to another address: the longest text,
+    # and no Join, since only the invited email may join (#478).
     family = app.new_family("Full Baby")
     inviter = app.new_family("Noa")
+    invited = new_person("invited")
     sent = inviter.api.post(
         f"/api/babies/{inviter.baby_id}/invitations",
         json={
-            "email": new_person("invited").email,
+            "email": invited.email,
             "role": "consultant",
             "access_until": (datetime.now(TZ) + timedelta(days=30)).isoformat(),
         },
@@ -117,6 +119,18 @@ def test_every_start_screen_fits(app: App, lang: str, width: int) -> None:
     [token] = parse_qs(urlparse(sent["link"]).query)["invite"]
     page = app.open(family.parent, lang=lang, width=width, path=f"/?invite={token}")
     expect(page.locator("#view-invite")).to_be_visible()
+    expect(page.locator("#invite-accept")).to_be_hidden()
+    _check(page, "invitation for another email")
+    page.click("#invite-decline")
+    expect(page.locator("#view-main")).to_be_visible()
+
+    # An invitation to the parent's own email (as a parent in the other family): Join and Not now.
+    sent = inviter.api.post(
+        f"/api/babies/{inviter.baby_id}/invitations",
+        json={"email": family.parent.email, "role": "parent"},
+    )
+    [own] = parse_qs(urlparse(sent["link"]).query)["invite"]
+    page = app.open(family.parent, lang=lang, width=width, path=f"/?invite={own}")
     expect(page.locator("#invite-accept")).to_be_visible()
     _check(page, "invitation")
     page.click("#invite-decline")
@@ -126,8 +140,8 @@ def test_every_start_screen_fits(app: App, lang: str, width: int) -> None:
     expect(page.locator("#add-baby-back")).to_be_visible()
     _check(page, "add a baby from More")
 
-    # The same link once someone else has accepted it: "already used", "Continue" only.
-    taker = app.auth.add(new_person("taker"))
+    # The same link once the invited person has accepted it: "already used", "Continue" only.
+    taker = app.auth.add(invited)
     app.api(taker).post(f"/api/invitations/{token}/accept")
     page = app.open(family.parent, lang=lang, width=width, path=f"/?invite={token}")
     expect(page.locator("#view-invite")).to_be_visible()

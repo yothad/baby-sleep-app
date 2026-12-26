@@ -9,18 +9,15 @@ check is a Playwright run at 360 px (see the PR).
 """
 
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.helpers import NODE, run_node_test, static_text
 from tests.test_translations import _function_span
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-JS = (STATIC / "app.js").read_text("utf-8")
-HTML = (STATIC / "index.html").read_text("utf-8")
-NODE = shutil.which("node")
+JS = static_text("app.js")
+HTML = static_text("index.html")
 NODE_TEST = Path(__file__).resolve().parent / "js" / "offline_retry.test.cjs"
 
 
@@ -97,19 +94,11 @@ def test_failed_retry_says_still_cant_connect() -> None:
 def test_offline_retry_in_node() -> None:
     """The real offline functions in a sandbox: tests/js/offline_retry.test.cjs."""
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(NODE_TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(NODE_TEST)
 
 
 def test_service_worker_cache_was_bumped() -> None:
     """#99 changed app.js, i18n.js and the locales: phones must fetch them again."""
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 27

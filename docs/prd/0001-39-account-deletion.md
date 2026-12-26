@@ -1,6 +1,6 @@
 # 0001: Account deletion
 
-- **Issue:** #39 · **Milestone:** Milestone 1, our family and a few friends use it ([ROADMAP](../product/ROADMAP.md)); the public web link (slice 5) is for Milestone 6, Google Play
+- **Issue:** #39 · **Milestone:** Milestone 1, our family and a few friends use it ([ROADMAP](../product/ROADMAP.md)); the public web link (slice 5) is for Milestone 4, Google Play
 - **Status:** approved by Yotam's answers (15 Dec 2026); in force when PR #268 is merged. What privacy law and Google Play require is researched in #269 and may change this PRD.
 - **Flagged areas** (DEVELOPMENT.md §2): deleting data · database (two new columns: `users.research_consent_at`, `babies.anonymised_at`) · who can see what · Supabase (an outside service)
 - **Decision record:** [0001 keep a leaving family's baby log for research](../decisions/0001-keep-baby-logs-for-research.md)
@@ -93,7 +93,7 @@ Once real families use the app, anyone must be able to leave and take their pers
 2. **The rules, no screen:** the migration adding `babies.anonymised_at`, a `services/account_deletion.py` service and `DELETE /api/me` that apply the tables above, babies with `anonymised_at` left out everywhere (the demo refresh included), and API tests for every role and case. Supabase faked in tests.
 3. **The Supabase login:** delete the Supabase Auth user before the database rows, and handle its answers (Q8).
 4. **The screen:** Settings → Delete my account, the "what will happen" list, export links, typing `delete`, the Undo countdown, English and Hebrew, e2e test.
-5. **The web link** (Milestone 6, Google Play): a public `/delete-account` page that signs the person in and shows the same flow.
+5. **The web link** (Milestone 4, Google Play): a public `/delete-account` page that signs the person in and shows the same flow.
 
 ## Questions and answers
 - **Q1, research use:** keep a leaving family's baby log for research, without its identifying details (Yotam, 15 Dec); the parent agrees **at sign-up**, changeable in Settings, existing users asked once (Yotam, 15 Dec). What the law and Google require: #269.

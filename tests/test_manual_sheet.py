@@ -15,8 +15,6 @@ where node isn't installed, CI has it). The Playwright runs (EN + HE, 360 px) ar
 """
 
 import re
-import shutil
-import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -24,32 +22,39 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import World
+from tests.helpers import NODE, locale_strings, run_node_test, static_text
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "baby_sleep" / "static"
-NODE = shutil.which("node")
 TEST = Path(__file__).resolve().parent / "js" / "manual_sheet.test.cjs"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_manual_sheet_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_manual_form_uses_its_own_translated_checks() -> None:
     """No browser tooltip: the form opts out of the browser's own checks. That no stale
     ``max`` blocks a recent wake-up is tested by behaviour in the node test above."""
-    html = (STATIC / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     assert re.search(r'<form id="manual-form"[^>]*\bnovalidate\b', html)
+
+
+def test_the_long_sleep_question_in_the_sheet_is_amber() -> None:
+    """#236: "Is this right?" in the Add / Edit sheet is a question, not an error: amber
+    (--warn) when it says so, like Add several's (#164); a real problem stays a red line."""
+    rule = re.search(r"#manual-error\.is-warning\s*\{([^}]*)\}", static_text("styles.css"))
+    assert rule, "no amber rule for the Add / Edit sheet's question"
+    assert "color: var(--warn)" in rule.group(1)
+    assert '<p class="error" id="manual-error" role="alert">' in static_text("index.html")
+
+
+def test_long_sleep_question_is_in_both_languages() -> None:
+    """The sheet's second sentence (#236) is in English and Hebrew; the first is Add several's."""
+    for lang in ("en", "he"):
+        strings = locale_strings(lang)
+        assert strings["manual.err.checkLong"].strip(), lang
+        assert "{dur}" in strings["bulk.warn.long"], lang
 
 
 def _iso_minutes_from_now(n: int) -> str:

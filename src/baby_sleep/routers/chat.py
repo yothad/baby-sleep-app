@@ -6,15 +6,18 @@ Parents only (WriteAccess). Each parent has their own conversation per baby.
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 
 from baby_sleep.chat.llm import chain_from_settings
 from baby_sleep.chat.pipeline import ChatDeps, answer, load_rows
+from baby_sleep.chat.safety import check_emergency
+from baby_sleep.chat.sources import age_months
 from baby_sleep.config import get_settings
 from baby_sleep.deps import DB, WriteAccess
-from baby_sleep.models import ChatMessage
+from baby_sleep.models import ChatMessage, ChatTrace
 from baby_sleep.schemas import ChatAsk, ChatMessageOut, ChatTurnOut
 from baby_sleep.services.chat_requests import ChatRequestError, ChatRequestService, QuestionWatch
 
@@ -38,11 +41,12 @@ def history(
     return [ChatMessageOut.model_validate(r) for r in rows]
 
 
-def _check_daily_limit(db: DB, user_id: uuid.UUID, deps: ChatDeps) -> None:
-    """429 once the parent has asked ``chat_messages_per_day`` questions in 24 hours.
+def _over_daily_limit(db: DB, user_id: uuid.UUID, deps: ChatDeps) -> bool:
+    """True once the parent has asked ``chat_messages_per_day`` questions in 24 hours.
 
     Counts saved questions, so a request id sent again (#71) never counts twice: its
-    question is saved once."""
+    question is saved once. Questions that got the fixed emergency reply don't count: they
+    cost no LLM call, and an emergency must not use up the questions left."""
     since = datetime.now(UTC) - timedelta(days=1)
     sent = db.scalar(
         select(func.count())
@@ -53,8 +57,16 @@ def _check_daily_limit(db: DB, user_id: uuid.UUID, deps: ChatDeps) -> None:
             ChatMessage.created_at >= since,
         )
     )
-    if (sent or 0) >= deps.settings.chat_messages_per_day:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Daily chat limit reached")
+    emergencies = db.scalar(
+        select(func.count())
+        .select_from(ChatTrace)
+        .where(
+            ChatTrace.user_id == user_id,
+            ChatTrace.kind == "emergency",
+            ChatTrace.created_at >= since,
+        )
+    )
+    return (sent or 0) - (emergencies or 0) >= deps.settings.chat_messages_per_day
 
 
 def _turn(question: ChatMessage | None, reply: ChatMessage) -> ChatTurnOut:
@@ -84,14 +96,19 @@ def ask(db: DB, access: WriteAccess, body: ChatAsk, deps: Deps) -> ChatTurnOut:
             saved = requests.saved_turn(user.id, baby.id, rid, body.message)
             if saved is not None:  # already answered: no second LLM call, no second count
                 return _turn(saved.question, saved.answer)
-        _check_daily_limit(db, user.id, deps)
+        # With the age, as in answer(): a fever is an alarm only for a young baby.
+        today = datetime.now(ZoneInfo(baby.timezone)).date()
+        emergency = check_emergency(body.message, deps.safety, age_months(baby, today))
+        over_limit = _over_daily_limit(db, user.id, deps)
+        if over_limit and emergency is None:  # a possible emergency is never refused
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Daily chat limit reached")
         if rid is not None:
             tracked = requests.claim(user.id, baby.id, rid, body.message)
     except ChatRequestError as e:
         raise HTTPException(e.status, str(e)) from None
     try:
         with QuestionWatch(db, user.id, baby.id) as watch:  # the question answer() saves (#93)
-            reply = answer(db, baby, user, body.message, deps)
+            reply = answer(db, baby, user, body.message, deps, over_limit=over_limit)
     except Exception:
         if tracked is not None:
             requests.fail(tracked)  # so the same id may be sent again

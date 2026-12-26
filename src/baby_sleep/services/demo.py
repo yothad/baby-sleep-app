@@ -23,12 +23,17 @@ from baby_sleep.devtools import add_fake_days, ensure_app_user, next_fake_day
 from baby_sleep.models import (
     AccountType,
     Baby,
+    BabyFeeding,
     BabyMember,
+    BabyMilk,
+    BabySex,
     Role,
     SleepDailyStats,
     SleepSession,
     User,
 )
+from baby_sleep.schemas import BabyDetailsIn
+from baby_sleep.services.baby_details import BabyDetailsService
 from baby_sleep.sleepstats.daily import Interval, label_sleeps, sleep_day_of
 from baby_sleep.sleepstats.fake import FAKE_NOTE, Profile
 from baby_sleep.sleepstats.rules import RULES
@@ -45,6 +50,15 @@ DEMO_AGE_MONTHS = 8.0  # three naps a day, the odd night waking: a typical consu
 # refuses any baby that isn't is_demo, and nothing in the app trims real families' data.
 # 90 days covers the 7/14/30-day windows with room to spare, and stays tiny (~500 rows).
 WINDOW_DAYS = 90
+# The demo baby's answers to the five baby questions (#455): synthetic, typical of an
+# 8-month-old. Set by demo-setup and put back by every refresh, like the log.
+DEMO_DETAILS = BabyDetailsIn(
+    sex=BabySex.GIRL,
+    milk=BabyMilk.BREAST_MILK,
+    feeding=BabyFeeding.BOTH,  # breastfed at home, a bottle of breast milk at daycare
+    solids=True,
+    note="Demo note: sleeps with white noise; goes to daycare two mornings a week.",
+)
 
 # How often each kind of day appears. Mostly ordinary days, with the problems a
 # consultant would talk about now and then ("the odd bad night").
@@ -104,6 +118,7 @@ class DemoService:
             self.db, DEMO_EMAIL, DEMO_PARENT_NAME, parent_auth_id, birth, DEMO_BABY, is_demo=True
         )
         baby.is_demo = True  # the demo parent's "Demo Baby" is demo by definition
+        BabyDetailsService(self.db).apply(baby, DEMO_DETAILS)
         if with_consultant:
             self._ensure_consultant(baby, consultant_auth_id)
         self.db.flush()
@@ -151,7 +166,8 @@ class DemoService:
         """Bring the demo baby's log up to last night and keep the last ``window_days``.
 
         Steps: refuse a non-demo baby; delete sleeps logged by hand during a demo (and a
-        sleep left running) so each morning starts clean; delete sleeps older than the
+        sleep left running) so each morning starts clean; put the baby's five answers back
+        (``DEMO_DETAILS``, #455); delete sleeps older than the
         window; add one generated day at a time up to last night; trim again (see
         ``_trim_before``) and delete stats older than the window; recompute the baby's
         stats once. Running it again the same day changes nothing.
@@ -180,6 +196,8 @@ class DemoService:
                     SleepSession.notes != FAKE_NOTE,
                 ),
             )
+        # The answers too: whatever was changed in More → Baby details during a demo goes back.
+        BabyDetailsService(self.db).apply(baby, DEMO_DETAILS)
         # Trim before the fill too: after a gap longer than the window the whole old log
         # goes, so the fill starts at the window's first day instead of the old last day.
         removed += self._trim_before(baby, tz, first_kept)

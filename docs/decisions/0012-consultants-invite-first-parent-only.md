@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-15 · **Decided by:** Yotam
 - **Track:** app
-- **Status:** accepted; to be built in #15 (Milestone 3)
+- **Status:** accepted; to be built in #15 (Milestone 7, the consultant)
 - **Came from:** #15 (QA)
 
 ## Context

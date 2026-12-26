@@ -8,7 +8,8 @@
 //   - an overlap names the other line by the file's own line number;
 //   - "Import N sleeps" shows only when the preview has no problem and something to add; after
 //     saving, the summary and "View log";
-//   - a whole-file problem (too many rows, unreadable) is shown in the app's words;
+//   - a whole-file problem (too many rows, unreadable, a bad quote with its line) is shown in the
+//     app's words;
 //   - if the log changed between the preview and the save (422 with lines), the new preview is
 //     shown with a message; a second tap while saving sends once; an answer for an older pick
 //     is dropped;
@@ -18,33 +19,9 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
-
-/** Source of a top-level `function name` / `async function name` in app.js. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A top-level `const name = ...;` from app.js (one line, or an object literal up to `};`). */
-function constDecl(name) {
-  const m = new RegExp(`^const ${name} = (?:\\{[\\s\\S]*?^\\};|.*;)$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
-/** The "helpers" block of app.js: formatters, escapeHtml, show(), busy(). */
-function helpers() {
-  const start = APP_JS.indexOf("// ---------------- helpers");
-  const end = APP_JS.indexOf("// ---------------- sign-in session");
-  assert.ok(start >= 0 && end > start, "helpers block not found in app.js");
-  return APP_JS.slice(start, end);
-}
+const { APP_JS, topLevel, constDecl, helpers } = require("./helpers.cjs");
 
 const CODE = [
   helpers(),
@@ -53,7 +30,7 @@ const CODE = [
   'let bulkFrom = "main";', // where Add several's ✕ goes (#314); onImportFile notes it
   ...["BULK_PROBLEM_KEYS", "IMPORT_FILE_KEYS", "IMPORT_COLUMNS", "sleepTags"].map(constDecl),
   ...["noteBulkFrom", "uploadBody", "onImportFile", "previewUpload", "uploadErrorText", "uploadProblemText", "uploadRowHtml",
-    "uploadSummary", "renderUpload", "renderUploadButtons", "onImportSave", "bulkSummary", "sleepTagsText"].map(topLevel),
+    "uploadSummary", "renderUpload", "renderUploadButtons", "onImportSave", "logChanged", "bulkSummary", "sleepTagsText"].map(topLevel),
   "globalThis.app = { onImportFile, previewUpload, onImportSave, uploadErrorText, get upload() { return upload; } };",
 ].join("\n");
 
@@ -68,7 +45,8 @@ function sandbox({ answer } = {}) {
   const els = {};
   const $ = (id) => (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", value: "x", click() { this.clicked = (this.clicked || 0) + 1; } });
   const calls = [];
-  const fmt = (k, v = {}) => [k, ...Object.entries(v).map(([a, b]) => `${a}=${b}`)].join(":");
+  // A value left undefined isn't shown: the real t() only uses the ones its text names.
+  const fmt = (k, v = {}) => [k, ...Object.entries(v).filter(([, b]) => b !== undefined).map(([a, b]) => `${a}=${b}`)].join(":");
   const ctx = {
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
@@ -153,6 +131,9 @@ test("problems name the file's column; an overlap names the other line; nothing 
   assert.match(html, /import\.err\.overlapsLine:n=2/);
   assert.match(html, /Fell asleep: import\.err\.badTime/);
   assert.match(html, /06\/12\/2026 20:00 – 2026-12-02 06:30/); // the cells as written
+  // The cells as written are left to right in Hebrew too (#234); a readable line keeps the page's.
+  assert.match(html, /<bdi dir="ltr">06\/12\/2026 20:00 – 2026-12-02 06:30<\/bdi>/);
+  assert.equal((html.match(/<bdi dir="ltr">/g) || []).length, 1);
   assert.match(html, /Fell asleep how: import\.err\.badTag/);
   assert.equal((html.match(/has-problem/g) || []).length, 4);
   assert.equal(s.$("import-error").textContent, "import.err.fixFile");
@@ -232,6 +213,12 @@ test("a whole-file problem is shown in the app's words; other errors as they com
   await s.app.previewUpload(file());
   assert.equal(s.$("import-error").textContent, "import.err.tooManyRows:max=2,000:rows=2,001");
   assert.equal(s.$("import-summary").textContent, "");
+  assert.equal(s.$("import-save").hidden, true);
+
+  // A quotation mark in the wrong place names its line, as the preview numbers it (#247).
+  s = sandbox({ answer: () => { throw apiError(422, [{ loc: ["file"], type: "bad_quote", msg: "x", ctx: { line: 1234 } }]); } });
+  await s.app.previewUpload(file());
+  assert.equal(s.$("import-error").textContent, "import.err.badQuote:line=1234");
   assert.equal(s.$("import-save").hidden, true);
 
   s = sandbox({ answer: () => { throw apiError(0, undefined); } });

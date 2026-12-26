@@ -24,12 +24,14 @@ import threading
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import (
@@ -58,8 +60,11 @@ from baby_sleep.services.sleep import (
     stop_sleep,
     update_session,
 )
+from baby_sleep.sleepstats import store
 from baby_sleep.tuning import AUTO_STOP_LIMITS, AUTO_STOP_NO_AGE
 from tests.conftest import World, assert_stats_match_recompute
+from tests.helpers import born_months_before
+from tests.helpers import sleep_row as _row
 
 TZ = ZoneInfo("Asia/Jerusalem")
 H = timedelta(hours=1)
@@ -75,12 +80,6 @@ def at(d: date, hh: int, mm: int = 0) -> datetime:
 
 def limits(nap_h: float, night_h: float) -> SleepLimits:
     return SleepLimits(nap=timedelta(hours=nap_h), night=timedelta(hours=night_h))
-
-
-def born_months_before(d: date, months: int) -> datetime:
-    """A birth date that makes a baby exactly ``months`` (completed) old on ``d``."""
-    y, m = divmod(d.year * 12 + d.month - 1 - months, 12)
-    return datetime(y, m + 1, min(d.day, 28), tzinfo=UTC)
 
 
 # ---------- the age band ----------
@@ -327,13 +326,6 @@ def _start(client: TestClient, world: World, start: datetime) -> str:
     return str(r.json()["id"])
 
 
-def _row(factory: sessionmaker[Session], sid: str) -> SleepSession:
-    with factory() as s:
-        row = s.get(SleepSession, uuid.UUID(sid))
-        assert row is not None
-        return row
-
-
 @pytest.fixture
 def overdue_nap(client: TestClient, world: World, db_session_factory: sessionmaker[Session]) -> str:
     """A 9-month-old's nap started at 10:00 three days ago and never stopped (limit 3 h)."""
@@ -438,7 +430,12 @@ def test_status_works_out_the_stop_time_once(
     _start(client, world, start)
     calls: list[int] = []
     real = auto_stop.auto_stop_at
-    monkeypatch.setattr(auto_stop, "auto_stop_at", lambda *a: (calls.append(1), real(*a))[1])
+
+    def counting(*a: Any) -> datetime:
+        calls.append(1)
+        return real(*a)
+
+    monkeypatch.setattr(auto_stop, "auto_stop_at", counting)
     status = client.get(f"{_base(world)}/status", headers=getattr(world, who)).json()
     assert len(calls) == times
     assert status["is_sleeping"] is not overdue
@@ -585,7 +582,8 @@ def test_a_consultants_card_can_tell_the_overdue_sleep_is_not_counted_yet(
 
 def _sleep_sheet_last_row(content: bytes) -> tuple[object, ...]:
     wb = load_workbook(io.BytesIO(content))
-    return list(wb["Sleep log"].iter_rows(values_only=True))[-1]
+    rows: list[tuple[object, ...]] = list(wb["Sleep log"].iter_rows(values_only=True))
+    return rows[-1]
 
 
 def test_a_consultants_export_shows_the_automatic_stop(
@@ -732,13 +730,14 @@ def test_two_readers_at_once_stop_it_once(
         return real_lock(db, sleep_id)
 
     rebuilds: list[int] = []
-    real_refresh = auto_stop.refresh_for_change
+    real_refresh = store.refresh_for_change
+
+    def counting_refresh(*a: Any) -> None:
+        rebuilds.append(1)
+        real_refresh(*a)
+
     monkeypatch.setattr(auto_stop, "_lock_open", lock_after_both_looked)
-    monkeypatch.setattr(
-        auto_stop,
-        "refresh_for_change",
-        lambda *a: (rebuilds.append(1), real_refresh(*a))[1],
-    )
+    monkeypatch.setattr(auto_stop, "refresh_for_change", counting_refresh)
     results: list[SleepSession | None] = []
     errors: list[BaseException] = []
 
@@ -1253,6 +1252,35 @@ def test_rows_written_directly_get_a_reason_from_the_default(db: Session) -> Non
     db.commit()
     rows = {r.id: r.end_reason for r in db.scalars(select(SleepSession))}
     assert rows == {done.id: EndReason.MANUAL, still.id: None}
+
+
+@pytest.mark.parametrize("broken", ["finished_without_reason", "open_with_reason"])
+def test_database_refuses_an_end_without_a_reason_and_a_reason_without_an_end(
+    db: Session, broken: str
+) -> None:
+    """#158: the CHECK ``ck_sleep_sessions_end_reason_iff_ended`` holds the rule every
+    writer already keeps (finished <=> has a reason), even if the app's code is bypassed."""
+    baby = _baby(db, None)
+    if broken == "finished_without_reason":
+        s = _sleep(db, baby, at(DAY, 10), at(DAY, 11))
+        s.end_reason = None
+    else:
+        s = _sleep(db, baby, at(DAY, 13))
+        s.end_reason = EndReason.BUTTON
+    with pytest.raises(IntegrityError, match="end_reason_iff_ended"):
+        db.flush()
+
+
+def test_database_accepts_every_kind_of_end_and_an_open_sleep(db: Session) -> None:
+    """The check's allowed side: an open sleep with no reason, and a finished one with each
+    reason (auto_limit included)."""
+    baby = _baby(db, None)
+    _sleep(db, baby, at(DAY, 20))  # open, no reason
+    for i, reason in enumerate(EndReason):
+        s = _sleep(db, baby, at(DAY, 1 + 2 * i), at(DAY, 2 + 2 * i))
+        s.end_reason = reason
+    db.commit()
+    assert {r.end_reason for r in db.scalars(select(SleepSession))} == {None, *EndReason}
 
 
 # ---------- reopen past the automatic stop time (QA and review, round 1) ----------

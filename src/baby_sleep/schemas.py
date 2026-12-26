@@ -16,6 +16,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StrictBool,
     StringConstraints,
     model_validator,
 )
@@ -24,6 +25,9 @@ from pydantic_core import PydanticCustomError
 from baby_sleep import tuning
 from baby_sleep.models import (
     AccountType,
+    BabyFeeding,
+    BabyMilk,
+    BabySex,
     EndReason,
     FellAsleepHow,
     FellAsleepWhere,
@@ -137,6 +141,32 @@ def check_text(text: str) -> str:
 # is refused in one place; tests/test_crafted_input.py checks that no request field misses it.
 Text = Annotated[str, AfterValidator(check_text)]
 
+HAS_CONTROL_CHARACTER = "must not contain a line break, a tab or another control character"
+# The line and paragraph separators aren't control characters to Unicode (category Zl / Zp),
+# but they break a line like LF does, so a name refuses them too.
+LINE_SEPARATORS = frozenset("\u2028\u2029")
+
+
+def check_baby_name(name: str) -> str:
+    """Refuse a baby name with a control character, with a 422 of type ``control_character``
+    (#246): a fixed code the app translates (``addBaby.err.controlChar``), like ``too_early``.
+
+    Control characters are Unicode category Cc (U+0000 to U+001F, so tab, CR and LF, and
+    U+007F to U+009F), plus the line and paragraph separators. A name is shown on one line in
+    lists, headers and exports, where a line break or tab looks broken. Everything else stays
+    allowed: quotes, ``;``, ``/``, emoji, and the invisible format marks inside real text (an
+    RTL mark in a Hebrew name, the joiner in an emoji: category Cf, not Cc). Names saved
+    before this rule are left as they are.
+    """
+    if any(unicodedata.category(c) == "Cc" or c in LINE_SEPARATORS for c in name):
+        raise PydanticCustomError("control_character", HAS_CONTROL_CHARACTER)
+    return name
+
+
+# A baby's name: free text (``check_text`` first, so NUL and a lone surrogate keep their own
+# message) on one line (``check_baby_name``).
+BabyName = Annotated[str, AfterValidator(check_text), AfterValidator(check_baby_name)]
+
 
 # A timezone this server can load; old names ("Asia/Calcutta") become their current name
 # ("Asia/Kolkata"), which is what gets stored (#13, see ``baby_sleep.timezones``).
@@ -200,12 +230,64 @@ def _not_past(dt: datetime | None) -> datetime | None:
 FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 
 
+NOTE_TOO_LONG = f"must be at most {tuning.BABY_DETAILS_NOTE_MAX} characters"
+
+
+def baby_details_note(text: str) -> str | None:
+    """The "Anything else we should know?" note as it is stored (#455): trimmed, and None
+    (not answered) when nothing but spaces and line breaks was typed. Line breaks inside are
+    kept. The length limit counts what is left after trimming, so stray spaces around a full
+    note don't make it too long. The message never repeats the text (the 422 has no input).
+    """
+    text = text.strip()
+    if len(text) > tuning.BABY_DETAILS_NOTE_MAX:
+        raise ValueError(NOTE_TOO_LONG)
+    return text or None
+
+
+# NUL and broken Unicode are refused first (``check_text``), like every free text (§14).
+BabyDetailsNote = Annotated[str, AfterValidator(check_text), AfterValidator(baby_details_note)]
+
+
+class BabyDetailsIn(BaseModel):
+    """The five optional answers about a baby (#455), as the form sends them.
+
+    Every field must be sent (``null`` = not answered), so a body that forgets one is a
+    422 rather than a silent "clear it": saving replaces all five. ``note`` is left out of
+    the model's repr, so it never shows in a Sentry event's local variables.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sex: BabySex | None
+    milk: BabyMilk | None  # what milk: breast milk / formula / both
+    feeding: BabyFeeding | None  # how it is given: breast / bottle / both
+    # Strict: true / false / null only, not Pydantic's lax "yes", 1 or "off".
+    solids: StrictBool | None  # started solids
+    note: BabyDetailsNote | None = Field(repr=False)
+
+
+class BabyDetailsOut(BaseModel):
+    """A baby's answers. ``saved_at``: when a parent last saved them, None if never."""
+
+    sex: BabySex | None
+    milk: BabyMilk | None
+    feeding: BabyFeeding | None
+    solids: bool | None
+    note: str | None = Field(repr=False)
+    saved_at: datetime | None
+
+
 class BabyCreate(BaseModel):
-    name: Text = Field(min_length=1, max_length=100)
+    name: BabyName = Field(min_length=1, max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
     access_until: FutureDatetime | None = None
+    # The parent's "Add a baby" form sends the five answers (#455), even all blank, which
+    # marks them as answered. Parents only: a consultant sending them gets 403. Left out
+    # (older app versions, a consultant's "Add a family"): nothing is saved.
+    details: BabyDetailsIn | None = None
 
     @model_validator(mode="after")
     def _check_birth_date(self) -> Self:
@@ -349,7 +431,7 @@ class SleepStart(BaseModel):
     """Body for the big red button. ``at`` defaults to now (server time)."""
 
     at: SleepTime | None = None
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
 
 class SleepTags(BaseModel):
@@ -399,7 +481,7 @@ class SleepStop(SleepTags):
 class SleepManualCreate(SleepTags):
     start_at: SleepTime
     end_at: SleepTime
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
     @model_validator(mode="after")
     def _check_order(self) -> Self:
@@ -413,22 +495,42 @@ class SleepManualCreate(SleepTags):
 
 
 class SleepUpdate(SleepTags):
+    """Body of an edit (``PATCH …/sleep/{id}``): only the fields sent change.
+
+    ``notes`` works like the tags (#271): left out keeps the note; ``null``, ``""`` or only
+    spaces clear it; text replaces it. The edit sheet sends ``null`` for an emptied field,
+    and leaves ``notes`` out when the field still shows its prefill (another parent's note stays).
+    """
+
     start_at: SleepTime | None = None
     end_at: SleepTime | None = None
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
+
+    def note_change(self) -> str | None:
+        """The note as ``update_session`` takes it: None = not sent (keep), ``""`` = clear.
+
+        ``model_fields_set`` tells "not sent" apart from an explicit ``null``, which the edit
+        sheet sends when the parent empties the field: that ``null`` becomes ``""`` (clear).
+        """
+        if "notes" not in self.model_fields_set:
+            return None
+        return self.notes or ""
 
 
 # The 409 for a new Supabase account whose email is on a row linked to another one (#289).
 AccountRefusalCode = Literal["email_linked_elsewhere"]
 
+# The 403 for accepting an invitation signed in with another email than the invited one (#478).
+InviteRefusalCode = Literal["invite_other_email"]
+
 
 class RefusalOut(BaseModel):
-    """Body of a refused request (409): the English ``detail`` as before, and the fixed
-    ``code`` the app translates: a sleep change (#112) or a sign-in (#289). A refusal with
-    no code yet leaves ``code`` out."""
+    """Body of a refused request (409, or 403 for an invitation): the English ``detail`` as
+    before, and the fixed ``code`` the app translates: a sleep change (#112), a sign-in (#289)
+    or accepting an invitation (#478). A refusal with no code yet leaves ``code`` out."""
 
     detail: str
-    code: AnyRefusalCode | AccountRefusalCode | None = None
+    code: AnyRefusalCode | AccountRefusalCode | InviteRefusalCode | None = None
 
 
 class SleepOut(ORMModel):
@@ -469,12 +571,10 @@ class SleepLogOut(SleepOut):
 
 # ---------- add several sleeps at once (#38) ----------
 
-# The most rows one "Add several" request may carry. Enough for a month of a paper log at
-# 6 sleeps a day (about 180 rows), the largest gap the feature is meant to fill; the whole
-# batch is still checked and saved in one transaction in well under a second, and the
-# answer stays short enough to read row by row. The app's "+ Add row" stops at the same
-# number (BULK_MAX_ROWS in static/app.js; tests/test_bulk_screen.py keeps them equal).
-BULK_MAX_ROWS = 200
+# The most rows one "Add several" request may carry: tuning.BULK_MAX_ROWS (why 200, and what
+# is safe to change, is said there; #152). Kept under this name, so
+# ``from baby_sleep.schemas import BULK_MAX_ROWS`` keeps working.
+BULK_MAX_ROWS = tuning.BULK_MAX_ROWS
 
 
 class SleepBulkRow(SleepTags):
@@ -495,7 +595,7 @@ class SleepBulkRow(SleepTags):
     # past year 9999 in UTC) overflows when the service converts it to UTC.
     start_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
     end_at: Annotated[datetime, AfterValidator(not_too_early), AfterValidator(fits_utc)]
-    notes: Text | None = Field(default=None, max_length=2000)
+    notes: Text | None = Field(default=None, max_length=tuning.NOTES_MAX)
 
 
 class SleepBulkCreate(BaseModel):
@@ -564,12 +664,20 @@ class SleepImportFileProblem(BaseModel):
 
     The same shape as ``SleepBulkProblem``, with ``loc`` = ``["file"]``. ``ctx`` gives the
     numbers for "too many rows" (sleeps in the file, duplicates included) and "too many new"
-    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``.
+    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``; and for "bad_quote" (a CSV
+    quotation mark never closed or in the wrong place, #247) the line where that row starts,
+    numbered as ``SleepImportRow.line``: ``{"line": 2}``.
     """
 
     loc: list[str]
     type: Literal[
-        "too_big", "unreadable", "missing_columns", "no_rows", "too_many_rows", "too_many_new"
+        "too_big",
+        "unreadable",
+        "bad_quote",
+        "missing_columns",
+        "no_rows",
+        "too_many_rows",
+        "too_many_new",
     ]
     msg: str
     ctx: dict[str, int] | None = None

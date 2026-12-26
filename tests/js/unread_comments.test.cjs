@@ -10,7 +10,8 @@
 //     late answer for the baby shown before a switch;
 //   - loadThread(): opening a thread with comments marks it read (POST /comments/seen, {} for
 //     the general notes) and then refreshes the badges; an empty thread or a failed load
-//     marks nothing;
+//     marks nothing; it asks for THREAD_SHOWN + 1 of the newest comments, shows THREAD_SHOWN
+//     and says "older comments aren't shown" only when the thread was cut (#232);
 //   - the Notes number (#310) on Today's top line and on More: the general notes' unread
 //     comments only (generalUnread), hidden at 0, cleared by a baby switch (hideUnread), with
 //     the number in words in the button's label;
@@ -29,24 +30,10 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
 // The log's weeks (#312): todaybars.js's functions, without `export`, in the same sandbox.
 const BARS_JS = fs.readFileSync(path.join(STATIC, "todaybars.js"), "utf8").replace(/^export /gm, "");
-const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 
-/** Source of a top-level `function name` / `async function name` in app.js (as in the other node tests). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { EN, topLevel, constLine, t, tn } = require("./helpers.cjs");
 
 const CODE = [
   BARS_JS,
@@ -54,17 +41,11 @@ const CODE = [
   constLine("UNREAD_BADGES"),
   constLine("NOTES_COUNTS"),
   constLine("COMMENT_ICON"), // the unread head's line icon (#320)
+  constLine("THREAD_SHOWN"), // a long thread's newest comments (#232)
   ...["escapeHtml", "unreadHtml", "refreshUnread", "hideUnread", "generalUnread", "drawNotesCount", "markThreadSeen", "loadThread",
     "onUnreadClick", "openUnreadThread", "findSleep"].map(topLevel),
   "globalThis.app = { unreadHtml, refreshUnread, hideUnread, generalUnread, loadThread, onUnreadClick, openUnreadThread };",
 ].join("\n");
-
-/** English strings with {placeholders}, and tn() picking "<key>.one" for 1, as i18n.js does. */
-function t(key, vars = {}) {
-  const s = EN[key] ?? key;
-  return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
-}
-function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
 
 /** i18n.js isolate(): FSI ... PDI around typed text (#44). */
 const FSI = "\u2068";
@@ -257,6 +238,40 @@ test("an empty thread, or one that failed to load, marks nothing", async () => {
   await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.filter((c) => c[0] === "POST").length, 0);
+});
+
+/** ``n`` comments "n0" … "n{n-1}", oldest first, one minute apart (the server's order). */
+const notes = (n) => Array.from({ length: n }, (_, i) => ({
+  id: `c${i}`, is_mine: false, author_name: "Dana", author_role: "consultant",
+  created_at: new Date(Date.UTC(2026, 11, 4, 8, i)).toISOString(), body: `n${i}`,
+}));
+
+test("a long thread: its newest comments, with a line saying older ones aren't shown (#232)", async () => {
+  const shown = Number(constLine("THREAD_SHOWN").match(/\d+/)[0]);
+  assert.equal(shown, 200);
+  // The server gives the newest THREAD_SHOWN + 1: one more than is shown means it was cut.
+  const { app, el, calls } = sandbox({ thread: notes(shown + 1) });
+  await app.loadThread(el("notes-thread"), { general: true });
+  await new Promise((r) => setImmediate(r));
+  const get = calls.find((c) => c[0] === "GET" && c[1].includes("/comments?"));
+  assert.equal(get[1], `/api/babies/baby-1/comments?general=true&limit=${shown + 1}`);
+  const html = el("notes-thread").innerHTML;
+  assert.ok(html.startsWith(`<p class="thread-cut">${t("comments.olderNotShown")}</p>`), html.slice(0, 120));
+  assert.ok(!html.includes(">n0<"), "the oldest of the answer is left out");
+  assert.ok(html.includes(">n1<") && html.trimEnd().endsWith(">n200</p></div>"), "the rest, newest at the bottom");
+  assert.equal((html.match(/class="bubble /g) || []).length, shown);
+  const seen = calls.find((c) => c[0] === "POST");
+  assert.equal(seen[2].up_to, notes(shown + 1)[shown].created_at, "read up to the newest");
+});
+
+test("a thread that fits: every comment and no 'older' line (#232)", async () => {
+  for (const n of [1, 200]) {
+    const { app, el } = sandbox({ thread: notes(n) });
+    await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
+    const html = el("sleep-comments").innerHTML;
+    assert.ok(!html.includes("thread-cut"), `${n}: no line`);
+    assert.equal((html.match(/class="bubble /g) || []).length, n);
+  }
 });
 
 /** "YYYY-MM-DD", ``n`` days before today's sleep day in UTC (07:00 cut). */

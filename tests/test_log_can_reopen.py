@@ -17,6 +17,7 @@ Synthetic data only.
 """
 
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -45,7 +46,9 @@ def _manual(client: TestClient, world: World, start: datetime, end: datetime) ->
     return str(r.json()["id"])
 
 
-def _log(client: TestClient, world: World, headers: dict[str, str] | None = None) -> list[dict]:
+def _log(
+    client: TestClient, world: World, headers: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
     r = client.get(_base(world), headers=headers or world.mom)
     assert r.status_code == 200, r.text
     return list(r.json())

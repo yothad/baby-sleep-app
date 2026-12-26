@@ -32,6 +32,7 @@ from baby_sleep.routers import (
     stats,
     unread_comments,
 )
+from baby_sleep.routers.invitations import InvitationRefused
 from baby_sleep.routers.sleep import SleepConflict
 from baby_sleep.schemas import RefusalOut
 from baby_sleep.services.invite_redaction import (
@@ -41,6 +42,7 @@ from baby_sleep.services.invite_redaction import (
     scrub_invite_tokens,
     stripped_event,
 )
+from baby_sleep.services.private_events import drop_private_text
 
 STATIC_DIR = Path(__file__).parent / "static"
 # App icons that have a marked twin in static/icons/staging/ (same file names).
@@ -88,9 +90,13 @@ def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str
     in the request URL and query, and in the stack frames' local variables.
 
     If masking itself fails, a stripped-down event (error types and code locations only)
-    is sent instead: the error is still seen, and nothing that may hold a token goes out."""
+    is sent instead: the error is still seen, and nothing that may hold a token goes out.
+
+    It also drops the request body and frame variables of an event from a request that may
+    carry a baby's details note (#455, ``services.private_events``); a failure there gets
+    the same stripped-down event."""
     try:
-        return scrub_invite_tokens(event)
+        return drop_private_text(scrub_invite_tokens(event))
     except Exception:
         return stripped_event(event)
 
@@ -150,12 +156,16 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     )
 
 
-async def refused_with_code(request: Request, exc: SleepConflict | AccountConflict) -> JSONResponse:
-    """409 for a refused sleep change or sign-in: ``{"detail": <English text>, "code": <code>}``.
+async def refused_with_code(
+    request: Request, exc: SleepConflict | AccountConflict | InvitationRefused
+) -> JSONResponse:
+    """A refused sleep change or sign-in (409), or invitation accept (403):
+    ``{"detail": <English text>, "code": <code>}``.
 
     FastAPI's own handler would send only ``detail``. The ``code`` lets the app show its own
-    translated words (the Add / Edit sheet, #112; the log-in screen, #289) instead of the
-    English text. A refusal with no code yet answers exactly as before, ``{"detail": ...}``.
+    translated words (the Add / Edit sheet, #112; the log-in screen, #289; the invitation
+    screen, #478) instead of the English text. A refusal with no code yet answers exactly as
+    before, ``{"detail": ...}``.
     """
     body = RefusalOut(detail=str(exc.detail), code=exc.code)
     return JSONResponse(
@@ -180,6 +190,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.exception_handler(RequestValidationError)(validation_error)
     app.exception_handler(SleepConflict)(refused_with_code)
     app.exception_handler(AccountConflict)(refused_with_code)
+    app.exception_handler(InvitationRefused)(refused_with_code)
 
     @app.middleware("http")
     async def security_headers(
@@ -194,7 +205,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for r in API_ROUTERS:
         app.include_router(r)
 
+    # HEAD as well as GET (#414): uptime monitors often send HEAD, which would otherwise
+    # fall through to the static files and get 404. HEAD runs the same database check
+    # and gets the same status; the server leaves out the body. Two decorators rather than
+    # one api_route(methods=[...]): that would give both the same OpenAPI operation id.
+    # HEAD is left out of the API docs; it is the same endpoint.
     @app.get("/api/health", tags=["meta"], response_model=None)
+    @app.head("/api/health", include_in_schema=False, response_model=None)
     def health(db: DB) -> dict[str, str] | JSONResponse:
         """For uptime monitors and Render's health check. Also checks the database,
         which keeps the Supabase project from being paused for inactivity."""

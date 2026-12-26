@@ -25,36 +25,30 @@ import re
 import shutil
 import subprocess
 from datetime import UTC, date, datetime, time, timedelta
-from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from baby_sleep.sleepstats.fake import Profile, generate
+from tests.helpers import STATIC, static_text
+from tests.helpers import app_function_block as _function
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
 IL = ZoneInfo("Asia/Jerusalem")  # the test baby's zone (the model's default)
-HTML = (STATIC / "index.html").read_text("utf-8")
+HTML = static_text("index.html")
 
 
 def _js() -> str:
-    return (STATIC / "app.js").read_text("utf-8")
-
-
-def _function(name: str) -> str:
-    """The source of one top-level function in app.js (up to its closing brace)."""
-    m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", _js(), flags=re.S)
-    assert m, name
-    return m.group(0)
+    return static_text("app.js")
 
 
 # ---------- the API asked the way the app asks ----------
 
 
-def _get(client, world, who: str = "mom", **params: object) -> list[dict]:
+def _get(client, world, who: str = "mom", **params: object) -> list[dict[str, Any]]:
     r = client.get(f"/api/babies/{world.baby_id}/sleep", params=params, headers=getattr(world, who))
     assert r.status_code == 200, r.text
-    rows: list[dict] = r.json()
+    rows: list[dict[str, Any]] = r.json()
     return rows
 
 
@@ -69,7 +63,9 @@ def _at7(d: date) -> str:
     return datetime.combine(d, time(7), tzinfo=IL).astimezone(UTC).isoformat()
 
 
-def _week(client, world, back: int, who: str = "mom") -> tuple[list[str], list[dict], bool]:
+def _week(
+    client, world, back: int, who: str = "mom"
+) -> tuple[list[str], list[dict[str, Any]], bool]:
     """The week ``back`` weeks before this one, as ``loadLogWeek`` in app.js loads it: its
     seven sleep days (newest first), the rows of those days, and whether anything is older."""
     last = _today() - timedelta(days=7 * back)
@@ -83,11 +79,11 @@ def _week(client, world, back: int, who: str = "mom") -> tuple[list[str], list[d
     return days, [r for r in rows if r["sleep_day"] in days], older
 
 
-def _add(client, world, start: datetime, end: datetime | None) -> dict:
+def _add(client, world, start: datetime, end: datetime | None) -> dict[str, Any]:
     body = {"start_at": start.isoformat(), "end_at": end.isoformat() if end else None}
     r = client.post(f"/api/babies/{world.baby_id}/sleep", json=body, headers=world.mom)
     assert r.status_code == 201, r.text
-    row: dict = r.json()
+    row: dict[str, Any] = r.json()
     return row
 
 
@@ -105,7 +101,7 @@ def _add_days(client, world, days: int) -> None:
         _add(client, world, s.start, s.end)
 
 
-def _labels(rows: list[dict]) -> list[tuple[str, str, bool]]:
+def _labels(rows: list[dict[str, Any]]) -> list[tuple[str, str, bool]]:
     return [(r["id"], r["sleep_day"], r["night"]) for r in rows]
 
 
@@ -138,17 +134,17 @@ def test_a_week_holds_every_sleep_of_its_days_and_no_other(client, world) -> Non
     assert older, "the night before the week is older"
     # The week after holds the next week's nap, not L's night; the week before, the night
     # before, and nothing is older than it.
-    _, after, _ = _week(client, world, 1)
-    assert [r["id"] for r in after] == [next_week["id"]]
-    _, before, older_before = _week(client, world, 3)
-    assert [r["id"] for r in before] == [night_before["id"]]
+    _, week_after, _ = _week(client, world, 1)
+    assert [r["id"] for r in week_after] == [next_week["id"]]
+    _, week_before, older_before = _week(client, world, 3)
+    assert [r["id"] for r in week_before] == [night_before["id"]]
     assert not older_before, "previous is disabled at the week of the oldest sleep"
 
 
 def test_walking_back_ten_weeks_adds_up_to_the_whole_log(client, world) -> None:
     _add_days(client, world, 66)
     whole = _get(client, world, limit=1000)
-    walked: list[dict] = []
+    walked: list[dict[str, Any]] = []
     seen_days: list[str] = []
     for back in range(10):
         days, rows, older = _week(client, world, back)
@@ -187,7 +183,7 @@ def test_an_empty_log_has_no_older_week(client, world) -> None:
     assert len(days) == 7 and rows == [] and not older
 
 
-def _without_reopen(rows: list[dict]) -> list[dict]:
+def _without_reopen(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The rows without ``can_reopen``, which depends on the reader's role."""
     return [{k: v for k, v in r.items() if k != "can_reopen"} for r in rows]
 
@@ -267,7 +263,7 @@ def test_the_bars_are_buttons_with_data_day_and_today_marked() -> None:
     # The sleep list keeps its day groups (section.day[data-day]) until slice 6 (#313).
     assert '<section class="day" data-day="${day}">' in render
     # The bars' colours come from CSS variables only, so night mode turns them red and amber.
-    css = (STATIC / "styles.css").read_text("utf-8")
+    css = static_text("styles.css")
     assert ".bar-seg { position: absolute;" in css and "var(--chart-naps)" in css
     assert "barSegmentsHtml(b.segments)" in render
     assert "style=" not in _function("barSegmentsHtml").replace('style="left:', "")
@@ -319,7 +315,7 @@ def test_late_answers_are_dropped_in_status_and_log() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 77  # v76 is #311 (Today); this PR is v77 (#312)
 

@@ -146,6 +146,20 @@
   <!-- ===== Parent onboarding: add your baby ===== -->
   <!-- The time zone is still taken from the phone without asking (no picker, as before #317).
        "Account" stays: it is a new parent's only way to log out or change the language. -->
+  <!-- "Which baby?" (#363): on opening the app with two or more babies and no remembered one
+       (after Log out, on a new phone). Rows filled by openPickBaby(), like More's list. -->
+  <section id="view-pick-baby" class="view start" hidden>
+    <header class="topbar">
+      <span class="topbar-title" data-i18n="nav.welcome">Welcome</span>
+      <button class="link account-open" data-i18n="nav.account">Account</button>
+    </header>
+    <div class="card-narrow start-body">
+      <h2 class="start-title" data-i18n="pickBaby.title">Which baby?</h2>
+      <p class="start-text" data-i18n="pickBaby.intro">You can switch baby any time on More.</p>
+      <div id="pick-baby-list" class="baby-list"></div>
+    </div>
+  </section>
+
   <section id="view-add-baby" class="view start" hidden>
     <header class="topbar">
       <!-- Back to More (#310), shown by openAddBaby() only to a parent who already has a baby. -->
@@ -160,6 +174,12 @@
         <label><span data-i18n="field.babyName">Baby's name</span><input name="name" dir="auto" required maxlength="100"></label>
         <label><span data-i18n="field.birthDate">Birth date</span><input name="birth_date" type="date">
           <span class="hint" data-i18n="addBaby.birthHint">Used to show what is typical at this age.</span></label>
+        <!-- The five optional baby questions (#455), drawn by detailsFieldsHtml() in app.js (the
+             same fields as the "About {baby}" sheet, More → Baby details). -->
+        <fieldset class="details-fields">
+          <legend data-i18n="details.addLegend">A few questions, all optional</legend>
+          <div id="add-baby-details" class="stack"></div>
+        </fieldset>
         <button type="submit" class="btn-primary" data-i18n="addBaby.start">Start logging</button>
         <p class="error" id="add-baby-error" role="alert"></p>
       </form>
@@ -235,6 +255,9 @@
          hidden while offline or when a request failed. The bars are pictures of the line under
          them (aria-hidden); the line is the text. -->
     <div class="today-bars" id="today-bars" hidden>
+      <!-- The grid sits inside the box so the box can be a size container: with large text
+           (#356) the names go above the bars (styles.css). -->
+      <div class="today-bars-grid">
       <div class="bar-ticks-row" aria-hidden="true"><span></span><span class="bar-ticks" id="bar-ticks"></span><span></span></div>
       <div class="bar-row">
         <span class="bar-name" data-i18n="today.today">Today</span>
@@ -247,6 +270,7 @@
         <span class="bar-note"></span><!-- an empty Yesterday says "no naps" in the line below -->
       </div>
       <p class="yesterday-line" id="yesterday-line" hidden></p>
+      </div>
     </div>
 
     <div class="big-wrap">
@@ -390,8 +414,10 @@
       <button type="button" data-days="30" data-i18n="trends.days30">30 days</button>
     </div>
     <!-- The headline (#315): this week vs last week from GET /stats/compare, whatever tab is
-         chosen. Filled by loadHeadline(); hidden when there isn't enough to compare. -->
+         chosen. Filled by showHeadline(); hidden when there isn't enough to compare. The label
+         above the big line says what it's compared with (#355). -->
     <section id="trends-headline" class="trends-headline" aria-live="polite" hidden>
+      <p class="headline-label" hidden></p>
       <p class="headline-big"></p>
       <p class="headline-small"></p>
     </section>
@@ -518,6 +544,10 @@
     <h1 class="more-title" data-i18n="tabs.more">More</h1>
     <h2 class="more-label" id="more-baby-name" dir="auto"></h2>
     <button type="button" class="more-row" id="family-btn"><span class="more-text" data-i18n="more.family">Family and consultant</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
+    <!-- "About {baby}" (#455): the five baby questions. Parents change them; an active consultant
+         sees them read-only. Here and not in the Family sheet, which must fit a 360 x 568 phone
+         (QA on #348). -->
+    <button type="button" class="more-row" id="more-details"><span class="more-text" data-i18n="more.details">Baby details</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <button type="button" class="more-row" id="more-notes"><span class="more-text" data-i18n="notes.title">Notes</span><span class="notes-count" hidden></span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <button type="button" class="more-row" id="weekly-btn"><span class="more-text" data-i18n="weekly.title">Weekly summary</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
     <button type="button" class="more-row" id="export-btn" data-i18n-title="log.excelTitle" title="Download the whole log as an Excel file"><span class="more-text" data-i18n="more.excel">Download as Excel</span><svg class="more-chev icon-dir" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><path d="M9 6l6 6-6 6"/></svg></button>
@@ -579,6 +609,23 @@
       <div class="sheet-actions">
         <button type="button" class="btn-ghost" id="delete-cancel" data-i18n="common.cancel">Cancel</button>
         <button type="button" class="btn-ghost danger grow" id="delete-confirm" data-i18n="common.delete">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===== Log out with taps still waiting on this phone (#261) ===== -->
+  <!-- Opened by onLogOutButton() only when this person has taps waiting; Log out anyway deletes
+       them (and their not-saved list) from the phone. Cancel, the ✕ and Esc change nothing. -->
+  <dialog id="logout-dialog" class="sheet">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <h3 data-i18n="logout.title">Log out?</h3>
+        <button type="button" class="icon-btn" id="logout-close" data-i18n-aria="common.close" aria-label="Close"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <p class="delete-warning" id="logout-waiting"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="logout-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="button" class="btn-ghost danger grow" id="logout-anyway" data-i18n="logout.anyway">Log out anyway</button>
       </div>
     </div>
   </dialog>
@@ -733,6 +780,26 @@
         </div>
       </form>
     </div>
+  </dialog>
+
+  <!-- ===== About {baby}: the five baby questions (#455) ===== -->
+  <!-- From More's "Baby details". Parents: the questions with the saved answers, Cancel and
+       Save; a failed save keeps what was typed and says why (offline: it needs a connection).
+       An active consultant: the same fields, read-only, and Close. The phone's back button
+       closes it like Cancel (the dialog's own cancel).
+       Also the "Tell us about {baby}" pop-up for a baby with nothing saved (#455 slice 2):
+       the intro line shows and Cancel reads "Not now"; closing it without Save puts it off. -->
+  <dialog id="details-dialog" class="sheet">
+    <form id="details-form" class="stack" novalidate>
+      <h3 id="details-title"></h3>
+      <p class="muted" id="details-intro" data-i18n="details.ask.intro" hidden>A few questions, all optional. You can change the answers later in More → Baby details.</p>
+      <div id="details-fields" class="stack"></div>
+      <p class="error" id="details-error" role="alert"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn-ghost" id="details-cancel" data-i18n="common.cancel">Cancel</button>
+        <button type="submit" class="btn-primary grow" data-i18n="common.save">Save</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- ===== Change a consultant's end date ===== -->

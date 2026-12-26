@@ -50,6 +50,7 @@ from baby_sleep.models import Baby, BabyMember, Comment, EndReason, SleepSession
 from baby_sleep.services.auto_stop import shown_as_auto_stopped
 from baby_sleep.services.sleep import sleep_labels
 from baby_sleep.sleepstats.daily import Interval, SleepLabel
+from baby_sleep.tuning import BULK_MAX_ROWS, NOTES_MAX
 
 HEADER_FILL = PatternFill("solid", fgColor="2A2640")
 HEADER_FONT = Font(bold=True, color="FFFFFF")
@@ -89,8 +90,9 @@ ENDED_TEXT: dict[EndReason, str] = {
 
 def _ended_text(s: SleepSession) -> str | None:
     """The "Ended" cell (#174): empty only while the sleep is running (no end time). A
-    finished sleep saved without a reason (written straight to the database: every path of
-    the app sets one) shows "typed", as the database's own default for such a row does
+    finished sleep always has a reason (every path of the app sets one, and since #158 the
+    database refuses a finished row without one); the column's type still allows None, so
+    that case shows "typed", as the database's own default for a finished row does
     (``models._end_reason_on_insert``), never a blank that reads as "still running"."""
     if s.end_at is None:
         return None
@@ -361,7 +363,8 @@ def build_csv(db: Session, baby: Baby, auto_stop_shown: bool = False) -> bytes:
 
 # ---------- the template to upload sleeps (#38, slice 2) ----------
 
-# The Excel template's second sheet: how to fill it in. English, like the export.
+# The Excel template's second sheet: how to fill it in. English, like the export. The limits it
+# states come from tuning.py, so the text follows them when they change (#152).
 TEMPLATE_HELP = (
     "How to fill in the Sleep log sheet",
     "",
@@ -371,12 +374,12 @@ TEMPLATE_HELP = (
     "Times are on the baby's clock (the time zone set for the baby in the app).",
     "",
     "You may also fill in:",
-    "  Notes: anything, up to 2000 characters",
+    f"  Notes: anything, up to {NOTES_MAX} characters",
     "  Fell asleep where: crib, contact, stroller, car or other",
     "  Fell asleep how: on their own, breast, bottle, rocked or other",
     "",
     "Leave the other columns empty: the app fills them in.",
-    "At most 200 sleeps per file. Nothing is saved until every row is fine;",
+    f"At most {BULK_MAX_ROWS} sleeps per file. Nothing is saved until every row is fine;",
     "a sleep already in the log is skipped, so uploading a file twice is harmless.",
     "An exported file (CSV or Excel) can be edited and uploaded back the same way.",
 )

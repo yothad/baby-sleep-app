@@ -17,6 +17,7 @@ Everything is synthetic: ``@example.com`` addresses and made-up names.
 
 import itertools
 import json
+import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -27,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.sync_api import Browser, BrowserContext, Locator, Page
+from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route
 
 from tests.conftest import make_token
 
@@ -61,6 +62,19 @@ def en(key: str, **values: object) -> str:
 def he(key: str, **values: object) -> str:
     """The Hebrew UI string ``key`` with its ``{placeholders}`` filled, as app.js shows it."""
     return _fill(_HE[key], values)
+
+
+NBSP = "\u00a0"  # a no-break space: a line never wraps at it
+
+
+def fmt_dur(minutes: float, lang: str = "en") -> str:
+    """fmtDur in app.js: "14h 05m", or "45m" under an hour (in ``lang``), with no-break
+    spaces, as the screen shows a duration (#78: it never breaks inside)."""
+    word = he if lang == "he" else en
+    # Math.round in JS rounds halves up; Python's round() rounds them to even.
+    h, m = divmod(max(0, math.floor(minutes + 0.5)), 60)
+    text = word("dur.hm", h=h, m=f"{m:02d}") if h else word("dur.m", m=m)
+    return text.replace(" ", NBSP)
 
 
 def isolated(text: str) -> str:
@@ -157,6 +171,42 @@ def show_log_sleep(page: Page, sleep_id: str) -> None:
     raise AssertionError(f"sleep {sleep_id} is not in the log")
 
 
+class HeldRequests:
+    """The page's requests to ``url`` (a glob), held back until the test lets them go: to make
+    an answer arrive late, or out of order with another one (#108, #257).
+
+    ``release()`` lets them reach the server; ``fail(status)`` answers them with that error
+    status instead, or as a network error with ``status=None``. Either one stops holding
+    the URL, so later requests to it go through at once."""
+
+    def __init__(self, page: Page, url: str) -> None:
+        self.page = page
+        self.url = url
+        self.routes: list[Route] = []
+        page.route(url, self._hold)
+
+    def _hold(self, route: Route) -> None:
+        """Keep the request waiting (Playwright needs a plain function as the handler)."""
+        self.routes.append(route)
+
+    def release(self) -> None:
+        """Send the held requests on to the server."""
+        for route in self.routes:
+            route.continue_()
+        # Only after they are handled: unrouting first lets Playwright handle them itself.
+        self.page.unroute(self.url)
+
+    def fail(self, status: int | None) -> None:
+        """Answer the held requests with an error: ``status`` (e.g. 404), or a network
+        error (no answer at all) when ``status`` is None."""
+        for route in self.routes:
+            if status is None:
+                route.abort()
+            else:
+                route.fulfill(status=status, json={"detail": "Not found"})
+        self.page.unroute(self.url)
+
+
 @dataclass
 class Person:
     """A synthetic account. ``auth_id`` is the Supabase id in their tokens."""
@@ -249,11 +299,17 @@ class FakeAuth:
         return {"error": f"fake_supabase: unknown action {action}"}
 
 
+# The five baby details (#455), all "not answered": what "Add a baby" sends when every
+# question is left blank.
+NO_DETAILS: dict[str, None] = dict.fromkeys(("sex", "milk", "feeding", "solids", "note"))
+
+
 class Api:
     """Our API as one person: ``Api(url, person).post(f"/api/babies/{id}/sleep", json=...)``.
     Raises on any non-2xx answer, so a broken setup step fails loudly."""
 
     def __init__(self, base_url: str, person: Person) -> None:
+        self.person = person
         self.client = httpx.Client(
             base_url=base_url, headers={"Authorization": f"Bearer {person.token()}"}, timeout=10
         )
@@ -267,6 +323,12 @@ class Api:
         return r.json()
 
     def post(self, path: str, **kw: Any) -> Any:
+        """POST ``path``. A baby a parent adds here is sent with the five baby details
+        blank, as the app's "Add a baby" form does (#455), so it counts as asked and the
+        "Tell us about {baby}" pop-up stays out of tests about other screens. Pass
+        ``"details": None`` in the body for a baby with nothing saved (an existing baby)."""
+        if path == "/api/babies" and self.person.account_type == "parent":
+            kw["json"] = {"details": NO_DETAILS, **kw.get("json", {})}
         r = self.client.post(path, **kw)
         r.raise_for_status()
         return r.json() if r.content else None
@@ -337,13 +399,17 @@ class App:
         self.apis.append(api)
         return api
 
-    def new_family(self, baby_name: str = "Test Baby") -> Family:
+    def new_family(self, baby_name: str = "Test Baby", *, details_saved: bool = True) -> Family:
         """A new parent and baby, made through the API (fast; the screens are tested
-        elsewhere)."""
+        elsewhere). ``details_saved=False``: a baby with no baby details saved, as one added
+        before #455, so its parents get the "Tell us about {baby}" pop-up."""
         parent = self.auth.add(new_person("parent"))
         api = self.api(parent)
         api.get("/api/me")  # the first call creates the account
-        baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
+        body: dict[str, Any] = {"name": baby_name, "timezone": str(TZ)}
+        if not details_saved:
+            body["details"] = None
+        baby = api.post("/api/babies", json=body)
         return Family(parent, baby["id"], baby_name, api)
 
     def join(self, family: Family, person: Person, role: str, until: str | None = None) -> Api:
@@ -380,11 +446,14 @@ class App:
         lang: str = "en",
         clock: bool = False,
         phone: bool = False,
+        baby_id: str | None = None,
     ) -> Page:
         """A phone-sized page of the app, signed in as ``person`` (or signed out), loaded
         and past the loading screen. ``clock=True`` installs Playwright's fake clock (it
         runs on time until the test pauses it with ``page.clock.pause_at``). ``phone=True``
-        emulates a touch phone (a finger as the main pointer), for what differs on a phone."""
+        emulates a touch phone (a finger as the main pointer), for what differs on a phone.
+        ``baby_id``: the baby this phone remembers as the last one chosen, so a person with
+        two or more babies opens it at once instead of the "Which baby?" screen (#363)."""
         ctx = self.browser.new_context(
             viewport={"width": width, "height": height},
             has_touch=phone,
@@ -414,6 +483,8 @@ class App:
               if (s) localStorage.setItem("{SESSION_KEY}", JSON.stringify(s));
               localStorage.setItem("lang", "{lang}");
               localStorage.setItem("installHintDismissed", "1");
+              const babyId = {json.dumps(baby_id)};
+              if (babyId) localStorage.setItem("babyId", babyId);
             }}"""
         )
         page = ctx.new_page()

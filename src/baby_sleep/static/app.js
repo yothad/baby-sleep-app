@@ -3,9 +3,13 @@
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
 import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
-import { TapQueue, DroppedTaps, projectStatus, syncQueue } from "/tapqueue.js";
+import { TapQueue, DroppedTaps, projectStatus, statusAfterSync, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
-import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings } from "/todaybars.js";
+import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings, earlierDay } from "/todaybars.js";
+import { noonUtc, typicalLine } from "/shared.js";
+// The waits, timeouts and small limits Yotam may tune live in tuning.js, each with its unit and
+// safe range (#152).
+import { UNDO_MS, LOADING_SLOW_MS, LOADING_STUCK_MS, SIGN_IN_WAIT_MS, STATUS_RETRY_MS, MISTAP_MINUTES, TAP_RETRY_MS, TAP_TIMEOUT_MS, TAP_CHECK_WAIT_MS, TAP_CHECK_TIMEOUT_MS, TAP_RECHECK_MS, TAP_MAX_AGE_MS, SYNC_RETRY_MS, SYNC_RETRY_MAX_MS, DASH_DAYS, DASH_MIN_COMPLETE, TAGS_SAVE_TIMEOUT_MS, UNREAD_SHOWN, CHAT_RETRY_DELAY_MS, CHAT_ANSWERING_POLL_MS, CHAT_ANSWERING_MAX_WAIT_MS } from "/tuning.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -56,15 +60,20 @@ applyTheme();
 setInterval(applyTheme, 60_000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") applyTheme(); });
 
-const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "add-baby", "clients",
+const VIEWS = ["loading", "offline", "auth", "check-email", "reset", "invite", "pick-baby", "add-baby", "clients",
   "add-family", "main", "log", "chat", "bulk", "import", "trends", "summary", "more"];
 // The screens with the tab bar, and each one's tab (#309, More #310). The other screens have none.
 const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "chat-btn", more: "tab-more" };
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, dashShown: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
+  // invite: the invitation on the invitation screen, for its refusal after Join (#478).
+  invite: null,
+  // statusDrawn: the big button shows a status or "Try again" for this baby (#431).
+  statusDrawn: false,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
-  prompt: null, promptsShown: new Set(), addingFor: null };
+  // logChanges counts the changes to the log made on this phone (logChanged, #194).
+  prompt: null, promptsShown: new Set(), addingFor: null, logChanges: 0 };
 babyTimezone = () => state.baby?.timezone; // night mode: the baby's night (nightmode.js)
 
 // ---------------- helpers ----------------
@@ -98,8 +107,7 @@ function onSheetClose(ev) {
   const box = $("toast");
   if (!box.hidden && ev.target.contains(box)) toastHome().append(box);
 }
-// How long a toast with an Undo button stays (#76: "about 8 seconds"); a plain toast is shorter.
-const UNDO_MS = 8000;
+// How long a toast with an Undo button stays: UNDO_MS (tuning.js); a plain toast is shorter.
 /** Show a short message under the top bar, inside the open sheet if there is one (toastHome,
  *  #151). ``action`` ({ label, run }) adds a button (the Undo after a double tap, #76): the toast then stays UNDO_MS, and a tap hides it before running
  *  the action, so a second tap can't run it twice. A newer toast replaces it, and its button
@@ -187,24 +195,38 @@ const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric
 /** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
 const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 /** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
-const fmtSleepDay = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
-/** "2026-12-04" (a sleep day) -> "Fri". */
+const fmtSleepDay = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+/** "2026-12-21" (a date on the baby's clock) -> "Monday 21/12/2026" / "יום שני 21/12/2026":
+ *  the weekday written out, then day/month/year with slashes in both languages (Yotam's form
+ *  for Today's "since" line, #222). Built by hand, as the locales differ ("12/21/2026" in the
+ *  US, "21.12.2026" in he-IL). */
+function fmtFullDay(d) {
+  const [y, m, day] = d.split("-");
+  return `${noonUtc(d).toLocaleDateString(locale(), { weekday: "long", timeZone: "UTC" })} ${day}/${m}/${y}`;
+}
 /** "Wed 16" / "ד׳ 16": a day's name on the log's week bars (#312). Hebrew's own short form
  *  ("יום ד׳ ה-16") is too long for the bar's label at 320 px, so it takes the narrow weekday. */
 function fmtWeekdayDay(d) {
-  const date = new Date(`${d}T12:00:00Z`);
+  const date = noonUtc(d);
   if (lang() !== "he") return date.toLocaleDateString(locale(), { weekday: "short", day: "numeric", timeZone: "UTC" });
   return `${date.toLocaleDateString(locale(), { weekday: "narrow", timeZone: "UTC" })} ${date.getUTCDate()}`;
 }
 /** "Dec 10 – 16" / "10–16 בדצמ׳": the log's week, from its first to its last sleep day, in
  *  the language's own range format (#312). */
 const fmtWeekRange = (a, b) => new Intl.DateTimeFormat(locale(), { day: "numeric", month: "short", timeZone: "UTC" })
-  .formatRange(new Date(`${a}T12:00:00Z`), new Date(`${b}T12:00:00Z`));
-const fmtWeekday = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
+  .formatRange(noonUtc(a), noonUtc(b));
+/** "2026-12-04" (a sleep day) -> "Fri". */
+const fmtWeekday = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", timeZone: "UTC" });
 const fmtNum = (x) => x.toLocaleString(locale(), { maximumFractionDigits: 1 });
+/** A duration for the screen: "3h 26m" / "3 ש׳ 26 ד׳", or "45m" under an hour.
+ *  Its spaces are no-break spaces (#78), so a line never splits it ("3h" over "26m",
+ *  "12 ש׳" over "00 ד׳"): the line wraps before or after the whole duration instead. One
+ *  place for every screen that shows a duration. Text that leaves the app (the weekly
+ *  summary's email and share text) turns them back into plain spaces (summary.js). */
 function fmtDur(min) {
   const m = Math.max(0, Math.round(min)); const h = Math.floor(m / 60);
-  return h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
+  const text = h ? t("dur.hm", { h, m: String(m % 60).padStart(2, "0") }) : t("dur.m", { m });
+  return text.replaceAll(" ", "\u00a0"); // U+00A0, a no-break space
 }
 // ---- datetime-local pickers in the baby's timezone (#12) ----
 // A `datetime-local` value ("2026-12-03T10:00") is a wall-clock time with no zone. The log,
@@ -245,7 +267,8 @@ function zoneOffsetMs(ms, timeZone) {
  *    moves forward by the gap, so 02:30 becomes 03:30, the same instant as "02:30 by the
  *    winter clock". The log then shows 03:30, which is what the clock on the wall said.
  *  (Edit sends a field left at its prefill as the stored time, so an untouched time in the
- *  second pass of a repeated hour isn't moved to the first: see onSaveManual.) */
+ *  second pass of a repeated hour isn't moved to the first: see onSaveManual, and
+ *  onWhenSubmit for the "when" sheet, #120.) */
 function fromBabyInput(value) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value || "");
   if (!m) return NaN;
@@ -262,6 +285,20 @@ function fromBabyInput(value) {
 }
 /** A picker value for instant `d` (Date, ms or ISO), on the baby's clock. */
 const toBabyInput = (d) => zonedInput(d, tz());
+/** Whether picker value `value` is a time that doesn't exist on the baby's clock (the hour
+ *  skipped when the clocks go forward): fromBabyInput moves it forward, so it reads back as
+ *  another time. False for an empty or half-typed value. */
+function isClockGap(value) {
+  const ms = fromBabyInput(value);
+  return !Number.isNaN(ms) && toBabyInput(ms) !== value.slice(0, 16);
+}
+/** The words for a sleep refused because its wake-up isn't after its start, given the two
+ *  picker values typed. When one of them is in the spring-forward gap, that is the real
+ *  reason (02:30 → 03:15 becomes 03:30 → 03:15), so say the time doesn't exist, as the file
+ *  upload does (#164). Used by the Add / Edit sheet and by "Add several". */
+function wakeBeforeStartKey(startValue, endValue) {
+  return isClockGap(startValue) || isClockGap(endValue) ? "import.err.clockGap" : BULK_PROBLEM_KEYS.end_before_start;
+}
 /** A date-only value ("2026-12-07") on the phone's own clock: birth dates and access end
  *  dates are days the person picks, not baby clock times (and endOfDayIso is the phone's too). */
 const toDateInput = (d) => zonedInput(d, undefined).slice(0, 10);
@@ -384,10 +421,10 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   if (!res.ok) {
     const answer = await res.json().catch(() => ({}));
     const d = answer.detail;
-    // Each problem as text: the app's own translation for a code it knows (a time before 2000,
-    // #156), else the server's English text. Each text once: a start and an end refused for
-    // the same reason say it once.
-    const text = (x) => (x.type === "too_early" ? t("when.err.tooEarly") : String(x.msg || "").replace(/^Value error, /, ""));
+    // Each problem as text: the app's own translation for a code it knows (API_PROBLEM_KEYS),
+    // else the server's English text. Each text once: a start and an end refused for the same
+    // reason say it once.
+    const text = (x) => (API_PROBLEM_KEYS[x.type] ? t(API_PROBLEM_KEYS[x.type]) : String(x.msg || "").replace(/^Value error, /, ""));
     const e = new ApiError(Array.isArray(d) ? [...new Set(d.map(text))].join("; ") : d || res.statusText, res.status);
     // The list itself, for a screen that shows each problem in its place ("Add several", #38).
     if (Array.isArray(d)) e.detail = d;
@@ -399,6 +436,14 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
   }
   return res;
 }
+/** A 422 problem's fixed `type` the app has its own words for, so every screen that shows an
+ *  error's message shows them in the page's language: a sleep time before 2000 (#156), a
+ *  baby name with a line break or another control character ("Add your baby", "Add a family",
+ *  #246). Any other problem shows the server's English text, as before. */
+const API_PROBLEM_KEYS = {
+  too_early: "when.err.tooEarly",
+  control_character: "addBaby.err.controlChar",
+};
 /** The "no connection" ApiError (status 0) for a request that got no answer. ``timedOut`` is
  *  set when apiFetch's time limit gave up on it: such a request may still reach the server and
  *  be saved, unlike one that failed to connect (the big button's last look, #16). */
@@ -512,8 +557,7 @@ function stopOfflineRetry() {
 // usual and shows "Try again", which reloads the app: the requests a waking server is holding
 // have no time limit, so starting over is the clean way to retry. A request that fails outright
 // still opens the "can't reach the server" screen (#62), which retries by itself.
-const LOADING_SLOW_MS = 2500;
-const LOADING_STUCK_MS = 60000;
+// LOADING_SLOW_MS and LOADING_STUCK_MS are in tuning.js.
 const loadingNotice = { slow: null, stuck: null };
 /** Starts the two timers above; called once, at boot, while the loading screen shows.
  *  `sinceOpenMs`: how long ago the app was opened (performance.now()). The waits count from
@@ -603,7 +647,22 @@ function onAuthChange(event) {
   // out in another tab of the app also lands here and shows the message: accepted, it's rare and
   // the message is still true for this tab.
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // So does the "Log out?" question (#261): it was for the person no longer signed in.
+  // And the baby details typed or shown (review on #466), for the next person on the phone.
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+}
+/** On sign-out, the baby details (#455) typed or shown go: the "About {baby}" sheet closes
+ *  (show() doesn't close dialogs, so it would stay over the log-in screen) and "Add a baby"
+ *  forgets its answers, so the next person on a shared phone doesn't see them. Without the
+ *  language mark, openAddBaby() draws the questions again, in the next person's language. */
+function forgetBabyDetailsForms() {
+  // A second guard: the dialog's close event comes after state.me is cleared, so
+  // onDetailsClosed already stops there; this also keeps it from seeing the old sheet.
+  detailsSheet = null; // closed by the sign-out, not a "Not now"
+  detailsKnownSaved.clear();
+  $("details-dialog").close();
+  $("add-baby-form").reset();
+  delete $("add-baby-details").dataset.lang;
 }
 
 // How long route() waits for the sign-in token before showing "can't reach the server" (#114).
@@ -613,8 +672,7 @@ function onAuthChange(event) {
 // than sending a second refresh: on first open by waiting for supabase-js's start-up
 // (`initializePromise`, which runs that refresh), afterwards through its running-refresh marker
 // (`refreshingDeferred`; tests/js/session_refresh.test.cjs checks both). So "Try again" can show
-// "Connecting…" for up to 10 s while a refresh is still being tried.
-const SIGN_IN_WAIT_MS = 10000;
+// "Connecting…" for up to SIGN_IN_WAIT_MS (tuning.js, 10 s) while a refresh is still being tried.
 
 async function route() {
   if (state.recovering) return show("reset");
@@ -642,11 +700,33 @@ async function route() {
   const usable = state.me.babies.filter((b) => b.has_access);
   if (isConsultantAccount()) return openClients();
   if (!usable.length) return openAddBaby();
-  const saved = store.get("babyId");
-  state.baby = usable.find((b) => b.id === saved) || usable[0];
+  const saved = usable.find((b) => b.id === store.get("babyId"));
+  // No baby remembered on this phone (Log out deletes it, a new phone never had it): with two
+  // or more babies, ask which one rather than guess (#363, Yotam's answer on PR #476).
+  if (!saved && usable.length > 1) return openPickBaby(usable);
+  openBaby(saved || usable[0]);
+}
+/** Open ``baby``'s Today, as the current baby (from route() or the "Which baby?" screen). */
+function openBaby(baby) {
+  state.baby = baby;
   fillBabyList();
   applyTheme(); // the baby's night, now that the baby is known
   openMain(); // Today, also for a consultant: read-only there (#309)
+}
+/** The "Which baby?" screen (#363): one row per baby with access, as on More's list but none
+ *  marked current. A tap opens that baby and remembers it, so the next opening skips this. */
+function openPickBaby(babies) {
+  state.baby = null;
+  applyTheme(); // no baby yet: the phone's own night, not a previous baby's
+  $("pick-baby-list").innerHTML = babyRows(babies, null);
+  show("pick-baby");
+}
+function onPickBabyClick(ev) {
+  const row = ev.target.closest(".baby-row");
+  const baby = row && state.me?.babies.find((b) => b.id === row.dataset.id);
+  if (!baby) return;
+  store.set("babyId", baby.id);
+  openBaby(baby);
 }
 
 /** Show which baby is current (#310): its name on Today's and the Log's top line and above
@@ -656,9 +736,13 @@ async function route() {
  *  Hebrew (#73). Replaces the two baby pickers. */
 function fillBabyList() {
   for (const id of ["today-baby", "log-baby", "more-baby-name"]) $(id).textContent = state.baby?.name ?? "";
-  const babies = state.me.babies.filter((b) => b.has_access);
-  $("baby-list").innerHTML = babies.map((b) => {
-    const current = b.id === state.baby?.id;
+  $("baby-list").innerHTML = babyRows(state.me.babies.filter((b) => b.has_access), state.baby?.id);
+}
+/** The buttons of a list of babies (More's list, the "Which baby?" screen): each name with its
+ *  age when the birth date is known; ``currentId``'s marked with aria-current and a tick. */
+function babyRows(babies, currentId) {
+  return babies.map((b) => {
+    const current = b.id === currentId;
     const age = b.birth_date ? `<span class="baby-age"> · ${babyAge(b.birth_date)}</span>` : "";
     const tick = current ? `<svg class="baby-tick" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>` : "";
     return `<button type="button" class="more-row baby-row" data-id="${b.id}"${current ? ' aria-current="true"' : ""}>`
@@ -695,6 +779,7 @@ function selectBaby(id) {
   // Forget the previous baby's status, so its button never shows (or acts) for this baby
   // while this baby's status loads, or if loading it fails (#89).
   state.status = null;
+  state.statusDrawn = false;
   stopTimer();
   stopStatusRetry();
   cancelTap(); // a big-button retry is for the baby it was tapped for (#16)
@@ -802,6 +887,7 @@ async function onLogin(ev) {
   busy(btn, false);
   if (error) { $("login-error").textContent = authErrorText(error); return; }
   f.password.value = "";
+  forgetOldDetailsLater();
   await route();
 }
 
@@ -875,15 +961,31 @@ function showInvite(inv) {
     $("invite-decline").textContent = t("common.continue");
     return;
   }
+  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
+  // Only the invited email may join (#478): signed in with another one, say so at once instead
+  // of offering a Join the server would refuse. The server checks too (403, invite_other_email).
+  if (inv.email.toLowerCase() !== signedInEmail().toLowerCase()) return showInviteOtherEmail(inv);
   $("invite-accept").hidden = false;
   $("invite-decline").textContent = t("invite.notNow");
-  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
   let text = t("invite.invitedAs", { who: isolate(inv.invited_by || t("common.someone")), role: roleWords(inv.role) });
   if (inv.role === "consultant" && inv.access_until) text += t("invite.accessUntil", { date: fmtDate(inv.access_until) });
-  if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
-    text += t("invite.otherEmail", { to: isolate(inv.email), me: isolate(state.me.email) });
-  }
   $("invite-text").textContent = text;
+  state.invite = inv;
+}
+/** The email this person is signed in with, as Supabase has it: after an email change that
+ *  clashed (#289) our copy (state.me.email) is the old one, and the new one is in
+ *  email_not_updated. The server compares an invitation with the same, the sign-in token's. */
+function signedInEmail() {
+  return state.me.email_not_updated || state.me.email;
+}
+/** The invitation screen for someone signed in with another email than the invited one
+ *  (#478): why they can't join and what to do, no Join button. */
+function showInviteOtherEmail(inv) {
+  $("invite-accept").hidden = true;
+  $("invite-decline").textContent = t("common.continue");
+  $("invite-text").textContent = t("invite.otherEmailRefused", {
+    to: isolate(inv.email), me: isolate(signedInEmail()), who: isolate(inv.invited_by || t("common.someone")),
+  });
 }
 async function onAcceptInvite() {
   const inviteToken = store.get("pendingInvite");
@@ -894,10 +996,60 @@ async function onAcceptInvite() {
     store.set("babyId", baby.id);
     toast(t("invite.joined", { baby: isolate(baby.name) }));
     await route();
-  } catch (e) { $("invite-error").textContent = e.message; }
+  } catch (e) {
+    // The server's check is the one that counts (#478): our copy of the email can be out of date.
+    if (e.code === "invite_other_email" && state.invite) return showInviteOtherEmail(state.invite);
+    $("invite-error").textContent = e.message;
+  }
   finally { busy($("invite-accept"), false); }
 }
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
+
+// ---------------- baby details (#455) ----------------
+// Five optional answers per baby: sex, what milk (breast milk / formula / both), how it is given
+// (breast / bottle / both), started solids and a free note. The two milk questions were one until
+// Yotam split them (24 Dec on #466). The same fields are on "Add a baby" and in the "About {baby}"
+// sheet (More → Baby details). Every question can be set back to "Not answered" (the empty option), which the server stores as null.
+/** The longest note, as tuning.BABY_DETAILS_NOTE_MAX on the server (counted after trimming;
+ *  tests/test_baby_details.py keeps the two equal). */
+const BABY_DETAILS_NOTE_MAX = 500;
+/** Each question's answers, in the order shown; the values are the API's. */
+const DETAIL_CHOICES = {
+  sex: ["girl", "boy"],
+  milk: ["breast_milk", "formula", "both"],
+  feeding: ["breast", "bottle", "both"],
+  solids: ["yes", "no"],
+};
+/** The five fields as HTML, in the app's language, for a form's container. */
+function detailsFieldsHtml() {
+  const select = (name) => `<label><span>${t(`details.${name}`)}</span><select name="${name}">`
+    + `<option value="">${t("details.notAnswered")}</option>`
+    + DETAIL_CHOICES[name].map((v) => `<option value="${v}">${t(`details.${name}.${v}`)}</option>`).join("")
+    + "</select></label>";
+  return select("sex") + select("milk") + select("feeding") + select("solids")
+    + `<label><span>${t("details.note")}</span><textarea name="note" dir="auto" rows="3" maxlength="${BABY_DETAILS_NOTE_MAX}"></textarea>`
+    + `<span class="hint">${t("details.noteHint")}</span></label>`;
+}
+/** The request body from a form with detailsFieldsHtml()'s fields: all five keys, null for
+ *  "Not answered" (an empty note, or only spaces, too). */
+function detailsFromForm(f) {
+  const solids = f.elements.solids.value;
+  return {
+    sex: f.elements.sex.value || null,
+    milk: f.elements.milk.value || null,
+    feeding: f.elements.feeding.value || null,
+    solids: solids === "yes" ? true : solids === "no" ? false : null,
+    note: f.elements.note.value.trim() || null,
+  };
+}
+/** Puts the saved answers `d` (GET …/details) into the form's fields. */
+function fillDetailsForm(f, d) {
+  f.elements.sex.value = d.sex || "";
+  f.elements.milk.value = d.milk || "";
+  f.elements.feeding.value = d.feeding || "";
+  f.elements.solids.value = d.solids === true ? "yes" : d.solids === false ? "no" : "";
+  f.elements.note.value = d.note || "";
+}
 
 // ---------------- onboarding (parent) ----------------
 function openAddBaby() {
@@ -906,13 +1058,19 @@ function openAddBaby() {
   $("add-baby-back").hidden = !state.me?.babies.some((b) => b.has_access);
   $("add-baby-error").textContent = "";
   $("add-baby-form").birth_date.max = toDateInput(new Date());
+  // Drawn again only when the language changed, so the answers stay after Back and
+  // "Add a baby" again, as the name and birth date do (QA on #466); a save clears all.
+  const fields = $("add-baby-details"), lang = document.documentElement.lang;
+  if (fields.dataset.lang !== lang) { fields.innerHTML = detailsFieldsHtml(); fields.dataset.lang = lang; }
 }
 async function onAddBaby(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]");
   busy(btn, true);
   try {
-    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+    // The answers go with the baby, even all blank: that counts as answered (#455), so the
+    // pop-up for existing babies (slice 2) won't ask about this one.
+    const baby = await api("/api/babies", { method: "POST", body: { name: f.name.value.trim(), birth_date: f.birth_date.value || null, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, details: detailsFromForm(f) } });
     f.reset(); store.set("babyId", baby.id);
     await route();
   } catch (e) { $("add-baby-error").textContent = e.message; }
@@ -1022,9 +1180,11 @@ async function openMain() {
   for (const id of PARENT_ONLY_TODAY) $(id).hidden = !parent;
   drawBigLinks(state.status?.is_sleeping);
   offerSleepTags(null); // the chips belong to the wake-up just logged here, not to a later visit (#21)
+  // Before the status, not after it: from the first moment on a newly selected baby, the
+  // previous baby's card must be out of sight and out of reach (#257).
+  refreshInviteCard(); // parents only (it checks)
   await refreshStatus();
   if (parent) syncTaps(); // taps kept on the phone while offline go now (#26)
-  refreshInviteCard(); // parents only (it checks)
   refreshUnread(); // "n new comments" (#20)
   checkPrompt(); // "Was this right?" / "Did you forget…?" (#30); parents only (it checks)
 }
@@ -1036,19 +1196,25 @@ function drawBigLinks(asleep) {
   $("manual-btn").hidden = !parent || asleep === true;
   $("fix-start-btn").hidden = !parent || asleep !== true;
 }
-// After a failed status, one automatic retry this long after (#96); then "Try again" waits
-// for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
-const STATUS_RETRY_MS = 5000;
+// After a failed status, one automatic retry STATUS_RETRY_MS after (tuning.js, #96); then "Try
+// again" waits for a tap (or for coming back to the app), so a phone that's offline isn't hammered.
 /** Load the selected baby's status, then draw the button, and load the bars. ``auto``: this
- *  is the automatic retry, which doesn't schedule another one. */
-async function refreshStatus({ auto = false } = {}) {
+ *  is the automatic retry, which doesn't schedule another one. ``quiet``: a failure (and its
+ *  retry's) shows no error toast, so the caller's own toast stays (a dropped tap's, #263). */
+async function refreshStatus({ auto = false, quiet = false } = {}) {
   stopStatusRetry();
+  // The very first load, before the button shows anything (the app just opened, #431): nothing
+  // to tap until it loads, as after a baby switch (#89). renderStatus or showStatusFailed
+  // frees the button. Once something is shown it stays tappable during a reload: a status
+  // (see the failure path below), or "Try again" during the automatic retry, coming back to
+  // the app or a sync's reload, so a hung retry never leaves a button that can't be tapped.
+  if (!state.statusDrawn) $("big-btn").disabled = true;
   const stale = startRequest("status");
   let status;
   try { status = await api(babyPath("/sleep/status")); }
   catch (e) {
     if (stale()) return;
-    toast(e.message);
+    if (!quiet) toast(e.message);
     // Offline or failing: no bars (#311). The button still works: it queues the tap (#26).
     state.todayBars = null;
     drawTodayBars();
@@ -1063,7 +1229,7 @@ async function refreshStatus({ auto = false } = {}) {
     showStatusFailed();
     // Only while the main screen is shown: show() for another screen cancels the retry,
     // but it may have run before this answer arrived (review on #107).
-    if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true }); }, STATUS_RETRY_MS);
+    if (!auto && !$("view-main").hidden) state.statusRetry = setTimeout(() => { state.statusRetry = null; refreshStatus({ auto: true, quiet }); }, STATUS_RETRY_MS);
     return;
   }
   // Never keep another baby's status: the big button acts on state.status (#89).
@@ -1088,6 +1254,7 @@ function stopStatusRetry() { clearTimeout(state.statusRetry); state.statusRetry 
  *  (it doesn't know whether the baby is asleep), and the "…earlier" link stays hidden. */
 function showStatusFailed() {
   state.status = null;
+  state.statusDrawn = true;
   stopTimer();
   const btn = $("big-btn");
   btn.disabled = Boolean(state.tap); // still saving a tap: no second one meanwhile (#16)
@@ -1113,8 +1280,17 @@ const BIG_ICONS = {
 };
 /** The big button's icon ("moon", "sun" or "retry") as SVG markup (fixed strings, no input). */
 function bigIcon(name) { return BIG_ICONS[name]; }
+/** The line under Today's timer for the instant ``iso``: "since 06:00", or with the day first
+ *  when it isn't plainly recent (earlierDay's rule): "since Monday 21/12/2026 06:00" (#222).
+ *  Without the day, a wake-up three days ago read as this morning over a 91-hour timer. */
+function sinceText(iso) {
+  const day = earlierDay(Date.parse(iso), Date.now(), tz());
+  const time = fmtTime(iso);
+  return day ? t("main.sinceDay", { day: fmtFullDay(day), time }) : t("main.since", { time });
+}
 function renderStatus() {
   const s = state.status, btn = $("big-btn"), asleep = s.is_sleeping;
+  state.statusDrawn = true;
   // A status reload while a tap is still being saved (e.g. coming back to the app during the
   // retry's wait) must not free the button for a second tap (#16).
   btn.disabled = Boolean(state.tap);
@@ -1129,9 +1305,10 @@ function renderStatus() {
   drawBigLinks(asleep);
   stopTimer();
   const since = asleep ? s.current.start_at : s.last_woke_at;
-  // "Awake" / "Asleep", and "since 19:42" under the timer (#311); an empty log says so.
+  // "Awake" / "Asleep", and "since 19:42" under the timer (#311); an empty log says so. The
+  // "since" line is written by tick() below, as the day it names can appear while Today is open.
   $("status-label").textContent = since ? t(asleep ? "main.asleep" : "main.awake") : t("main.noSleepYet");
-  $("status-since").textContent = since ? t("main.since", { time: fmtTime(since) }) : "";
+  $("status-since").textContent = "";
   $("status-since").hidden = !since;
   // The first day (#317): a short line on what to do; a consultant can't tap, so not for them.
   $("status-first").hidden = Boolean(since) || !isParent();
@@ -1145,8 +1322,11 @@ function renderStatus() {
     const min = since ? Math.floor((Date.now() - Date.parse(since)) / 6e4) : null;
     if (min !== shownMin) {
       shownMin = min;
-      if (since) $("status-timer").textContent = fmtDur(Math.max(0, min));
-      else $("status-timer").innerHTML = "&nbsp;";
+      if (since) {
+        $("status-timer").textContent = fmtDur(Math.max(0, min));
+        // Each minute, so at 07:00 "since 06:00" (yesterday's) becomes "since Monday …" (#222).
+        $("status-since").textContent = sinceText(since);
+      } else $("status-timer").innerHTML = "&nbsp;";
     }
     const clock = Math.floor(Date.now() / 6e4);
     if (clock !== shownClock) { shownClock = clock; drawTodayBars(); }
@@ -1264,8 +1444,8 @@ function toastLogged(isSleeping, sleep, undo) {
 // Yotam (6 Dec): fix the seconds-long "nap" with an undo, not a stats rule. So only a WAKE UP
 // that ended a sleep under a minute old gets Undo, and Undo removes that sleep: nothing is
 // saved. No Undo after SLEEP, and none after a real wake-up (#18 kept reopen in the log).
-// Same minute as MISTAP_MAX in services/sleep.py, which refuses anything longer.
-const MISTAP_MINUTES = 1;
+// The minute is MISTAP_MINUTES (tuning.js), the same as MISTAP_MAX in services/sleep.py, which
+// refuses anything longer.
 /** Whether a just-stopped sleep is a mistaken tap Undo may remove: under a minute, with no
  *  note and no comments (those are only deleted through the log, which asks first, #18). */
 function isMistap(sleep) {
@@ -1280,6 +1460,7 @@ function isMistap(sleep) {
  *  again: the most recent sleep, finished, under a minute, nothing added). Then reload what is
  *  on screen, if that baby is still selected. */
 async function undoMistap(sleep) {
+  logChanged();
   try {
     await api(`/api/babies/${sleep.baby_id}/sleep/${sleep.id}/discard`, { method: "POST" });
     toast(t("main.undoneMistap"));
@@ -1303,19 +1484,8 @@ async function undoMistap(sleep) {
 // back on those would turn a real conflict (the other parent tapped meanwhile) into a wrong
 // saved sleep. They are shown as the server's message, or, on the retry, first checked against
 // the first request having landed (see saveTap).
-// Wait before the one retry.
-const TAP_RETRY_MS = 3000;
-// Give up waiting for an answer after this long and count it as failed (then retry once).
-const TAP_TIMEOUT_MS = 15000;
-// After the retry also failed, look once more whether the tap was saved after all (a slow
-// server finishing the first request late, QA on #122): this long after, with its own limit.
-const TAP_CHECK_WAIT_MS = 2000;
-const TAP_CHECK_TIMEOUT_MS = 8000;
-// After "Couldn't confirm", reload the status once more this long after: a request still on its
-// way (a slow server) then shows up without a tap (QA on #122).
-const TAP_RECHECK_MS = 8000;
-// No retry for a tap older than this (the phone was locked during the wait, which pauses timers).
-const TAP_MAX_AGE_MS = 60_000;
+// The waits of a tap (TAP_RETRY_MS, TAP_TIMEOUT_MS, TAP_CHECK_WAIT_MS, TAP_CHECK_TIMEOUT_MS,
+// TAP_RECHECK_MS, TAP_MAX_AGE_MS) are in tuning.js, each with what it does.
 // The server's messages (services/sleep.py) for a time later than the server's clock.
 const FUTURE_REFUSALS = ["Start time cannot be in the future", "Wake-up time cannot be in the future"];
 // The server's 409s a retry gets when the first request landed after all (only its answer was
@@ -1326,6 +1496,9 @@ const WAKE_BEFORE_START = "Wake-up time must be after the sleep start", OVERLAPS
 // An edit of a sleep's start refused because the sleep has ended meanwhile (an automatic stop
 // or the other parent's WAKE UP, #159): services/sleep.py's SLEEP_ENDED_MEANWHILE.
 const SLEEP_ENDED_MEANWHILE = "This sleep has already ended";
+// The app's words for the two start/stop refusals that have no code yet (#163 may add one), told
+// apart by their text like above: what the big button and the "Earlier…" sheet show (#253).
+const TAP_REFUSAL_KEYS = new Map([[ALREADY_SLEEPING, "main.tapAlreadyAsleep"], [NOT_SLEEPING, "main.tapNotAsleep"]]);
 
 async function onBigButton() {
   const btn = $("big-btn");
@@ -1367,6 +1540,7 @@ async function onBigButton() {
   }
   const tap = { babyId, isSleeping, tappedAt, pressedAt, sleepId, at, atLimit, cancelled: false, timer: null, wake: null };
   state.tap = tap;
+  logChanged();
   let result;
   try {
     // Taps already waiting on the phone (#26): this one goes behind them, never ahead (a
@@ -1411,8 +1585,10 @@ async function onBigButton() {
     // look's read did): the button now reads SLEEP, so "Tap again" would start a new sleep
     // (QA on #29). Say when it ended instead.
     const ended = tap.isSleeping && state.status && !state.status.is_sleeping && state.status.last_woke_at;
+    // "ended" without a known end time (the status reload failed): "not asleep" in the
+    // app's words, never the server's English (#253).
     toast(ended ? t("main.tapNotSavedEnded", { time: fmtTime(ended) })
-      : result === "ended" ? NOT_SLEEPING : t("main.tapNotSaved"), null, 6000);
+      : result === "ended" ? t("main.tapNotAsleep") : t("main.tapNotSaved"), null, 6000);
   }
   // A request that timed out may still be saved later: say so instead of "Not saved", show
   // what the server has now (the reload above), and look once more a little later.
@@ -1506,10 +1682,10 @@ function mayHaveLanded(tap, e) {
 }
 /** The server refused the tap. A WAKE UP refused as "not sleeping" is "ended" (no toast yet):
  *  the sleep has ended meanwhile, maybe stopped automatically (#29), and onBigButton says how
- *  after the status reload. Anything else: the server's message, "refused". */
+ *  after the status reload. Anything else: the refusal in the app's words (#253), "refused". */
 function refusedTap(tap, e) {
   if (tap.isSleeping && e instanceof ApiError && e.status === 409 && e.message === NOT_SLEEPING) return "ended";
-  toast(e.message);
+  toast(startStopRefusalText(e));
   return "refused";
 }
 /** Both tries failed for a temporary reason. A slow server may still have saved the first one
@@ -1612,9 +1788,10 @@ function hideTapRetrying() {
 const tapQueue = new TapQueue(store);
 // Waiting taps the server refused, listed on this phone only until dismissed (Yotam on #231).
 const droppedTaps = new DroppedTaps(store);
-// After a sync that left taps waiting, try again this long after, doubling each time up to the max.
-const SYNC_RETRY_MS = 5000, SYNC_RETRY_MAX_MS = 60_000;
-const sync = { running: false, timer: null, delayMs: 0 };
+// After a sync that left taps waiting, try again SYNC_RETRY_MS after, doubling each time up to
+// SYNC_RETRY_MAX_MS (both in tuning.js).
+// forgets: how many times Log out deleted someone's taps (#261); a sync compares it before and after.
+const sync = { running: false, timer: null, delayMs: 0, forgets: 0 };
 
 /** The signed-in person's waiting taps, oldest first; only ``babyId``'s if given. */
 function queuedTaps(babyId = null) {
@@ -1627,10 +1804,13 @@ function withQueued(status) {
   return state.baby ? projectStatus(status, queuedTaps(state.baby.id)) : status;
 }
 /** Keep a big-button tap on the phone. False when it can't be kept (no tap time after the
- *  fast-clock fallback, nobody signed in, or a phone that stores nothing): the caller then
- *  says what it said before the queue existed. */
+ *  fast-clock fallback, nobody signed in, Log out running, or a phone that stores nothing):
+ *  the caller then says what it said before the queue existed. */
 function keepTap(tap) {
-  if (!state.me?.id || !tap.at) return false;
+  // Log out running: it has just deleted this person's taps (#261), so a tap failing meanwhile
+  // isn't kept either. Today the Account sheet is only reached through another screen, which
+  // cancels the tap first; this keeps it so if Log out is ever reachable over Today.
+  if (!state.me?.id || state.loggingOut || !tap.at) return false;
   // sleepId: the sleep on screen when WAKE UP was tapped (null when that sleep was itself
   // waiting on the phone: the sync names it once its SLEEP is sent).
   const item = tapQueue.add({ userId: state.me.id, babyId: tap.babyId, isSleeping: tap.isSleeping, at: tap.at,
@@ -1695,22 +1875,28 @@ function ownTap(item) { return state.me?.id === item.userId; }
 async function syncTaps() {
   clearTimeout(sync.timer); sync.timer = null;
   if (sync.running || !state.me?.id) return;
-  const userId = state.me.id;
+  const userId = state.me.id, forgets = sync.forgets;
   sync.running = true;
   let result;
   try { result = await syncQueue(tapQueue, userId, sendQueued, FUTURE_REFUSALS, ownTap); }
   finally { sync.running = false; }
-  // Listed on the phone for the person who tapped, also if they signed out meanwhile.
-  for (const { item, kind } of result.dropped) droppedTaps.add(item, kind);
+  // Listed on the phone for the person who tapped, also if they were signed out meanwhile
+  // (a forced sign-out keeps their taps); not once Log out deleted their taps (#261).
+  if (sync.forgets === forgets) for (const { item, kind } of result.dropped) droppedTaps.add(item, kind);
   // Signed out meanwhile: nothing of theirs to show. Someone else signed in: their own
   // waiting taps couldn't start while this sync ran, so plan a try for them (QA on #231).
   if (state.me?.id !== userId) { if (state.me) scheduleSync(); return; }
   renderSyncStatus();
   if (result.waiting) scheduleSync(); else sync.delayMs = 0;
   if (!result.sent.length && !result.dropped.length) return;
-  if (state.baby && !$("view-main").hidden) await refreshStatus();
-  // After the reload, whose own error toast would otherwise replace this one.
+  // The status on screen may come from a tap just dropped: never kept, also when the reload
+  // fails (#263; access ended: 404, or no connection).
+  if (state.baby) state.status = statusAfterSync(state.status, state.baby.id, result);
   const dropped = result.dropped.at(-1);
+  // Quiet: the drop toast below says what happened; a "Baby not found" from the reload, or
+  // from its retry 5 s later, would replace it.
+  if (state.baby && !$("view-main").hidden) await refreshStatus({ quiet: Boolean(dropped) });
+  // After the reload, whose own error toast would otherwise replace this one.
   if (dropped) toast(t(`sync.dropped.${dropped.kind}`), null, 8000);
   else if (!result.waiting) toast(t("sync.done"));
 }
@@ -1743,7 +1929,9 @@ async function sendQueued(item) {
 const EARLIER_MINUTES = [5, 10, 15, 30];
 // earliest: the first allowed time (ms) or null if unknown; strict: the time must be *after* it.
 // pressedAt: for "fixEnd", when WAKE UP was tapped (that minute may be picked, though it is now).
-const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null };
+// prefill: the real instant (ISO) the picker was filled with; Save with the picker still showing
+// it uses this instant, not a re-read of the picker (#120, see onWhenSubmit).
+const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null, prefill: null };
 
 /** Open the sheet. Pass the ongoing sleep to edit its start; nothing to log a start/stop. */
 async function openWhen(sleepToEdit = null) {
@@ -1760,9 +1948,9 @@ async function openWhen(sleepToEdit = null) {
   when.sleep = sleepToEdit || st.current;
   when.busy = false;
   // Bounds, so we can grey out options and explain the problem before asking the server.
-  // The server still checks overlaps and refuses a future *start*, but it doesn't yet refuse
-  // a future stop or edited start (#11). Our own future check uses the phone's clock, so a
-  // phone whose clock runs fast can still send one until #11 is fixed on the server.
+  // The server checks them too: it refuses an overlap and a future start, stop or edited
+  // start (#11, _reject_future in services/sleep.py). Our own future check uses the phone's
+  // clock, so a phone whose clock runs fast can still send one; the server then refuses it.
   if (when.mode === "stop") {
     when.earliest = new Date(st.current.start_at).getTime(); when.strict = true;
   } else {
@@ -1793,7 +1981,8 @@ async function openWhen(sleepToEdit = null) {
   // button, and anything later is the future. So the picker starts one minute ago.
   const f = $("when-form");
   const lastPickable = new Date(Date.now() - 6e4);
-  f.at.value = toBabyInput(when.mode === "editStart" ? sleepToEdit.start_at : lastPickable);
+  when.prefill = when.mode === "editStart" ? sleepToEdit.start_at : lastPickable.toISOString();
+  f.at.value = toBabyInput(when.prefill);
   f.at.max = toBabyInput(lastPickable);
   f.at.min = when.earliest !== null ? toBabyInput(when.earliest) : "";
   $("when-dialog").showModal();
@@ -1816,7 +2005,8 @@ function fixAutoStop(sleep, pressedAt) {
   // behind the sheet, though nothing more is tried (#159).
   hideTapRetrying();
   const f = $("when-form");
-  f.at.value = toBabyInput(pressedAt);
+  when.prefill = new Date(pressedAt).toISOString();
+  f.at.value = toBabyInput(when.prefill);
   f.at.max = toBabyInput(Math.max(pressedAt, Date.now()));
   f.at.min = toBabyInput(when.earliest);
   $("when-dialog").showModal();
@@ -1849,15 +2039,22 @@ function onWhenQuick(minutesAgo) {
 function onWhenSubmit(ev) {
   ev.preventDefault();
   const value = $("when-form").at.value;
+  // Still showing its prefill: the prefill's own instant (#120), as the Add/Edit sheet's kept()
+  // does. The picker drops seconds and reads a time that happens twice on the night the clocks
+  // go back as the first one, so re-reading it would move an untouched time (an hour, in the
+  // second pass). A time picked or typed by hand is read from the picker (the first pass).
+  const untouched = when.prefill !== null && value === toBabyInput(when.prefill);
+  let ms = untouched ? Date.parse(when.prefill) : fromBabyInput(value);
   // The form has `novalidate`, so these messages (from the locale files) show instead of
   // the browser's own tooltips, which aren't translated and can't explain an overlap.
-  let ms = fromBabyInput(value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
   if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
   if (when.mode === "review" && Math.floor(ms / 6e4) === Math.floor(Date.parse(when.sleep.end_at) / 6e4)) {
     return answerReview("right"); // the time left as the app stopped it: nothing to change (#30)
   }
-  if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
+  if (untouched) {
+    // A real instant from the past (or the WAKE UP tap's): whenProblem below still checks it.
+  } else if (when.mode === "fixEnd" && Math.floor(ms / 6e4) === Math.floor(when.pressedAt / 6e4)) {
     // The tap's own minute (the prefill): the exact tap time, which is never in the future.
     ms = when.pressedAt;
   } else if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) {
@@ -1865,14 +2062,20 @@ function onWhenSubmit(ev) {
     $("when-error").textContent = t("when.err.pickPast"); return;
   }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
-  // minute means "right when the baby woke", so use the exact wake-up time.
-  if (when.earliest !== null && !when.strict && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {
-    ms = Math.max(ms, when.earliest);
+  // minute means "right when the baby woke", so use the exact wake-up time. That goes for an
+  // untouched "Fell asleep earlier…" too (no gap of a few seconds after the wake-up), but not
+  // for an untouched Edit start time: the stored start stays as it is.
+  const keepStart = untouched && when.mode === "editStart";
+  if (when.earliest !== null && !when.strict && !keepStart && Math.floor(ms / 6e4) === Math.floor(when.earliest / 6e4)) {
+    ms = when.earliest;
   }
   const problem = whenProblem(ms);
   if (problem) { $("when-error").textContent = problem; return; }
-  if (when.mode === "review") return answerReview("woke_at", new Date(ms).toISOString());
-  saveWhen(new Date(ms).toISOString());
+  // Untouched and not moved up to the wake-up: the stored text itself, so an edited start
+  // keeps its seconds exactly.
+  const at = untouched && ms === Date.parse(when.prefill) ? when.prefill : new Date(ms).toISOString();
+  if (when.mode === "review") return answerReview("woke_at", at);
+  saveWhen(at);
 }
 
 /** Whether an edit of the start of ``sleep`` (open when the sheet opened) was refused because
@@ -1888,12 +2091,14 @@ async function endedMeanwhile(sleep, e) {
     return st?.current?.id !== sleep.id;
   } catch { return false; }
 }
-/** Send the chosen time (ISO, or null for "now"); show the server's message if it refuses. */
+/** Send the chosen time (ISO, or null for "now"); say why in the app's words if the server
+ *  refuses it (startStopRefusalText, #253). */
 async function saveWhen(at) {
   if (when.busy) return; // a double tap must not log twice
   const sleep = when.sleep;
   when.busy = true;
   $("when-error").textContent = "";
+  logChanged();
   let fixed = null; // the sleep whose end "stopped automatically" fixed (#159)
   try {
     if (when.mode === "editStart") {
@@ -1906,6 +2111,10 @@ async function saveWhen(at) {
       await logStartOrStop(when.mode === "stop", at);
     }
   } catch (e) {
+    if ((when.mode === "editStart" || when.mode === "fixEnd") && isSleepGone(e)) {
+      if (!$("when-dialog").open || when.sleep?.id !== sleep.id) return; // closed meanwhile
+      closeGoneSleep("comments.sleepGone"); return; // deleted meanwhile (#412)
+    }
     if (when.mode === "editStart" && await endedMeanwhile(when.sleep, e)) {
       // The sheet is about a sleep that is no longer running: every retry would be refused
       // again. Close it, say so in plain words, and show what the server has now (#159).
@@ -1915,7 +2124,7 @@ async function saveWhen(at) {
       $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
       return;
     }
-    $("when-error").textContent = e.message; return;
+    $("when-error").textContent = startStopRefusalText(e); return;
   }
   finally { when.busy = false; }
   $("when-dialog").close();
@@ -1937,24 +2146,45 @@ async function saveWhen(at) {
 // The server's answer when the other parent has answered first (services/prompts.py, 409);
 // tests/test_log_prompts.py keeps the two equal.
 const ALREADY_ANSWERED = "This question has already been answered";
+// The code of the server's 409 for an answer about an automatic stop older than the lookback
+// (services/prompts.py REVIEW_TOO_OLD_CODE, #245): closed with its own toast, not "another phone".
+const REVIEW_TOO_OLD = "review_too_old";
 const promptKey = (p) => `${state.baby.id}:${p.kind}:${p.gap_key}`;
 const promptPath = (p) => babyPath(`/sleep/prompt/${p.kind === "missing_night" ? "missing-night" : "forgot-sleep"}`);
 
+/** True when nothing may open over the screen now: Today isn't shown (another screen, the
+ *  invitation), a big-button tap is still being saved, or a sheet is open (a question, "Did
+ *  she fall asleep?", Add…). The rule for the questions about the log and for "Tell us about
+ *  {baby}" (#455): they wait for the next check. */
+function mainScreenBusy() {
+  return Boolean($("view-main").hidden || state.tap || document.querySelector("dialog[open]"));
+}
 /** Ask the question the server has for this baby, if any, on the main screen. Quiet on any
  *  failure (the question can wait for the next open), and never over another sheet or while
- *  a big-button tap is still being saved. */
+ *  a big-button tap is still being saved. With no question to ask, "Tell us about {baby}"
+ *  may come instead (checkDetailsPrompt, #455): never both in one check. */
 async function checkPrompt() {
-  const busyScreen = () => $("view-main").hidden || state.tap || document.querySelector("dialog[open]");
-  if (!isParent() || busyScreen()) return;
-  const stale = startRequest("prompt");
+  if (!isParent() || mainScreenBusy()) return;
+  const stale = startRequest("prompt"), changesBefore = state.logChanges;
   let res;
   try { res = await api(babyPath("/sleep/prompt")); } catch { return; }
   const p = res?.prompt;
-  if (stale() || !p || busyScreen() || state.promptsShown.has(promptKey(p))) return;
+  // The log changed on this phone while the answer was on its way (a SLEEP tap, an undo, an
+  // edit): the server worked the question out before that, so it may no longer apply (#194).
+  // Dropped without marking it shown: if it still applies, the next check asks it.
+  if (stale() || state.logChanges !== changesBefore) return;
+  if (mainScreenBusy()) return;
+  if (!p || state.promptsShown.has(promptKey(p))) return checkDetailsPrompt();
   state.promptsShown.add(promptKey(p));
   state.prompt = p;
   if (p.kind === "review_auto_stop") openReview(p);
   else openGapPrompt(p);
+}
+/** Note a change to the log made on this phone, before it is sent: a SLEEP / WAKE UP tap (also
+ *  one kept on the phone to send later), an undo, a sleep added, edited, reopened or deleted.
+ *  A question still on its way from the server is then dropped (checkPrompt, #194). */
+function logChanged() {
+  state.logChanges += 1;
 }
 
 /** "We stopped Mia's nap at 14:30, after 3h 00m … When did Mia wake up?" ("… nap on Mon 7 Dec
@@ -1978,7 +2208,8 @@ function openReview(p) {
   $("when-options").innerHTML = answers.map(([a, key]) => `<button type="button" class="btn-option" data-answer="${a}">${t(key)}</button>`).join("");
   $("when-options").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => answerReview(b.dataset.answer)));
   const f = $("when-form");
-  f.at.value = toBabyInput(sleep.end_at);
+  when.prefill = sleep.end_at;
+  f.at.value = toBabyInput(when.prefill);
   f.at.max = toBabyInput(Date.now() - 6e4);
   f.at.min = toBabyInput(when.earliest);
   $("when-dialog").showModal();
@@ -1992,11 +2223,12 @@ async function answerReview(answer, wokeAt = null) {
   const body = { sleep_id: when.sleep.id, answer, ...(answer === "woke_at" ? { woke_at: wokeAt } : {}) };
   try { await api(babyPath("/sleep/prompt/review"), { method: "POST", body }); }
   catch (e) {
-    if (e.message !== ALREADY_ANSWERED) { $("when-error").textContent = e.message; return; }
-    answer = "answered";
+    if (e.code === REVIEW_TOO_OLD) answer = "tooOld";
+    else if (e.message === ALREADY_ANSWERED) answer = "answered";
+    else { $("when-error").textContent = e.message; return; }
   } finally { when.busy = false; }
   $("when-dialog").close();
-  toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered" }[answer]));
+  toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered", tooOld: "prompt.tooOld" }[answer]));
   refreshStatus();
 }
 
@@ -2029,17 +2261,27 @@ function onPromptAdd() {
   openManual(null, p);
 }
 
+/** The invite card on Today, from the selected baby's members (parents only). Only the
+ *  newest call for the baby still selected may touch the card, its "pending" state or
+ *  state.members: a late answer (or error) for the baby shown before a switch, or from an
+ *  older call, changes nothing (#257, like startRequest's other answers, #88/#89). */
 async function refreshInviteCard() {
   const card = $("invite-card");
-  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) { card.hidden = true; return; }
+  const stale = startRequest("inviteCard");
+  if (!isParent() || store.get(`inviteCardDismissed:${state.baby.id}`)) {
+    card.classList.remove("pending"); card.hidden = true; return;
+  }
   // While this baby's members load, a card on screen stays invisible but keeps its space
   // (CSS: `.nudge.pending`): hiding it for that moment moved the big button down and back
   // up on a baby switch (#108). It can't be tapped while invisible.
   card.classList.add("pending");
-  try { state.members = await api(babyPath("/members")); } catch { card.hidden = true; return; }
-  finally { card.classList.remove("pending"); }
+  let m;
+  try { m = await api(babyPath("/members")); }
+  catch { if (!stale()) { card.classList.remove("pending"); card.hidden = true; } return; }
+  if (stale()) return;
+  state.members = m;
+  card.classList.remove("pending");
   card.hidden = true;
-  const m = state.members;
   const parents = m.members.filter((x) => x.role === "parent").length;
   const hasConsultant = m.members.some((x) => x.role === "consultant" && x.has_access) || m.invitations.some((i) => i.role === "consultant");
   const partnerInvited = m.invitations.some((i) => i.role === "parent");
@@ -2055,16 +2297,14 @@ async function refreshInviteCard() {
 // ---------------- "Last night" card + "today so far" (#32) ----------------
 // Every number comes from GET /stats (sleepstats, docs/SLEEP_METRICS.md); this code only
 // picks which ones to show and formats them. Read-only, so the consultant sees it too.
-const DASH_DAYS = 7;
-// Below this many complete days in the window, show "n of 7 days complete" instead of an
-// average that would mostly reflect one or two days (shared dashboard rule).
-const DASH_MIN_COMPLETE = 3;
+// The window (DASH_DAYS) and the complete days an average needs (DASH_MIN_COMPLETE) are in
+// tuning.js.
 const dashCenter = () => (store.get("dashCenter") === "mean" ? "mean" : "median"); // default: median
 
 /** The baby's calendar date today and yesterday, as "YYYY-MM-DD". */
 function calendarDays() {
   const today = dayKey(new Date().toISOString());
-  const y = new Date(`${today}T12:00:00Z`); y.setUTCDate(y.getUTCDate() - 1);
+  const y = noonUtc(today); y.setUTCDate(y.getUTCDate() - 1);
   return { today, yesterday: y.toISOString().slice(0, 10) };
 }
 
@@ -2123,11 +2363,12 @@ function dashboardHtml(data, unsaved = null) {
   const { today: calToday, yesterday } = calendarDays();
   const center = dashCenter();
   const showTypical = !!sum && sum.complete_days >= DASH_MIN_COMPLETE;
-  // "7-day median: …" / "7-day mean: …" under a number.
-  const typicalLine = (value) => t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: sum.days, value });
+  // "7-day median: …" / "7-day mean: …" under a number (shared.js). The translate function
+  // goes in wrapped, as for the trends screen: app.js only ever calls it (#9).
+  const typicalText = (value) => typicalLine((key, vars) => t(key, vars), center, sum.days, value);
   const typ = (key, fmt) => {
     const v = showTypical ? centers[key][center] : null;
-    return v == null ? "" : typicalLine(fmt(v));
+    return v == null ? "" : typicalText(fmt(v));
   };
   const parts = [];
 
@@ -2158,7 +2399,7 @@ function dashboardHtml(data, unsaved = null) {
     const title = today.date === calToday ? t("card.todaySoFar") : t("card.daySoFar", { day: fmtSleepDay(today.date) });
     const naps = day.naps_count ? t("card.napsValue", { n: day.naps_count, dur: fmtDur(day.nap_min_total) }) : t("card.noNaps");
     const napsTyp = showTypical && centers.naps_count[center] != null
-      ? typicalLine(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
+      ? typicalText(t("card.napsValue", { n: fmtNum(centers.naps_count[center]), dur: fmtDur(centers.nap_min_total[center] ?? 0) }))
       : "";
     const stats = [dashStat(t("card.naps"), naps, napsTyp)];
     if (today.awake_since) {
@@ -2203,7 +2444,7 @@ function unsavedStopHtml(stop) {
 
 // ---------------- this week vs last week, in plain words (#34) ----------------
 // GET /stats/compare (sleepstats.compare) gives every change and whether it is big enough
-// to report ("up" / "down") or "same" (below the thresholds in sleepstats/rules.py); this
+// to report ("up" / "down") or "same" (below the thresholds in tuning.py, STABLE_*); this
 // code only turns them into words. Wording keys: week.<metric>.<up|down|same|none>.
 
 /** "25m" / "1h 05m" for clock times and durations; "0.7" for wakings per night. */
@@ -2281,7 +2522,7 @@ function loadPlotly() {
 function trendsTick(d, days) {
   if (days === 0) return fmtSleepDay(d);
   if (days <= 7) return fmtWeekday(d);
-  return new Date(`${d}T12:00:00Z`).toLocaleDateString(locale(), { day: "numeric", month: "short", timeZone: "UTC" });
+  return noonUtc(d).toLocaleDateString(locale(), { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
 function openTrends() {
@@ -2315,7 +2556,10 @@ async function showHeadline(weekRequest) {
   const h = week ? figures.buildHeadline(week, { phrase: changeText, translate: (key) => t(key) }) : null;
   box.hidden = !h;
   if (!h) return;
+  const label = box.querySelector(".headline-label");
   const small = box.querySelector(".headline-small");
+  label.textContent = h.label;
+  label.hidden = !h.label;
   box.querySelector(".headline-big").textContent = h.big;
   small.textContent = h.small;
   small.hidden = !h.small;
@@ -2620,8 +2864,30 @@ function hintsHtml(hints, { canEdit = false, baby = "" } = {}) {
  *  left to right with "?" at its end also in Hebrew, and a Hebrew one right to left (#44).
  *  A "not sent" line added later (markChatFailed) sits outside the text, in the app's language. */
 function chatBubble(m) {
-  const cls = m.role === "user" ? "user" : `assistant${m.kind === "emergency" ? " emergency" : ""}`;
-  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(m.content)}</div></div>`;
+  const fallback = m.role === "assistant" && m.kind === "fallback";
+  const kind = m.kind === "emergency" ? " emergency" : fallback ? " fallback" : "";
+  const cls = m.role === "user" ? "user" : `assistant${kind}`;
+  // A "can't answer" reply (#294): the server's canned text is English and comes in two kinds
+  // (the assistant is unavailable / its numbers didn't match the log) that the screen can't
+  // tell apart, so it shows its own words, which fit both, in the app's language (option A).
+  const text = fallback ? t("chat.fallback") : m.content;
+  return `<div class="chat-msg ${cls}"><div class="chat-text" dir="auto">${escapeHtml(text)}</div></div>`;
+}
+/** Give the newest question a "Try again" button if its answer is a "can't answer" reply (#294),
+ * and take it away from any older one: only the newest question offers it. Called whenever the
+ * end of the chat changes (history loaded, an answer arrived). Try again asks the question as a
+ * new one (onChatSend gives it a new request id, as it isn't a "not sent" bubble): the failed
+ * turn is saved, so its own id would only bring the same reply back (#71). */
+function offerChatRetry(list) {
+  list.querySelectorAll(".chat-msg.can-retry").forEach((el) => {
+    el.classList.remove("can-retry");
+    el.querySelector(".chat-failed")?.remove();
+  });
+  const answer = list.lastElementChild, question = answer?.previousElementSibling;
+  if (!answer?.matches(".chat-msg.assistant.fallback") || !question?.matches(".chat-msg.user")) return;
+  question.classList.add("can-retry");
+  question.dataset.text = question.querySelector(".chat-text").textContent;
+  question.insertAdjacentHTML("beforeend", `<span class="chat-failed"><button type="button" class="chat-retry">${t("chat.retry")}</button></span>`);
 }
 /** Scroll the page to the end of the chat, so the newest message (with its "Not sent" marker)
  * sits just above the sticky send box and error line. The page scrolls, not #chat-list: the list
@@ -2668,13 +2934,12 @@ async function openChat() {
   // Messages already on screen, so a failed send can tell a new saved question from old ones.
   state.chatIds = new Set(rows.map((r) => r.id));
   list.innerHTML = rows.length ? rows.map(chatBubble).join("") : `<p class="empty">${t("chat.empty")}</p>`;
+  offerChatRetry(list);
   busy(btn, false);
   scrollChatToEnd();
 }
 
-/** Wait before resending or checking a failed question: long enough for a short network blip or
- * a restarting server to come back, short enough that the parent is still waiting. */
-const CHAT_RETRY_DELAY_MS = 1500;
+// Before resending or checking a failed question the chat waits CHAT_RETRY_DELAY_MS (tuning.js).
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** If the server has saved `text` since the chat opened, return that turn ({ question, answer }),
@@ -2705,9 +2970,8 @@ const CHAT_RESEND_STATUSES = new Set([500, 503]);
  * then stop and let the parent tap "Try again". The server treats a request still "in progress"
  * after 3 minutes as dead (its server restarted) and lets the same id ask again (STALE_AFTER in
  * services/chat_requests.py), so it must stay longer than this wait: a "Try again" between 2 and
- * 3 minutes waits again, and one from 3 minutes on is answered. */
-const CHAT_ANSWERING_POLL_MS = 3000;
-const CHAT_ANSWERING_MAX_WAIT_MS = 120000;
+ * 3 minutes waits again, and one from 3 minutes on is answered. The poll (CHAT_ANSWERING_POLL_MS)
+ * and the wait (CHAT_ANSWERING_MAX_WAIT_MS) are in tuning.js. */
 
 /** A new id for one question (#71): 122 random bits from the browser's secure random source,
  * never made from the text, the time or a counter, so it can't match another question's.
@@ -2790,6 +3054,7 @@ function showLateChatTurn(turn, babyId) {
     state.chatIds.add(turn.answer.id);
     list.insertAdjacentHTML("beforeend", chatBubble(turn.answer));
   }
+  offerChatRetry(list);
   scrollChatToEnd();
 }
 
@@ -2820,6 +3085,7 @@ async function onChatSend(ev) {
   list.insertAdjacentHTML("beforeend", `<div class="chat-msg assistant typing">${t("chat.typing")}</div>`);
   // Kept as an element, not looked up by id later: a newer visit has its own "typing" bubble.
   const typing = list.lastElementChild;
+  offerChatRetry(list); // an older question's Try again goes: this one is now the newest
   scrollChatToEnd();
   form.message.value = "";
   try {
@@ -2832,6 +3098,7 @@ async function onChatSend(ev) {
     chat.ids?.add(turn.question.id);
     if (turn.answer) { chat.ids?.add(turn.answer.id); typing.outerHTML = chatBubble(turn.answer); }
     else typing.remove();
+    offerChatRetry(list);
   } catch (e) {
     // The parent has left this visit: the error line and the text box now belong to another
     // chat (maybe another baby's), so say nothing and never put the question back (#102).
@@ -2842,9 +3109,10 @@ async function onChatSend(ev) {
     form.message.value = text;
   } finally { if (!over()) { busy(btn, false); scrollChatToEnd(); } }
 }
-/** "Try again" on a failed question: send its text again. */
+/** "Try again" on a question that wasn't sent, or that got a "can't answer" reply (#294): send
+ * its text again. */
 function onChatListClick(ev) {
-  const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed");
+  const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed, .chat-msg.can-retry");
   const form = $("chat-form");
   if (!bubble || form.querySelector("button").disabled) return;
   form.message.value = bubble.dataset.text;
@@ -3118,9 +3386,8 @@ function fillTagChips(box, sleep, onPick = null) {
   }));
 }
 
-// Give up on a chip's save after this long (as if no answer came): the saves of one card run one
+// A chip's save gives up after TAGS_SAVE_TIMEOUT_MS (tuning.js): the saves of one card run one
 // after another, so a request that hangs must not hold back every later tap.
-const TAGS_SAVE_TIMEOUT_MS = 10000;
 
 /** Show the chips card for ``sleep`` (just ended), or hide it (null): a new sleep started,
  *  another baby or screen, or a wake-up that may be a mistaken tap (it offers Undo instead). */
@@ -3161,6 +3428,7 @@ function onSameTags() {
 function saveOfferedTags(changes) {
   const target = state.tagsFor;
   if (!target) return Promise.resolve();
+  const person = state.me?.id;
   $("tags-same").hidden = true;
   const groups = Object.keys(changes);
   const body = {};
@@ -3170,7 +3438,9 @@ function saveOfferedTags(changes) {
     try {
       await api(`/api/babies/${target.babyId}/sleep/${target.sleepId}`, { method: "PATCH", body, timeoutMs: TAGS_SAVE_TIMEOUT_MS });
       Object.assign(target.saved, changes);
-      rememberSleepTags(target.babyId, changes);
+      // Not if the person logged out meanwhile (or is logging out): Log out has just deleted
+      // this baby's tags from the phone and nothing of theirs may come back (#363).
+      if (state.me?.id === person && !state.loggingOut) rememberSleepTags(target.babyId, changes);
     } catch { ok = false; }
     for (const group of groups) target.pending[group]--;
     if (ok || state.tagsFor !== target) return;
@@ -3215,13 +3485,21 @@ function openNotes() {
   $("notes-dialog").showModal();
   loadThread($("notes-thread"), { general: true });
 }
+// A thread shows its newest THREAD_SHOWN comments (the API's default limit). The sheet asks for
+// one more: when it comes, the thread is longer, so the oldest one is left out and a line says
+// older comments aren't shown (#232; loading them is not built).
+const THREAD_SHOWN = 200;
+/** Load a thread (``params``: { sleep_session_id } or { general: true }) into ``el``, newest at
+ *  the bottom, and mark it read up to the newest comment shown. */
 async function loadThread(el, params) {
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
-  try { rows = await api(babyPath(`/comments?${new URLSearchParams(params)}`)); }
+  try { rows = await api(babyPath(`/comments?${new URLSearchParams({ ...params, limit: THREAD_SHOWN + 1 })}`)); }
   catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
-  el.innerHTML = rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
+  const cut = rows.length > THREAD_SHOWN;
+  if (cut) rows = rows.slice(-THREAD_SHOWN);
+  el.innerHTML = (cut ? `<p class="thread-cut">${t("comments.olderNotShown")}</p>` : "") + rows.map((c) => `<div class="bubble ${c.is_mine ? "mine" : ""}" data-id="${c.id}">
     <div class="who"><span dir="auto">${escapeHtml(c.is_mine ? t("comments.you") : c.author_name)}</span>${c.author_role === "consultant" ? `<span class="role">${t("role.badge.consultant")}</span>` : ""}<span>${fmtStamp(c.created_at)}</span>${c.is_mine ? `<button class="del" type="button">${t("common.delete")}</button>` : ""}</div>
     <p dir="auto">${escapeHtml(c.body)}</p></div>`).join("");
   el.scrollTop = el.scrollHeight;
@@ -3241,7 +3519,14 @@ async function postComment(form, el, params, errEl) {
     await api(babyPath("/comments"), { method: "POST", body: { body, ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}) } });
     form.reset();
     await loadThread(el, params);
-  } catch (e) { errEl.textContent = e.message; }
+  } catch (e) {
+    // A comment on a sleep's thread gets a 404 when the sleep was deleted meanwhile (the other
+    // parent, another tab), and also when this user lost access to the baby (a consultant past
+    // access_until, a parent removed from the family: "Baby not found"). One wording fits all of
+    // them, in the app's words rather than the server's English (#253).
+    const sleepGone = params.sleep_session_id && e instanceof ApiError && e.status === 404;
+    errEl.textContent = sleepGone ? t("comments.sleepGone") : e.message;
+  }
   finally { busy(btn, false); }
 }
 
@@ -3250,8 +3535,7 @@ async function postComment(form, el, params, errEl) {
 // since the member last opened their thread (GET /comments/unread; the rule, with "never
 // your own" and "never an ended consultant's", is in services/unread_comments.py). Each
 // thread links to its sleep or to the general notes; opening a thread marks it read.
-// Threads listed in the badge; the rest are counted in "and n more".
-const UNREAD_SHOWN = 3;
+// Threads listed in the badge: UNREAD_SHOWN (tuning.js); the rest are counted in "and n more".
 const UNREAD_BADGES = ["unread-main", "unread-log"];
 
 /** The badge's HTML for GET /comments/unread's answer, or "" when nothing is new. */
@@ -3356,8 +3640,10 @@ async function onReopenSleep() {
   const entry = state.openSleep, btn = $("sleep-reopen");
   busy(btn, true);
   $("sleep-error").textContent = "";
+  logChanged();
   try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
   catch (e) {
+    if (isSleepGone(e)) { closeGoneSleep("comments.sleepGone"); return; } // deleted meanwhile (#412)
     // 409: the screen is out of date (the stop time has passed, or a newer sleep was logged
     // meanwhile). Every such refusal means the same to the parent, so one translated message
     // rather than the server's English (#175, #112), and the button goes. The sheet stays
@@ -3375,6 +3661,9 @@ async function onReopenSleep() {
 
 // ---------------- manual add / edit ----------------
 let editing = null;
+// The times ("start end", as sent) of a sleep over 16 h the sheet has just asked about (#236):
+// the next Save with these same times saves it. Forgotten when the sheet opens again.
+let manualLongOk = null;
 /** The Add / Edit sheet. ``entry``: the sleep to edit, or null to add one. ``prompt``: a
  *  "missing_night" / "forgot_sleep" question (#30) whose "Add it" opened the sheet: its title,
  *  the server's suggested times, and saving through the question's endpoint. */
@@ -3387,6 +3676,8 @@ function openManual(entry = null, prompt = null) {
   $("manual-delete").hidden = !entry;
   $("manual-several").hidden = Boolean(entry || prompt); // "Add several" is for adding only (#38)
   $("manual-error").textContent = "";
+  $("manual-error").classList.toggle("is-warning", false);
+  manualLongOk = null;
   const end = entry ? new Date(entry.end_at) : prompt?.suggested_end ? new Date(prompt.suggested_end) : new Date();
   const start = entry ? new Date(entry.start_at) : prompt?.suggested_start ? new Date(prompt.suggested_start) : new Date(end - 60 * 6e4);
   // On the baby's clock, like the log (#12).
@@ -3398,11 +3689,24 @@ function openManual(entry = null, prompt = null) {
   fillTagChips($("manual-tags"), entry); // where/how (#21): the sleep's own tags, none for a new one
   $("manual-dialog").showModal();
 }
+/** Shows why the Add / Edit sheet didn't save (or, with ``warning``, its amber "Is this
+ *  right?" question) in #manual-error, and scrolls the sheet to it (#411). The sheet is taller
+ *  than a phone and its Save row is sticky at the bottom (#314): the line, under the note,
+ *  would otherwise sit behind Save, and the tap would look like it did nothing. "center" leaves
+ *  it clear of the Save row; near the sheet's end the scroll stops at the bottom, where the
+ *  line is just above the row. Every refusal goes through here, so none can be missed again. */
+function showManualError(text, { warning = false } = {}) {
+  const err = $("manual-error");
+  err.textContent = text;
+  err.classList.toggle("is-warning", warning);
+  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+}
 async function onSaveManual(ev) {
   ev.preventDefault();
   const f = ev.target;
   const err = $("manual-error");
   err.textContent = "";
+  err.classList.toggle("is-warning", false); // red again, unless it is only the question below
   // The form has `novalidate` (#77), so these checks run against the clock when "Save" is
   // tapped, not when the sheet opened, and show translated messages instead of the browser's
   // tooltips. The server keeps its own checks (the future by its clock, overlaps); their
@@ -3410,24 +3714,42 @@ async function onSaveManual(ev) {
   // The fields are on the baby's clock (#12): turn them into real instants before comparing.
   const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
-  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { err.textContent = t("when.err.pickTime"); return; }
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { showManualError(t("when.err.pickTime")); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
   // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
-  if (endMs > Date.now()) { err.textContent = t("bulk.err.endFuture"); return; }
+  if (endMs > Date.now()) { showManualError(t("bulk.err.endFuture")); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
   const kept = (field, stored) => (editing && f[field].value === toBabyInput(stored) ? stored : null);
+  // An emptied field clears the note (null, #271). Editing with the field still showing its
+  // prefill leaves `notes` out, so the server keeps what is stored: the other parent may
+  // have added a note while this sheet was open, and a time-only edit must not erase it.
+  // A textarea turns "\r\n" into "\n", so the stored note is compared the same way.
+  const notesUntouched = Boolean(editing) && f.notes.value === (editing.notes || "").replace(/\r\n?/g, "\n");
   const body = {
     start_at: kept("start_at", editing?.start_at) ?? new Date(startMs).toISOString(),
     end_at: kept("end_at", editing?.end_at) ?? new Date(endMs).toISOString(),
-    notes: f.notes.value.trim() || null,
+    ...(notesUntouched ? {} : { notes: f.notes.value.trim() || null }),
     // Both tags, always: on an edit, an unpressed chip row clears that tag (#21).
     ...tagsBody(readTagChips($("manual-tags"))),
   };
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
-  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { err.textContent = t(BULK_PROBLEM_KEYS.end_before_start); return; }
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { showManualError(t(wakeBeforeStartKey(f.start_at.value, f.end_at.value))); return; }
+  // Over 16 h is most likely a wrong day or year in the picker (#236): ask first, as Add several
+  // does, and save on the next Save with the same times. An edit that keeps the sleep's own
+  // times (a note, the tags) doesn't ask: that length is already in the log.
+  const timesKey = `${body.start_at} ${body.end_at}`;
+  const sameTimes = editing && body.start_at === editing.start_at && body.end_at === editing.end_at;
+  const question = sameTimes ? null : longSleepQuestion(Date.parse(body.start_at), Date.parse(body.end_at));
+  if (question && manualLongOk !== timesKey) {
+    manualLongOk = timesKey;
+    // A question, not an error: amber, like Add several's (#164).
+    showManualError(`${question} ${t("manual.err.checkLong")}`, { warning: true });
+    return;
+  }
+  logChanged();
   try {
     if (editing) await api(babyPath(`/sleep/${editing.id}`), { method: "PATCH", body });
     else if (state.addingFor) await api(promptPath(state.addingFor), { method: "POST", body: { gap_key: state.addingFor.gap_key, answer: "add", sleep: body } });
@@ -3435,7 +3757,9 @@ async function onSaveManual(ev) {
   } catch (e) {
     // The other parent answered first: nothing was added (the server checked), just close.
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
-    err.textContent = sleepRefusalText(e); return;
+    // The sleep being edited was deleted meanwhile (#412).
+    if (editing && isSleepGone(e)) { closeGoneSleep("comments.sleepGone"); return; }
+    showManualError(sleepRefusalText(e)); return;
   }
   // "Same as last time" follows the newest finished sleep (this week's log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
@@ -3456,13 +3780,21 @@ function onDeleteManual() {
 // log is skipped and marked "Duplicate, skipped". The times are on the baby's clock, like
 // the Add sheet (#12): fromBabyInput() turns each into an instant, DST nights included.
 
-/** The most rows one save may carry: BULK_MAX_ROWS in schemas.py (tests keep them equal). */
+/** The most rows one save may carry: BULK_MAX_ROWS in tuning.py (tests keep them equal). */
 const BULK_MAX_ROWS = 200;
-/** A row longer than this (minutes) is flagged before sending: "14:30 → 14:15" typed for
- *  15:15 would otherwise become a 23 h 45 min sleep (the next-morning rule). It is a warning,
- *  not a block: tapping Save all again saves it as it is. 16 h is longer than any real night.
- *  BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines (tests keep them equal). */
+/** A sleep longer than this (minutes) is questioned before sending, on Add several and on the
+ *  Add / Edit sheet (#236): "14:30 → 14:15" typed for 15:15 would otherwise become a 23 h 45 min
+ *  sleep (the next-morning rule), and a wrong day or year in the sheet's picker a 34 h or a
+ *  year-long one. It is a warning, not a block: saving again saves it as it is. 16 h is longer
+ *  than any real night. BULK_LONG_SLEEP_MIN in tuning.py, which flags an uploaded file's lines
+ *  (tests keep them equal). */
 const BULK_LONG_MIN = 16 * 60;
+/** "Is this right? 34h 00m asleep." for a sleep from startMs to endMs longer than
+ *  BULK_LONG_MIN, else null. The one check Add several and the Add / Edit sheet share (#236). */
+function longSleepQuestion(startMs, endMs) {
+  const minutes = (endMs - startMs) / 6e4;
+  return minutes > BULK_LONG_MIN ? t("bulk.warn.long", { dur: fmtDur(minutes) }) : null;
+}
 // The screen's rows and, once saved, the server's answer. Kept while the parent steps away
 // (Back keeps what was typed), and started afresh for another baby or after a save.
 let bulk = null;
@@ -3502,6 +3834,38 @@ function sleepRefusalText(e) {
   return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
 }
 
+/** What the big button's toast and the "Earlier…" sheet say when the server refused a start, a
+ *  stop or an edit (#253): the Add / Edit sheet's words for a refusal code (sleepRefusalText),
+ *  the app's words for "already sleeping" / "not sleeping" (TAP_REFUSAL_KEYS), else the
+ *  error's message as before (another refusal, no connection, a 5xx). Only the text shown
+ *  changes: e.message stays the server's, which the retry, "did my tap land?" and the offline
+ *  queue still match. */
+function startStopRefusalText(e) {
+  const key = e instanceof ApiError && e.status === 409 && !e.code ? TAP_REFUSAL_KEYS.get(e.message) : null;
+  return key ? t(key) : sleepRefusalText(e);
+}
+
+/** Whether a request about one sleep (Edit save, Delete, Fix start / wake-up time, Reopen)
+ *  was refused because that sleep is gone (#412): the other parent deleted it while a sheet
+ *  about it was open. Told by the status alone, not the server's English ("Sleep entry not
+ *  found"). The same 404 comes when this person lost access to the baby meanwhile ("Baby not
+ *  found"): as for comments (#253), the same words and the same reload serve both. */
+function isSleepGone(e) {
+  return e instanceof ApiError && e.status === 404;
+}
+/** After isSleepGone (#412): close every sheet about that sleep (the delete question, the
+ *  Edit sheet, "Earlier…", the sleep's sheet), say so in the app's words (``key``), and reload
+ *  the screen behind as after a save, so the deleted sleep leaves it. Every retry would be
+ *  refused the same way, so keeping a sheet open would only trap the parent. */
+function closeGoneSleep(key) {
+  deleting = null;
+  for (const id of ["delete-dialog", "manual-dialog", "when-dialog", "sleep-dialog"]) {
+    if ($(id).open) $(id).close();
+  }
+  toast(t(key)); // after the sheets close, so it shows on the screen behind (toastHome)
+  $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
+}
+
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
 // A row's `problems` are { text } (shown as is) or, for an overlap with another row,
 // { key, other } with `other` the other row itself, so its number is worked out when drawn
@@ -3522,9 +3886,14 @@ function bulkRowIsBlank(row) {
  *  (20:00 → 06:00 is a night), so one date per row is enough. The same time for both is
  *  left on the same day: the server then says the wake-up must be after the start. */
 function bulkRowTimes(row) {
-  const startMs = fromBabyInput(`${row.date}T${row.start}`);
+  const { startValue, endValue } = bulkRowValues(row);
+  return { startMs: fromBabyInput(startValue), endMs: fromBabyInput(endValue) };
+}
+/** A row's two times as picker values ("2026-03-27T02:30"), the wake-up on the next date when
+ *  it is earlier on the clock than the fell-asleep time (see bulkRowTimes). */
+function bulkRowValues(row) {
   const endDate = row.end && row.start && row.end < row.start ? bulkNextDate(row.date) : row.date;
-  return { startMs, endMs: fromBabyInput(`${endDate}T${row.end}`) };
+  return { startValue: `${row.date}T${row.start}`, endValue: `${endDate}T${row.end}` };
 }
 /** The request body for the rows that aren't blank, which row of the screen each one is
  *  (`sent[i]` = screen row of request row i), and the rows that can't be sent (a missing or
@@ -3545,6 +3914,11 @@ function bulkPayload(rows) {
  *  row points at that row of the screen. An unknown problem (e.g. the server's own check of a
  *  too-long note) shows the server's text. */
 function bulkProblemText(problem, sent, rows) {
+  if (problem.type === "end_before_start") {
+    // A typed time in the spring gap is the real reason, when there is one (#164).
+    const { startValue, endValue } = bulkRowValues(rows[sent[problem.loc[2]]]);
+    return { text: t(wakeBeforeStartKey(startValue, endValue)) };
+  }
   const key = BULK_PROBLEM_KEYS[problem.type];
   if (!key) return { text: String(problem.msg || "").replace(/^Value error, /, "") };
   const other = problem.ctx?.other_row;
@@ -3570,9 +3944,9 @@ function bulkFlagLongRows(body, sent) {
   let flagged = 0;
   body.rows.forEach((r, n) => {
     const row = bulk.rows[sent[n]];
-    const minutes = (Date.parse(r.end_at) - Date.parse(r.start_at)) / 6e4;
-    if (minutes <= BULK_LONG_MIN || row.longOk === bulkTimesKey(row)) return;
-    row.warning = t("bulk.warn.long", { dur: fmtDur(minutes) });
+    const question = longSleepQuestion(Date.parse(r.start_at), Date.parse(r.end_at));
+    if (!question || row.longOk === bulkTimesKey(row)) return;
+    row.warning = question;
     row.longOk = bulkTimesKey(row); // the next Save all with the same times saves it
     flagged++;
   });
@@ -3638,8 +4012,10 @@ function renderBulk() {
   summary.hidden = !done;
   summary.textContent = done ? bulkSummary(bulk.result) : "";
 }
-/** "Added 3 sleeps." and, when there were any, "1 duplicate skipped." */
+/** "Added 3 sleeps." and, when there were any, "1 duplicate skipped." Nothing added (every
+ *  row a duplicate): "Nothing new to add: 1 duplicate skipped.", not "Added 0 sleeps." (#164). */
 function bulkSummary({ added, skipped }) {
+  if (!added && skipped) return tn("bulk.nothingNew", skipped, { n: skipped });
   const parts = [tn("bulk.added", added, { n: added })];
   if (skipped) parts.push(tn("bulk.skipped", skipped, { n: skipped }));
   return parts.join(" ");
@@ -3668,17 +4044,21 @@ async function onSaveBulk() {
   const err = $("bulk-error"), btn = $("bulk-save");
   if (btn.disabled) return; // a second tap while the first save is still running
   err.textContent = "";
+  err.classList.toggle("is-warning", false); // red again, unless it is only the question below
   for (const r of bulk.rows) { r.problems = []; r.warning = null; }
   const { body, sent, local } = bulkPayload(bulk.rows);
   for (const [i, text] of local) bulk.rows[i].problems.push({ text });
   if (local.size) { err.textContent = t("bulk.err.fixRows"); renderBulk(); bulkScrollToFirstMarked(); return; }
   if (!body.rows.length) { err.textContent = t("bulk.err.empty"); renderBulk(); return; }
   if (bulkFlagLongRows(body, sent)) {
-    err.textContent = t("bulk.err.checkLong"); renderBulk(); bulkScrollToFirstMarked(); return;
+    // "Is this right?" is a question, not an error: amber, like the row (#164).
+    err.textContent = t("bulk.err.checkLong"); err.classList.toggle("is-warning", true);
+    renderBulk(); bulkScrollToFirstMarked(); return;
   }
   const forBaby = bulk;
   busy(btn, true);
   let answer;
+  logChanged();
   try { answer = await api(babyPath("/sleep/bulk"), { method: "POST", body }); }
   catch (e) {
     if (bulk !== forBaby) return;
@@ -3712,6 +4092,7 @@ let upload = null;
 const IMPORT_FILE_KEYS = {
   too_big: "import.err.tooBig",
   unreadable: "import.err.unreadable",
+  bad_quote: "import.err.badQuote",
   missing_columns: "import.err.missingColumns",
   no_rows: "import.err.noRows",
   too_many_rows: "import.err.tooManyRows",
@@ -3768,7 +4149,8 @@ function uploadErrorText(e) {
   const key = p && IMPORT_FILE_KEYS[p.type];
   // Numbers in the reader's own way: "2,000" (the limits now reach the thousands).
   const num = (x) => (typeof x === "number" ? fmtNum(x) : x);
-  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows) }) : e.message;
+  // A line number (bad_quote, #247) as the preview shows it: "Line 1234".
+  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows), line: p.ctx?.line }) : e.message;
 }
 /** One problem of a line as text: the column, then what's wrong. An overlap names the other
  *  line by the number the file gives it. */
@@ -3790,6 +4172,11 @@ function uploadRowHtml(r, rows) {
   const when = minutes !== null
     ? `${fmtDay(r.start_at)} · ${fmtTime(r.start_at)} – ${fmtTime(r.end_at)} · ${fmtDur(minutes)}`
     : `${r.start_text || "—"} – ${r.end_text || "—"}`; // "–", not an arrow: right in Hebrew too
+  // The cells as written are only digits, "-", ":", "+" and spaces: nothing in them says which
+  // way they read, so a browser may lay them out right to left on a Hebrew page, start and end
+  // swapped (#234). They read left to right, start first, in both languages. A readable line is
+  // in the app's words, so it keeps the page's direction.
+  const dir = minutes === null ? ' dir="ltr"' : "";
   const extra = [isolate(r.notes), sleepTagsText(r)].filter(Boolean).join(" · ");
   const problems = r.problems.map((p) => uploadProblemText(p, rows));
   const cls = problems.length ? " has-problem" : r.long ? " has-warning" : "";
@@ -3798,7 +4185,7 @@ function uploadRowHtml(r, rows) {
         <span class="bulk-num">${escapeHtml(t("import.line", { n: r.line }))}</span>
         <span class="bulk-status ${escapeHtml(r.status)}">${escapeHtml(t(status))}</span>
       </div>
-      <p class="import-when"><bdi>${escapeHtml(when)}</bdi></p>
+      <p class="import-when"><bdi${dir}>${escapeHtml(when)}</bdi></p>
       ${extra ? `<p class="hint import-extra">${escapeHtml(extra)}</p>` : ""}
       ${problems.map((x) => `<p class="error bulk-problem">${escapeHtml(x)}</p>`).join("")}
       ${r.long && !problems.length ? `<p class="bulk-warning">${escapeHtml(t("bulk.warn.long", { dur: fmtDur(minutes) }))}</p>` : ""}
@@ -3840,6 +4227,7 @@ async function onImportSave() {
   $("import-error").textContent = "";
   busy(btn, true);
   let answer, failure;
+  logChanged();
   try { answer = await api(babyPath("/sleep/import"), { method: "POST", body: uploadBody(mine.file) }); }
   catch (e) { failure = e; }
   finally { busy(btn, false); }
@@ -3893,8 +4281,14 @@ async function onConfirmDelete() {
   const entry = deleting, btn = $("delete-confirm");
   if (!entry) return;
   busy(btn, true);
+  logChanged();
   try { await api(babyPath(`/sleep/${entry.id}`), { method: "DELETE" }); }
-  catch (e) { $("delete-error").textContent = e.message; busy(btn, false); return; }
+  catch (e) {
+    busy(btn, false);
+    // Already deleted elsewhere: gone, as wanted, so "no longer in the log", not "Deleted" (#412).
+    if (isSleepGone(e)) { closeGoneSleep("unread.sleepGone"); return; }
+    $("delete-error").textContent = e.message; return;
+  }
   deleting = null;
   $("delete-dialog").close(); $("manual-dialog").close();
   toast(t("manual.deleted")); openLog({ keepRange: true });
@@ -3980,6 +4374,174 @@ async function renderFamily() {
 
   $("member-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onMemberAction(b.dataset.act, b.dataset.id, me)));
   $("pending-list").querySelectorAll("button[data-act]").forEach((b) => b.addEventListener("click", () => onRevoke(b.dataset.id)));
+}
+
+// ---------------- About {baby} (#455) ----------------
+/** Counts the openings of the sheet, so a save that answers late (slow connection) knows
+ *  whether the sheet it came from is still the one shown (QA on #466). */
+let detailsOpening = 0;
+/** The sheet on screen: ``{ baby, ask, saved }``. ``ask``: it is the "Tell us about {baby}"
+ *  pop-up; ``saved``: its Save went through. Null when closed by a sign-out. */
+let detailsSheet = null;
+/** Babies this phone knows have saved details (saved_at set). Saved never goes back to "not
+ *  saved", so the pop-up's check doesn't ask the server about them again in this run. */
+const detailsKnownSaved = new Set();
+/** More's "Baby details": the five answers in their sheet, loaded fresh each time. Parents
+ *  can change them and Save; an active consultant sees the same fields read-only (disabled),
+ *  with Close instead of Cancel, no Save and no "don't write names" hint (that's for the
+ *  parents who write). A failed load opens nothing and says why. */
+async function openDetails() {
+  const babyId = state.baby.id, btn = $("more-details");
+  let d;
+  busy(btn, true);
+  try { d = await api(babyPath("/details")); }
+  catch (e) { toast(e.message); return; }
+  finally { busy(btn, false); }
+  if (state.baby?.id !== babyId) return; // another baby was chosen meanwhile
+  if ($("view-more").hidden) return; // another screen was opened while it loaded
+  if (d.saved_at) detailsKnownSaved.add(babyId);
+  showDetailsSheet(state.baby, d, { ask: false, parent: isParent() });
+}
+/** Opens the details sheet for ``baby`` (an entry of /api/me) with its answers ``d`` (GET
+ *  …/details). ``ask``: as the "Tell us about {baby}" pop-up, with a line saying the
+ *  questions are optional and where to change them later, and "Not now" instead of Cancel.
+ *  ``parent`` false: read-only, as an active consultant sees it. ``note``: the key of a line
+ *  shown at the top instead (answeredMeanwhile's). */
+function showDetailsSheet(baby, d, { ask, parent, note = null }) {
+  detailsOpening += 1;
+  detailsSheet = { baby, ask, saved: false };
+  const f = $("details-form"), intro = $("details-intro");
+  $("details-title").textContent = t(ask ? "details.ask.title" : "details.title", { baby: isolate(baby.name) });
+  // data-i18n too, so a change of language keeps the line that is shown.
+  intro.dataset.i18n = note ?? "details.ask.intro";
+  intro.textContent = t(intro.dataset.i18n);
+  intro.hidden = !ask && !note;
+  $("details-fields").innerHTML = detailsFieldsHtml();
+  fillDetailsForm(f, d);
+  for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
+  $("details-fields").querySelector(".hint").hidden = !parent; // the note's "don't write names"
+  f.querySelector("button[type=submit]").hidden = !parent;
+  $("details-cancel").textContent = t(ask ? "prompt.notNow" : parent ? "common.cancel" : "common.close");
+  $("details-error").textContent = "";
+  // Already open: the pop-up turning into More's sheet (answeredMeanwhile).
+  if (!$("details-dialog").open) $("details-dialog").showModal();
+}
+/** Shows ``text`` in the details sheet's error line. The sheet is taller than a phone and its
+ *  Save row is sticky: without the scroll the line sits behind Save (as on the Add sheet,
+ *  showManualError, #411; #485). */
+function showDetailsError(text) {
+  const err = $("details-error");
+  err.textContent = text;
+  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+}
+async function onSaveDetails(ev) {
+  ev.preventDefault();
+  const f = ev.target, btn = f.querySelector("button[type=submit]"), opening = detailsOpening;
+  const sheet = detailsSheet;
+  // Still the sheet this save came from? Not when it was closed (Cancel, back) or opened
+  // again while the save was on its way: then it's neither closed nor written into.
+  const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
+  // Read before any await: the form is shared, and while a request stalls "Not now" can
+  // open the next baby's pop-up in it (QA on #486, S4).
+  const body = detailsFromForm(f);
+  busy(btn, true); $("details-error").textContent = "";
+  try {
+    // A pop-up left open while the other parent answered: their answers are kept (QA on #486).
+    if (sheet.ask && await answeredMeanwhile(sheet)) return;
+    // The sheet's own baby: the pop-up may ask about a baby other than the one on screen.
+    await api(`/api/babies/${sheet.baby.id}/details`, { method: "PUT", body });
+    detailsKnownSaved.add(sheet.baby.id);
+    sheet.saved = true;
+    if (sameSheet()) $("details-dialog").close();
+    toast(t("details.saved"));
+  } catch (e) {
+    // The sheet stays open with what was typed; offline, say that a connection is needed.
+    // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
+    if (sameSheet()) showDetailsError(e.status === 0 ? t("details.err.offline") : e.message);
+    else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
+  } finally { busy(btn, false); }
+}
+
+// ---------------- "Tell us about {baby}" (#455 slice 2) ----------------
+// Parents of a baby with no details saved (added before #455, by a consultant, or by an older
+// app) are asked the same five questions in the same sheet, when Today opens or the app comes
+// back to the front, after the questions about the log (checkPrompt) and under their rule
+// (mainScreenBusy). Save, even with every question blank, marks them saved on the server: no
+// parent is asked again. "Not now" (or the phone's back button) is kept on this phone for the
+// baby's sleep day (until 07:00, so not again at a night waking), also after Log out and a new
+// sign-in (Yotam on #486). With two babies, the one on screen first, then the next, each by name.
+/** The key that keeps a "Not now" on this phone: its value is the baby's sleep day. */
+const detailsLaterKey = (babyId) => `detailsLater:${babyId}`;
+
+/** The babies to ask about now, in order: ``current`` (the baby on screen) first, then the
+ *  person's other babies where they are a parent with access (``babies``: /api/me's). Left
+ *  out: babies known to be saved, and babies put off with "Not now" in their sleep day at
+ *  ``nowMs`` (``laterOf(babyId)``: the sleep day kept, or null). */
+function babiesToAskAbout(current, babies, laterOf, nowMs) {
+  const others = babies.filter((b) => b.id !== current.id && b.role === "parent" && b.has_access);
+  return [current, ...others].filter((b) => !detailsKnownSaved.has(b.id)
+    && laterOf(b.id) !== sleepDayOf(nowMs, b.timezone));
+}
+
+/** Opens "Tell us about {baby}" for the first baby in babiesToAskAbout's order whose details
+ *  the server says were never saved. Parents only (the baby on screen), online only (nothing
+ *  to save to otherwise), and never over a busy screen; quiet on any failure: it waits for the
+ *  next check. */
+async function checkDetailsPrompt() {
+  if (!isParent() || mainScreenBusy() || !navigator.onLine) return;
+  const stale = startRequest("detailsPrompt"), me = state.me, changesBefore = state.logChanges;
+  for (const baby of babiesToAskAbout(state.baby, me?.babies ?? [], (id) => store.get(detailsLaterKey(id)), Date.now())) {
+    let d;
+    try { d = await api(`/api/babies/${baby.id}/details`); } catch { return; }
+    // Dropped when, meanwhile, another baby was chosen, another person signed in on this
+    // phone (the answer is about the first person's baby; security on #486), or a tap or an
+    // edit was saved (the pop-up would cover its result, as the log questions, QA on #486).
+    if (stale() || state.me !== me || state.logChanges !== changesBefore) return;
+    if (d.saved_at) { detailsKnownSaved.add(baby.id); continue; }
+    if (mainScreenBusy()) return;
+    showDetailsSheet(baby, d, { ask: true, parent: true });
+    return;
+  }
+}
+
+/** The pop-up ``sheet`` (still blank to this person) may have been answered meanwhile on
+ *  another phone, by the other parent (QA on #486). Asks the server again: when saved, the
+ *  sheet becomes More's "Baby details" with the saved answers and a line saying so, so a Save
+ *  never blanks someone else's answers, and closing it puts nothing off. Returns true when
+ *  saved. A failed check returns false: the Save goes on (it fails too, offline) or the next
+ *  return to the app checks again. At Save and when the app comes back to the front. */
+async function answeredMeanwhile(sheet) {
+  let d;
+  try { d = await api(`/api/babies/${sheet.baby.id}/details`); } catch { return false; }
+  if (!d.saved_at) return false;
+  detailsKnownSaved.add(sheet.baby.id);
+  // Still this sheet? A sign-out closes it and clears detailsSheet: then nothing is shown.
+  if (detailsSheet === sheet && $("details-dialog").open) {
+    // Said in the sheet's top line, not the red error line: nothing went wrong.
+    showDetailsSheet(sheet.baby, d, { ask: false, parent: true, note: "details.ask.alreadySaved" });
+    $("details-intro").scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }
+  return true;
+}
+
+/** The details sheet closed. The pop-up closed without Save ("Not now", the back button) is
+ *  put off for the baby's sleep day on this phone; either way the next baby is asked about. */
+function onDetailsClosed() {
+  const sheet = detailsSheet;
+  detailsSheet = null;
+  if (!sheet?.ask || !state.me) return;
+  if (!sheet.saved) store.set(detailsLaterKey(sheet.baby.id), sleepDayOf(Date.now(), sheet.baby.timezone));
+  checkDetailsPrompt();
+}
+
+/** Delete every "Not now" that is over, whoever's it was: Log out keeps them (they last until
+ *  07:00), so a new sign-in tidies up. Two days back is past 07:00 in every timezone. */
+function forgetOldDetailsLater() {
+  try {
+    const oldest = sleepDayOf(Date.now() - 48 * 3600e3, "UTC");
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith("detailsLater:"));
+    for (const k of keys) if (store.get(k) <= oldest) store.del(k);
+  } catch { /* private mode: nothing kept */ }
 }
 
 // ---------------- invite sheet ----------------
@@ -4096,6 +4658,8 @@ async function onMemberAction(act, id, me) {
     if (act === "leave") {
       $("family-dialog").close();
       toast(t("family.left", { baby: isolate(state.baby.name) }));
+      forgetBabyOnPhone(state.baby.id);
+      store.del(detailsLaterKey(state.baby.id));
       store.del("babyId");
       return route();
     }
@@ -4272,10 +4836,62 @@ $("install-btn").addEventListener("click", async () => {
 $("install-close").addEventListener("click", () => { store.set("installHintDismissed", "1"); showInstallHint(); });
 showInstallHint();
 
-/** The Log out button: ends the session on Supabase and on this phone. */
+/** The Log out button (Account). With taps of this person still waiting on the phone (for any
+ *  of their babies), asks first: Log out would delete them (#261). Otherwise logs out at once. */
+function onLogOutButton() {
+  $("account-dialog").close();
+  const n = queuedTaps().length;
+  if (!n) return logOut();
+  $("logout-waiting").textContent = tn("logout.waiting", n, { n });
+  $("logout-dialog").showModal();
+}
+/** "Log out anyway" in that question. Signed out meanwhile (an expired session): that was a
+ *  forced sign-out, which keeps the taps, so nothing more to do. */
+function onLogOutAnyway() {
+  $("logout-dialog").close();
+  if (state.me) logOut();
+}
+/** Delete ``userId``'s waiting taps and their not-saved list from this phone (Log out, #261):
+ *  the phone keeps nothing of a person who logged out on purpose. Everyone else's stay. */
+function forgetPhoneTaps(userId) {
+  tapQueue.forgetUser(userId);
+  droppedTaps.forgetUser(userId);
+  sync.forgets += 1; // a sync running now adds none of its refused taps back (syncTaps)
+}
+/** Delete what the phone keeps of ``me`` (the signed-in person, /api/me) on a deliberate Log
+ *  out, so the next person on a shared phone finds nothing of theirs (#261, #363): their
+ *  waiting taps and not-saved list, the invitation they opened and didn't accept (else the next
+ *  person to sign in would be offered it), the last baby chosen, and for each of their babies
+ *  the last sleep tags and the hidden invite card. These keys don't name a person, so a baby's
+ *  keys go only for the babies ``me`` belongs to: another family's stay. The phone's settings
+ *  (language, night mode, trends days, dashboard centre, install hint) are nobody's and stay. */
+function forgetPerson(me) {
+  forgetPhoneTaps(me.id);
+  store.del("pendingInvite");
+  store.del("babyId");
+  for (const baby of me.babies ?? []) forgetBabyOnPhone(baby.id);
+  // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
+  try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
+}
+/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time") and the
+ *  hidden invite card. Not a "Not now" to "Tell us about {baby}": it lasts until 07:00, also
+ *  after a new sign-in (#455); only leaving the baby deletes it. On Log out for each
+ *  of the person's babies, and on leaving a baby: once left, the baby isn't in /api/me any
+ *  more, so a later Log out wouldn't find these (#363). */
+function forgetBabyOnPhone(babyId) {
+  store.del(`sleepTags:${babyId}`);
+  store.del(`inviteCardDismissed:${babyId}`);
+}
+/** The Log out button, once confirmed: deletes this person's items from the phone (waiting
+ *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
+ *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps them,
+ *  so the taps sync after signing in again. */
 async function logOut() {
   // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
   state.loggingOut = true;
+  // Before signing out: the SIGNED_OUT handler forgets who was signed in, and the log-in
+  // screen it shows looks for an opened invitation.
+  if (state.me?.id) forgetPerson(state.me);
   try {
     const { error } = await state.sb.auth.signOut();
     // Offline with an expired access token, signOut() first tries to refresh it, fails, and
@@ -4302,6 +4918,7 @@ async function onResume() {
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
+  if (detailsSheet?.ask) answeredMeanwhile(detailsSheet); // answered on another phone? (#486)
   if (!$("view-main").hidden) { await refreshStatus(); refreshUnread(); checkPrompt(); }
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 }
@@ -4331,6 +4948,10 @@ window.addEventListener("online", syncTaps); // waiting taps go as soon as the p
 $("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
+$("more-details").addEventListener("click", openDetails);
+$("details-form").addEventListener("submit", onSaveDetails);
+$("details-dialog").addEventListener("close", onDetailsClosed);
+$("details-cancel").addEventListener("click", () => $("details-dialog").close());
 $("add-family-btn").addEventListener("click", openAddFamily);
 $("add-family-back").addEventListener("click", openClients);
 $("add-family-form").addEventListener("submit", onAddFamily);
@@ -4361,6 +4982,7 @@ $("chat-form").message.addEventListener("keydown", (e) => { if (e.key === "Enter
 $("tab-today").addEventListener("click", openMain); // the tabs (#309)
 $("tab-more").addEventListener("click", openMore); // the More screen (#310)
 $("baby-list").addEventListener("click", onBabyListClick);
+$("pick-baby-list").addEventListener("click", onPickBabyClick);
 $("more-add-baby").addEventListener("click", openAddBaby);
 $("add-baby-back").addEventListener("click", openMore);
 $("more-account").addEventListener("click", openAccount);
@@ -4457,7 +5079,11 @@ document.querySelectorAll("dialog").forEach((d) => d.addEventListener("close", o
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
-$("logout-btn").addEventListener("click", () => { $("account-dialog").close(); logOut(); });
+$("logout-btn").addEventListener("click", onLogOutButton);
+// The question before Log out deletes waiting taps (#261): Cancel, ✕ and Esc change nothing.
+$("logout-anyway").addEventListener("click", onLogOutAnyway);
+$("logout-cancel").addEventListener("click", () => $("logout-dialog").close());
+$("logout-close").addEventListener("click", () => $("logout-dialog").close());
 // Enter sends a comment; Shift+Enter makes a new line.
 for (const form of [$("sleep-comment-form"), $("notes-form")]) {
   form.body.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });

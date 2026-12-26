@@ -38,6 +38,11 @@ class Document(BaseModel):
     licence: str = ""
     verbatim_required: bool = False
     url: str = ""
+    authors: str = ""  # papers: CC BY text may only be shown with credit to the authors
+    year: int | None = None
+    cites: list[str] = Field(default_factory=list)  # cards: ids from planning/data/sources.json
+    reviewed_by: str = ""  # cards: "name, date"; empty = not reviewed yet
+    trigger: str = ""  # cards: when code should pick the card; a note, nothing evaluates it yet
     sections: list[Section]
 
 
@@ -54,6 +59,11 @@ class Chunk(BaseModel):
     age_max_months: int | None
     licence: str
     url: str
+    # Defaults, so an index saved before these fields existed still loads.
+    authors: str = ""
+    year: int | None = None
+    cites: list[str] = Field(default_factory=list)
+    reviewed_by: str = ""
 
     def covers_age(self, months: float | None) -> bool:
         """True if the chunk applies to a baby of this age (unknown ages always match)."""
@@ -93,6 +103,8 @@ def load_jsonl(path: Path) -> Iterator[Document]:
                 age_max_months=rec.get("age_max_months"),
                 licence=rec.get("licence", ""),
                 url=rec.get("source_url", ""),
+                authors=rec.get("authors") or "",
+                year=rec.get("year") or None,
                 sections=sections,
             )
 
@@ -127,6 +139,10 @@ def _split_markdown(body: str) -> list[Section]:
     return sections
 
 
+def _comma_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
 def load_card(path: Path) -> Document:
     """Read one knowledge card (Markdown with front matter, see knowledge/cards/_TEMPLATE.md)."""
     meta, body = _parse_front_matter(path.read_text(encoding="utf-8"))
@@ -139,11 +155,14 @@ def load_card(path: Path) -> Document:
         title=meta.get("title", path.stem),
         doc_type="card",
         language=meta.get("language", "en"),
-        topics=[t.strip() for t in meta.get("topics", "").split(",") if t.strip()],
+        topics=_comma_list(meta.get("topics", "")),
         age_min_months=as_int("age_min_months"),
         age_max_months=as_int("age_max_months"),
         licence=meta.get("licence", "own content"),
         url=meta.get("url", ""),
+        cites=_comma_list(meta.get("cites", "")),
+        reviewed_by=meta.get("reviewed_by", ""),
+        trigger=meta.get("trigger", ""),
         sections=_split_markdown(body),
     )
 

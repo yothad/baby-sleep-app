@@ -24,8 +24,6 @@ The tests below pin what the app relies on:
 
 import json
 import re
-import shutil
-import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,25 +31,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.conftest import World
+from tests.helpers import NODE, STATIC, run_node_test, static_text
 
-ROOT = Path(__file__).resolve().parents[1]
-APP_JS = (ROOT / "src" / "baby_sleep" / "static" / "app.js").read_text("utf-8")
-NODE = shutil.which("node")
+APP_JS = static_text("app.js")
 TEST = Path(__file__).resolve().parent / "js" / "tap_time_retry.test.cjs"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_tap_time_and_retry_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def _js_strings(name: str) -> list[str]:
@@ -174,14 +163,31 @@ def test_app_messages_match_the_service_constants() -> None:
     assert set(_js_strings("FUTURE_REFUSALS")) == {svc.START_IN_FUTURE, svc.END_IN_FUTURE}
 
 
+def test_tap_refusals_have_the_apps_words_in_both_languages() -> None:
+    """#253: the two start/stop refusals without a code ("already sleeping" / "not
+    sleeping") are told apart by the service's own texts, and each has its words in
+    en.json and he.json (the translation check only sees keys passed to ``t(...)``)."""
+    from baby_sleep.services import sleep as svc
+
+    m = re.search(r"^const TAP_REFUSAL_KEYS = new Map\(\[(.*)\]\);$", APP_JS, flags=re.M)
+    assert m, "TAP_REFUSAL_KEYS"
+    pairs = dict(re.findall(r'\[(\w+), "([\w.]+)"\]', m.group(1)))
+    assert set(pairs) == {"ALREADY_SLEEPING", "NOT_SLEEPING"}
+    assert {_js_const(n) for n in pairs} == {svc.ALREADY_SLEEPING, svc.NOT_SLEEPING}
+    for lang in ("en", "he"):
+        strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text(encoding="utf-8"))
+        for key in pairs.values():
+            assert strings.get(key), (lang, key)
+
+
 def test_page_has_the_overdue_question() -> None:
     """The sheet WAKE UP opens on a sleep past its automatic-stop limit (#29), with its strings
     in English and Hebrew."""
-    html = (ROOT / "src" / "baby_sleep" / "static" / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     assert '<dialog id="overdue-dialog"' in html
     for el in ("overdue-question", "overdue-now", "overdue-limit", "overdue-cancel"):
         assert f'id="{el}"' in html, el
-    locales = ROOT / "src" / "baby_sleep" / "static" / "locales"
+    locales = STATIC / "locales"
     for lang in ("en", "he"):
         strings = json.loads((locales / f"{lang}.json").read_text("utf-8"))
         assert "{dur}" in strings["overdue.question"] and "{time}" in strings["overdue.question"]

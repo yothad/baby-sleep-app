@@ -15,7 +15,14 @@
 //   - an API 401: refresh and resend; a temporary refresh failure keeps the session; a 401 for
 //     the brand-new token too signs out with "Please log in again";
 //   - Log out (also offline, hours after the token expired): log-in screen without that message,
-//     nothing saved;
+//     nothing saved; this person's waiting taps and not-saved list are deleted from the phone,
+//     another person's stay (#261); so are the invite they opened, the last baby chosen, and the
+//     sleep tags and hidden invite card of their babies, while another baby's and the phone's
+//     settings (language, night mode...) stay (#363), also for a baby whose access has ended,
+//     and this tab's emailClashSeen goes;
+//   - a forced sign-out (refresh token refused, a 401 for the new token) keeps the waiting taps,
+//     the not-saved list and the other items above (#363), so they sync after signing in again, and closes the "Log out?"
+//     question if it was open (#261);
 //   - back to the app after hours: the session is refreshed before the API is called;
 //   - after a refresh failed for a temporary reason, supabase-js answers every refresh of that
 //     refresh token from a cached failure for 60 s, without sending anything (#114): "Try again"
@@ -40,6 +47,9 @@ const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
 const VENDOR = fs.readdirSync(path.join(STATIC, "vendor")).find((f) => /^supabase-[\d.]+\.js$/.test(f));
 const SUPABASE_JS = fs.readFileSync(path.join(STATIC, "vendor", VENDOR), "utf8");
 
+// The offline queue's module (#26), which app.js imports: its exports become plain names here.
+const QUEUE_JS = fs.readFileSync(path.join(STATIC, "tapqueue.js"), "utf8").replace(/^export /gm, "");
+
 const SB_URL = "https://sbtest.supabase.co";
 const STORAGE_KEY = "sb-sbtest-auth-token"; // supabase-js: sb-<first part of the host>-auth-token
 const HOUR = 3600 * 1000;
@@ -53,12 +63,7 @@ function topLevel(kind, name) {
   return APP_JS.slice(start.index, start.index + end.index + 1);
 }
 
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { constLine } = require("./helpers.cjs");
 
 // What the code under test calls but this test doesn't check: recorded into `screens`.
 const STUBS = `
@@ -66,11 +71,14 @@ const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: f
 const t = (key) => key;
 const screens = [];
 const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }, "view-log": { hidden: true },
-  "sleep-dialog": { open: false }, toast: { hidden: false }, "offline-retry": { disabled: false }, "offline-status": { textContent: "" } };
+  "sleep-dialog": { open: false }, toast: { hidden: false }, "offline-retry": { disabled: false }, "offline-status": { textContent: "" },
+  // The "Log out?" question (#261): a forced sign-out closes it.
+  "logout-dialog": { open: false, close() { this.open = false; } } };
 const $ = (id) => views[id];
 function show(view) { screens.push(view); }
 function cancelTap() {}
 function stopSync() {} // the offline queue (#26) has its own tests
+function forgetBabyDetailsForms() {} // the baby details forms (#455): e2e/test_baby_details.py
 function showAuth(notice = "") { screens.push(notice ? "auth: " + notice : "auth"); }
 // The offline screen without its timer (tests/js/offline_retry.test.cjs covers the timer): it
 // records the step to retry, and the real retryOffline() below runs it.
@@ -81,11 +89,13 @@ async function pendingInviteInfo() { return null; }
 const isConsultantAccount = () => false;
 const isParent = () => true;
 function openLog() { screens.push("log"); }
-const store = { get: () => null };
+// localStorage as app.js's store wraps it: the offline queue (#26) keeps its taps there.
+const store = { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v), del: (k) => localStorage.removeItem(k) };
 function fillBabyList() {}
 function applyTheme() {} // night mode: not part of these tests
 function forgetCard() {} // the "Last night" card on Trends (#315): not part of these tests
 function openMain() { screens.push("main"); }
+function openPickBaby() { screens.push("pick baby"); } // "Which baby?" (#363): its own e2e test
 async function refreshStatus() {
   try { await api("/api/babies/b1/sleep/status"); screens.push("status shown"); }
   catch (e) { screens.push("toast: " + e.message); }
@@ -112,12 +122,22 @@ const CODE = [
   topLevel("function", "isTemporary"),
   topLevel("function", "onAuthChange"),
   topLevel("function", "route"),
+  topLevel("function", "openBaby"), // called by route() once the baby is known (#363)
   topLevel("function", "noticeEmailClash"), // called by route(); returns at once without a clash
   topLevel("function", "onResume"),
   topLevel("function", "logOut"),
+  // What Log out deletes from the phone (#261): the real queue and its clean-up.
+  QUEUE_JS,
+  constLine("tapQueue"),
+  constLine("droppedTaps"),
+  constLine("sync"),
+  topLevel("function", "forgetPhoneTaps"),
+  topLevel("function", "forgetPerson"),
+  topLevel("function", "forgetBabyOnPhone"),
+  "let detailsSheet = null;", // onResume re-checks an open "Tell us about {baby}" (#486): none here
   topLevel("function", "retryOffline"),
   topLevel("function", "onOnline"),
-  "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline };",
+  "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline, tapQueue, droppedTaps };",
 ].join("\n");
 
 /** A fresh sandbox: the browser bits supabase-js looks for, a virtual clock, and a fake fetch
@@ -155,10 +175,12 @@ function world({ refresh = "ok", session = "expired" } = {}) {
     },
   };
   const storage = new Map();
+  const tabStorage = new Map(); // sessionStorage: what this tab keeps (e.g. emailClashSeen)
   const tokens = new Map(); // access token -> expiry (ms); what our API accepts
   const requests = []; // "POST refresh", "GET /api/me access-1", ...
-  const w = { clock, timers, storage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set(),
-    refreshedOk: [] }; // the refresh token of each refresh that succeeded, in order
+  const w = { clock, timers, storage, tabStorage, tokens, requests, refresh, deactivated: false, issued: 0, rotatedOut: new Set(),
+    refreshedOk: [], // the refresh token of each refresh that succeeded, in order
+    babies: [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" }] }; // u1's, as /api/me lists them
   /** Waits until every timer has fired (e.g. supabase-js has given up its retries) and nothing
    * else has run for a few turns (e.g. a request started without being awaited has finished). */
   w.idle = async () => {
@@ -199,7 +221,7 @@ function world({ refresh = "ok", session = "expired" } = {}) {
       requests.push(`${method} ${url} ${access || "-"}`);
       const ok = tokens.has(access) && tokens.get(access) > clock.now && !w.rotatedOut.has(access) && !w.deactivated;
       if (!ok) return json(401, { detail: "Not authenticated" });
-      if (url === "/api/me") return json(200, { account_type: "parent", babies: [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" }] });
+      if (url === "/api/me") return json(200, { id: "u1", account_type: "parent", babies: w.babies });
       return json(200, { is_sleeping: false });
     }
     throw new Error(`unexpected fetch ${url}`);
@@ -214,6 +236,7 @@ function world({ refresh = "ok", session = "expired" } = {}) {
     setTimeout: (fn, ms = 0, ...a) => timers.add(fn, ms, a),
     clearTimeout: (id) => timers.clear(id), setInterval: () => 0, clearInterval: () => {},
     localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) },
+    sessionStorage: { getItem: (k) => (tabStorage.has(k) ? tabStorage.get(k) : null), setItem: (k, v) => tabStorage.set(k, String(v)), removeItem: (k) => tabStorage.delete(k) },
     document: { visibilityState: "visible" },
     location: { href: "https://app.test/", hash: "", search: "", origin: "https://app.test", pathname: "/" },
     addEventListener() {}, removeEventListener() {}, WebSocket: class {},
@@ -341,6 +364,129 @@ test("Log out while offline, hours after the token expired: still logs out", asy
   assert.equal(w.app.screens.at(-1), "auth", w.app.screens.join(" | "));
   assert.ok(!w.app.screens.includes("auth: auth.err.loginAgain"), "no \"Please log in again\" after Log out");
   assert.equal(w.app.state.loggingOut, false);
+});
+
+/** Waiting taps and not-saved lists of u1 (signed in) and u2 (another parent on this phone). */
+function tapsOnThePhone(w) {
+  w.app.tapQueue.add({ userId: "u1", babyId: "b1", isSleeping: false, at: "2026-12-06T01:00:00.000Z" });
+  w.app.tapQueue.add({ userId: "u2", babyId: "b1", isSleeping: false, at: "2026-12-06T01:05:00.000Z" });
+  w.app.tapQueue.add({ userId: "u1", babyId: "b1", isSleeping: true, at: "2026-12-06T02:00:00.000Z" });
+  w.app.droppedTaps.add({ userId: "u1", babyId: "b1", isSleeping: true, at: "2026-12-05T23:00:00.000Z" }, "refused");
+  w.app.droppedTaps.add({ userId: "u2", babyId: "b1", isSleeping: true, at: "2026-12-05T22:00:00.000Z" }, "refused");
+}
+const u2Only = (raw) => JSON.stringify(JSON.parse(raw).filter((x) => x.userId === "u2"));
+
+test("Log out offline with 2 taps waiting: they're deleted, the other parent's stay, log-in without \"Please log in again\"", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  tapsOnThePhone(w);
+  const u2 = { q: u2Only(w.storage.get("tapQueue")), d: u2Only(w.storage.get("droppedTaps")) };
+  w.clock.now += 9 * HOUR;
+  w.refresh = "network";
+  await w.app.logOut(); // what "Log out anyway" runs
+  assert.equal(w.saved(), null);
+  assert.equal(w.app.screens.at(-1), "auth", w.app.screens.join(" | "));
+  assert.ok(!w.app.screens.includes("auth: auth.err.loginAgain"));
+  assert.deepEqual([...w.app.tapQueue.all().map((i) => i.userId)], ["u2"]);
+  assert.deepEqual([...w.app.droppedTaps.all().map((x) => x.userId)], ["u2"]);
+  assert.equal(w.storage.get("tapQueue"), u2.q, "u2's waiting tap, byte for byte");
+  assert.equal(w.storage.get("droppedTaps"), u2.d, "u2's not-saved list, byte for byte");
+});
+
+/** u1's other items on the phone (#363): the invite they opened, the last baby chosen, and for
+ *  their baby b1 the last sleep tags and the hidden invite card; the same two for b9, a baby u1
+ *  doesn't belong to (another person's); a "Not now" to "Tell us about {baby}", which lasts
+ *  until 07:00 also after Log out (#455); and the phone's settings, which are nobody's. */
+const PERSONAL = { pendingInvite: "tok-opened-by-u1", babyId: "b1", "sleepTags:b1": '{"where":"crib","how":null}', "inviteCardDismissed:b1": "1" };
+const NOT_U1 = { "sleepTags:b9": '{"where":null,"how":"breast"}', "inviteCardDismissed:b9": "1", "detailsLater:b1": "2026-12-10",
+  lang: "he", nightMode: "always", trendsDays: "14", dashCenter: "median", installHintDismissed: "1" };
+function personalOnThePhone(w) {
+  for (const [k, v] of Object.entries({ ...PERSONAL, ...NOT_U1 })) w.storage.set(k, v);
+}
+const stored = (w, keys) => Object.fromEntries(Object.keys(keys).map((k) => [k, w.storage.get(k) ?? null]));
+
+test("Log out offline: the invite opened, the last baby and u1's babies' items go; another baby's and the settings stay", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  personalOnThePhone(w);
+  w.clock.now += 9 * HOUR;
+  w.refresh = "network"; // offline: Log out must still clear them (#28)
+  await w.app.logOut();
+  assert.equal(w.saved(), null);
+  assert.equal(w.app.screens.at(-1), "auth", w.app.screens.join(" | "));
+  assert.deepEqual(stored(w, PERSONAL), Object.fromEntries(Object.keys(PERSONAL).map((k) => [k, null])));
+  assert.deepEqual(stored(w, NOT_U1), NOT_U1, "byte for byte");
+});
+
+test("Log out online clears them too, before the log-in screen looks for an opened invite", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  personalOnThePhone(w);
+  await w.app.logOut();
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.equal(w.storage.get("pendingInvite"), undefined);
+  assert.deepEqual(stored(w, NOT_U1), NOT_U1);
+});
+
+test("Log out removes the items of a baby whose access has ended, and keeps another family's", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  // /api/me lists every membership, an ended one too (has_access false): its keys are u1's.
+  w.babies = [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" },
+    { id: "b3", name: "Synthetic Ended", has_access: false, role: "consultant" }];
+  await w.connect();
+  const ended = { "sleepTags:b3": '{"where":"crib","how":null}', "inviteCardDismissed:b3": "1" };
+  const others = { "sleepTags:b2": '{"where":null,"how":"rocking"}', "inviteCardDismissed:b2": "1" };
+  for (const [k, v] of Object.entries({ ...ended, ...others })) w.storage.set(k, v);
+  await w.app.logOut();
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.deepEqual(stored(w, ended), { "sleepTags:b3": null, "inviteCardDismissed:b3": null });
+  assert.deepEqual(stored(w, others), others, "b2 isn't u1's baby: byte for byte");
+});
+
+test("Log out removes this tab's emailClashSeen (it holds the person's new email)", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  w.tabStorage.set("emailClashSeen", "synthetic.new@example.com");
+  await w.app.logOut();
+  assert.equal(w.app.screens.at(-1), "auth");
+  assert.equal(w.tabStorage.has("emailClashSeen"), false);
+});
+
+test("a forced sign-out keeps the invite opened, the last baby and the babies' items", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  personalOnThePhone(w);
+  w.deactivated = true;
+  await assert.rejects(w.app.api("/api/babies/b1/sleep/status"), (e) => e.status === 401);
+  assert.equal(w.app.screens.at(-1), "auth: auth.err.loginAgain");
+  assert.deepEqual(stored(w, { ...PERSONAL, ...NOT_U1 }), { ...PERSONAL, ...NOT_U1 });
+});
+
+test("a forced sign-out (a 401 even for the new token) keeps the waiting taps and the not-saved list", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  tapsOnThePhone(w);
+  const before = { q: w.storage.get("tapQueue"), d: w.storage.get("droppedTaps") };
+  w.app.views["logout-dialog"].open = true; // the "Log out?" question was open meanwhile
+  w.deactivated = true;
+  await assert.rejects(w.app.api("/api/babies/b1/sleep/status"), (e) => e.status === 401);
+  assert.equal(w.app.screens.at(-1), "auth: auth.err.loginAgain");
+  assert.equal(w.app.views["logout-dialog"].open, false, "the question doesn't stay over the log-in screen (QA on #361)");
+  assert.equal(w.storage.get("tapQueue"), before.q, "kept, to sync after signing in again");
+  assert.equal(w.storage.get("droppedTaps"), before.d);
+});
+
+test("a forced sign-out (refresh token refused on the way back to the app) keeps the waiting taps", async () => {
+  const w = world({ refresh: "ok", session: "valid" });
+  await w.connect();
+  tapsOnThePhone(w);
+  const before = { q: w.storage.get("tapQueue"), d: w.storage.get("droppedTaps") };
+  w.clock.now += 9 * HOUR;
+  w.refresh = "not_found";
+  await w.app.onResume(); await w.idle();
+  assert.ok(w.app.screens.includes("auth: auth.err.loginAgain"), w.app.screens.join(" | "));
+  assert.equal(w.storage.get("tapQueue"), before.q);
+  assert.equal(w.storage.get("droppedTaps"), before.d);
 });
 
 test("a refresh supabase-js threw away (session changed meanwhile) is temporary, never a sign-out", () => {

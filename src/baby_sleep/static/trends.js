@@ -1,6 +1,7 @@
 // Trends screen (#33): turns GET /stats?days=7|14|30 and GET /stats/typical into Plotly
-// figures. Plain functions with no imports and no page access, so the node tests can run
-// them (tests/js/trends.test.cjs); app.js passes in the translation and formatting helpers.
+// figures. Plain functions with no page access, so the node tests can run them
+// (tests/js/trends.test.cjs); app.js passes in the translation and formatting helpers. The one
+// import, shared.js, is the same kind of plain helper (also used by app.js, #129).
 //
 // Every number comes from the API (sleepstats, docs/SLEEP_METRICS.md): the daily rows, the
 // window's complete-day count, and the mean and the median from `centers`. Nothing here
@@ -8,6 +9,8 @@
 // time to "minutes after a cut" for the y axis, on the same circles the server averages on
 // (§7: bedtimes from noon, morning times from midnight), so 23:50 and 00:10 sit next to
 // each other instead of a day apart.
+
+import { noonUtc, typicalLine } from "./shared.js";
 
 /** Where the bedtime circle starts (hours): bedtimes are counted from noon (§7). */
 export const BEDTIME_CUT_H = 12;
@@ -32,8 +35,8 @@ export const COLORS = {
 /** Every sleep day from `start` to `end` ("YYYY-MM-DD", both included), oldest first. */
 export function windowDates(start, end) {
   const out = [];
-  const d = new Date(`${start}T12:00:00Z`);
-  const last = new Date(`${end}T12:00:00Z`);
+  const d = noonUtc(start);
+  const last = noonUtc(end);
   while (d <= last) {
     out.push(d.toISOString().slice(0, 10));
     d.setUTCDate(d.getUTCDate() + 1);
@@ -55,11 +58,12 @@ export function minClock(min, cutH) {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}:00`;
 }
 
-/** Which days get a label under the x axis: every day for a week, every 2nd day for two
- *  weeks, and one a week for 30 days (five "8 Dec" labels fit at 360 px; six touched),
- *  always ending with the newest day (the one parents look for). */
+/** Which days get a label under the x axis: every day for a week, every 3rd day for two
+ *  weeks, and one a week for 30 days, always ending with the newest day (the one parents
+ *  look for). At 360 px about five "27 Nov" labels fit in a row: seven touched in English
+ *  and overlapped in Hebrew on 14 days (#220), six touched on 30 days (#210). */
 export function tickDates(dates) {
-  const step = dates.length <= 7 ? 1 : dates.length <= 14 ? 2 : 7;
+  const step = dates.length <= 7 ? 1 : dates.length <= 14 ? 3 : 7;
   return dates.filter((_, i) => (dates.length - 1 - i) % step === 0);
 }
 
@@ -107,8 +111,7 @@ export function buildTrends(stats, typical, opts) {
   const opacity = rows.map((r) => (r?.complete ? 1 : 0.4));
   const ticks = tickDates(dates);
   const centerOf = (key) => (enough ? centers?.[key]?.[center] ?? null : null);
-  const centerLabel = (value) =>
-    t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days: summary.days, value });
+  const centerLabel = (value) => typicalLine(t, center, summary.days, value);
   const pick = (key) => rows.map((r) => r?.[key] ?? null);
 
   const xaxis = {
@@ -276,9 +279,11 @@ const sentences = (phrases) => phrases.map((p) => `${p}.`).join(" ");
  * way the card's "vs last week" list does (changeText in app.js), so both say the same.
  *
  * @returns null when there isn't enough to compare (this week below its minimum of complete
- *          days, or last week's comparison without enough data); otherwise `{big, small}`:
- *          the first two changes that went up or down, then the further ones and "everything
- *          else about the same"; "about the same as last week" when nothing moved.
+ *          days, or last week's comparison without enough data); otherwise `{label, big, small}`:
+ *          "Compared with last week" (#355: a bare "Bedtime 16m later" read as being about the
+ *          last-night numbers right under it), the first two changes that went up or down, then
+ *          the further ones and "everything else about the same". When nothing moved: no label
+ *          and "about the same as last week", so "last week" is said once.
  */
 export function buildHeadline(week, opts) {
   const { phrase, translate: t } = opts;
@@ -286,8 +291,12 @@ export function buildHeadline(week, opts) {
   const vsLastWeek = week.comparisons?.find((c) => c.against === "previous_week");
   if (!vsLastWeek?.enough_data) return null;
   const moved = vsLastWeek.changes.filter((ch) => ch.direction === "up" || ch.direction === "down");
-  if (!moved.length) return { big: t("trends.headlineSame"), small: "" };
+  if (!moved.length) return { label: "", big: t("trends.headlineSame"), small: "" };
   const rest = moved.slice(HEADLINE_BIG).map(phrase);
   if (vsLastWeek.changes.some((ch) => ch.direction === "same")) rest.push(t("trends.headlineRest"));
-  return { big: sentences(moved.slice(0, HEADLINE_BIG).map(phrase)), small: sentences(rest) };
+  return {
+    label: t("trends.headlineCompared"),
+    big: sentences(moved.slice(0, HEADLINE_BIG).map(phrase)),
+    small: sentences(rest),
+  };
 }

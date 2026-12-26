@@ -161,6 +161,32 @@ def _tag_column_type(enum_cls: type[enum.StrEnum], name: str, length: int = 16) 
     )
 
 
+class BabySex(enum.StrEnum):
+    """A baby's sex, as a parent answered it (#455). NULL = not answered."""
+
+    GIRL = "girl"
+    BOY = "boy"
+
+
+class BabyMilk(enum.StrEnum):
+    """What milk a baby drinks, as a parent answered it (#455). NULL = not answered.
+
+    One of two milk questions: Yotam split "breast / bottle / both" into what milk and how
+    it is given (24 Dec on #466); this one is what milk."""
+
+    BREAST_MILK = "breast_milk"
+    FORMULA = "formula"
+    BOTH = "both"
+
+
+class BabyFeeding(enum.StrEnum):
+    """How a baby is given milk, as a parent answered it (#455). NULL = not answered."""
+
+    BREAST = "breast"
+    BOTTLE = "bottle"
+    BOTH = "both"
+
+
 class EndReason(enum.StrEnum):
     """How a sleep ended (#29). NULL while the sleep is still open."""
 
@@ -175,8 +201,8 @@ def _end_reason_on_insert(context: Any) -> EndReason | None:
 
     The app sets the reason itself on every path (services/sleep.py, sleep_bulk.py); this
     covers rows written directly, such as the synthetic data of devtools and the chatbot
-    scenarios. (A database check "finished <=> has a reason" comes in a later PR, once no
-    code that predates this column can still be running: see PR #157.)
+    scenarios. The database check ``ck_sleep_sessions_end_reason_iff_ended`` (#158)
+    refuses a row that breaks the rule "finished <=> has a reason".
     """
     end_at = context.get_current_parameters().get("end_at")
     return EndReason.MANUAL if end_at is not None else None
@@ -195,8 +221,6 @@ class User(TimestampMixin, Base):
         default=AccountType.PARENT,
         server_default=AccountType.PARENT.value,
     )
-    # Legacy: from the app's old built-in login. Unused since Supabase Auth.
-    password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(default=True)
 
     memberships: Mapped[list["BabyMember"]] = relationship(
@@ -219,6 +243,23 @@ class Baby(TimestampMixin, Base):
     # (and their old data deleted) by `baby-sleep demo-refresh`; leave them out of any
     # analysis of real families' data. The server default fills existing rows with false.
     is_demo: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Baby details (#455), all optional, NULL = not answered. Parents set them on "Add a
+    # baby" or More → Baby details (services/baby_details.py); consultants only read them.
+    # They live on this row so they go with it (no second table holds them). Short text with
+    # a CHECK, not native Postgres enums, as for the sleep tags (_tag_column_type).
+    sex: Mapped[BabySex | None] = mapped_column(_tag_column_type(BabySex, "baby_sex", 8))
+    milk: Mapped[BabyMilk | None] = mapped_column(_tag_column_type(BabyMilk, "baby_milk", 16))
+    feeding: Mapped[BabyFeeding | None] = mapped_column(
+        _tag_column_type(BabyFeeding, "baby_feeding", 8)
+    )
+    solids: Mapped[bool | None]  # started solids: True yes, False no
+    # Free text, trimmed, at most tuning.BABY_DETAILS_NOTE_MAX characters. Personal data:
+    # never logged and kept out of Sentry (services/private_events.py).
+    details_note: Mapped[str | None] = mapped_column(String(500))
+    # When a parent last saved the answers (even all blank), or NULL if nobody has: slice 2's
+    # pop-up asks only about babies where this is NULL. A baby added with the new "Add a baby"
+    # form has it set from the start; one added by a consultant, or before #455, doesn't.
+    details_saved_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 
     members: Mapped[list["BabyMember"]] = relationship(
         back_populates="baby", cascade="all, delete-orphan"
@@ -290,6 +331,10 @@ class SleepSession(TimestampMixin, Base):
     __tablename__ = "sleep_sessions"
     __table_args__ = (
         CheckConstraint("end_at IS NULL OR end_at > start_at", name="end_after_start"),
+        # Finished <=> has a reason (#158): every writer already keeps this rule (#29);
+        # the database holds it too. Added only once no code older than the column (PR
+        # #157) could still run, since that code ends sleeps without a reason.
+        CheckConstraint("(end_at IS NULL) = (end_reason IS NULL)", name="end_reason_iff_ended"),
         Index("ix_sleep_sessions_baby_start", "baby_id", "start_at"),
         # At most ONE open (ongoing) sleep per baby — protects against both parents
         # pressing "start" at the same time.

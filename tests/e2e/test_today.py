@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, Api, App, Family, days_ago_at, en, he
+from tests.e2e.harness import TZ, Api, App, Family, days_ago_at, en, fmt_dur, he
 from tests.e2e.test_quiet_night_day import _check as _check_finger_sized
 
 KEPT_MS = 15_000  # a first offline tap is kept after its retry and last look (about 5 s)
@@ -39,16 +39,17 @@ TIMER_JS = """() => {
            left: r.left, right: r.right };
 }"""
 
+# How many lines an element's text takes: the distinct tops of its text's boxes.
+TEXT_LINES_JS = """(id) => {
+  const r = document.createRange();
+  r.selectNodeContents(document.getElementById(id));
+  return new Set([...r.getClientRects()].map((b) => Math.round(b.top))).size;
+}"""
+
 # The bars' segments as drawn: [track, kind ("nap" / "night"), left %], in page order.
 SEGMENTS_JS = """() => ["bar-today", "bar-yesterday"].flatMap((id) =>
   [...document.querySelectorAll(`#${id} .bar-seg`)].map((s) => [
     id, s.classList.contains("night") ? "night" : "nap", parseFloat(s.style.left)]))"""
-
-
-def _fmt_dur(minutes: float) -> str:
-    """The app's fmtDur in English: "5h 06m" or "12m"."""
-    m = max(0, round(minutes))
-    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
 
 
 def _sleep_days(now: datetime) -> tuple[date, date]:
@@ -69,9 +70,9 @@ def _expected_line(api: Api, baby_id: str, yesterday: date, track_empty: bool) -
         return en("today.noNaps") if track_empty else None
     n = row["naps_count"]
     naps_key = "today.naps.one" if n == 1 else "today.naps"
-    parts = [en(naps_key, n=n, dur=_fmt_dur(row["nap_min_total"])) if n else en("today.noNaps")]
+    parts = [en(naps_key, n=n, dur=fmt_dur(row["nap_min_total"])) if n else en("today.noNaps")]
     if row["night_sleep_min"] is not None:
-        parts.append(en("today.night", dur=_fmt_dur(row["night_sleep_min"])))
+        parts.append(en("today.night", dur=fmt_dur(row["night_sleep_min"])))
         w = row["night_wakings"]
         if w is not None:
             parts.append(en("today.wakings.one" if w == 1 else "today.wakings", n=w))
@@ -110,6 +111,16 @@ def _log_yesterday(family: Family) -> bool:
     return True
 
 
+# Hebrew's weekdays written out, Monday first (date.weekday()), as he-IL's Intl prints them.
+HE_WEEKDAYS = ["יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "יום שבת", "יום ראשון"]
+
+
+def _full_day(day: date, lang: str) -> str:
+    """The day as the "since" line names an earlier one (#222): "Monday 21/12/2026"."""
+    weekday = HE_WEEKDAYS[day.weekday()] if lang == "he" else day.strftime("%A")
+    return f"{weekday} {day:%d/%m/%Y}"
+
+
 def _not_now(page: Page) -> None:
     """Answer "Not now" to a question about the log (#30), if one opened over Today."""
     page.wait_for_load_state("networkidle")
@@ -135,9 +146,13 @@ def test_awake_parent_sees_awake_since_and_the_filled_button(app: App) -> None:
     page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
     expect(page.locator("html")).not_to_have_attribute("data-theme", "night")
     expect(page.locator("#status-label")).to_have_text(en("main.awake"))
-    expect(page.locator("#status-since")).to_have_text(en("main.since", time="14:30"))
-    # Hours and minutes, never seconds: "94h 12m".
-    expect(page.locator("#status-timer")).to_have_text(re.compile(r"^\d+h \d\dm$"))
+    # Four days ago, so the day comes first (#222): "since Monday 21/12/2026 14:30".
+    woke = days_ago_at(4, 14, 30).date()
+    expect(page.locator("#status-since")).to_have_text(
+        en("main.sinceDay", day=_full_day(woke, "en"), time="14:30")
+    )
+    # Hours and minutes, never seconds: "94h 12m" (a no-break space between them, #78).
+    expect(page.locator("#status-timer")).to_have_text(re.compile(r"^\d+h\u00a0\d\dm$"))
     big = page.locator("#big-btn")
     expect(big).not_to_have_class(re.compile(r"\bsleeping\b"))
     expect(big).to_have_css("background-color", VIOLET)
@@ -270,6 +285,27 @@ def test_the_last_night_card_is_first_on_trends(
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])
+def test_a_wake_up_days_ago_names_its_day_and_fits_360_by_640(app: App, lang: str) -> None:
+    """#222: the last wake-up was at 06:00 three days ago. The line under the timer names the
+    day ("since Monday 21/12/2026 06:00"), so it doesn't read as this morning; it stays on one
+    line inside the screen, and Today still fits 360 x 640 with no card shown."""
+    family = app.new_family("Hint Baby")
+    family.api.add_sleep(family.baby_id, days_ago_at(4, 19, 30), days_ago_at(3, 6))
+    page = app.open(family.parent, width=360, height=640, lang=lang)
+    tr = he if lang == "he" else en
+    expect(page.locator("#status-label")).to_have_text(tr("main.awake"))
+    day = _full_day(days_ago_at(3, 6).date(), lang)
+    expect(page.locator("#status-since")).to_have_text(tr("main.sinceDay", day=day, time="06:00"))
+    _not_now(page)
+    _close_cards(page)
+    since = page.locator("#status-since").bounding_box()
+    assert since and since["x"] >= -0.5 and since["x"] + since["width"] <= 360.5, since
+    assert page.evaluate(TEXT_LINES_JS, "status-since") == 1
+    scroll = page.evaluate("() => [document.documentElement.scrollHeight, innerHeight]")
+    assert scroll[0] <= scroll[1], scroll
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
 def test_today_fits_360_by_640_without_scrolling(app: App, lang: str) -> None:
     family = app.new_family("Fit Baby")
     line = _log_yesterday(family)
@@ -372,5 +408,5 @@ def test_the_bars_reload_when_the_sleep_day_turns_at_seven(app: App) -> None:
     expect(page.locator("#bar-yesterday .bar-seg.night")).to_have_count(1)
     expect(page.locator("#bar-today .bar-seg")).to_have_count(0)
     line = _expected_line(family.api, family.baby_id, yesterday, track_empty=False)
-    assert line and en("today.night", dur="10h 30m") in line, line
+    assert line and en("today.night", dur=fmt_dur(630)) in line, line
     expect(page.locator("#yesterday-line")).to_have_text(line)

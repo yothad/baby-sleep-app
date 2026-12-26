@@ -215,7 +215,8 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
    the track. The rows mirror in Hebrew, but time on the track runs left to right (app.js uses
    `left`), as on the Trends charts. Naps in the chart violet, nights in the chart grey (the same variables as Trends,
    so night mode turns them red and amber). */
-.today-bars { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) 4.6em; column-gap: 10px; padding: 0 8px 10px; }
+.today-bars { padding: 0 8px 10px; container: today-bars / inline-size; }
+.today-bars-grid { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) 4.6em; column-gap: 10px; }
 .bar-ticks-row, .bar-row { display: contents; }
 .bar-ticks { position: relative; height: 1.2em; font-size: .75rem; color: var(--muted); }
 .bar-ticks span { position: absolute; top: 0; transform: translateX(-50%); }
@@ -230,10 +231,32 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
   grid-column: 1 / -1; margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--line);
   font-size: .875rem; color: var(--text);
 }
+/* Large text (#356): the phone's text setting at 150% (Chrome lays a 360 px phone out at
+   240 px, or the root font grows). Beside the names the bars shrank to 15-60 px and their hour
+   marks ran together. When the box is narrower than 16 times its font (both ways of large text;
+   a 320 px phone at normal size is 17), each name and note go on a line above their bar, which
+   then takes the whole width:  Today ... no naps / 07 13 19 01 07 / [bar] / Yesterday / [bar].
+   The rule the tests pin: no two hour marks overlap (tests/e2e/test_today_large_text.py). */
+@container today-bars (width < 16em) {
+  .today-bars-grid { grid-template-columns: minmax(0, 1fr) auto; }
+  .bar-ticks-row > span:not(.bar-ticks) { display: none; }
+  .bar-name, .bar-note { min-height: 0; padding-top: 4px; }
+  .bar-name { grid-column: 1; }
+  .bar-note { grid-column: 2; }
+  .bar-ticks, .bar-track { grid-column: 1 / -1; }
+  .bar-row:not(.bar-row-past) > .bar-name, .bar-row:not(.bar-row-past) > .bar-note { grid-row: 1; }
+  .bar-ticks { grid-row: 2; }
+  #bar-today { grid-row: 3; margin: 2px 0 6px; }
+  .bar-row-past > .bar-name, .bar-row-past > .bar-note { grid-row: 4; }
+  #bar-yesterday { grid-row: 5; margin: 6px 0 4px; }
+  .yesterday-line { grid-row: 6; }
+}
 
 /* The big button (#311): full width, 112 px, 28 px corners. Filled violet "Start sleep" while
    awake; outlined violet "Wake up" while asleep. */
-.big-wrap { display: grid; gap: 6px; padding: 0 8px; }
+/* minmax(0, 1fr): the column is the screen's width, never the links' (with large text their
+   one-line width pushed the button past the screen's edge, #356). */
+.big-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 0 8px; }
 .big-btn {
   width: 100%; height: 112px; border-radius: 28px; border: 2px solid var(--accent);
   display: flex; align-items: center; justify-content: center; gap: 14px;
@@ -245,8 +268,10 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .big-btn.sleeping { background: transparent; color: var(--accent); }
 .big-text { font-size: 1.6rem; font-weight: 500; }
 .big-icon { display: inline-flex; line-height: 0; }
-/* The two links under it: one at each end of the line. */
-.big-links { display: flex; justify-content: space-between; column-gap: 12px; }
+/* The two links under it: one at each end of the line. When both don't fit on one line (large
+   text, #356), the second goes on its own line under the first; at normal size they always fit
+   (tests/e2e/test_today.py), so the button doesn't move there (#108). */
+.big-links { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; }
 /* One line each, also at 320 px and in Hebrew: a link that wraps while its text loads makes
    the big button jump on a baby switch (#108), so the text shrinks a little on narrow phones. */
 .earlier-link { font-size: clamp(.8rem, 4.1vw, .95rem); white-space: nowrap; text-align: start; }
@@ -342,7 +367,9 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
    (the safe area under it). Shown only on those screens (show() in app.js adds body.has-tabs),
    which then leave room for it, so their last line never hides under it. A sheet (top layer)
    and the keyboard cover it; the toast is at the top, above it. Five equal tabs at 320 px are
-   about 60 px each: labels stay one line, cut with "…" if a translation is ever too long. */
+   about 60 px each: labels stay one line, cut with "…" if a translation is ever too long.
+   With large text (#356: 45 px tabs at 240 px, or a 150% root font) the label shrinks with the
+   screen's width (5vw: "Trends" fits a fifth of it); at normal size .95rem is the smaller. */
 .tabbar {
   position: fixed; bottom: 0; left: 0; right: 0; z-index: 10;
   display: flex; padding: 0 8px; padding-bottom: env(safe-area-inset-bottom);
@@ -351,7 +378,7 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .tabbar button {
   flex: 1 1 0; min-width: 0; min-height: 52px; padding: 0 2px;
   background: none; border: 0; border-top: 2px solid transparent;
-  color: var(--muted); font-size: .95rem;
+  color: var(--muted); font-size: min(.95rem, 5vw);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .tabbar button[aria-current="page"] { border-top-color: var(--accent); color: var(--text); font-weight: 600; }
@@ -470,12 +497,11 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
   border: 0; border-top: 1px solid var(--line); border-radius: 28px 28px 0 0;
   padding: 22px 20px var(--sheet-pad-b);
   width: 100%; max-width: 520px; margin: auto auto 0; background: var(--surface-2); color: var(--text);
+  max-height: 92dvh; overflow-y: auto;
 }
 .sheet::backdrop { background: rgba(0,0,0,.6); }
-.sheet { max-height: 92dvh; overflow-y: auto; }
 .sheet form { display: grid; gap: 16px; }
 .sheet h3 { margin: 0; font-size: 1.4rem; font-weight: 300; line-height: 1.25; overflow-wrap: anywhere; }
-.sheet-body { display: grid; gap: 14px; }
 .sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 /* The sheet's (or Add several's) top line: ✕ at the start, the title, links at the end. */
 .sheet-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -518,6 +544,8 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
    "consultant" tag, the time, and Delete on my own; the text under them. */
 .thread { display: grid; max-height: 45dvh; overflow-y: auto; }
 .thread .empty-thread { color: var(--muted); font-size: .9rem; margin: 4px 0; }
+/* A long thread was cut to its newest comments (#232): one quiet line above the first one. */
+.thread .thread-cut { color: var(--muted); font-size: .8rem; text-align: center; margin: 4px 0 8px; }
 .bubble { border-top: 1px solid var(--line); padding: 10px 0 12px; min-width: 0; }
 .bubble .who { font-size: .8rem; color: var(--muted); display: flex; flex-wrap: wrap; column-gap: 8px; align-items: center; }
 .bubble .who > span:first-child { color: var(--text); font-weight: 600; font-size: .95rem; }
@@ -538,13 +566,16 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
   position: sticky; bottom: calc(-1 * var(--sheet-pad-b)); z-index: 1; display: grid; gap: 6px;
   background: var(--surface-2); border-top: 1px solid var(--line);
   padding: 10px 0 var(--sheet-pad-b); margin-bottom: calc(-1 * var(--sheet-pad-b));
+  /* One column that may shrink below the comment box's own width (a textarea is about 20
+     characters wide): without it the box and Send pushed the sheet wider than a 320 px screen,
+     and it scrolled sideways (QA on #341; the same fix as .sheet-body, #49). */
+  grid-template-columns: minmax(0, 1fr);
 }
-/* One column that may shrink below the comment box's own width (a textarea is about 20
-   characters wide): without it the box and Send pushed the sheet wider than a 320 px screen,
-   and it scrolled sideways (QA on #341; the same fix as .sheet-body, #49). */
-.sheet-foot { grid-template-columns: minmax(0, 1fr); }
 .sheet-foot .error:empty { display: none; }
 .btn-send { flex: none; width: 52px; height: 52px; min-height: 52px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; }
+/* Disabled while the chat's history loads or an answer is on its way, or while a comment is
+   sent: shown like the big button, so a tap that does nothing doesn't look active (#164). */
+.btn-send[disabled] { opacity: .6; }
 html[dir="rtl"] .btn-send svg { transform: scaleX(-1); }
 html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow points to the start side */
 /* "n new comments" on the main screen and in the log header (#20). */
@@ -565,7 +596,7 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
    the sheet wider than the screen at 320-360 px; in Hebrew the extra width went off the left edge
    and cut the Send / Edit / Close buttons (#49). The sheet column may now shrink below that
    (minmax(0, 1fr)), and so may the textarea inside the row (min-width: 0). */
-.sheet-body { grid-template-columns: minmax(0, 1fr); }
+.sheet-body { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 .comment-form textarea { flex: 1; min-width: 0; resize: none; min-height: 52px; border-radius: 26px; padding: 14px 18px; }
 /* One-line chat box: keep the hint on one line (cut with "…" if a translation is too long)
    instead of wrapping to a half-hidden second line (#49). */
@@ -592,10 +623,12 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 }
 .people-group, #pending-wrap .people-label { text-transform: uppercase; }
 .member-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
-.member-list li { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 7px 0; border-top: 1px solid var(--line); }
-/* At 320-360 px the name and email keep at least 12rem; when the buttons don't fit beside
-   them they wrap onto their own line, at the end (#49). */
-.member-list li { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
+.member-list li {
+  display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 7px 0; border-top: 1px solid var(--line);
+  /* At 320-360 px the name and email keep at least 12rem; when the buttons don't fit beside
+     them they wrap onto their own line, at the end (#49). */
+  flex-wrap: wrap; justify-content: flex-end; row-gap: 6px;
+}
 .member-list .who { flex: 1 1 12rem; display: grid; gap: 0; min-width: 0; line-height: 1.3; }
 /* Names and long addresses break anywhere rather than widen the sheet. */
 .member-list .who span { overflow-wrap: anywhere; }
@@ -630,6 +663,12 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 .invite-form .sheet-actions .grow { flex: 1 1 auto; }
 #invite-result { margin: 0; }
 #invite-result .act { margin-top: 2px; }
+/* Baby details (#455): the questions on "Add a baby" under a small legend, and the same
+   fields in the "About {baby}" sheet, Cancel next to Save (both may shrink and wrap). */
+.details-fields { display: grid; gap: 10px; min-width: 0; }
+.details-fields legend { padding: 0; margin-bottom: 4px; font-size: .9rem; color: var(--muted); }
+#details-dialog .sheet-actions button { flex: 0 1 auto; min-width: 0; white-space: normal; }
+#details-dialog .sheet-actions .grow { flex: 1 1 auto; }
 /* Change date: End now, Cancel and Save in one row; each shrinks and wraps "Tap to confirm". */
 .sheet-actions.until-actions { align-items: stretch; }
 .sheet-actions.until-actions button { flex: 1 1 auto; min-width: 0; white-space: normal; padding-inline: 12px; }
@@ -841,6 +880,11 @@ body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-
 .bulk-row.has-problem, .bulk-row.has-warning { border-inline-start: 3px solid var(--danger); padding-inline-start: 10px; }
 .bulk-row.has-warning { border-inline-start-color: var(--warn); }
 .bulk-warning { margin: 0; color: var(--warn); font-size: .9rem; }
+/* "Nothing was saved yet. A sleep looks very long…" under the buttons is a question, not an
+   error: amber like the row it points at (#164). A real problem stays red. */
+#bulk-error.is-warning { color: var(--warn); }
+/* The Add / Edit sheet's "Is this right?" before a sleep over 16 h (#236): amber too. */
+#manual-error.is-warning { color: var(--warn); }
 .bulk-row-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .bulk-num { font-weight: 600; flex: 1; }
 .bulk-status { font-size: .85rem; border-radius: 999px; padding: 3px 10px; background: var(--surface-2); }
@@ -880,11 +924,13 @@ body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-
   border-radius: 0; padding: 0 4px; color: var(--muted); font-size: .95rem;
 }
 .trends-tabs button[aria-pressed="true"] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
-/* The headline: this week vs last week in one large line and a small one under it. */
+/* The headline: this week vs last week in one large line and a small one under it, with a
+   small muted label above saying what it's compared with (#355). */
 .trends-headline { margin: 18px 0 4px; min-width: 0; }
 .trends-headline p { margin: 0; overflow-wrap: anywhere; }
 .headline-big { font-size: 1.35rem; font-weight: 300; line-height: 1.3; }
 .trends-headline .headline-small { margin-top: 6px; color: var(--muted); font-size: .95rem; }
+.trends-headline .headline-label { margin-bottom: 4px; color: var(--muted); font-size: .85rem; }
 /* Median / mean: a small two-way switch at the line's end; each half a finger's height. */
 .trends-switch {
   align-self: flex-end; display: inline-flex; margin: 10px 0 0; padding: 2px; gap: 2px;

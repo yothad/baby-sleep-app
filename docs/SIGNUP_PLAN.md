@@ -12,7 +12,7 @@
 | Members per baby | Max **2 parents** and **1 active consultant** at a time. |
 | Consultant end date | Required when a consultant is added or invited (default: 8 weeks from today). **Parents and the consultant** can both change it. Parents can also **end access now**. After the date the consultant can't see the family's data, but the family stays in their client list as "Access ended". |
 | Who can invite whom | Parent → partner (parent) or consultant. Consultant → parents of a family they work with. |
-| Invites | Email with a single-use link, valid **14 days**. The inviter can also copy the link (handy for WhatsApp later). Whoever is logged in when opening the link accepts it, even if the account's email differs from the invite (the token is the proof). |
+| Invites | Email with a single-use link, valid **14 days**. The inviter can also copy the link (handy for WhatsApp later). Only an account signed in with the invited email can accept it (#478, Yotam's decision on 25 Dec 2026): another email is refused with a message saying which email to log in with. Before #478, whoever was logged in accepted it (the token was the proof). |
 | Comments | Every member (parents and consultant) can comment **on a sleep** or in the baby's **general notes**. Authors can delete their own comments. A consultant whose access ended can't read or write. |
 | Data ownership | Parents always keep all data. Removing or expiring a consultant never deletes anything. |
 | Billing | Not built. Consultants are a first-class account type, so a future plan or subscription attaches to them. |
@@ -34,7 +34,7 @@ Family screen → **Invite consultant** (email + end date) → consultant opens 
 
 ## Data model changes (migration 0003)
 
-- `users`: `auth_id` (Supabase user id, unique), `account_type` (`parent` | `consultant`); `password_hash` becomes optional (legacy, unused).
+- `users`: `auth_id` (Supabase user id, unique), `account_type` (`parent` | `consultant`). The old `password_hash` column became optional here and was dropped later (#132).
 - `babies`: `created_by_id`.
 - `baby_members`: `access_until` (consultants only), `added_by_id`.
 - `invitations` (new): baby, email, role, `token_hash` (SHA-256; the raw token only goes into the link), `access_until`, `invited_by_id`, `expires_at`, `accepted_at`, `accepted_by_id`, `revoked_at`.

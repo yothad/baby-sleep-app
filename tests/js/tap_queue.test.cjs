@@ -117,6 +117,25 @@ test("the status on screen: the last waiting tap for the baby decides SLEEP / WA
   assert.deepEqual(mod.projectStatus(sleeping, [tap()]), sleeping);
 });
 
+test("after a sync that dropped a tap of this baby, nothing of the dropped tap stays on screen (#263)", () => {
+  const sleep = tap(); // SLEEP at 01:12
+  const wake = tap({ isSleeping: true, at: "2026-12-07T02:00:00.000Z" }); // WAKE UP at 02:00
+  const fromDropped = mod.projectStatus(null, [sleep]); // "Asleep since 01:12", from the waiting SLEEP
+  // The SLEEP was refused: no status is known any more (the caller shows "Couldn't load").
+  assert.equal(mod.statusAfterSync(fromDropped, "baby-a", { sent: [], dropped: [{ item: sleep, kind: "access" }] }), null);
+  // A dropped WAKE UP: no "Awake since 02:00" either.
+  const awakeFromDropped = mod.projectStatus(null, [sleep, wake]);
+  assert.equal(mod.statusAfterSync(awakeFromDropped, "baby-a", { sent: [], dropped: [{ item: wake, kind: "otherSleep" }] }), null);
+  // A tap saved in the same sync still shows: the SLEEP saved, its WAKE UP refused.
+  const saved = mod.statusAfterSync(awakeFromDropped, "baby-a", { sent: [sleep], dropped: [{ item: wake, kind: "refused" }] });
+  assert.equal(saved.is_sleeping, true);
+  assert.equal(saved.current.start_at, sleep.at);
+  // Nothing of this baby dropped (only another baby's, or nothing at all): the status as it was.
+  const other = tap({ babyId: "baby-b" });
+  assert.equal(mod.statusAfterSync(fromDropped, "baby-a", { sent: [], dropped: [{ item: other, kind: "access" }] }), fromDropped);
+  assert.equal(mod.statusAfterSync(fromDropped, "baby-a", { sent: [sleep], dropped: [] }), fromDropped);
+});
+
 test("sync sends the items in order, removes each one sent, and counts what is left", async () => {
   const q = new mod.TapQueue(memoryStore());
   q.add(tap());
@@ -327,4 +346,49 @@ test("broken dropped-taps storage is ignored, and a phone that stores nothing do
   const none = new mod.DroppedTaps(memoryStore({ broken: true }));
   none.add(dropped().item, "refused");
   assert.deepEqual(none.forBaby("u1", "baby-a"), []);
+});
+
+// ---------- Log out anyway: one person's taps forgotten on this phone (#261) ----------
+
+test("forgetUser removes one person's waiting taps, for every baby, and nothing else", () => {
+  const store = memoryStore();
+  const q = new mod.TapQueue(store);
+  q.add(tap());
+  q.add(tap({ userId: "u2", at: "2026-12-07T01:15:00.000Z" }));
+  q.add(tap({ babyId: "baby-b", isSleeping: true, at: "2026-12-07T01:20:00.000Z" }));
+  q.add(tap({ userId: "u2", babyId: "baby-b", isSleeping: true, at: "2026-12-07T01:30:00.000Z" }));
+  const theirs = JSON.stringify(JSON.parse(store.data[mod.TAP_QUEUE_KEY]).filter((i) => i.userId === "u2"));
+  q.forgetUser("u1");
+  assert.deepEqual(q.forUser("u1"), [], "every baby's waiting taps of that person");
+  assert.equal(store.data[mod.TAP_QUEUE_KEY], theirs, "the other person's items, byte for byte");
+  q.forgetUser("u2");
+  assert.ok(!(mod.TAP_QUEUE_KEY in store.data), "an empty queue leaves no key behind");
+});
+
+test("forgetUser also removes that person's entries this version can't read", () => {
+  const store = memoryStore();
+  const foreign = { userId: "u2", note: "from a later version" };
+  store.set(mod.TAP_QUEUE_KEY, JSON.stringify([{ userId: "u1", babyId: "baby-a", at: "bad" }, foreign, 7]));
+  new mod.TapQueue(store).forgetUser("u1");
+  assert.equal(store.data[mod.TAP_QUEUE_KEY], JSON.stringify([foreign, 7]), "nothing of u1's stays; the rest as it was");
+});
+
+test("DroppedTaps.forgetUser clears one person's not-saved list, for every baby", () => {
+  const store = memoryStore();
+  const d = new mod.DroppedTaps(store);
+  d.add(dropped().item, "refused");
+  d.add(dropped({ babyId: "baby-b" }).item, "access");
+  d.add(dropped({ userId: "u2" }).item, "future");
+  const theirs = JSON.stringify(JSON.parse(store.data[mod.DROPPED_TAPS_KEY]).filter((x) => x.userId === "u2"));
+  d.forgetUser("u1");
+  assert.deepEqual([...d.forBaby("u1", "baby-a"), ...d.forBaby("u1", "baby-b")], []);
+  assert.equal(store.data[mod.DROPPED_TAPS_KEY], theirs, "the other person's list, byte for byte");
+  d.forgetUser("u2");
+  assert.ok(!(mod.DROPPED_TAPS_KEY in store.data));
+});
+
+test("forgetUser with nothing stored, or on a phone that stores nothing, doesn't throw", () => {
+  new mod.TapQueue(memoryStore()).forgetUser("u1");
+  new mod.DroppedTaps(memoryStore()).forgetUser("u1");
+  new mod.TapQueue(memoryStore({ broken: true })).forgetUser("u1");
 });

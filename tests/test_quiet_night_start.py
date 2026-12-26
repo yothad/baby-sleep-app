@@ -17,9 +17,9 @@ import re
 
 import pytest
 
-from tests.test_night_mode import STATIC
+from tests.helpers import STATIC, static_text
 
-HTML = (STATIC / "index.html").read_text("utf-8")
+HTML = static_text("index.html")
 EN = json.loads((STATIC / "locales" / "en.json").read_text("utf-8"))
 HE = json.loads((STATIC / "locales" / "he.json").read_text("utf-8"))
 
@@ -177,7 +177,7 @@ def test_the_language_switch_is_at_the_bottom_of_sign_in() -> None:
 def test_the_first_day_line_is_under_no_sleep_yet() -> None:
     line = re.search(r'<p [^>]*id="status-first"[^>]*>', HTML)
     assert line and 'data-i18n="main.firstDay"' in line.group(0) and "hidden" in line.group(0)
-    app = (STATIC / "app.js").read_text("utf-8")
+    app = static_text("app.js")
     assert re.search(r'\$\("status-first"\)\.hidden = Boolean\(since\)', app)
 
 
@@ -194,7 +194,7 @@ def test_the_first_day_line_has_no_he_or_she() -> None:
 
 def test_start_screen_rules_use_only_variables() -> None:
     """The new rules (between the "start screens" markers) name no colour of their own."""
-    css = (STATIC / "styles.css").read_text("utf-8")
+    css = static_text("styles.css")
     start = css.index("/* ---------- start screens (#317)")
     end = css.index("/* ---------- end of start screens")
     block = re.sub(r"/\*.*?\*/", "", css[start:end], flags=re.S)  # "#317" in a comment
@@ -211,5 +211,5 @@ def test_hebrew_says_baby_the_screens_way(key: str) -> None:
 
 def test_a_gap_between_the_status_line_and_try_again() -> None:
     """Offline: "Still can't connect" doesn't touch "Try again" (QA on #346)."""
-    css = (STATIC / "styles.css").read_text("utf-8")
+    css = static_text("styles.css")
     assert re.search(r"#offline-status\s*\{[^}]*margin-top:\s*1[2-9]px", css)

@@ -17,13 +17,7 @@ const vm = require("node:vm");
 
 const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
 
-/** Source of a top-level `function name` / `async function name` in app.js. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
+const { topLevel, constLine: tunedLine } = require("./helpers.cjs");
 function constLine(name) {
   const m = new RegExp(`^const ${name} = .*;(?: //.*)?$`, "m").exec(APP_JS);
   assert.ok(m, `const ${name} not found in app.js`);
@@ -32,7 +26,8 @@ function constLine(name) {
 
 const CODE = [
   constLine("latestRequest"),
-  ...["DASH_DAYS", "DASH_MIN_COMPLETE", "dashCenter", "trends"].map(constLine),
+  ...["DASH_DAYS", "DASH_MIN_COMPLETE"].map(tunedLine), // in tuning.js since #152
+  ...["dashCenter", "trends"].map(constLine),
   ...["startRequest", "renderDashboard", "fillDashboard", "redrawCard", "forgetCard", "releaseCardSpace",
     "syncCenterSwitch", "markPressed"].map(topLevel),
   "globalThis.app = { renderDashboard, redrawCard, forgetCard, trends };",

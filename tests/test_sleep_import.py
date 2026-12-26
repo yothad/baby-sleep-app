@@ -19,8 +19,10 @@ The rules under test:
 Synthetic babies only.
 """
 
+import asyncio
 import csv
 import io
+import json
 import time
 import tracemalloc
 import uuid
@@ -36,11 +38,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep import tuning
+from baby_sleep.main import create_app
 from baby_sleep.models import Baby, BabyMember, EndReason, SleepSession, SleepSource, User
 from baby_sleep.schemas import BULK_MAX_ROWS
 from baby_sleep.services import sleep_bulk, sleep_import
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
 from tests.conftest import ClockAt, World, assert_stats_match_recompute, today_at
+from tests.helpers import served_api_routes
 from tests.test_export import one_sleep_of_each_ending
 
 IL = ZoneInfo("Asia/Jerusalem")  # the synthetic baby's time zone (the default)
@@ -576,6 +580,121 @@ def test_an_exported_file_uploads_back_as_duplicates(
         assert r.status_code == 200, (name, r.text)
         assert [x["status"] for x in r.json()["rows"]] == ["duplicate", "duplicate"], name
     assert _count(db_session_factory, world.baby_id) == 2
+
+
+def _log_within_a_minute(client: TestClient, world: World, start: datetime, end: datetime) -> None:
+    """A SLEEP / WAKE UP double tap left in the log (not undone): both inside one minute."""
+    r = client.post(
+        f"/api/babies/{world.baby_id}/sleep",
+        json={"start_at": start.isoformat(), "end_at": end.isoformat()},
+        headers=world.mom,
+    )
+    assert r.status_code == 201, r.text
+
+
+def test_an_exported_csv_with_a_sleep_shorter_than_a_minute_uploads_back(
+    client: TestClient, world: World
+) -> None:
+    """#237 (QA's test): a 20 s sleep is written to the CSV as 10:00 - 10:00. Uploaded back
+    unchanged, it is a duplicate, not a problem that stops the whole file from saving."""
+    start = DAY + timedelta(hours=10, seconds=5)
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=20))
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name="log.csv")
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+
+
+def test_an_exported_csv_with_a_short_sleep_and_a_new_line_saves_the_new_line(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#237: the same file with one line added by the parent: the new line is saved, the short
+    sleep skipped, and no 422 (the save is all or nothing)."""
+    start = DAY + timedelta(hours=10, seconds=5)
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=20))
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    table = list(csv.reader(io.StringIO(exported.content.decode("utf-8-sig"))))
+    header = table[0]
+    new_line = [""] * len(header)
+    new_line[header.index("Fell asleep")] = _at(13)
+    new_line[header.index("Woke up")] = _at(14)
+    r = _upload(client, world, _csv([*table[1:], new_line], header=header), name="log.csv")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert [x["status"] for x in body["rows"]] == ["duplicate", "added"]
+    assert (body["added"], body["skipped"], body["problems"]) == (1, 1, 0)
+    assert _count(db_session_factory, world.baby_id) == 2
+
+
+def test_an_exported_excel_with_a_sleep_under_a_second_uploads_back(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """#237: Excel keeps the seconds, but a sleep under one second (10:00:05.1 - 10:00:05.4)
+    is written 10:00:05 - 10:00:05. Uploaded back it is a duplicate too."""
+    start = DAY + timedelta(hours=10, seconds=5, milliseconds=100)
+    _log_within_a_minute(client, world, start, start + timedelta(milliseconds=300))
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.xlsx", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name="log.xlsx")
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+    r = _upload(client, world, exported.content, name="log.xlsx")
+    assert r.status_code == 201 and r.json()["skipped"] == 1, r.text
+    assert _count(db_session_factory, world.baby_id) == 1
+
+
+@pytest.mark.parametrize(
+    ("start", "seconds", "name"),
+    [
+        # Under a second, from .5 s on: both times round up to 08:00:06, after the logged
+        # sleep woke up (QA, round 2).
+        (datetime(2026, 11, 3, 8, 0, 5, 700_000, tzinfo=UTC), 0.1, "log.xlsx"),
+        # The second 01:30 of the autumn night in Jerusalem: a reading of the line that
+        # ends at 01:30:00, before the logged sleep starts (QA, round 2).
+        (datetime(2026, 10, 24, 23, 30, 5, tzinfo=UTC), 20, "log.csv"),
+    ],
+)
+def test_a_short_sleep_at_the_edge_of_its_minute_uploads_back(
+    client: TestClient, world: World, start: datetime, seconds: float, name: str
+) -> None:
+    """#237: the log search reaches the whole minute of the line, both ends, so the short
+    sleep is found and the exported line is a duplicate, not end_before_start."""
+    _log_within_a_minute(client, world, start, start + timedelta(seconds=seconds))
+    fmt = name.rsplit(".", 1)[1]
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.{fmt}", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True, name=name)
+    assert r.status_code == 200, r.text
+    assert [row["status"] for row in r.json()["rows"]] == ["duplicate"]
+
+
+@pytest.mark.parametrize(
+    ("logged_at", "line"),
+    [
+        (None, (10, 10)),  # 10:00 - 10:00 with nothing logged at that minute
+        (10, (10, 9)),  # 10:00 - 09:00, whatever is logged
+    ],
+)
+def test_a_line_whose_wake_up_is_not_after_its_start_stays_a_problem(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    logged_at: int | None,
+    line: tuple[int, int],
+) -> None:
+    """#237: only a same-minute line that matches a logged sleep is a duplicate."""
+    if logged_at is not None:
+        start = DAY + timedelta(hours=logged_at, seconds=5)
+        _log_within_a_minute(client, world, start, start + timedelta(seconds=20))
+    before = _count(db_session_factory, world.baby_id)
+    data = _csv([[_at(line[0]), _at(line[1]), ""], [_at(13), _at(14), ""]])
+    preview = _upload(client, world, data, dry_run=True)
+    assert preview.status_code == 200, preview.text
+    rows = preview.json()["rows"]
+    assert [x["status"] for x in rows] == ["problem", "new"]
+    assert _types(rows[0]) == ["end_before_start"]
+    saved = _upload(client, world, data)
+    assert saved.status_code == 422, saved.text
+    assert [p["type"] for p in saved.json()["detail"]] == ["end_before_start"]
+    assert _count(db_session_factory, world.baby_id) == before
 
 
 def _without_last_column(data: bytes, name: str) -> bytes:
@@ -1147,7 +1266,8 @@ def test_semicolons_with_old_mac_line_endings(client: TestClient, world: World) 
 # (text: Excel dates can't go that far back), and year 1 with an offset, which is before year
 # 1 in UTC. Year 1 overflowed (500) before the year check; 1999 was a 500 once the API's
 # check reached the service's own SleepBulkRow (review on #233).
-EARLY_LINES = {
+# Each line as CSV text cells, and as Excel cells (dates or text).
+EARLY_LINES: dict[str, tuple[list[str], list[Any]]] = {
     "1999": (
         ["1999-12-31 21:00", "1999-12-31 22:00"],
         [datetime(1999, 12, 31, 21), datetime(1999, 12, 31, 22)],
@@ -1230,3 +1350,270 @@ def test_a_time_past_year_9999_in_utc_is_a_bad_time(
     assert _types(preview.json()["rows"][0]) == ["bad_time", "bad_time"]
     saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
     assert saved.status_code == 422, saved.text
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [["2026-11-01 01:30", "9999-12-31 18:59", ""]],
+        # Two such lines: the second is merged into the first one's search, a day past it.
+        [
+            ["2026-11-01 01:30", "9999-12-31 18:59", ""],
+            ["2026-11-01 01:40", "2026-11-01 01:50", ""],
+        ],
+    ],
+)
+def test_an_ambiguous_line_ending_in_the_last_minute_utc_can_hold_is_not_a_500(
+    client: TestClient, world: World, signup: Any, lines: list[list[str]]
+) -> None:
+    """The second-01:30 lookup searches a minute past the latest wake-up; at 9999-12-31 23:59
+    UTC there is no minute after it, so the search stops there instead of overflowing (QA on
+    #417). The line is still told as a problem, as on dev."""
+    h = signup("ny-end@x.com")
+    baby = client.post(
+        "/api/babies", headers=h, json={"name": "NY", "timezone": "America/New_York"}
+    )
+    assert baby.status_code == 201, baby.text
+    data = _csv(lines)
+    preview = _upload(client, world, data, dry_run=True, headers=h, baby_id=baby.json()["id"])
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["rows"][0]["problems"], preview.text
+    saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
+    assert saved.status_code == 422, saved.text
+
+
+# ---------- quotes that can't be read (#247) ----------
+# Each file is written out by hand: csv.writer would quote it properly.
+HEADER = "Fell asleep,Woke up,Notes"
+
+
+def _lines_csv(*lines: str, delimiter: str = ",") -> bytes:
+    """A CSV file of these lines as typed, the header first; ``,`` becomes ``delimiter``."""
+    return "\n".join([HEADER, *lines, ""]).replace(",", delimiter).encode()
+
+
+def _assert_bad_quote(r: Any, line: int) -> None:
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == [
+        {
+            "loc": ["file"],
+            "type": "bad_quote",
+            "msg": sleep_import.BAD_QUOTE,
+            "ctx": {"line": line},
+        }
+    ]
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_quote_never_closed_names_its_line(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    delimiter: str,
+    dry_run: bool,
+) -> None:
+    """Before #247 the note took in every line after it, silently: one sleep, a long note."""
+    data = _lines_csv(
+        f'{_at(9)},{_at(10)},"woke twice',
+        f"{_at(13)},{_at(14)},",
+        f"{_at(16)},{_at(17)},",
+        delimiter=delimiter,
+    )
+    r = _upload(client, world, data, dry_run=dry_run)
+    _assert_bad_quote(r, line=2)
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_stray_quote_closed_on_a_later_line_names_where_it_opened(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], dry_run: bool
+) -> None:
+    """Line 3's opening quote closes line 2's stray one, and text follows it: refused."""
+    data = _lines_csv(
+        f'{_at(9)},{_at(10)},"woke twice',
+        f'{_at(13)},{_at(14)},"teething"',
+        f"{_at(16)},{_at(17)},",
+    )
+    _assert_bad_quote(_upload(client, world, data, dry_run=dry_run), line=2)
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_text_right_after_a_closing_quote_is_refused(client: TestClient, world: World) -> None:
+    data = _lines_csv(f"{_at(9)},{_at(10)},fine", f'{_at(13)},{_at(14)},"teething" again')
+    _assert_bad_quote(_upload(client, world, data, dry_run=True), line=3)
+
+
+def test_the_line_of_a_bad_quote_counts_like_the_preview(client: TestClient, world: World) -> None:
+    """A note with a line break is one line of the file, as in the preview's numbers (a
+    spreadsheet's rows), and a blank line counts too: the bad quote is on line 4."""
+    good = _lines_csv(f'{_at(9)},{_at(10)},"two\nlines"', "", f"{_at(13)},{_at(14)},")
+    r = _upload(client, world, good, dry_run=True)
+    assert [x["line"] for x in r.json()["rows"]] == [2, 4]
+    bad = _lines_csv(f'{_at(9)},{_at(10)},"two\nlines"', "", f'{_at(13)},{_at(14)},"oops')
+    _assert_bad_quote(_upload(client, world, bad, dry_run=True), line=4)
+
+
+def test_a_quote_never_closed_in_a_long_file_names_its_line(
+    client: TestClient, world: World
+) -> None:
+    """The csv module gives up on a cell over 128 KB before it reaches the end of the file;
+    with a quote opened, that is the same unclosed quote, not an unreadable file."""
+    data = _lines_csv(f'{_at(9)},{_at(10)},"woke twice', *[f"{_at(13)},{_at(14)},x"] * 3000)
+    assert len(data) < tuning.IMPORT_MAX_BYTES
+    _assert_bad_quote(_upload(client, world, data, dry_run=True), line=2)
+
+
+def test_quotes_the_csv_way_are_still_read(client: TestClient, world: World) -> None:
+    """A quoted note with a line break (notes are a text box), doubled quotes, and a quote in
+    the middle of an unquoted cell are all fine."""
+    data = _lines_csv(
+        f'{_at(9)},{_at(10)},"woke twice\r\nthen slept"',
+        f'{_at(13)},{_at(14)},"say ""hi"""',
+        f'{_at(16)},{_at(17)},slept 5" away',
+    )
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    assert [x["status"] for x in rows] == ["new", "new", "new"]
+    assert [x["notes"] for x in rows] == ["woke twice\r\nthen slept", 'say "hi"', 'slept 5" away']
+
+
+def test_an_export_with_line_breaks_and_quotes_in_notes_uploads_back(
+    client: TestClient, world: World
+) -> None:
+    for hours, note in ((9, "woke twice\nthen slept"), (13, 'say "hi"\n"again"')):
+        start = DAY + timedelta(hours=hours)
+        r = client.post(
+            f"/api/babies/{world.baby_id}/sleep",
+            json={
+                "start_at": start.isoformat(),
+                "end_at": (start + timedelta(hours=1)).isoformat(),
+                "notes": note,
+            },
+            headers=world.mom,
+        )
+        assert r.status_code == 201, r.text
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True)
+    assert r.status_code == 200, r.text
+    assert [x["status"] for x in r.json()["rows"]] == ["duplicate", "duplicate"]
+
+
+# ---------- size: exactly the limit, and refused before the body is read (#247) ----------
+
+
+def _padded(size: int) -> bytes:
+    """A valid CSV of exactly ``size`` bytes: one sleep, then blank lines (skipped)."""
+    data = _lines_csv(f"{_at(9)},{_at(10)},")
+    return data + b"\n" * (size - len(data))
+
+
+def test_a_file_of_exactly_the_limit_is_accepted(client: TestClient, world: World) -> None:
+    r = _upload(client, world, _padded(tuning.IMPORT_MAX_BYTES), dry_run=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1
+    r = _upload(client, world, _padded(tuning.IMPORT_MAX_BYTES + 1), dry_run=True)
+    assert r.status_code == 422
+    assert r.json()["detail"] == [
+        {"loc": ["file"], "type": "too_big", "msg": sleep_import.TOO_BIG, "ctx": None}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content_length", "refused"),
+    [
+        (None, False),  # sent in chunks: today's check after it is received
+        ("", False),
+        ("junk", False),  # the server refuses that itself
+        ("-5", False),
+        ("{limit}", False),  # the early limit: the file's limit plus the wrapping
+        ("{over}", True),
+        ("5000000", True),
+    ],
+)
+def test_the_early_check_reads_only_the_declared_length(
+    content_length: str | None, refused: bool
+) -> None:
+    limit = tuning.IMPORT_MAX_BYTES + tuning.IMPORT_MULTIPART_ALLOWANCE_BYTES
+    if content_length:
+        content_length = content_length.format(limit=limit, over=limit + 1)
+    assert sleep_import.declared_too_big(content_length) is refused
+
+
+def test_the_allowance_fits_a_file_of_the_limit_with_a_long_name(
+    client: TestClient, world: World
+) -> None:
+    """The multipart wrapping of a file of exactly the limit, with a long file name, stays
+    under the early limit, so only the check after reading decides about such a file."""
+    request = client.build_request(
+        "POST",
+        "/import",
+        files={"file": ("x" * 255 + ".csv", _padded(tuning.IMPORT_MAX_BYTES), "text/csv")},
+    )
+    assert not sleep_import.declared_too_big(request.headers["content-length"])
+
+
+def _asgi_post(app: Any, path: str, headers: dict[str, str]) -> tuple[int, Any, int]:
+    """POST ``path`` to ``app`` straight through ASGI with these headers and a body that is
+    never sent: (status, JSON answer, how many times the app asked for the body)."""
+    asked = 0
+    messages: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal asked
+        asked += 1
+        await asyncio.sleep(3600)  # the body never comes: a route that waits for it hangs
+        raise AssertionError("unreachable")
+
+    async def send(message: dict[str, Any]) -> None:
+        messages.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"dry_run=true",
+        "root_path": "",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("127.0.0.1", 1234),
+        "server": ("testserver", 80),
+    }
+    asyncio.run(asyncio.wait_for(app(scope, receive, send), timeout=5))
+    start = next(m for m in messages if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
+    return start["status"], json.loads(body), asked
+
+
+@pytest.mark.parametrize("who", ["mom", "consultant", "stranger", "nobody"])
+def test_an_upload_declared_too_big_is_refused_without_reading_it(
+    client: TestClient, world: World, who: str
+) -> None:
+    """Refused from the Content-Length header alone: the body is never asked for (the fake
+    one never comes, so reading it would hang until the timeout). Before the access check
+    too, so anyone gets "too big"; it says nothing about the baby."""
+    headers = {
+        "content-type": "multipart/form-data; boundary=x",
+        "content-length": "5000000",
+        **({} if who == "nobody" else getattr(world, who)),
+    }
+    status, answer, asked = _asgi_post(
+        client.app, f"/api/babies/{world.baby_id}/sleep/import", headers
+    )
+    assert status == 422
+    assert answer == {
+        "detail": [{"loc": ["file"], "type": "too_big", "msg": sleep_import.TOO_BIG, "ctx": None}]
+    }
+    assert asked == 0
+
+
+def test_only_the_import_route_has_the_early_limit() -> None:
+    from baby_sleep.routers.sleep import ImportSizeLimitRoute  # here: a new name (#247)
+
+    routes = served_api_routes(create_app())
+    limited = [path for path, r in routes if isinstance(r, ImportSizeLimitRoute)]
+    assert limited == ["/api/babies/{baby_id}/sleep/import"]

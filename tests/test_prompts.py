@@ -40,7 +40,13 @@ from baby_sleep.routers.stats import get_now
 from baby_sleep.schemas import GapAnswer
 from baby_sleep.services import auto_stop
 from baby_sleep.services.auto_stop import auto_stop_at, close_overdue
-from baby_sleep.services.prompts import PromptService, forgot_sleep_limit
+from baby_sleep.services.prompts import (
+    ALREADY_ANSWERED,
+    REVIEW_TOO_OLD,
+    TOO_LATE_TO_REOPEN,
+    PromptService,
+    forgot_sleep_limit,
+)
 from baby_sleep.services.sleep import END_IN_FUTURE, OVERLAPS, WAKE_BEFORE_START, SleepError
 from baby_sleep.tuning import (
     FORGOT_SLEEP_AWAKE_LIMITS,
@@ -51,6 +57,8 @@ from baby_sleep.tuning import (
     STILL_ASLEEP_WINDOW_MIN,
 )
 from tests.conftest import World, assert_stats_match_recompute
+from tests.helpers import born_months_before
+from tests.helpers import sleep_row as _row
 
 TZ = ZoneInfo("Asia/Jerusalem")
 H = timedelta(hours=1)
@@ -63,12 +71,6 @@ D = datetime.now(TZ).date() - timedelta(days=4)
 def at(d: date, hh: int, mm: int = 0) -> datetime:
     """``hh:mm`` on day ``d`` in Israel, as UTC."""
     return datetime.combine(d, time(hh, mm), tzinfo=TZ).astimezone(UTC)
-
-
-def born_months_before(d: date, months: int) -> datetime:
-    """A birth date that makes a baby exactly ``months`` (completed) old on ``d``."""
-    y, m = divmod(d.year * 12 + d.month - 1 - months, 12)
-    return datetime(y, m + 1, min(d.day, 28), tzinfo=UTC)
 
 
 # ---------- the service, with the clock pinned ----------
@@ -475,13 +477,6 @@ def _review(client: TestClient, world: World, who: dict[str, str]) -> dict[str, 
     return p if p is not None and p["kind"] == "review_auto_stop" else None
 
 
-def _row(factory: sessionmaker[Session], sid: str) -> SleepSession:
-    with factory() as s:
-        row = s.get(SleepSession, uuid.UUID(sid))
-        assert row is not None
-        return row
-
-
 Clock = Callable[[datetime], None]
 
 
@@ -575,6 +570,7 @@ def test_thats_right_resolves_it_for_both_parents(
 ) -> None:
     _review(client, world, world.mom)
     end = _row(db_session_factory, stopped_nap).end_at
+    assert end is not None  # the nap was stopped automatically
     body = {"sleep_id": stopped_nap, "answer": "right"}
     r = client.post(f"{_base(world)}/prompt/review", json=body, headers=world.dad)
     assert r.status_code == 204, r.text
@@ -583,7 +579,7 @@ def test_thats_right_resolves_it_for_both_parents(
     assert (row.end_at, row.end_reason) == (end, EndReason.AUTO_LIMIT)
     assert _review(client, world, world.mom) is None and _review(client, world, world.dad) is None
     # The other parent's late answer: already answered, nothing changes.
-    late = {"sleep_id": stopped_nap, "answer": "woke_at", "woke_at": (end - H).isoformat()}  # type: ignore[operator]
+    late = {"sleep_id": stopped_nap, "answer": "woke_at", "woke_at": (end - H).isoformat()}
     r = client.post(f"{_base(world)}/prompt/review", json=late, headers=world.mom)
     assert r.status_code == 409 and r.json()["detail"] == "This question has already been answered"
     assert _row(db_session_factory, stopped_nap).end_at == end
@@ -665,7 +661,8 @@ def _answer(client: TestClient, world: World, sid: str, answer: str, who: dict[s
     r = client.post(
         f"{_base(world)}/prompt/review", json={"sleep_id": sid, "answer": answer}, headers=who
     )
-    return r.status_code
+    status: int = r.status_code
+    return status
 
 
 def test_still_asleep_reopens_and_stops_again_later(
@@ -790,15 +787,80 @@ def test_still_asleep_only_soon_after_the_stop(
         assert _answer(client, world, stopped_nap, "right", world.mom) == 204
 
 
+def _review_body(sid: str, answer: str) -> dict[str, str]:
+    """A "Was this right?" answer; "woke_at" names a time an hour after the 10:00 start."""
+    body = {"sleep_id": sid, "answer": answer}
+    if answer == "woke_at":
+        body["woke_at"] = at(D, 11).isoformat()
+    return body
+
+
+@pytest.mark.parametrize("answer", ["right", "woke_at", "still_asleep"])
 def test_an_answer_about_a_stop_older_than_the_lookback_is_refused(
-    client: TestClient, world: World, stopped_nap: str, clock: Clock
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    stopped_nap: str,
+    clock: Clock,
+    answer: str,
 ) -> None:
+    """#245: a minute past the lookback, every answer gets its own 409 (text and code), not
+    "already answered", and nothing is saved. Exactly at the lookback it is still taken
+    ("Still asleep" is then refused for its own reason, too long to reopen)."""
     _review(client, world, world.mom)  # stops it at 13:00
     lookback = timedelta(days=REVIEW_AUTO_STOP_LOOKBACK_DAYS)
     clock(STOPPED_AT + lookback + M)
-    assert _answer(client, world, stopped_nap, "right", world.mom) == 409
+    url = f"{_base(world)}/prompt/review"
+    r = client.post(url, json=_review_body(stopped_nap, answer), headers=world.mom)
+    assert r.status_code == 409
+    assert r.json() == {"detail": REVIEW_TOO_OLD, "code": "review_too_old"}
+    row = _row(db_session_factory, stopped_nap)
+    assert (row.end_at, row.end_reason, row.reviewed_at) == (STOPPED_AT, EndReason.AUTO_LIMIT, None)
     clock(STOPPED_AT + lookback)
-    assert _answer(client, world, stopped_nap, "right", world.mom) == 204
+    r = client.post(url, json=_review_body(stopped_nap, answer), headers=world.mom)
+    if answer == "still_asleep":
+        assert r.status_code == 409 and r.json()["detail"] == TOO_LATE_TO_REOPEN
+    else:
+        assert r.status_code == 204, r.text
+
+
+def _answer_first(client: TestClient, world: World, sid: str) -> None:
+    """The other parent's "That's right"."""
+    assert _answer(client, world, sid, "right", world.dad) == 204
+
+
+def _edit_end(client: TestClient, world: World, sid: str) -> None:
+    """The end edited in the log: the stop is no longer automatic."""
+    end = {"end_at": (STOPPED_AT - H).isoformat()}
+    assert client.patch(f"{_base(world)}/{sid}", json=end, headers=world.dad).status_code == 200
+
+
+def _reopen(client: TestClient, world: World, sid: str) -> None:
+    """Reopened by the other parent's "Still asleep" (a plain reopen refuses it, #157)."""
+    assert _answer(client, world, sid, "still_asleep", world.dad) == 204
+
+
+@pytest.mark.parametrize("change", [_answer_first, _edit_end, _reopen])
+@pytest.mark.parametrize("late", [False, True])
+def test_already_answered_wins_over_too_old(
+    client: TestClient,
+    world: World,
+    stopped_nap: str,
+    clock: Clock,
+    change: Callable[[TestClient, World, str], None],
+    late: bool,
+) -> None:
+    """#245: an answered stop, an edited end and a reopened sleep keep "already answered",
+    also past the lookback: that is the true reason, so the phone says "another phone"."""
+    _review(client, world, world.mom)  # stops it at 13:00
+    change(client, world, stopped_nap)
+    if late:
+        clock(STOPPED_AT + timedelta(days=REVIEW_AUTO_STOP_LOOKBACK_DAYS) + M)
+    r = client.post(
+        f"{_base(world)}/prompt/review", json=_review_body(stopped_nap, "right"), headers=world.mom
+    )
+    assert r.status_code == 409
+    assert r.json() == {"detail": ALREADY_ANSWERED}
 
 
 def test_still_asleep_needs_the_newest_sleep(
@@ -970,7 +1032,8 @@ def _skip_night(client: TestClient, world: World, who: dict[str, str]) -> int:
         json={"gap_key": D.isoformat(), "answer": "no"},
         headers=who,
     )
-    return r.status_code
+    status: int = r.status_code
+    return status
 
 
 def test_missing_night_skip_also_answers_the_time_awake(
@@ -1112,11 +1175,11 @@ def test_a_consultants_read_never_closes_a_sleep_through_any_prompt_path(
         calls.append("close")
         return real(db, baby, now)
 
-    auto_stop.close_overdue = spy  # type: ignore[assignment]
+    auto_stop.close_overdue = spy
     try:
         _prompt(client, world, world.consultant)
         assert calls == []
         _prompt(client, world, world.mom)
         assert calls == ["close"]
     finally:
-        auto_stop.close_overdue = real  # type: ignore[assignment]
+        auto_stop.close_overdue = real

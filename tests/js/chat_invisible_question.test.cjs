@@ -15,25 +15,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
-
-/** Source of a top-level `async function name` in app.js, up to the first `}` at the start of a
- * line (as in chat_request_id.test.cjs). */
-function topLevelFunction(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { topLevel: topLevelFunction, constLine } = require("./helpers.cjs");
 
 /** A sandbox with the real onChatSend; `posts` records every message sent to the server. */
 function sandbox() {
@@ -54,6 +38,7 @@ function sandbox() {
     t: (k) => k,
     busy: () => {},
     scrollChatToEnd: () => {},
+    offerChatRetry: () => {}, // the "can't answer" Try again (#294): e2e/test_chat_fallback.py
     newChatRequestId: () => "11111111-2222-4333-8444-555555555555",
     chatBubble: (m) => `<div class="chat-msg ${m.role}">${m.content}</div>`,
     askChat: async (text) => { posts.push(text); return { question: { id: 1 }, answer: { id: 2, role: "assistant", content: "ok" } }; },

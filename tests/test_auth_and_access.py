@@ -75,7 +75,8 @@ def frozen_clock(monkeypatch):
             return datetime.fromtimestamp(now, tz)
 
     monkeypatch.setattr(jwt.api_jwt, "datetime", FrozenDatetime)
-    monkeypatch.setattr(security.time, "time", lambda: float(now))
+    # security.py reads the clock as `time.time()`, so this freezes its clock too.
+    monkeypatch.setattr(time, "time", lambda: float(now))
     return now
 
 
@@ -236,7 +237,7 @@ def test_existing_account_is_linked_by_email(client, db_session_factory):
     """Accounts from before Supabase Auth (or pre-created via the CLI) are claimed by
     signing up with the same email; their babies come along."""
     with db_session_factory() as db:
-        db.add(User(email="old@x.com", display_name="Old Timer", password_hash="legacy"))
+        db.add(User(email="old@x.com", display_name="Old Timer"))
         db.commit()
     auth_id = uuid.uuid4()
     me = client.get("/api/me", headers=auth_headers(auth_id, "OLD@x.com", name="ignored")).json()

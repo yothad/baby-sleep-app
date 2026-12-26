@@ -1,15 +1,19 @@
 """Production hardening: rate limiter, health check, headers, prod settings."""
 
+import warnings
+from typing import Any
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from baby_sleep.config import Settings
+from baby_sleep.db import get_db
 from baby_sleep.main import create_app
 from baby_sleep.services.rate_limit import RateLimiter
 
 PG_URL = "postgresql://u:p@h:5432/db"
-PROD_OK = {
+PROD_OK: dict[str, Any] = {
     "environment": "prod",
     "database_url": PG_URL,
     "supabase_url": "https://abc.supabase.co",
@@ -46,6 +50,71 @@ def test_health_checks_database(client, world):
     r = client.get("/api/health")
     assert r.status_code == 200
     assert r.json()["database"] == "ok"
+
+
+class _DownDatabase:
+    """Stands in for a session whose database doesn't answer."""
+
+    def execute(self, *args, **kwargs):
+        raise ConnectionError("database down")
+
+
+def _database_down(client):
+    """Make every request of this test see an unreachable database."""
+    client.app.dependency_overrides[get_db] = lambda: _DownDatabase()
+
+
+def test_health_database_down_is_503(client):
+    _database_down(client)
+    r = client.get("/api/health")
+    assert r.status_code == 503
+    assert r.json() == {"status": "error", "database": "unreachable"}
+
+
+def test_health_answers_head_like_get(client, world):
+    """#414: uptime monitors often send HEAD; it must not fall through to a 404."""
+    r = client.head("/api/health")
+    assert r.status_code == 200
+    assert r.content == b""
+
+
+def test_health_head_database_down_is_503(client):
+    _database_down(client)
+    r = client.head("/api/health")
+    assert r.status_code == 503
+    assert r.content == b""
+
+
+def test_health_head_still_runs_the_database_query(client):
+    """The query is what keeps Supabase awake, so HEAD must run it too."""
+    calls = []
+
+    class _Counting:
+        def execute(self, *args, **kwargs):
+            calls.append(args)
+
+    client.app.dependency_overrides[get_db] = lambda: _Counting()
+    assert client.head("/api/health").status_code == 200
+    assert len(calls) == 1
+
+
+def test_openapi_has_unique_operation_ids():
+    """#414 review: serving HEAD on the GET route must not give two operations the same
+    id (FastAPI warns, and GET's id would then change from one start to the next)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        schema = create_app().openapi()
+    duplicates = [w for w in caught if "Duplicate Operation ID" in str(w.message)]
+    assert duplicates == []
+    ids = [op["operationId"] for path in schema["paths"].values() for op in path.values()]
+    assert len(ids) == len(set(ids))
+    assert "head" not in schema["paths"]["/api/health"]
+    assert schema["paths"]["/api/health"]["get"]["operationId"] == "health_api_health_get"
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_health_other_methods_are_not_opened(client, method):
+    assert client.request(method, "/api/health").status_code == 405
 
 
 def test_security_headers(client):

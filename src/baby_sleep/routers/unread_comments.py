@@ -7,10 +7,10 @@ only their own read markers, never the baby's data (listed under "Needs your OK"
 The logic is in ``services/unread_comments.py``.
 """
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, status
 
 from baby_sleep.deps import DB, ReadAccess
-from baby_sleep.models import SleepSession
+from baby_sleep.routers.sleep import _get_owned
 from baby_sleep.schemas import CommentsSeen, UnreadCommentsOut
 from baby_sleep.services.unread_comments import UnreadComments
 
@@ -28,9 +28,7 @@ def unread_comments(db: DB, access: ReadAccess) -> UnreadCommentsOut:
 def mark_thread_seen(db: DB, access: ReadAccess, body: CommentsSeen) -> None:
     """The caller opened a thread: one sleep's comments, or the general notes (no sleep)."""
     if body.sleep_session_id is not None:
-        s = db.get(SleepSession, body.sleep_session_id)
-        if s is None or s.baby_id != access.baby.id:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sleep entry not found")
+        _get_owned(db, access.baby.id, body.sleep_session_id)
     UnreadComments(db, access.member).mark_thread_seen(body.sleep_session_id, body.up_to)
 
 

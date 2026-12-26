@@ -91,7 +91,10 @@ test("helpers: window days, clock circles, tick spacing", async () => {
   assert.equal(ticks.at(-1), "2026-12-07"); // the newest day always has its label
   assert.equal(ticks.length, 5); // one a week
   assert.equal(m.tickDates(days30.slice(-7)).length, 7);
-  assert.equal(m.tickDates(days30.slice(-14)).length, 7);
+  const ticks14 = m.tickDates(days30.slice(-14));
+  assert.equal(ticks14.length, 5); // every 3rd day (#220: 7 labels touched at 360 px)
+  assert.equal(ticks14.at(-1), "2026-12-07");
+  assert.deepEqual(ticks14, ["2026-11-25", "2026-11-28", "2026-12-01", "2026-12-04", "2026-12-07"]);
 });
 
 test("no completed night: nothing to draw", async () => {
@@ -273,6 +276,8 @@ test("headline: two ups make the large line; the rest is about the same", async 
   // In the server's order, with its sizes as sent.
   assert.equal(h.big, "night_sleep_min.up(48). wake_time.up(30).");
   assert.equal(h.small, "<trends.headlineRest>.");
+  // The small label above says what the changes are against (#355).
+  assert.equal(h.label, "<trends.headlineCompared>");
 });
 
 test("headline: further changes go on the small line, before 'everything else'", async () => {
@@ -292,6 +297,7 @@ test("headline: one down, the rest the same", async () => {
   ]), HOPTS);
   assert.equal(h.big, "night_sleep_min.down(35).");
   assert.equal(h.small, "<trends.headlineRest>.");
+  assert.equal(h.label, "<trends.headlineCompared>");
 });
 
 test("headline: nothing moved says 'about the same as last week'", async () => {
@@ -299,6 +305,8 @@ test("headline: nothing moved says 'about the same as last week'", async () => {
   const h = buildHeadline(compareWeek([change("bedtime", "same", 3), change("wake_time", "same", 2), change("night_sleep_min", null, null)]), HOPTS);
   assert.equal(h.big, "<trends.headlineSame>");
   assert.equal(h.small, "");
+  // "About the same as last week" already names last week: no label, so it's said once (#355).
+  assert.equal(h.label, "");
 });
 
 test("headline: hidden without enough to compare, or when the request failed", async () => {

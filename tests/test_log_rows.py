@@ -16,36 +16,31 @@ wakings helper ``tests/js/today_bars.test.cjs``.
 * New strings in English and Hebrew, without emoji.
 """
 
-import json
 import re
-from pathlib import Path
 
+from tests.helpers import app_function_block as _function
+from tests.helpers import locale_strings as _strings
+from tests.helpers import static_text
 from tests.test_no_emoji import EMOJI  # the one list of emoji and icon glyphs (#320)
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-NEW_IDS = ("log-weekly", "log-add", "log-more", "log-menu", "log-bulk", "log-import")
+HTML = static_text("index.html")
+APP_JS = static_text("app.js")
+NEW_IDS: tuple[str, ...] = (
+    "log-weekly",
+    "log-add",
+    "log-more",
+    "log-menu",
+    "log-bulk",
+    "log-import",
+)
 NEW_IDS += ("log-excel", "log-csv")
-NEW_KEYS = ("log.menu", "log.import", "log.nap", "log.night")
+NEW_KEYS: tuple[str, ...] = ("log.menu", "log.import", "log.nap", "log.night")
 NEW_KEYS += ("log.comments", "log.comments.one")
-
-
-def _strings(lang: str) -> dict[str, str]:
-    data: dict[str, str] = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
-    return data
 
 
 def _section(view_id: str) -> str:
     start = HTML.index(f'<section id="{view_id}"')
     return HTML[start : HTML.index("</section>", start)]
-
-
-def _function(name: str) -> str:
-    """The source of one top-level function in app.js (up to its closing brace)."""
-    m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", APP_JS, flags=re.S)
-    assert m, name
-    return m.group(0)
 
 
 def test_the_new_ids_exist_once_each_on_the_log() -> None:
@@ -130,6 +125,6 @@ def test_the_new_strings_are_in_both_languages_without_emoji() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 78  # v77 is #312 (the week); this PR is v78 (#313)

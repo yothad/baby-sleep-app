@@ -168,6 +168,10 @@ def get_current_user(
     # the change clashed and the old one was kept: remembered for this request only, so
     # /api/me can tell the person (#289) without looking the clash up a second time.
     request.state.email_not_updated = claims.email if user.email.lower() != claims.email else None
+    # The token's email, verified by Supabase, for the checks that need the person's real inbox
+    # rather than our copy, which can be an old one after such a clash (accepting an
+    # invitation, #478).
+    request.state.token_email = claims.email
     return user
 
 
@@ -182,6 +186,17 @@ def email_not_updated(request: Request, user: CurrentUser) -> str | None:
 
 
 EmailNotUpdated = Annotated[str | None, Depends(email_not_updated)]
+
+
+def token_email(request: Request, user: CurrentUser) -> str:
+    """The caller's email as in their Supabase sign-in token (lowercase): the address Supabase
+    has verified. ``user.email`` is usually the same, but stays the old one after an email
+    change that clashed (#289). Depends on ``CurrentUser``, which sets it."""
+    email: str = request.state.token_email
+    return email
+
+
+TokenEmail = Annotated[str, Depends(token_email)]
 
 
 @dataclass(frozen=True)

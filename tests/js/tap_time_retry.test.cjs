@@ -39,6 +39,16 @@
 //     the limit as the tap's time; both retry and match a lost answer like any tap, also when the
 //     server had already stopped the sleep at the limit; Cancel or a cancel (baby switch,
 //     another screen) sends nothing; a sleep within its limit asks nothing.
+//   - #261: Log out with this person's taps waiting asks first ("N taps ... will be deleted");
+//     Log out anyway deletes only their waiting taps and not-saved list, then signs out; Cancel
+//     and ✕ change nothing; with nothing waiting it logs out at once (and still forgets their
+//     not-saved list); a sync running meanwhile adds nothing back.
+//   - #194: a question about the log (#30) whose answer arrives after a tap on this phone
+//     (saved, or kept offline) or an Undo doesn't open, and isn't counted as shown.
+//   - #253: the big button's toast and the "Earlier…" sheet show a refusal in the app's words
+//     (the four codes as the Add / Edit sheet says them, "already sleeping" / "not sleeping"
+//     by their text); a refusal without a code, a lost connection and a 5xx as before. The
+//     fake server sends the same codes as services/sleep.py.
 // Run by tests/test_tap_time_retry.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -61,35 +71,43 @@ function topLevel(name, kind = "function") {
   const end = /^\}/m.exec(APP_JS.slice(start.index));
   return APP_JS.slice(start.index, start.index + end.index + 1);
 }
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { constLine, constDecl } = require("./helpers.cjs");
 
 const CODE = [
   QUEUE_JS,
   "function hideUnread() {} // the unread-comments badge (#20) has its own test",
   topLevel("ApiError", "class"),
   ...["latestRequest", "STATUS_RETRY_MS", "UNDO_MS", "MISTAP_MINUTES", "TAP_RETRY_MS", "TAP_TIMEOUT_MS",
-    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "when",
-    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "sync"].map(constLine),
+    "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START", "SLEEP_ENDED_MEANWHILE", "TAP_REFUSAL_KEYS", "when",
+    "tapQueue", "droppedTaps", "SYNC_RETRY_MS", "SYNC_RETRY_MAX_MS", "sync",
+    // The questions about the log (#30), for a question that arrives after a tap (#194).
+    "ALREADY_ANSWERED", "promptKey", "promptPath"].map(constLine),
+  constDecl("BULK_PROBLEM_KEYS"),
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
-    "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton",
+    "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
-    "onWhenSubmit", "saveWhen", "endedMeanwhile",
+    "onWhenSubmit", "saveWhen", "endedMeanwhile", "isSleepGone", "closeGoneSleep",
+    // A refusal in the app's words (#253): the Add / Edit sheet's words for its code.
+    "startStopRefusalText", "sleepRefusalText",
     // The offline queue (#26).
     "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap",
-    "renderDroppedTaps", "dismissDroppedTaps"].map((n) => topLevel(n)),
+    "renderDroppedTaps", "dismissDroppedTaps",
+    // A question that arrives after a tap on this phone is dropped (#194).
+    "mainScreenBusy", "checkPrompt", "openGapPrompt", "openReview", "answerReview",
+    // Log out with taps waiting (#261), and the rest of the person it deletes (#363).
+    "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "forgetPerson", "forgetBabyOnPhone", "logOut"].map((n) => topLevel(n)),
+  // "Tell us about {baby}" (#455): its own test.
+  "function checkDetailsPrompt() {}",
+  // Log out and its question's buttons, wired as at the bottom of app.js (#261).
+  ...APP_JS.split("\n").filter((line) => line.startsWith('$("logout-')),
   // The "not saved" notice's Dismiss button, wired as at the bottom of app.js (#231).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("dropped-')),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("overdue-')),
   // The "Earlier…" sheet's Save and Cancel, which the "stopped automatically" question reuses.
   ...APP_JS.split("\n").filter((line) => ['$("when-form")', '$("when-cancel")', '$("when-close")'].some((p) => line.startsWith(p))),
-  "globalThis.app = { ApiError, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue, stopSync, droppedTaps };",
+  "globalThis.app = { ApiError, checkPrompt, onBigButton, refreshStatus, selectBaby, cancelTap, apiFetch, TAP_RETRY_MS, TAP_TIMEOUT_MS, when, syncTaps, sync, tapQueue, stopSync, droppedTaps };",
 ].join("\n");
 
 /** A page element with just what these functions touch, children included (the toast). */
@@ -119,6 +137,7 @@ function element(tag = "div", id = "") {
     open: false,
     showModal() { this.open = true; },
     close() { if (!this.open) return; this.open = false; this.dispatch("close"); },
+    querySelectorAll: () => [], // the "Earlier…" sheet's quick buttons (#30), not clicked here
   };
 }
 
@@ -133,6 +152,8 @@ function fakeServer(clock, ApiError) {
   const sleeps = { "baby-a": [], "baby-b": [] };
   let n = 0;
   // A 409 may carry a fixed code (#112), like the real one's ``code``.
+  // What GET /sleep/prompt answers (#30): set by a test, null for no question.
+  const questions = { prompt: null };
   const refuse = (msg, status = 409, code = null) => { throw Object.assign(new ApiError(msg, status), code ? { code } : {}); };
   const open = (baby) => sleeps[baby].find((s) => !s.end_at);
   const out = (s) => ({ ...s, comment_count: 0, notes: null,
@@ -149,6 +170,7 @@ function fakeServer(clock, ApiError) {
       return { is_sleeping: Boolean(cur), current: cur ? out(cur) : null, last_woke_at: done[0]?.end_at ?? null,
         auto_stop_at: cur?.auto_stop_at ?? null };
     }
+    if (tail === "prompt") return { prompt: questions.prompt };
     if (url.includes("/sleep?")) { // GET /sleep?limit=n: newest first by start
       const limit = Number(new URL(url, "http://x").searchParams.get("limit"));
       return [...list].sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at)).slice(0, limit).map(out);
@@ -157,10 +179,10 @@ function fakeServer(clock, ApiError) {
     const at = body?.at ? new Date(body.at).toISOString().replace("Z", "000+00:00") : null;
     if (tail === "start") {
       if (open(baby)) refuse("Baby is already sleeping");
-      if (at && Date.parse(at) > clock.server) refuse("Start time cannot be in the future");
+      if (at && Date.parse(at) > clock.server) refuse("Start time cannot be in the future", 409, "start_in_future");
       // _check_overlap: an open sleep from here on may not start inside a finished one.
       const start = Date.parse(at ?? now);
-      if (list.some((x) => x.end_at && Date.parse(x.end_at) > start)) refuse("Overlaps an existing sleep entry");
+      if (list.some((x) => x.end_at && Date.parse(x.end_at) > start)) refuse("Overlaps an existing sleep entry", 409, "overlaps_existing");
       const s = { id: `s${++n}`, baby_id: baby, start_at: at ?? now, end_at: null };
       list.push(s);
       return out(s);
@@ -171,9 +193,9 @@ function fakeServer(clock, ApiError) {
       if (!s) refuse("Baby is not sleeping");
       // A waiting WAKE UP names the sleep it saw (Yotam on #231): another open sleep is refused.
       if (body?.sleep_id && body.sleep_id !== s.id) refuse("A different sleep is running now", 409, "different_sleep_open");
-      if (at && Date.parse(at) > clock.server) refuse("Wake-up time cannot be in the future");
+      if (at && Date.parse(at) > clock.server) refuse("Wake-up time cannot be in the future", 409, "end_in_future");
       const end = at ?? now;
-      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start", 409, "end_before_start");
       s.end_at = end;
       // The popup's "At the automatic stop time" says so explicitly (#189); the server still
       // checks the time against the limit.
@@ -183,10 +205,10 @@ function fakeServer(clock, ApiError) {
     if (method === "PATCH") { // the edit (update_session), here only a new end time
       const s = list.find((x) => x.id === tail);
       const end = new Date(body.end_at).toISOString();
-      if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future");
-      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start");
+      if (Date.parse(end) > clock.server) refuse("Wake-up time cannot be in the future", 409, "end_in_future");
+      if (Date.parse(end) <= Date.parse(s.start_at)) refuse("Wake-up time must be after the sleep start", 409, "end_before_start");
       if (list.some((x) => x !== s && x.end_at && Date.parse(x.start_at) < Date.parse(end) && Date.parse(x.end_at) > Date.parse(s.start_at))) {
-        refuse("Overlaps an existing sleep entry");
+        refuse("Overlaps an existing sleep entry", 409, "overlaps_existing");
       }
       s.end_at = end;
       s.end_reason = "manual";
@@ -198,7 +220,7 @@ function fakeServer(clock, ApiError) {
     }
     throw new Error(`unexpected ${method} ${url}`);
   }
-  return { handle, sleeps };
+  return { handle, sleeps, questions };
 }
 
 /** Date whose now() is the phone's clock (clock.phone). */
@@ -226,17 +248,23 @@ function sandbox({ store = null, userId = null } = {}) {
   const ctx = {
     $,
     // No sheet open: toastHome() puts the toast in the body (#151, toast_over_sheet.test.cjs).
-    document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [] },
-    state: { me: { id: userId, babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null },
+    document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [],
+      // checkPrompt's "another sheet is open" (#30): the first open sheet, if any.
+      querySelector: () => Object.values(els).find((e) => e.open) || null },
+    state: { me: { id: userId, babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, tap: null,
+      prompt: null, promptsShown: new Set(), logChanges: 0 },
     // `store`: localStorage for the offline queue (#26). The default keeps nothing, like a
     // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
     store: store ?? { get: () => null, set() {}, del() {} }, fillBabyList() {}, applyTheme() {},
+    // Sign-out's clean-up of the baby details forms (#455): tested in e2e/test_baby_details.py.
+    forgetBabyDetailsForms() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {}, isParent: () => true,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
     // Today's bars (#311) have their own tests (today_bars.test.cjs, e2e/test_today.py).
     loadTodayBars() {}, drawTodayBars() {},
-    fmtTime: (iso) => iso, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`, fmtDay: (iso) => `day(${iso})`,
+    fmtSleepDay: (d) => `sleepDay(${d})`,
+    fmtTime: (iso) => iso, sinceText: (iso) => `since(${iso})`, bigIcon: (name) => `icon:${name}`, fmtDur: (m) => `${m}m`, fmtDay: (iso) => `day(${iso})`,
     // The sheet's picker on the baby's clock (UTC here), to the minute; and back.
     toBabyInput: (d) => new Date(typeof d === "string" ? Date.parse(d) : Number(d)).toISOString().slice(0, 16),
     fromBabyInput: (v) => (v ? Date.parse(`${v}:00Z`) : NaN),
@@ -267,7 +295,9 @@ function sandbox({ store = null, userId = null } = {}) {
       return Promise.reject(Object.assign(new ApiError("common.err.network", 0), { timedOut: true }));
     }
     if (fault === "409x") return Promise.reject(new ApiError("Some other conflict", 409));
-    if (fault?.status) return Promise.reject(new ApiError(fault.message, fault.status)); // a given refusal
+    if (fault?.status) { // a given refusal, with its code if any
+      return Promise.reject(Object.assign(new ApiError(fault.message, fault.status), fault.code ? { code: fault.code } : {}));
+    }
     if (fault === "lost") {
       try { server.handle(method, url, opts.body); } catch { /* the answer is lost either way */ }
       return Promise.reject(new ApiError("common.err.network", 0));
@@ -382,7 +412,8 @@ test("no retry after a 409 (the other parent pressed first) or a 422", async () 
   await s.app.onBigButton(); await s.tick();
   assert.equal(s.posts("/start").length, 1);
   assert.equal(s.retryTimer(), undefined);
-  assert.ok(s.toasts.some((x) => x.msg === "Baby is already sleeping"));
+  assert.ok(s.toasts.some((x) => x.msg === "main.tapAlreadyAsleep"), "in the app's words (#253)");
+  assert.ok(!s.toasts.some((x) => x.msg === "Baby is already sleeping"), "never the server's English");
   assert.ok(!s.toasts.some((x) => x.msg === "main.tapRetrying"));
   assert.equal(s.$("big-text").textContent, "main.wakeUp", "the reloaded status shows the truth");
 
@@ -435,7 +466,7 @@ test("a retry's 409 for a sleep at another time (the other parent) is shown, not
   s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 + 1000), end_at: null });
   await s.fireRetry();
   await press;
-  assert.ok(s.toasts.some((x) => x.msg === "Baby is already sleeping"));
+  assert.ok(s.toasts.some((x) => x.msg === "main.tapAlreadyAsleep"), "in the app's words (#253)");
   assert.notEqual(s.lastToast(), "main.sleepStarted");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
 });
@@ -587,7 +618,7 @@ test("race: WAKE UP didn't land, the other parent stopped and started a new slee
   await s.fireRetry();
   await press;
   assert.equal(s.posts("/stop").length, 2);
-  assert.ok(s.toasts.some((x) => x.msg === "Wake-up time must be after the sleep start"));
+  assert.ok(s.toasts.some((x) => x.msg === "bulk.err.endBeforeStart"), "its code in the app's words (#253)");
   assert.notEqual(s.lastToast(), "main.wokeLogged");
   assert.equal(s.server.sleeps["baby-a"][1].end_at, null, "their sleep is not ended");
 });
@@ -616,7 +647,7 @@ test("race: SLEEP didn't land, the other parent logged a sleep over the tap time
   await s.fireRetry();
   await press;
   assert.equal(s.posts("/start").length, 2);
-  assert.ok(s.toasts.some((x) => x.msg === "Overlaps an existing sleep entry"));
+  assert.ok(s.toasts.some((x) => x.msg === "bulk.err.overlapsLog"), "its code in the app's words (#253)");
   assert.notEqual(s.lastToast(), "main.sleepStarted");
   assert.equal(s.server.sleeps["baby-a"].length, 1);
 });
@@ -629,7 +660,7 @@ test("first send from a slow phone clock: \"before the start\" / \"overlaps\" ar
   s.clock.phone = T0 - 2 * 6e4;
   await s.app.onBigButton(); await s.tick();
   assert.equal(s.posts("/stop").length, 1);
-  assert.equal(s.lastToast(), "Wake-up time must be after the sleep start");
+  assert.equal(s.lastToast(), "bulk.err.endBeforeStart");
   assert.equal(s.server.sleeps["baby-a"][0].end_at, null);
 
   const u = sandbox();
@@ -638,7 +669,7 @@ test("first send from a slow phone clock: \"before the start\" / \"overlaps\" ar
   u.clock.phone = T0 - 2 * 6e4;
   await u.app.onBigButton(); await u.tick();
   assert.equal(u.posts("/start").length, 1);
-  assert.equal(u.lastToast(), "Overlaps an existing sleep entry");
+  assert.equal(u.lastToast(), "bulk.err.overlapsLog");
   assert.equal(u.server.sleeps["baby-a"].length, 1);
 });
 
@@ -1003,7 +1034,8 @@ async function tapAndAsk(s) {
   assert.match(s.$("overdue-question").textContent, /^overdue\.question /);
   const vars = JSON.parse(s.$("overdue-question").textContent.slice("overdue.question ".length));
   assert.equal(vars.time, iso(LIMIT), "the automatic stop time");
-  assert.equal(vars.dur, "dur.hm {\"h\":9,\"m\":\"00\"}", "running 9 h");
+  // fmtDur keeps a duration whole with no-break spaces (#78), here in the fake t()'s text too.
+  assert.equal(vars.dur, "dur.hm\u00a0{\"h\":9,\"m\":\"00\"}", "running 9 h");
   assert.equal(s.$("overdue-limit").textContent, `overdue.endAtLimit {"time":"${iso(LIMIT)}"}`);
   assert.equal(s.posts("/stop").length, 0, "nothing sent before the answer");
   assert.equal(s.$("big-btn").disabled, true);
@@ -1107,7 +1139,7 @@ test("the sheet's Save refused by the server: its message shows, the sheet stays
   s.server.sleeps["baby-a"].push({ id: "later", baby_id: "baby-a", start_at: iso(T0 - 3600e3), end_at: iso(T0 - 1800e3) });
   s.ctx.onWhenSubmit({ preventDefault() {} });
   await s.tick();
-  assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
+  assert.equal(s.$("when-error").textContent, "bulk.err.overlapsLog", "in the app's words (#253)");
   assert.equal(s.$("when-dialog").open, true);
   assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
 });
@@ -1834,4 +1866,311 @@ test("queue (a): another person signed in on the phone doesn't see the first one
   s.ctx.state.me = { id: "u2", babies: BABIES };
   await s.app.refreshStatus(); await s.tick();
   assert.equal(s.$("dropped-taps").hidden, true);
+});
+
+// ---------------- Log out with taps waiting (#261) ----------------
+
+/** u1 on the main screen with a SLEEP waiting for baby A and a WAKE UP for baby B, one
+ *  not-saved tap; u2 (the other parent, signed out) with a waiting tap and a not-saved tap of
+ *  their own on the same phone. ``s.signOuts`` counts what Log out asked Supabase for; like the
+ *  real SIGNED_OUT handler, a sign-out forgets who was signed in. */
+async function logOutWorld() {
+  const s = await queueOnMain();
+  const q = s.app.tapQueue;
+  q.add({ userId: "u2", babyId: "baby-a", isSleeping: false, at: iso(T0 - 9 * 6e4) });
+  q.add({ userId: "u1", babyId: "baby-a", isSleeping: false, at: iso(T0 - 5 * 6e4) });
+  q.add({ userId: "u1", babyId: "baby-b", isSleeping: true, at: iso(T0 - 4 * 6e4) });
+  s.app.droppedTaps.add({ userId: "u1", babyId: "baby-a", isSleeping: true, at: iso(T0 - 60 * 6e4) }, "refused");
+  s.app.droppedTaps.add({ userId: "u2", babyId: "baby-a", isSleeping: true, at: iso(T0 - 70 * 6e4) }, "access");
+  s.signOuts = 0;
+  s.ctx.state.sb = { auth: { signOut: async () => { s.signOuts += 1; s.ctx.state.me = null; return { error: null }; } } };
+  // u1's other items (#363): the invite they opened, the last baby, and per baby of theirs the
+  // last sleep tags and the hidden invite card; the same for baby-z, which isn't u1's; and the
+  // phone's settings, which are nobody's.
+  Object.assign(s.store.data, { pendingInvite: "tok-u1", babyId: "baby-b",
+    "sleepTags:baby-a": '{"where":"crib","how":null}', "inviteCardDismissed:baby-b": "1",
+    "sleepTags:baby-z": '{"where":"stroller","how":null}', "inviteCardDismissed:baby-z": "1",
+    lang: "en", nightMode: "never", trendsDays: "7", dashCenter: "mean", installHintDismissed: "installed" });
+  s.u1Keys = ["pendingInvite", "babyId", "sleepTags:baby-a", "inviteCardDismissed:baby-b"];
+  s.othersKeys = ["sleepTags:baby-z", "inviteCardDismissed:baby-z", "lang", "nightMode", "trendsDays", "dashCenter", "installHintDismissed"];
+  s.others = () => Object.fromEntries(s.othersKeys.map((k) => [k, s.store.data[k]]));
+  s.othersBefore = s.others();
+  s.$("account-dialog").open = true;
+  const u2 = (key) => JSON.stringify(JSON.parse(s.store.data[key]).filter((x) => x.userId === "u2"));
+  s.u2Before = { queue: u2("tapQueue"), dropped: u2("droppedTaps") };
+  s.u2 = () => ({ queue: s.store.data.tapQueue, dropped: s.store.data.droppedTaps });
+  return s;
+}
+
+test("Log out with taps waiting asks first, counting this person's taps for all their babies", async () => {
+  const s = await logOutWorld();
+  s.$("logout-btn").click(); await s.tick();
+  assert.equal(s.$("account-dialog").open, false, "Account closes");
+  assert.equal(s.$("logout-dialog").open, true, "the question");
+  assert.equal(s.$("logout-waiting").textContent, "logout.waiting 2", "u1's 2 taps, babies A and B; not u2's");
+  assert.equal(s.signOuts, 0, "not signed out yet");
+  assert.equal(s.app.tapQueue.forUser("u1").length, 2, "nothing cleared yet");
+});
+
+for (const button of ["logout-cancel", "logout-close"]) {
+  test(`Log out with taps waiting, then ${button === "logout-cancel" ? "Cancel" : "the ✕"}: still signed in, nothing cleared`, async () => {
+    const s = await logOutWorld();
+    const before = { ...s.store.data };
+    s.$("logout-btn").click(); await s.tick();
+    s.$(button).click(); await s.tick();
+    assert.equal(s.$("logout-dialog").open, false);
+    assert.equal(s.signOuts, 0);
+    assert.equal(s.ctx.state.me?.id, "u1");
+    assert.deepEqual(s.store.data, before, "the phone's storage as it was");
+  });
+}
+
+test("Log out anyway: only this person's waiting taps and not-saved list go, then signed out", async () => {
+  const s = await logOutWorld();
+  s.$("logout-btn").click(); await s.tick();
+  s.$("logout-anyway").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false);
+  assert.equal(s.signOuts, 1);
+  assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), [], "u1's waiting taps, every baby");
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "u1's not-saved list");
+  assert.deepEqual(s.u2(), s.u2Before, "the other parent's items, byte for byte");
+  assert.deepEqual(s.u1Keys.filter((k) => k in s.store.data), [], "the invite opened, the last baby, u1's babies' items (#363)");
+  assert.deepEqual(s.others(), s.othersBefore, "another baby's items and the phone's settings stay");
+  assert.equal(s.ctx.state.loggingOut, false);
+});
+
+test("Log out with nothing waiting: no question, signed out, and the not-saved list goes too", async () => {
+  const s = await logOutWorld();
+  s.app.tapQueue.forgetUser("u1"); // the taps synced; the not-saved notice is still there
+  s.$("logout-btn").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false, "no question");
+  assert.equal(s.signOuts, 1);
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), []);
+  assert.deepEqual(s.u2(), s.u2Before);
+  assert.deepEqual(s.u1Keys.filter((k) => k in s.store.data), [], "#363's items go without the question too");
+  assert.deepEqual(s.others(), s.othersBefore);
+});
+
+test("Log out anyway after a forced sign-out meanwhile: nothing cleared (a forced sign-out keeps the taps)", async () => {
+  const s = await logOutWorld();
+  s.$("logout-btn").click(); await s.tick();
+  s.ctx.state.me = null; // SIGNED_OUT: Supabase refused the session while the question was open
+  const before = { ...s.store.data };
+  s.$("logout-anyway").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false);
+  assert.equal(s.signOuts, 0);
+  assert.deepEqual(s.store.data, before);
+});
+
+test("Log out anyway while a sync is running: the sync adds nothing back", async () => {
+  const s = await logOutWorld();
+  // The sync sends u1's baby-A SLEEP (refused for real: it would join the not-saved list) and
+  // waits for the answer to the baby-B WAKE UP while the parent logs out.
+  s.faults.push({ match: "/sleep/start", kind: { status: 404, message: "Baby not found" } },
+    { match: "/sleep/stop", kind: "hold" });
+  const syncing = s.app.syncTaps(); await s.tick();
+  assert.equal(s.held.length, 1, "the WAKE UP is out");
+  s.$("logout-btn").click(); await s.tick();
+  assert.equal(s.$("logout-waiting").textContent, "logout.waiting 1");
+  s.$("logout-anyway").click(); await s.tick();
+  s.held.shift().release();
+  await syncing; await s.tick();
+  assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), []);
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "the refused SLEEP isn't listed after Log out");
+  assert.deepEqual(s.u2(), s.u2Before);
+});
+
+test("a tap that fails while Log out is running isn't kept under the person logging out", async () => {
+  // Today the Account sheet is only reached through another screen, which cancels the tap
+  // first (show() → cancelTap); this pins keepTap's own guard (review on #361), for the day
+  // Log out is reachable over Today.
+  const s = await queueOnMain();
+  let signedOut;
+  s.ctx.state.sb = { auth: { signOut: () => new Promise((r) => { signedOut = () => { s.ctx.state.me = null; r({ error: null }); }; }) } };
+  s.faults.push({ match: "/sleep/st", kind: "network" }, { match: "/sleep/st", kind: "network" },
+    { match: "/sleep?limit=2", kind: "network" }, { match: "/sleep/status", kind: "network" });
+  const press = s.app.onBigButton();
+  await s.tick();
+  await s.fireRetry();
+  s.$("logout-btn").click(); await s.tick(); // nothing waiting yet: no question, signOut() pending
+  assert.equal(s.$("logout-dialog").open, false);
+  await s.fireCheck(); // the tap's last look fails too, while Log out is running
+  await press; await s.tick();
+  assert.deepEqual(s.queued(), [], "not kept");
+  signedOut(); await s.tick();
+  assert.ok(!("tapQueue" in s.store.data), "nothing of u1's on the phone");
+  assert.equal(s.ctx.state.loggingOut, false);
+});
+
+// ---------------- a question that arrives after a tap on this phone (#194) ----------------
+// The app asks GET /sleep/prompt when the main screen opens (#30). On a slow connection the
+// answer can arrive after the parent has already tapped SLEEP: the server worked the question
+// out before the tap, so it no longer applies, and answering it would end in a misleading
+// "Already answered on another phone". Such an answer is dropped, and not marked as shown, so
+// the next check (next open, or back to the front) asks it again if it still applies.
+
+const FORGOT = { kind: "forgot_sleep", gap_key: "s0", awake_since: iso(T0 - 370 * 6e4),
+  suggested_start: iso(T0 - 205 * 6e4), suggested_end: iso(T0 - 6e4) };
+const NIGHT = { kind: "missing_night", gap_key: "2026-12-06", night_date: "2026-12-06",
+  suggested_start: iso(T0 - 9 * 3600e3), suggested_end: iso(T0 - 3600e3) };
+const REVIEW = { kind: "review_auto_stop", gap_key: "s0", night: false, can_still_asleep: false,
+  sleep: { id: "s0", start_at: iso(T0 - 5 * 3600e3), end_at: iso(T0 - 2 * 3600e3), duration_minutes: 180, end_reason: "auto_limit" } };
+
+/** Start checkPrompt() with the server's answer (`prompt`) held on its way. Returns a function
+ *  that lets the answer arrive and waits for checkPrompt() to finish. */
+async function heldQuestion(s, prompt) {
+  s.server.questions.prompt = prompt;
+  s.faults.push({ match: "/sleep/prompt", kind: "hold" });
+  const asking = s.app.checkPrompt();
+  await s.tick();
+  const i = s.held.findIndex((h) => h.url.endsWith("/sleep/prompt"));
+  assert.ok(i >= 0, "the question's request is on its way");
+  const [request] = s.held.splice(i, 1);
+  return async () => { request.release(); await asking; await s.tick(); };
+}
+const asked = (s, p) => s.ctx.state.promptsShown.has(`baby-a:${p.kind}:${p.gap_key}`);
+
+test("#194: nothing changed while the question was on its way: it opens, as before", async () => {
+  const s = await awakeOnMain();
+  const arrive = await heldQuestion(s, FORGOT);
+  await arrive();
+  assert.equal(s.$("prompt-dialog").open, true);
+  assert.ok(asked(s, FORGOT));
+});
+
+for (const [label, prompt] of [["forgot_sleep", FORGOT], ["missing_night", NIGHT]]) {
+  test(`#194: a SLEEP tap saved while the ${label} question was on its way: the question doesn't open`, async () => {
+    const s = await awakeOnMain();
+    const arrive = await heldQuestion(s, prompt);
+    await s.app.onBigButton(); await s.tick();
+    assert.equal(s.lastToast(), "main.sleepStarted");
+    await arrive();
+    assert.equal(s.$("prompt-dialog").open, false, "no question over 'Asleep since…'");
+    assert.equal(s.$("big-text").textContent, "main.wakeUp");
+    assert.equal(asked(s, prompt), false, "not marked as shown");
+    assert.deepEqual(s.posts("/forgot-sleep").concat(s.posts("/missing-night")), [], "nothing answered");
+    // Not marked as shown: if the server still has it at the next check, it is asked then.
+    await s.app.checkPrompt(); await s.tick();
+    assert.equal(s.$("prompt-dialog").open, true);
+  });
+}
+
+test("#194: a SLEEP tap kept on the phone (offline) while the question was on its way: it doesn't open", async () => {
+  const s = await queueOnMain();
+  const arrive = await heldQuestion(s, FORGOT);
+  s.ctx.navigator.onLine = false;
+  s.faults.push({ match: "/sleep/status", kind: "network" });
+  await s.app.onBigButton(); await s.tick();
+  assert.equal(s.queued().length, 1, "kept on the phone, no server answer");
+  assert.equal(s.posts("/start").length, 0);
+  await arrive();
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(asked(s, FORGOT), false);
+});
+
+test("#194: 'Was this right?' arriving after a tap doesn't open the Earlier sheet over the new state", async () => {
+  const s = await awakeOnMain();
+  const arrive = await heldQuestion(s, REVIEW);
+  await s.app.onBigButton(); await s.tick();
+  await arrive();
+  assert.equal(s.$("when-dialog").open, false);
+  assert.equal(s.ctx.app.when.mode === "review", false, "the sheet wasn't set up for the question");
+  assert.equal(asked(s, REVIEW), false);
+});
+
+test("#194: an Undo while the question was on its way: it doesn't open", async () => {
+  const s = await awakeOnMain();
+  await s.app.onBigButton(); await s.tick();
+  s.clock.phone += 1500; s.clock.server += 1500;
+  await s.app.onBigButton(); await s.tick();
+  const arrive = await heldQuestion(s, FORGOT);
+  s.undoButton().click(); await s.tick();
+  assert.deepEqual(s.server.sleeps["baby-a"], [], "the double tap was undone");
+  await arrive();
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(asked(s, FORGOT), false);
+});
+
+// ---------- #253: refusals in the app's words (the "Earlier…" sheet, the big button's toast) ----------
+
+/** The "Earlier…" sheet open in ``mode`` ("start" / "stop"), as the link opens it. */
+function earlierSheet(s, mode) {
+  Object.assign(s.app.when, { mode, sleep: null, busy: false });
+  s.$("when-dialog").showModal();
+}
+
+test("#253 \"Woke up earlier…\" from a phone whose clock runs fast: the sheet says it in the app's words", async () => {
+  const s = await asleepOnMain();
+  s.clock.phone = T0 + 20 * 6e4; // the issue's steps: the phone runs 20 minutes fast
+  earlierSheet(s, "stop");
+  await s.ctx.saveWhen(iso(s.clock.phone - 5 * 6e4)); await s.tick(); // "5 min ago"
+  assert.equal(s.$("when-error").textContent, "bulk.err.endFuture");
+  assert.equal(s.$("when-dialog").open, true, "the sheet stays open");
+  assert.equal(s.server.sleeps["baby-a"][0].end_at, null, "the sleep keeps running");
+});
+
+test("#253 \"Woke up earlier…\" before the start (the start moved on the other phone): the app's words", async () => {
+  const s = await asleepOnMain();
+  s.server.sleeps["baby-a"][0].start_at = iso(T0 - 5 * 6e4); // the other parent fixed the start
+  earlierSheet(s, "stop");
+  await s.ctx.saveWhen(iso(T0 - 10 * 6e4)); await s.tick();
+  assert.equal(s.$("when-error").textContent, "bulk.err.endBeforeStart");
+  assert.equal(s.server.sleeps["baby-a"][0].end_at, null);
+});
+
+test("#253 \"Fell asleep earlier…\" over a sleep the other parent logged: the app's words", async () => {
+  const s = await awakeOnMain();
+  s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 - 30 * 6e4), end_at: iso(T0 - 10 * 6e4) });
+  earlierSheet(s, "start");
+  await s.ctx.saveWhen(iso(T0 - 20 * 6e4)); await s.tick();
+  assert.equal(s.$("when-error").textContent, "bulk.err.overlapsLog");
+  assert.equal(s.server.sleeps["baby-a"].length, 1, "nothing saved");
+});
+
+test("#253 the sheet after the other parent's SLEEP / WAKE UP: \"already asleep\" / \"not asleep\" in the app's words", async () => {
+  const s = await awakeOnMain();
+  s.server.sleeps["baby-a"].push({ id: "other", baby_id: "baby-a", start_at: iso(T0 - 6e4), end_at: null });
+  earlierSheet(s, "start");
+  await s.ctx.saveWhen(iso(T0 - 20 * 6e4)); await s.tick();
+  assert.equal(s.$("when-error").textContent, "main.tapAlreadyAsleep");
+
+  const u = await asleepOnMain();
+  u.server.sleeps["baby-a"][0].end_at = iso(T0 - 6e4);
+  earlierSheet(u, "stop");
+  await u.ctx.saveWhen(iso(T0 - 2 * 6e4)); await u.tick();
+  assert.equal(u.$("when-error").textContent, "main.tapNotAsleep");
+});
+
+test("#253 the sheet: a refusal without a code, a lost connection and a 5xx show what they showed before", async () => {
+  for (const [kind, shown] of [["409x", "Some other conflict"], ["network", "common.err.network"], ["503", "common.err.server"]]) {
+    const s = await asleepOnMain();
+    earlierSheet(s, "stop");
+    s.faults.push({ match: "/sleep/stop", kind });
+    await s.ctx.saveWhen(iso(T0 - 6e4)); await s.tick();
+    assert.equal(s.$("when-error").textContent, shown, kind);
+  }
+});
+
+test("#253 the big button: \"not sleeping\" on a WAKE UP is \"ended\" (no toast yet); a code without words keeps the server's text", async () => {
+  const s = await asleepOnMain();
+  const { ApiError } = s.app;
+  const notSleeping = vm.runInContext("NOT_SLEEPING", s.ctx);
+  const before = s.toasts.length;
+  assert.equal(s.ctx.refusedTap({ isSleeping: true }, new ApiError(notSleeping, 409)), "ended");
+  assert.equal(s.toasts.length, before, "\"ended meanwhile\" keeps its own message, shown later");
+  // A code the app has no words for: the server's text, as before.
+  const other = Object.assign(new ApiError("A different sleep is running now", 409), { code: "different_sleep_open" });
+  assert.equal(s.ctx.refusedTap({ isSleeping: true }, other), "refused");
+  assert.equal(s.lastToast(), "A different sleep is running now");
+});
+
+test("#253 WAKE UP after the other parent woke the baby, and the status reload fails: \"not asleep\" in the app's words", async () => {
+  const s = await asleepOnMain();
+  s.server.sleeps["baby-a"][0].end_at = iso(T0 - 6e4); // the other parent woke the baby
+  s.faults.push({ match: "/sleep/status", kind: "network" }); // the reload after the refusal fails
+  await s.app.onBigButton();
+  await s.tick();
+  const msgs = s.toasts.map((x) => x.msg);
+  assert.ok(msgs.includes("main.tapNotAsleep"), `in the app's words: ${JSON.stringify(msgs)}`);
+  assert.ok(!msgs.includes(vm.runInContext("NOT_SLEEPING", s.ctx)), "never the server's English");
 });

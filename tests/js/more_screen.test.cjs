@@ -14,33 +14,14 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
-const APP_JS = fs.readFileSync(path.join(STATIC, "app.js"), "utf8");
-const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
-
-/** Source of a top-level `function name` in app.js (as in the other node tests). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
+const { topLevel, t, tn } = require("./helpers.cjs");
 
 const CODE = [
-  ...["escapeHtml", "fillBabyList", "babyAge", "onBabyListClick"].map(topLevel),
+  ...["escapeHtml", "babyRows", "fillBabyList", "babyAge", "onBabyListClick"].map(topLevel),
   "globalThis.app = { fillBabyList, babyAge, onBabyListClick };",
 ].join("\n");
-
-/** English strings with {placeholders}, and tn() picking "<key>.one" for 1, as i18n.js does. */
-function t(key, vars = {}) {
-  const s = EN[key] ?? key;
-  return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
-}
-function tn(key, n, vars = {}) { return t(n === 1 && `${key}.one` in EN ? `${key}.one` : key, vars); }
 
 const BABIES = [
   { id: "baby-a", name: "Synthetic <A>", has_access: true, birth_date: null },

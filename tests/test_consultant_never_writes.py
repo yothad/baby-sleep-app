@@ -11,8 +11,6 @@
 Synthetic babies only.
 """
 
-import importlib
-import pkgutil
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -23,10 +21,11 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from baby_sleep import routers as routers_pkg
 from baby_sleep.deps import write_access
+from baby_sleep.main import create_app
 from baby_sleep.models import SleepSession
 from tests.conftest import ClockAt, World, stats_rows, today_at
+from tests.helpers import served_api_routes
 
 # 14:00 Israel time today, a fixed time of day (#202).
 NOW = today_at(14)
@@ -132,32 +131,26 @@ def test_the_same_writes_work_for_a_parent(
     assert r.status_code < 300 or r.status_code == 409, r.text
 
 
-def _all_routes() -> list[APIRoute]:
-    """Every API route of every router module (the app includes them lazily, so they are
-    read from the routers themselves)."""
-    routes: list[APIRoute] = []
-    for info in pkgutil.iter_modules(routers_pkg.__path__):
-        module = importlib.import_module(f"{routers_pkg.__name__}.{info.name}")
-        router = getattr(module, "router", None)
-        if router is not None:
-            routes += [r for r in router.routes if isinstance(r, APIRoute)]
-    return routes
+def _methods(route: APIRoute) -> set[str]:
+    """The route's HTTP methods (typed as optional, but FastAPI fills them for every route)."""
+    assert route.methods is not None
+    return route.methods
 
 
 def test_every_sleep_write_route_is_for_parents_only() -> None:
     routes = [
-        r
-        for r in _all_routes()
-        if r.path.startswith("/api/babies/{baby_id}/sleep")
-        and r.methods - {"GET", "HEAD", "OPTIONS"}
+        (path, r)
+        for path, r in served_api_routes(create_app())
+        if path.startswith("/api/babies/{baby_id}/sleep")
+        and _methods(r) - {"GET", "HEAD", "OPTIONS"}
     ]
-    checked = {(m, r.path) for r in routes for m in r.methods}
+    checked = {(m, path) for path, r in routes for m in _methods(r)}
     assert {
         ("POST", "/api/babies/{baby_id}/sleep/start"),
         ("POST", "/api/babies/{baby_id}/sleep/bulk"),
         ("PATCH", "/api/babies/{baby_id}/sleep/{sleep_id}"),
         ("DELETE", "/api/babies/{baby_id}/sleep/{sleep_id}"),
     } <= checked
-    for r in routes:
+    for path, r in routes:
         calls = {d.call for d in r.dependant.dependencies}
-        assert write_access in calls, f"{r.methods} {r.path} is not parents-only"
+        assert write_access in calls, f"{r.methods} {path} is not parents-only"

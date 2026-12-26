@@ -42,6 +42,15 @@ function writeList(store, key, list) {
   if (list.length) store.set(key, JSON.stringify(list));
   else store.del?.(key);
 }
+/** Remove every entry of ``userId`` from the list at ``key`` (Log out anyway, #261). Works on
+ *  the raw list, not the valid items: an entry of theirs this version can't read goes too (the
+ *  phone keeps nothing of theirs), and everyone else's entries are written back exactly as
+ *  they were. */
+function forgetUserIn(store, key, userId) {
+  const list = readList(store, key);
+  const rest = list.filter((x) => x?.userId !== userId);
+  if (rest.length !== list.length) writeList(store, key, rest);
+}
 /** A new item id: random where the browser can, else time + random (old phones). */
 function newId() {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -82,6 +91,8 @@ export class TapQueue {
     this.save(list);
   }
   save(list) { writeList(this.store, this.key, list); }
+  /** Log out anyway (#261): delete this person's waiting taps, for all their babies. */
+  forgetUser(userId) { forgetUserIn(this.store, this.key, userId); }
 }
 
 export const DROPPED_TAPS_KEY = "droppedTaps";
@@ -121,6 +132,8 @@ export class DroppedTaps {
   dismiss(userId, babyId) {
     writeList(this.store, this.key, this.all().filter((x) => !(x.userId === userId && x.babyId === babyId)));
   }
+  /** Log out (#261): forget this person's lists, for all their babies. */
+  forgetUser(userId) { forgetUserIn(this.store, this.key, userId); }
 }
 
 /** The status the main screen shows for a baby with taps still waiting: the last waiting tap
@@ -136,6 +149,18 @@ export function projectStatus(status, items) {
   return last.isSleeping
     ? { ...base, is_sleeping: false, current: null, last_woke_at: last.at, auto_stop_at: null }
     : { ...base, is_sleeping: true, current: { id: null, start_at: last.at }, auto_stop_at: null };
+}
+
+/** The status to keep for ``babyId`` after a sync, until the server's status loads (#263).
+ *  ``status`` is the one on screen, projected from the waiting taps, so after a sync that
+ *  dropped one of this baby's taps it may come from that tap (a dropped SLEEP's "Asleep
+ *  since …"): it is forgotten, and only the taps this sync saved for the baby count (the last
+ *  one decides, like projectStatus), else null (the caller then says the status didn't load).
+ *  Taps still waiting are added by the caller (withQueued). No tap of this baby dropped:
+ *  ``status`` as it is. ``result`` is syncQueue's. */
+export function statusAfterSync(status, babyId, { sent, dropped }) {
+  if (!dropped.some(({ item }) => item.babyId === babyId)) return status;
+  return projectStatus(null, sent.filter((item) => item.babyId === babyId));
 }
 
 /** Why a refused item is dropped, for its message: "access" (403/404: access ended or the

@@ -4,8 +4,9 @@ The chatbot, the dashboards (main-screen card, week comparison, trends, weekly s
 by `src/baby_sleep/sleepstats/`. This page lists **every modelling decision**, why it was
 made, and the alternatives, so each one can be questioned and changed.
 
-All the tunable numbers live in one place: `sleepstats/rules.py` (`DayNightRules`, and
-`StableThresholds` for the week comparison, §10).
+All the tunable numbers live in one place: `src/baby_sleep/tuning.py` (its "sleep numbers"
+and "week comparison" sections). The rules that use them are in `sleepstats/rules.py`
+(`DayNightRules`, and `StableThresholds` for the week comparison, §10).
 After changing one, rebuild the table: `uv run baby-sleep recompute-stats`.
 
 ```
@@ -39,7 +40,7 @@ night of Sun 29 Nov" is Sunday evening to Monday morning.
 **Decision (Yotam, 5 Dec 2026, #10): night = the fixed window 19:00–07:00**, in the baby's
 time zone. It replaced the adaptive night detection (first long evening sleep, 180-minute
 gap cut), which could turn a split night into an impossible "nap" with a negative wake
-window. Rules (`is_night_sleep`, `find_nights`; numbers in `rules.py`):
+window. Rules (`is_night_sleep`, `find_nights`; numbers in `tuning.py`):
 
 | # | Rule | Setting | Default |
 |---|---|---|---|
@@ -266,7 +267,7 @@ it) and with **the last 30 days** (the 30-day window of §7, which includes this
   change is the difference of two of them, so it always matches the summaries. Clock
   times are compared on the same circles (00:10 is 20 minutes after 23:50).
 * **"About the same"** unless the change reaches the thresholds in
-  `rules.py` (`StableThresholds`, `STABLE`; defaults from Yotam, 5 and 6 Dec 2026, until
+  `rules.py` (`StableThresholds`, `STABLE`; values in `tuning.py`; defaults from Yotam, 5 and 6 Dec 2026, until
   the analysis in #37 gives real ones):
 
   | Numbers | Reported when the change is at least |

@@ -14,6 +14,7 @@
 //   - a save that fails (offline, a timeout) puts the row back to what the server has, says
 //     "not saved", and isn't remembered; saves go out one at a time in tap order, each with a
 //     time limit, and a failure doesn't undo a later tap on that row;
+//   - a save confirmed once the person logged out (or while logging out) isn't remembered (#363);
 //   - openMain (a baby switch, back from the log) hides the card;
 //   - the edit sheet shows the sleep's tags, and Save sends both (null = cleared); a new sleep
 //     starts with none pressed; only the add sheet and the newest finished sleep's edit are
@@ -23,31 +24,18 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
-
-/** Source of a top-level `function name` / `async function name` in app.js. */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { topLevel, constLine, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   ...["SLEEP_TAGS", "TAG_FIELDS", "sleepTags", "tagsBody", "MISTAP_MINUTES", "TAGS_SAVE_TIMEOUT_MS", "PARENT_ONLY_TODAY"].map(constLine),
   ...["sleepTagsText", "lastSleepTags", "rememberSleepTags", "tagChipsHtml", "readTagChips", "fillTagChips",
-    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual"].map(topLevel),
+    "offerSleepTags", "drawOfferedChips", "onSameTags", "saveOfferedTags", "toastLogged", "openMain", "drawBigLinks", "isMistap", "openManual", "onSaveManual", "showManualError", "longSleepQuestion", "logChanged"].map(topLevel),
   "let editing = null;",
+  // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
+  "let manualLongOk = null;",
+  constLine("BULK_LONG_MIN"),
   "globalThis.app = { sleepTagsText, offerSleepTags, onSameTags, toastLogged, openManual, onSaveManual, readTagChips, openMain };",
 ].join("\n");
 
@@ -103,7 +91,7 @@ function sandbox() {
   const els = { "tags-chips": chipBox("tags-chips"), "manual-tags": chipBox("manual-tags") };
   const input = (name, value = "") => ({ name, value });
   const form = { start_at: input("start_at"), end_at: input("end_at"), notes: input("notes") };
-  const $ = (id) => (id === "manual-form" ? form : (els[id] ||= { id, hidden: true, textContent: "", open: false,
+  const $ = (id) => (id === "manual-form" ? form : (els[id] ||= { id, hidden: true, textContent: "", open: false, classList: fakeClassList(),
     showModal() { this.open = true; }, close() { this.open = false; } }));
   const storage = new Map();
   const calls = [], toasts = [];
@@ -116,7 +104,7 @@ function sandbox() {
     syncTaps() { ctx.synced = (ctx.synced || 0) + 1; }, // the offline queue (#26) has its own tests
     isParent: () => ctx.state.baby?.role === "parent",
     store: { get: (k) => storage.get(k) ?? null, set: (k, v) => storage.set(k, String(v)) },
-    state: { baby: BABIES[0], tagsFor: null },
+    state: { baby: BABIES[0], tagsFor: null, me: { id: "u1" }, loggingOut: false },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     // The baby's clock is UTC here; the manual sheet's own time handling has its own tests.
     toBabyInput: (d) => new Date(d).toISOString().slice(0, 16),
@@ -328,6 +316,26 @@ test("saves go out one at a time, in tap order; a failure doesn't undo a later t
   eq(w.els["tags-chips"].pressed().where, ["car"]);
   assert.equal(JSON.parse(w.storage.get("sleepTags:baby-a")).where, "car");
 });
+
+// A save still on its way when the parent logs out (QA on #476): Log out has just deleted the
+// baby's tags from the phone (#363), and the answer must not write them back.
+for (const [when, after] of [
+  ["during Log out (signing out)", (state) => { state.loggingOut = true; }],
+  ["after Log out", (state) => { state.me = null; }],
+  ["after Log out, once another person signed in", (state) => { state.me = { id: "u2" }; }],
+]) {
+  test(`a tag save confirmed ${when} isn't remembered`, async () => {
+    const w = sandbox();
+    w.app.toastLogged(true, stopped(), true);
+    w.ctx.hold = true;
+    w.els["tags-chips"].chip("where", "crib").click();
+    await flush();
+    after(w.ctx.state);
+    w.ctx.held.shift().resolve({});
+    await flush();
+    assert.equal(w.storage.get("sleepTags:baby-a"), undefined);
+  });
+}
 
 test("opening the main screen (baby switch, back from the log) hides the card", async () => {
   const w = sandbox();

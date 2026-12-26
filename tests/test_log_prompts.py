@@ -7,44 +7,44 @@ The API side is in ``test_prompts.py``. The Playwright runs (EN + HE, 360 px) ar
 
 import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from baby_sleep.services.prompts import ALREADY_ANSWERED
+from baby_sleep.services.prompts import ALREADY_ANSWERED, REVIEW_TOO_OLD_CODE
+from tests.helpers import NODE, STATIC, run_node_test, static_text
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "baby_sleep" / "static"
-NODE = shutil.which("node")
 TEST = Path(__file__).resolve().parent / "js" / "log_prompts.test.cjs"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_log_prompts_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_the_app_knows_the_servers_already_answered_message() -> None:
     """The app tells "the other parent answered first" apart from a real refusal by the
     server's message, so the two must stay equal."""
-    app = (STATIC / "app.js").read_text("utf-8")
+    app = static_text("app.js")
     m = re.search(r'^const ALREADY_ANSWERED = "([^"]*)";$', app, re.M)
     assert m is not None and m.group(1) == ALREADY_ANSWERED
 
 
+def test_the_app_knows_the_servers_too_old_code() -> None:
+    """#245: the app tells "too long ago to answer here" apart from "already answered" by the
+    refusal's code, so the server's code and the app's must stay equal, and both languages
+    need the toast."""
+    app = static_text("app.js")
+    m = re.search(r'^const REVIEW_TOO_OLD = "([^"]*)";$', app, re.M)
+    assert m is not None and m.group(1) == REVIEW_TOO_OLD_CODE
+    for lang in ("en", "he"):
+        strings = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
+        assert strings["prompt.tooOld"] and strings["prompt.tooOld"] != strings["prompt.answered"]
+
+
 def test_the_question_sheet_is_in_the_page() -> None:
-    html = (STATIC / "index.html").read_text("utf-8")
+    html = static_text("index.html")
     for el in ("prompt-dialog", "prompt-question", "prompt-add", "prompt-no", "prompt-later"):
         assert f'id="{el}"' in html
 

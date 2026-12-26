@@ -28,10 +28,11 @@ TEST_DATABASE_URL=postgresql://… uv run pytest   # Postgres, like production
 export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)  # local throwaway Postgres (cloud sessions have it)
 uv run pytest -n auto                     # ...then the final full check, once before a PR is marked ready
 uv run alembic upgrade head ; uv run alembic check
+python3 scripts/check_sw_cache_bump.py origin/dev  # before ready: a static/ change bumps CACHE in sw.js (#248, CI checks it too)
 uv run alembic revision --autogenerate -m "…"     # after editing models.py
 uv run baby-sleep recompute-stats         # every agent run, before testing; and after changing sleepstats rules
 uv run baby-sleep usage                   # free-tier use vs limits (read-only; real numbers need the production settings)
-uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/Supabase MCP, read-only, where the mcp__ tools aren't loaded (docs/MCP.md)
+uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/Supabase/Grafana MCP, read-only, where the mcp__ tools aren't loaded (docs/MCP.md)
 ```
 
 ## Rules that matter most (one line each; the full rule is in the linked section)
@@ -55,7 +56,7 @@ uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/
 | Business logic | `src/baby_sleep/services/` |
 | Sleep numbers (night/nap, windows) | `src/baby_sleep/sleepstats/`, definitions in `docs/SLEEP_METRICS.md` |
 | Phone app | `src/baby_sleep/static/` (plain JS, no build step) |
-| Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py` (secrets and per-server settings stay in `config.py`) |
+| Tunable fixed values (leeways, limits) | `src/baby_sleep/tuning.py`; the phone app's waits and timeouts in `src/baby_sleep/static/tuning.js` (secrets and per-server settings stay in `config.py`) |
 | Fake data and test user | `src/baby_sleep/devtools.py`, `uv run baby-sleep add-fake-days` |
 | Browser tests, fake sign-in, live server | `tests/e2e/` (`harness.py`, `fake_supabase.js`), `tests/live_server.py` |
 | QA families (for tests and QA scripts) | `src/baby_sleep/services/qa_seed.py`, `uv run baby-sleep qa-seed` |
@@ -67,4 +68,4 @@ uv run baby-sleep mcp-call render list_deploys '{"serviceId": "…"}'  # Render/
 | Analyses (the analyst agent's full write-ups) | `docs/analysis/` |
 | Open decisions | GitHub issues labelled `needs-decision`, "Needs your OK" in PRs |
 | Decisions made (and why) | `docs/decisions/` (app, process and chatbot; agents never change `chatbot` records) |
-| MCP servers for agents (Playwright, Supabase staging, Render) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |
+| MCP servers for agents (Playwright, Supabase staging, Render, Grafana (read-only tools)) | `.mcp.json`, denied tools in `.claude/settings.json`, how and why: `docs/MCP.md` |

@@ -20,10 +20,11 @@ duplicates don't count, so a whole export can be uploaded back (Yotam's decision
 ``import_file(..., save=False)`` is the preview: each line's status and problems, nothing
 written.
 
-A problem with the whole file (not a CSV or .xlsx file, too big, no "Fell asleep" column,
-too many rows, too many new sleeps) raises ``ImportFileError``. Problems of single lines are
-listed per line, with ``loc = ["file", "rows", <index>, <field>]`` where ``<index>`` counts
-the file's non-blank lines from 0 (the app shows the line number the file itself has,
+A problem with the whole file (not a CSV or .xlsx file, too big, a quotation mark in the
+wrong place, no "Fell asleep" column, too many rows, too many new sleeps) raises
+``ImportFileError``. Problems of single lines are listed per line, with
+``loc = ["file", "rows", <index>, <field>]`` where ``<index>`` counts the file's non-blank
+lines from 0 (the app shows the line number the file itself has,
 ``SleepImportRow.line``).
 """
 
@@ -64,7 +65,7 @@ COLUMNS = {
     "fell asleep how": "fell_asleep_how",
 }
 REQUIRED = ("fell asleep", "woke up")
-NOTES_MAX = 2000  # the same as every other way of writing a note (schemas.SleepManualCreate)
+NOTES_MAX = tuning.NOTES_MAX  # the same for every way of writing a note (#152)
 TEXT_SHOWN_MAX = 40  # a cell that couldn't be read is shown back, cut to this many characters
 
 # Fixed English texts; the app shows its own translation of each ``type``.
@@ -75,6 +76,9 @@ BAD_TAG = "Not one of the words this column takes"
 NOTE_TOO_LONG = f"The note is longer than {NOTES_MAX} characters"
 STILL_ASLEEP_MSG = "Only finished sleeps can be added: fill in the wake-up time"
 OVERLAPS_LINE = "Overlaps line {line} of this file"
+TOO_BIG = "The file is too big"
+UNREADABLE_CSV = "Save the file as CSV UTF-8 and try again"
+BAD_QUOTE = "A quotation mark (\") isn't closed or is in the wrong place"
 
 ZIP_MAGIC = b"PK\x03\x04"  # every .xlsx file is a zip
 OLE_MAGIC = b"\xd0\xcf\x11\xe0"  # the old .xls format, which openpyxl can't read
@@ -166,32 +170,64 @@ def _csv_table(data: bytes) -> Table:
     """The non-blank rows of a CSV file, as text. UTF-8 (with or without the byte order mark
     Excel adds); the separator is a comma, or a semicolon or tab when the header uses one
     (Excel in some languages saves CSV with semicolons). Lines may end in CRLF, LF or CR
-    alone (Excel for Mac's "CSV (Macintosh)")."""
-    unreadable = "Save the file as CSV UTF-8 and try again"
+    alone (Excel for Mac's "CSV (Macintosh)").
+
+    Quotes are read strictly (#247): a ``"`` opened and never closed, or text right after a
+    closing ``"``, is a "bad_quote" problem naming the line where that row starts. Without
+    it, a stray ``"`` in a hand-typed note quietly took every line after it into the note.
+    The CSV way of quoting still works: a quoted note with line breaks (the export writes
+    these), doubled quotes inside a quoted cell (``""``), and a ``"`` inside an unquoted cell."""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError as e:
-        raise ImportFileError("unreadable", unreadable) from e
+        raise ImportFileError("unreadable", UNREADABLE_CSV) from e
     if "\x00" in text:  # e.g. UTF-16 without a byte order mark, which decodes as UTF-8
-        raise ImportFileError("unreadable", unreadable)
+        raise ImportFileError("unreadable", UNREADABLE_CSV)
     first = re.split(r"\r\n|\r|\n", text, maxsplit=1)[0]
     delimiter = max((",", ";", "\t"), key=first.count) if first else ","
+    # newline="": the csv module then finds the line ends itself, CR alone included.
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    rows: list[list[object]] = []
     try:
-        # newline="": the csv module then finds the line ends itself, CR alone included.
-        reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
-        rows: list[list[object]] = [list(row) for row in reader]
-    except csv.Error as e:  # e.g. a cell longer than the csv module allows (128 KB)
-        raise ImportFileError("unreadable", unreadable) from e
+        for row in reader:  # one by one, so an error knows the row it is in
+            rows.append(list(row))
+    except csv.Error as e:
+        # The row that failed is the next one; a row's number is as below.
+        raise _csv_error(e, text, line=len(rows) + 1) from e
     # A row's number is its record's number, as a spreadsheet numbers it.
     kept = [(n, row) for n, row in enumerate(rows, start=1) if not _blank(row)]
     return Table(kept, len(kept))
+
+
+def _csv_error(error: csv.Error, text: str, line: int) -> ImportFileError:
+    """The ``ImportFileError`` for a CSV the csv module gave up on at row ``line``.
+
+    Besides a quote in the wrong place, the module refuses a cell longer than 128 KB. A
+    quote never closed in a long file reaches that size before the end of the file, so in a
+    file with a quote it is the same problem; in one without, the file is junk."""
+    if "field larger than field limit" in str(error) and '"' not in text:
+        return ImportFileError("unreadable", UNREADABLE_CSV)
+    return ImportFileError("bad_quote", BAD_QUOTE, {"line": line})
+
+
+def declared_too_big(content_length: str | None) -> bool:
+    """Whether an upload's ``Content-Length`` header already says it is too big (#247).
+
+    The header counts the whole request: the file and its multipart wrapping (field name,
+    file name, boundaries), hence ``tuning.IMPORT_MULTIPART_ALLOWANCE_BYTES`` on top of the
+    file's limit. A file a little over the limit can pass this check; the check after
+    reading (``_table``) still refuses it. No header (a body sent in chunks) or a header
+    that isn't a number: False, and the check after reading decides."""
+    if content_length is None or not content_length.isdigit():
+        return False
+    return int(content_length) > tuning.IMPORT_MAX_BYTES + tuning.IMPORT_MULTIPART_ALLOWANCE_BYTES
 
 
 def _table(data: bytes) -> Table:
     """The file's non-blank rows: an Excel file by its content (phones don't always keep the
     file name), anything else as CSV."""
     if len(data) > tuning.IMPORT_MAX_BYTES:
-        raise ImportFileError("too_big", "The file is too big")
+        raise ImportFileError("too_big", TOO_BIG)
     if data.startswith(OLE_MAGIC):
         raise ImportFileError("unreadable", "Old Excel files (.xls) can't be read: save as .xlsx")
     return _xlsx_table(data) if data.startswith(ZIP_MAGIC) else _csv_table(data)
@@ -468,13 +504,19 @@ def _prefer_logged_readings(db: Session, baby_id: uuid.UUID, lines: list[_Line])
     )
     merged: list[list[datetime]] = []
     for lo, hi in windows:
-        if merged and lo <= merged[-1][1] + timedelta(days=1):
+        # A difference, not ``end + 1 day``: that sum overflows for a line ending in 9999.
+        if merged and lo - merged[-1][1] <= timedelta(days=1):
             merged[-1][1] = max(merged[-1][1], hi)
         else:
             merged.append([lo, hi])
     by_minute: dict[tuple[datetime, datetime], uuid.UUID] = {}
     for lo, hi in merged:
-        by_minute |= sleep_bulk.logged_by_minute(sleep_bulk.logged_between(db, baby_id, lo, hi))
+        # The whole minute at both ends, as in ``sleep_bulk._logged_sleeps``: a 20 s sleep in
+        # the second 01:30 is read 01:30 - 01:30 and must still be found (#237).
+        found = sleep_bulk.logged_between(
+            db, baby_id, sleep_bulk.to_the_minute(lo), sleep_bulk.a_minute_after(hi)
+        )
+        by_minute |= sleep_bulk.logged_by_minute(found)
     for line, starts, ends in both:
         line.start, line.end = starts[0].astimezone(UTC), ends[0].astimezone(UTC)
         match = next(

@@ -18,39 +18,20 @@ code-shape test stays: the node test covers the 500 resend and the 504 check aft
 and this one keeps any later request in askChat / savedChatTurn from using the baby selected now.
 """
 
-import re
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "baby_sleep" / "static"
-NODE = shutil.which("node")
+from tests.helpers import NODE, run_node_test
+from tests.helpers import app_function_block as _function
+
 TEST = Path(__file__).resolve().parent / "js" / "chat_late_answer.test.cjs"
-
-
-def _function(name: str) -> str:
-    """The source of one top-level function in app.js (up to its closing brace)."""
-    js = (STATIC / "app.js").read_text("utf-8")
-    m = re.search(rf"(?:async )?function {name}\(.*?\n}}\n", js, flags=re.S)
-    assert m, name
-    return m.group(0)
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_late_chat_answer_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
+    run_node_test(TEST)
 
 
 def test_resends_go_to_the_baby_the_question_was_for() -> None:

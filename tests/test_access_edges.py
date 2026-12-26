@@ -24,6 +24,7 @@ from baby_sleep.config import Settings
 from baby_sleep.models import BabyMember, Role, User
 from baby_sleep.security import AuthClaims
 from tests.conftest import TEST_JWT_SECRET, TEST_SUPABASE_URL, World, auth_headers, make_token
+from tests.helpers import set_access_until as _set_access_until
 
 
 def _bearer(token: str) -> dict[str, str]:
@@ -212,16 +213,6 @@ def test_insert_failure_for_another_reason_is_not_hidden(
 # ---------- per-baby access ----------
 
 
-def _set_access_until(
-    factory: sessionmaker[Session], member_id: str, until: datetime | None
-) -> None:
-    with factory() as db:
-        m = db.get(BabyMember, uuid.UUID(member_id))
-        assert m is not None
-        m.access_until = until
-        db.commit()
-
-
 def test_consultant_with_a_future_end_date_reads_but_never_writes(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
@@ -353,6 +344,7 @@ def test_a_consultant_cannot_change_another_consultants_access(
         )
         s.add(member)
         s.commit()
+        assert earlier.auth_id is not None  # _user_row always sets one
         earlier_auth, member_id = earlier.auth_id, str(member.id)
     url = f"/api/babies/{world.baby_id}/members/{member_id}"
     later = (datetime.now(UTC) + timedelta(days=30)).isoformat()

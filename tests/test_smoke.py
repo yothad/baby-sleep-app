@@ -8,6 +8,8 @@ Two levels:
 * the rest use the in-process test client, for the pages and endpoints one by one.
 """
 
+import json
+import socket
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,6 +22,7 @@ from alembic.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
+from baby_sleep import tuning
 from baby_sleep.db import make_engine
 from baby_sleep.models import Base
 from tests.conftest import auth_headers
@@ -31,6 +34,7 @@ pytestmark = pytest.mark.smoke
 SHELL = (
     "/",
     "/app.js",
+    "/shared.js",
     "/i18n.js",
     "/styles.css",
     "/locales/en.json",
@@ -57,6 +61,13 @@ def test_real_server_starts_and_is_healthy(server: LiveServer) -> None:
     assert r.json()["status"] == "ok"
 
 
+def test_real_server_answers_head_on_health(server: LiveServer) -> None:
+    """#414: an uptime monitor that sends HEAD sees the same 200 as GET, with no body."""
+    r = httpx.head(f"{server.url}/api/health")
+    assert r.status_code == 200
+    assert r.content == b""
+
+
 def test_real_server_serves_the_app_and_signs_people_in(server: LiveServer) -> None:
     page = httpx.get(f"{server.url}/")
     assert page.status_code == 200
@@ -77,7 +88,7 @@ def test_app_shell_files(client: TestClient, path: str) -> None:
     assert r.content
 
 
-def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ignore[no-untyped-def]
+def test_main_endpoints_answer(client: TestClient, signup) -> None:
     """The calls behind the main screen, the log and the dashboard, on a new baby."""
     h = signup("smoke.parent@example.com")
     baby = client.post("/api/babies", json={"name": "Smoke Baby"}, headers=h)
@@ -100,6 +111,30 @@ def test_main_endpoints_answer(client: TestClient, signup) -> None:  # type: ign
     ):
         r = client.get(path, headers=h)
         assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"
+
+
+def test_real_server_refuses_a_big_upload_before_receiving_it(server: LiveServer) -> None:
+    """#247: an upload whose Content-Length is over the limit is answered "too big" at once.
+    Only the headers and a few bytes are sent; a server that waited for the 5 MB it was
+    promised would never answer, and the read would time out."""
+    host, port = server.url.removeprefix("http://").split(":")
+    path = f"/api/babies/{uuid.uuid4()}/sleep/import?dry_run=true"
+    size = 5 * tuning.IMPORT_MAX_BYTES
+    with socket.create_connection((host, int(port)), timeout=10) as sock:
+        sock.sendall(
+            f"POST {path} HTTP/1.1\r\nHost: {host}\r\n"
+            f"Content-Type: multipart/form-data; boundary=x\r\nContent-Length: {size}\r\n\r\n"
+            "--x\r\n".encode()
+        )
+        answer = b""
+        while b"\r\n\r\n" not in answer or not answer.rstrip().endswith(b"}"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            answer += chunk
+    head, _, body = answer.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 422"), answer
+    assert json.loads(body)["detail"][0]["type"] == "too_big"
 
 
 def test_migrations_build_an_empty_database(tmp_path: Path) -> None:

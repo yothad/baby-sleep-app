@@ -47,7 +47,9 @@ SleepRefusalCode = Literal[
 #   different_sleep_open: a WAKE UP kept on the phone names the sleep the parent saw running,
 #   and another sleep is open now (the other parent ended that one and started a new one
 #   while this phone was offline; Yotam on #231). The waiting tap is then not saved.
-AnyRefusalCode = Literal[SleepRefusalCode, "different_sleep_open"]
+#   review_too_old: an answer to "Was this right?" about an automatic stop older than the
+#   lookback (services/prompts.py REVIEW_TOO_OLD, #245); the app shows its own toast.
+AnyRefusalCode = Literal[SleepRefusalCode, "different_sleep_open", "review_too_old"]
 
 
 class SleepError(Exception):
@@ -131,7 +133,14 @@ def get_open_session(db: Session, baby_id: uuid.UUID, *, lock: bool = False) -> 
 
 def lock_baby_sleeps(db: Session, baby_id: uuid.UUID) -> None:
     """Take the baby's sleep lock until this transaction ends: every save that checks for an
-    overlap calls it first, so those checks run one at a time per baby (#155).
+    overlap or rebuilds the stats calls it first, so those saves run one at a time per baby
+    (#155, #299).
+
+    Who takes it: SLEEP (``start_sleep``), manual add and time edits (``_check_overlap``),
+    "Add several" (``sleep_bulk.add_bulk``), the file upload that saves
+    (``sleep_import``), a reopen (``reopen_session``, #415), WAKE UP (``stop_sleep``),
+    delete and Undo (``delete_session``, ``discard_session``) and the automatic stop
+    (``auto_stop._close_seen_overdue``), #299.
 
     Without it, two saves at the same moment (both parents, or a request resent by a proxy)
     could both read the log before either saved, both pass the overlap check, and both save:
@@ -145,8 +154,15 @@ def lock_baby_sleeps(db: Session, baby_id: uuid.UUID) -> None:
     prompt answer, a sleep saved by a path that takes no lock), which a plain FOR UPDATE
     would also hold up. Calling it twice in one transaction is harmless.
 
-    Lock order: a writer that also locks a sleep row (an edit) locks that row first, then
-    the baby. Every writer keeps this order, so two of them can never wait for each other.
+    Why the stats need it too (#299): a save rebuilds the stats rows of the sleep days it
+    touched by delete-then-insert (``sleepstats.store.refresh_for_change``). Two saves of one
+    baby on the same sleep day rebuilding at once could both insert that day's row (a 500 on
+    ``uq_sleep_daily_stats_baby_date``) or build it without the other's sleep (stale stats).
+    Under this lock the second rebuild starts after the first has committed and sees it.
+
+    Lock order: a writer that also locks a sleep row (an edit, a reopen, WAKE UP, delete,
+    Undo, the automatic stop) locks that row first, then the baby. Every writer keeps this
+    order, so two of them can never wait for each other.
 
     SQLite (local only) ignores row locks; it already writes one transaction at a time, so
     there the race stays possible but only within the few milliseconds between check and
@@ -243,23 +259,30 @@ def stop_sleep(
     It never replaces an automatic stop (#29, Yotam on PR #157): when the app already
     stopped the sleep, this is "not sleeping" like any other WAKE UP with nothing open, and
     the app offers to fix the end through the normal edit. The open sleep is read under a
-    row lock, so a WAKE UP and an automatic stop at the same moment can't both write.
+    row lock, so a WAKE UP and an automatic stop at the same moment can't both write. Then
+    the baby's sleep lock (in its lock order), so the stats rebuild waits for any other save
+    of this baby (#299).
     """
     session = get_open_session(db, baby.id, lock=True)
     if session is None:
         raise SleepError(NOT_SLEEPING)
+    lock_baby_sleeps(db, baby.id)
     if sleep_id is not None and session.id != sleep_id:
         raise SleepError(DIFFERENT_SLEEP_OPEN, "different_sleep_open")
     _reject_future(at, END_IN_FUTURE, "end_in_future")
     end = at or _now()
     if end <= session.start_at:
         raise SleepError(WAKE_BEFORE_START, "end_before_start")
-    session.end_at = end
-    session.end_reason = (
+    # The reason is worked out before the end is set: _at_auto_stop reads the database, and
+    # that read flushes pending changes first. A flushed end without its reason is refused
+    # by the check "finished <=> has a reason" (#158).
+    reason = (
         EndReason.AUTO_LIMIT
         if at_limit and _at_auto_stop(db, baby, session, at)
         else EndReason.BUTTON
     )
+    session.end_at = end
+    session.end_reason = reason
     session.ended_by_id = user.id
     session.reviewed_at = None  # a "Still asleep" time (#30) means nothing once it has ended
     _apply_tags(session, tags)
@@ -329,6 +352,8 @@ def update_session(
 ) -> SleepSession:
     """Change a sleep's times, note and/or tags; anything not sent stays as it is.
 
+    ``notes``: None keeps the note (not sent, or the auto-stop answer in ``prompts.py``);
+    ``""`` or only spaces clear it, stored as null (#271); other text replaces it.
     ``tags`` holds only the where/how tags the request sent: None there clears a tag (#21).
 
     The row is read again under a row lock first (as in ``reopen_session``), so every check
@@ -341,10 +366,7 @@ def update_session(
     """
     # Before the re-read: populate_existing refreshes this same object in place.
     was_open = session.end_at is None
-    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
-    if fresh is None:
-        raise SleepError("Sleep entry not found")
-    session = fresh
+    session = lock_again(db, session)
     if was_open and session.end_at is not None and end is None:
         raise SleepError(SLEEP_ENDED_MEANWHILE)
     # Only the times sent in this request are checked, so editing the notes of an older
@@ -374,7 +396,8 @@ def update_session(
     session.start_at = new_start
     session.end_at = new_end
     if notes is not None:
-        session.notes = notes
+        # A blank note is no note: null, so the log, the export and the delete warning agree.
+        session.notes = notes if notes.strip() else None
     _apply_tags(session, tags)
     db.flush()
     baby = db.get(Baby, session.baby_id)
@@ -385,7 +408,38 @@ def update_session(
     return session
 
 
+def lock_again(db: Session, session: SleepSession) -> SleepSession:
+    """``session`` read again from the database under a row lock (SELECT ... FOR UPDATE),
+    refreshed in place, so the checks that follow see what the other parent saved meanwhile.
+    Refused with "Sleep entry not found" when the row was deleted meanwhile. For an edit, a
+    reopen and a discard (#129: each wrote this out). SQLite ignores FOR UPDATE but runs one
+    writer at a time."""
+    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
+    if fresh is None:
+        raise SleepError("Sleep entry not found")
+    return fresh
+
+
 def delete_session(db: Session, session: SleepSession) -> None:
+    """Delete a sleep (the log's Delete, after its confirmation) and rebuild the stats of
+    the days it touched.
+
+    The row is locked first, then the baby (``lock_baby_sleeps``, its lock order), so the
+    rebuild waits for any other save of this baby (#299). A sleep the other parent deleted
+    meanwhile is already gone, as asked: nothing more to do (the request still answers 204).
+    """
+    try:
+        fresh = lock_again(db, session)
+    except SleepError:
+        db.rollback()
+        return
+    lock_baby_sleeps(db, fresh.baby_id)
+    _delete_locked(db, fresh)
+
+
+def _delete_locked(db: Session, session: SleepSession) -> None:
+    """Delete ``session``, whose row and baby the caller has locked, then rebuild the stats
+    of the days it touched and commit."""
     baby = db.get(Baby, session.baby_id)
     span = (session.start_at, session.end_at)
     db.delete(session)
@@ -398,7 +452,7 @@ def delete_session(db: Session, session: SleepSession) -> None:
 # A sleep this short is a mistaken tap (#76): SLEEP then WAKE UP a second later. Only such a
 # sleep may be removed by the toast's Undo; deleting any other goes through the log's
 # confirmation (#18). The app offers Undo with the same minute (MISTAP_MINUTES in
-# static/app.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
+# static/tuning.js). Not a stats rule: a sleep that is kept counts as it is (sleepstats unchanged).
 MISTAP_MAX = timedelta(minutes=1)
 
 
@@ -477,11 +531,16 @@ def reopen_session(
     sleep touched are rebuilt: an open sleep isn't counted until it ends, exactly as after a
     fresh start. The row is read again under a row lock, so the checks see an edit the other
     parent saved meanwhile (as in ``discard_session``).
+
+    Then the baby's sleep lock (``lock_baby_sleeps``, in its lock order: the sleep row
+    first, then the baby), so a reopen and another save of the same baby run one after the
+    other (#244). Without it, a sleep added by the other parent at the same moment could pass
+    its overlap check before the reopen saved, and both commit: an open sleep with a later
+    sleep after it. Now whichever comes second is refused by the usual rules (the reopen:
+    "Only the most recent sleep can be reopened"; the add: ``overlaps_existing``).
     """
-    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
-    if fresh is None:
-        raise SleepError("Sleep entry not found")
-    session = fresh
+    session = lock_again(db, session)
+    lock_baby_sleeps(db, session.baby_id)
     baby = db.get(Baby, session.baby_id)
     refusal = reopen_refusal(db, baby, session, still_asleep_at=still_asleep_at)
     if refusal is not None:
@@ -516,10 +575,12 @@ def discard_session(db: Session, session: SleepSession) -> None:
     else between the checks and the delete could be removed with it (the comments cascade):
     a comment insert needs a key-share lock on this row, so it waits, then fails on the
     foreign key once the row is gone. SQLite ignores FOR UPDATE but runs one writer at a time.
+
+    Then the baby's sleep lock, before the checks (#299): the "most recent sleep" check sees
+    a sleep the other parent added at the same moment, and the stats rebuild waits for them.
     """
-    fresh = db.get(SleepSession, session.id, with_for_update=True, populate_existing=True)
-    if fresh is None:
-        raise SleepError("Sleep entry not found")
+    fresh = lock_again(db, session)
+    lock_baby_sleeps(db, fresh.baby_id)
     if fresh.end_at is None:
         raise SleepError(STILL_OPEN)
     if fresh.notes or comment_counts(db, [fresh.id]).get(fresh.id, 0):
@@ -528,7 +589,7 @@ def discard_session(db: Session, session: SleepSession) -> None:
         raise SleepError(NOT_MOST_RECENT_UNDO)
     if fresh.end_at - fresh.start_at >= MISTAP_MAX:
         raise SleepError(TOO_LONG_TO_DISCARD)
-    delete_session(db, fresh)
+    _delete_locked(db, fresh)
 
 
 def list_sessions(

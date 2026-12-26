@@ -4,47 +4,40 @@
 //     sheet (review mode) or the question sheet; each question at most once per run;
 //   - "Was this right?": the picker holds the automatic end, so Save without a change is
 //     "That's right"; another time is "woke_at"; "Still asleep" only when the server allows it;
-//     "already answered" (the other parent) closes the sheet;
+//     "already answered" (the other parent) closes the sheet; so does "too long ago" (#245),
+//     with its own toast;
 //   - "No night sleep logged" / "Did you forget…?": "No" sends answer "no"; "Add it" opens the
 //     Add sheet with the server's suggested times and saves through the question's endpoint.
+//   - #194: an answer that arrives after a sleep was added on this phone is dropped.
 // Run by tests/test_log_prompts.py (skipped where node is missing): node --test <this file>
 
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
 
-const APP_JS = fs.readFileSync(path.join(__dirname, "..", "..", "src", "baby_sleep", "static", "app.js"), "utf8");
-
-/** Source of a top-level `function name` / `async function name` in app.js (as in the other node tests). */
-function topLevel(name) {
-  const start = new RegExp(`^(?:async\\s+)?function\\s+${name}\\b`, "m").exec(APP_JS);
-  assert.ok(start, `${name} not found in app.js`);
-  const end = /^\}/m.exec(APP_JS.slice(start.index));
-  return APP_JS.slice(start.index, start.index + end.index + 1);
-}
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { topLevel, constLine, sharedJs, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
+  sharedJs(),
   "let editing = null;",
   constLine("tz"),
   constLine("fmtTime"),
   constLine("fmtSleepDay"),
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput", "fmtDur"].map(topLevel),
   constLine("toBabyInput"),
-  "const when = { mode: null, sleep: null, earliest: null, strict: false, busy: false, pressedAt: null };",
+  constLine("when"),
   constLine("ALREADY_ANSWERED"),
+  constLine("REVIEW_TOO_OLD"),
   constLine("promptKey"),
   constLine("promptPath"),
-  ...["checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
-    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual"].map(topLevel),
+  // "Tell us about {baby}" (#455) comes after the questions and has its own test.
+  "function checkDetailsPrompt() {}",
+  ...["mainScreenBusy", "checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
+    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "showManualError", "longSleepQuestion", "logChanged"].map(topLevel),
+  // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
+  "let manualLongOk = null;",
+  constLine("BULK_LONG_MIN"),
   "globalThis.app = { checkPrompt, onWhenSubmit, onPromptNo, onPromptAdd, onSaveManual };",
 ].join("\n");
 
@@ -56,8 +49,9 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 
 function input(name) { return { name, value: "", max: "", min: "", required: name !== "notes" }; }
 
-/** A fake page and server. `answer` is what GET /sleep/prompt returns; `post` answers POSTs. */
-function sandbox({ role = "parent", prompt = null, post = async () => null } = {}) {
+/** A fake page and server. `prompt` is what GET /sleep/prompt returns; `post` answers POSTs.
+ *  `hold`: that answer waits until the test calls `arrive()` (a slow connection, #194). */
+function sandbox({ role = "parent", prompt = null, post = async () => null, hold = false } = {}) {
   let now = NOW;
   class FakeDate extends Date {
     constructor(...a) { if (a.length) super(...a); else super(now); }
@@ -70,7 +64,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   };
   const $ = (id) => {
     if (forms[id]) return forms[id];
-    return (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", open: false, buttons: [],
+    return (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", open: false, buttons: [], classList: fakeClassList(),
       showModal() { this.open = true; }, close() { this.open = false; },
       // The quick buttons openReview() writes as HTML: parsed back into clickable fakes.
       querySelectorAll() {
@@ -85,11 +79,12 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   $("view-log").hidden = true;
   const calls = [];
   const toasts = [];
+  let arrive = () => {};
   const ctx = {
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: (k, vars) => (vars ? `${k} ${JSON.stringify(vars)}` : k), toast: (m) => toasts.push(m),
     locale: () => "en-GB",
-    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null, addingFor: null },
+    state: { baby: { id: "baby-a", name: "Mia", timezone: "Asia/Jerusalem", role }, tap: null, prompt: null, promptsShown: new Set(), log: null, addingFor: null, logChanges: 0 },
     isParent: () => role === "parent",
     document: { querySelector: () => Object.values(els).find((e) => e.open) || null },
     babyPath: (p) => `/api/babies/baby-a${p}`,
@@ -99,6 +94,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
     Date: FakeDate, Math, Number, Promise, Intl,
     api: async (url, opts = {}) => {
       calls.push({ url, method: opts.method || "GET", body: opts.body });
+      if (!opts.method && hold) return new Promise((resolve) => { arrive = () => resolve({ prompt }); });
       if (!opts.method) return { prompt };
       return post(url, opts.body);
     },
@@ -107,7 +103,7 @@ function sandbox({ role = "parent", prompt = null, post = async () => null } = {
   vm.createContext(ctx);
   vm.runInContext(CODE, ctx);
   const local = (ms) => vm.runInContext(`toBabyInput(${ms})`, ctx);
-  return { ctx, app: ctx.app, $, forms, calls, toasts, local, posts: () => calls.filter((c) => c.method === "POST") };
+  return { ctx, app: ctx.app, $, forms, calls, toasts, local, posts: () => calls.filter((c) => c.method === "POST"), arrive: () => arrive() };
 }
 
 const STOPPED = {
@@ -219,6 +215,28 @@ test("'Still asleep' sends its answer; 'already answered' on the other phone jus
   assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
 });
 
+test("#245: an answer about a stop older than the lookback closes with its own toast", async () => {
+  // The server's 409 for it: English text plus the code (services/prompts.py REVIEW_TOO_OLD).
+  const tooOld = Object.assign(new Error("This stop is too long ago to answer here"), { code: "review_too_old" });
+  for (const answer of ["right", "still_asleep"]) {
+    const s = sandbox({ prompt: STOPPED, post: async () => { throw tooOld; } });
+    await s.app.checkPrompt();
+    await s.$("when-options").buttons.find((b) => b.dataset.answer === answer).click();
+    assert.equal(s.$("when-dialog").open, false, answer);
+    assert.equal(s.$("when-error").textContent, "", answer); // no English text in the sheet
+    assert.deepEqual(plain(s.toasts), ["prompt.tooOld"], answer); // not "another phone"
+  }
+  // "woke_at": a time picked and saved.
+  const s = sandbox({ prompt: STOPPED, post: async () => { throw tooOld; } });
+  await s.app.checkPrompt();
+  s.forms["when-form"].at.value = s.local(NOW - 3 * 60 * MIN);
+  s.app.onWhenSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.posts()[0].body.answer, "woke_at");
+  assert.equal(s.$("when-dialog").open, false);
+  assert.deepEqual(plain(s.toasts), ["prompt.tooOld"]);
+});
+
 const NIGHT = { kind: "missing_night", gap_key: "2026-12-06", night_date: "2026-12-06",
   suggested_start: iso(Date.UTC(2026, 11, 6, 17)), suggested_end: iso(Date.UTC(2026, 11, 7, 5)) };
 const FORGOT = { kind: "forgot_sleep", gap_key: "s9", awake_since: iso(NOW - 370 * MIN),
@@ -280,4 +298,19 @@ test("no question over another open sheet or while a tap is being saved", async 
   s.ctx.state.tap = { babyId: "baby-a" };
   await s.app.checkPrompt();
   assert.equal(s.calls.length, 0);
+});
+
+test("#194: a sleep added on this phone while the question was on its way: it doesn't open", async () => {
+  const s = sandbox({ prompt: FORGOT, hold: true });
+  const asking = s.app.checkPrompt();
+  // The parent opens the Add sheet and saves a sleep before the slow answer arrives.
+  vm.runInContext("openManual()", s.ctx);
+  const f = s.forms["manual-form"];
+  f.start_at.value = s.local(NOW - 200 * MIN); f.end_at.value = s.local(NOW - 20 * MIN);
+  await s.app.onSaveManual({ preventDefault() {}, target: f });
+  assert.equal(s.posts()[0].url, "/api/babies/baby-a/sleep");
+  assert.equal(s.$("manual-dialog").open, false);
+  s.arrive(); await asking;
+  assert.equal(s.$("prompt-dialog").open, false);
+  assert.equal(s.ctx.state.promptsShown.size, 0, "not marked as shown: the next check may ask it");
 });

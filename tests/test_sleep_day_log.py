@@ -12,6 +12,7 @@ import random
 import uuid
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from openpyxl import load_workbook
@@ -245,7 +246,7 @@ def test_labels_match_daily_stats_on_random_logs_with_evening_catnaps() -> None:
     rng = random.Random(14)  # noqa: S311 - a seeded fuzz, not security
     for _ in range(200):
         t = at(IL, "2026-11-01", "17:00")
-        log = []
+        log: list[Interval] = []
         for _ in range(40):
             t += timedelta(minutes=rng.randint(10, 300))
             # Every few sleeps, jump to a 17:00-19:00 start so rule 3 is exercised often.
@@ -282,7 +283,7 @@ def _set_timezone(db_session_factory, world, tz: str) -> None:
         db.commit()
 
 
-def _log(client, world, who: str = "mom") -> list[dict]:
+def _log(client, world, who: str = "mom") -> list[dict[str, Any]]:
     since = (datetime.now(UTC) - timedelta(days=30)).isoformat()
     r = client.get(
         f"/api/babies/{world.baby_id}/sleep",
@@ -290,7 +291,8 @@ def _log(client, world, who: str = "mom") -> list[dict]:
         headers=getattr(world, who),
     )
     assert r.status_code == 200, r.text
-    return r.json()
+    rows: list[dict[str, Any]] = r.json()
+    return rows
 
 
 def test_log_gives_each_sleep_its_sleep_day_and_night_or_nap(client, world) -> None:

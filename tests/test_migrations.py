@@ -15,6 +15,7 @@ Runs on SQLite by default, and on Postgres with TEST_DATABASE_URL (CI does both;
 database's public schema is wiped, so only a local database is accepted).
 """
 
+import logging
 import os
 import uuid
 from collections.abc import Iterator
@@ -35,6 +36,7 @@ from baby_sleep.db import make_engine
 from baby_sleep.devtools import add_fake_days, ensure_app_user
 from baby_sleep.models import (
     AccountType,
+    Baby,
     BabyMember,
     ChatRequest,
     ChatRequestStatus,
@@ -43,8 +45,8 @@ from baby_sleep.models import (
     UTCDateTime,
 )
 from baby_sleep.sleepstats.fake import Profile
+from tests.helpers import ROOT
 
-ROOT = Path(__file__).resolve().parents[1]
 # Tables the synthetic data must fill at head, so the test really moves rows around.
 FILLED = ("users", "babies", "baby_members", "sleep_sessions", "sleep_daily_stats")
 
@@ -54,7 +56,7 @@ def _alembic(url: str) -> Config:
     alembic.ini's logging setup, which would take over pytest's logging."""
     cfg = Config()
     cfg.set_main_option("script_location", str(ROOT / "migrations"))
-    cfg.cmd_opts = type("Opts", (), {"x": [f"url={url}"]})()  # type: ignore[assignment]
+    cfg.cmd_opts = type("Opts", (), {"x": [f"url={url}"]})()
     return cfg
 
 
@@ -74,6 +76,12 @@ def db_url(tmp_path: Path) -> Iterator[str]:
     def wipe() -> None:
         with engine.begin() as c:
             c.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+            # A schema made by CREATE SCHEMA has no rights for anyone but its owner, while
+            # the `public` schema of a real database (and of Supabase) lets every login
+            # look inside it. Without this line the database is left unlike a real one
+            # for every later test of this worker: the tests of the project-metrics logins
+            # (non-superusers) were then refused on `public` itself (#382).
+            c.execute(text("GRANT USAGE ON SCHEMA public TO PUBLIC"))
 
     wipe()
     yield url
@@ -596,9 +604,10 @@ def test_comments_seen_at_has_a_database_default(db_url: str) -> None:
 
         def seen_at(member_id: uuid.UUID) -> datetime:
             with engine.connect() as c:
-                return c.execute(
+                seen: datetime = c.execute(
                     select(members.c.comments_seen_at).where(members.c.id == member_id)
                 ).scalar_one()
+                return seen
 
         def nullable() -> bool:
             cols = {c["name"]: c for c in inspect(engine).get_columns("baby_members")}
@@ -620,5 +629,260 @@ def test_comments_seen_at_has_a_database_default(db_url: str) -> None:
         command.upgrade(cfg, SEEN_DEFAULT_REV)
         add_member_like_v021()
         assert _counts(engine)["baby_members"] == count + 1
+    finally:
+        engine.dispose()
+
+
+CHECK_REV, BEFORE_CHECK = "8a1ea4885878", "9608866f05a9"
+END_REASON_CHECK = "ck_sleep_sessions_end_reason_iff_ended"
+
+
+def test_end_reason_check_backfill_and_round_trip(
+    db_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """8a1ea4885878 (#158) first fills the rows the check would refuse (left by code older
+    than the end_reason column, during a deploy or after a rollback): a finished sleep
+    without a reason gets 3cbada8c26ac's rule (WAKE UP -> button, else manual), an open
+    sleep with a reason loses it; other rows don't change, and the counts are logged. Then
+    the CHECK refuses a finished row without a reason and an open row with one. Down and
+    up keep every row, the other named CHECKs and the one-open-sleep partial index.
+
+    Rows are written through explicit columns, never the ORM model, so a later migration
+    adding columns doesn't break this test."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        command.downgrade(cfg, BEFORE_CHECK)  # the schema old code could still write to
+        sleeps = table(
+            "sleep_sessions",
+            *(column(n, Uuid()) for n in ("id", "baby_id", "ended_by_id")),
+            *(column(n, UTCDateTime()) for n in ("start_at", "end_at", "created_at", "updated_at")),
+            column("source", SAEnum("button", "manual", name="sleep_source")),
+            column("end_reason", SAEnum("button", "manual", "auto_limit", name="sleep_end_reason")),
+        )
+        with engine.connect() as c:
+            fill_reasons = dict(c.execute(select(sleeps.c.id, sleeps.c.end_reason)).all())
+            # A baby with no open sleep, so the open row below doesn't hit the
+            # one-open-sleep index.
+            baby_id, user_id = c.execute(
+                text(
+                    "SELECT m.baby_id, m.user_id FROM baby_members m WHERE NOT EXISTS ("
+                    "SELECT 1 FROM sleep_sessions s WHERE s.baby_id = m.baby_id"
+                    " AND s.end_at IS NULL) LIMIT 1"
+                )
+            ).one()
+        start = datetime(2026, 11, 1, 10, tzinfo=UTC)
+        hour = timedelta(hours=1)
+        # key: (source, start, end, ended_by set?, reason before)
+        rows = {
+            "wake_up": ("button", start, start + hour, True, None),
+            "edited_end": ("button", start - 3 * hour, start - 2 * hour, False, None),
+            "typed": ("manual", start - 5 * hour, start - 4 * hour, True, None),
+            "auto": ("button", start - 7 * hour, start - 6 * hour, False, "auto_limit"),
+            "reopened": ("button", start + 2 * hour, None, False, "button"),
+        }
+        ids = {k: uuid.uuid4() for k in rows}
+        with engine.begin() as c:
+            c.execute(
+                sleeps.insert(),
+                [
+                    {
+                        "id": ids[k],
+                        "baby_id": uuid.UUID(str(baby_id)),
+                        "ended_by_id": uuid.UUID(str(user_id)) if ender else None,
+                        "start_at": s,
+                        "end_at": e,
+                        "created_at": s,
+                        "updated_at": s,
+                        "source": source,
+                        "end_reason": reason,
+                    }
+                    for k, (source, s, e, ender, reason) in rows.items()
+                ],
+            )
+
+        def reasons() -> dict[uuid.UUID, str | None]:
+            with engine.connect() as c:
+                return dict(c.execute(select(sleeps.c.id, sleeps.c.end_reason)).all())
+
+        def checks() -> set[str]:
+            found = inspect(engine).get_check_constraints("sleep_sessions")
+            return {str(ck["name"]) for ck in found}
+
+        def one_open_index_is_partial() -> bool:
+            sql = (
+                "SELECT indexdef FROM pg_indexes WHERE indexname = :n"
+                if engine.dialect.name == "postgresql"
+                else "SELECT sql FROM sqlite_master WHERE name = :n"
+            )
+            with engine.connect() as c:
+                found = c.execute(text(sql), {"n": "uq_sleep_sessions_one_open_per_baby"})
+                normal = " ".join(str(found.scalar_one()).replace('"', "").split()).upper()
+            # Postgres writes the predicate in brackets: "WHERE (end_at IS NULL)".
+            partial = "WHERE" in normal and "END_AT IS NULL" in normal
+            return normal.startswith("CREATE UNIQUE INDEX") and partial
+
+        other_checks = {
+            "ck_sleep_sessions_end_after_start",
+            "ck_sleep_sessions_fell_asleep_where",
+            "ck_sleep_sessions_fell_asleep_how",
+        }
+        expected = {
+            ids["wake_up"]: "button",
+            ids["edited_end"]: "manual",
+            ids["typed"]: "manual",
+            ids["auto"]: "auto_limit",
+            ids["reopened"]: None,
+            **fill_reasons,  # the app's own rows already keep the rule: untouched
+        }
+        count = _counts(engine)["sleep_sessions"]
+
+        with caplog.at_level(logging.INFO, logger="alembic.runtime.migration"):
+            command.upgrade(cfg, CHECK_REV)
+        logged = [r.getMessage() for r in caplog.records if "end_reason backfill" in r.message]
+        assert any(m.endswith("'button': 1") for m in logged), logged
+        assert any(m.endswith("'manual': 2") for m in logged), logged
+        assert any(m.endswith("cleared: 1") for m in logged), logged
+        assert reasons() == expected
+
+        for _ in range(2):  # at the new revision, then after down and up again
+            assert _counts(engine)["sleep_sessions"] == count
+            assert {END_REASON_CHECK, *other_checks} <= checks()
+            assert one_open_index_is_partial()
+            for broken in (
+                update(sleeps).where(sleeps.c.id == ids["typed"]).values(end_reason=None),
+                update(sleeps).where(sleeps.c.id == ids["reopened"]).values(end_reason="button"),
+            ):
+                with pytest.raises(IntegrityError), engine.begin() as c:
+                    c.execute(broken)
+            assert reasons() == expected
+
+            command.downgrade(cfg, BEFORE_CHECK)
+            assert _counts(engine)["sleep_sessions"] == count
+            assert END_REASON_CHECK not in checks()
+            assert other_checks <= checks()
+            assert one_open_index_is_partial()
+            assert reasons() == expected  # the backfilled reasons stay
+            command.upgrade(cfg, CHECK_REV)
+    finally:
+        engine.dispose()
+
+
+DROP_HASH_REV, BEFORE_DROP_HASH = "d5a8e9370f6e", "8a1ea4885878"
+
+
+def test_password_hash_is_dropped_and_comes_back_empty(db_url: str) -> None:
+    """d5a8e9370f6e (#132) drops users.password_hash, left over from the old built-in login
+    (sign-in is Supabase Auth). Up removes the column and keeps every user, the unique
+    email index and the unique auth_id; down adds the column back, nullable and empty: a
+    dropped value can't come back. Down and up twice, the second time with a value written
+    at the old revision, so the drop is shown to take it.
+
+    Rows are read through explicit columns, never the ORM model, which no longer has it."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        users = _counts(engine)["users"]
+        assert users >= 3
+
+        def columns() -> dict[str, bool]:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("users")}
+
+        def email_index_and_auth_id_are_unique() -> bool:
+            indexes = inspect(engine).get_indexes("users")
+            email = [i for i in indexes if i["column_names"] == ["email"] and i["unique"]]
+            uniques = inspect(engine).get_unique_constraints("users")
+            auth = [u for u in uniques if u["column_names"] == ["auth_id"]]
+            return bool(email) and bool(auth)
+
+        hashes = table("users", column("password_hash", String(255)))
+        for write_a_value in (False, True):
+            assert "password_hash" not in columns()
+            assert _counts(engine)["users"] == users
+            assert email_index_and_auth_id_are_unique()
+
+            command.downgrade(cfg, BEFORE_DROP_HASH)
+            assert columns()["password_hash"] is True  # back, nullable
+            with engine.connect() as c:
+                assert set(c.execute(select(hashes.c.password_hash)).scalars()) == {None}
+            assert _counts(engine)["users"] == users
+            assert email_index_and_auth_id_are_unique()
+            if write_a_value:
+                with engine.begin() as c:
+                    c.execute(update(hashes).values(password_hash="legacy"))
+            command.upgrade(cfg, DROP_HASH_REV)
+
+        command.downgrade(cfg, BEFORE_DROP_HASH)  # the value written above is gone for good
+        with engine.connect() as c:
+            assert set(c.execute(select(hashes.c.password_hash)).scalars()) == {None}
+    finally:
+        engine.dispose()
+
+
+DETAILS_REV, BEFORE_DETAILS = "a4254ae1825a", "d5a8e9370f6e"
+DETAILS_COLUMNS = {"sex", "milk", "feeding", "solids", "details_note", "details_saved_at"}
+
+
+def test_baby_details_columns_are_add_only(db_url: str) -> None:
+    """a4254ae1825a (#455) adds six nullable columns to babies. A baby saved before it comes
+    back with all of them empty (no backfill) and loads through the model; going down and
+    up keeps every baby and its children (SQLite rebuilds babies in batch mode); the CHECKs
+    refuse values outside the lists; Postgres keeps row level security on."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        at_head = _counts(engine)
+
+        def columns() -> dict[str, bool]:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("babies")}
+
+        command.downgrade(cfg, BEFORE_DETAILS)  # babies as they were before #455
+        assert not DETAILS_COLUMNS & columns().keys()
+        _same_rows(at_head, _counts(engine), "down")
+
+        command.upgrade(cfg, DETAILS_REV)
+        assert all(columns()[c] for c in DETAILS_COLUMNS)  # all there, all nullable
+        _same_rows(at_head, _counts(engine), "up")
+        with engine.connect() as c:
+            rows = c.execute(
+                text(
+                    "SELECT sex, milk, feeding, solids, details_note, details_saved_at FROM babies"
+                )
+            ).all()
+            assert len(rows) == at_head["babies"]
+            assert set(rows) == {(None,) * 6}  # no backfill
+            if engine.dialect.name == "postgresql":
+                rls = c.execute(
+                    text("SELECT relrowsecurity FROM pg_class WHERE relname = 'babies'")
+                ).scalar_one()
+                assert rls is True
+        with Session(engine) as db:  # an old baby loads through the model: "not answered"
+            baby = db.scalars(select(Baby)).first()
+            assert baby is not None
+            assert (baby.sex, baby.milk, baby.feeding, baby.solids, baby.details_note) == (
+                None,
+            ) * 5
+
+        for col, bad in (
+            ("sex", "other"),
+            ("milk", "bottle"),  # a feeding answer
+            ("feeding", "formula"),  # a milk answer
+        ):
+            with pytest.raises(IntegrityError), engine.begin() as c:
+                c.execute(text(f"UPDATE babies SET {col} = :v"), {"v": bad})  # noqa: S608
+        with engine.begin() as c:  # allowed values are fine
+            c.execute(
+                text(
+                    "UPDATE babies SET sex = 'girl', milk = 'breast_milk', feeding = 'both',"
+                    " solids = :t, details_note = 'n'"
+                ),
+                {"t": True},
+            )
     finally:
         engine.dispose()

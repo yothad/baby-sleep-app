@@ -1,6 +1,7 @@
 """Sign-up funnels A-D, invitations, members, and consultant access end dates."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -17,12 +18,13 @@ def token_from(link: str) -> str:
     return parse_qs(urlparse(link).query)["invite"][0]
 
 
-def add_baby(client, h, name="Gili", **extra) -> dict:
+def add_baby(client, h, name="Gili", **extra) -> dict[str, Any]:
     r = client.post(
         "/api/babies", json={"name": name, "birth_date": "2026-02-18", **extra}, headers=h
     )
     assert r.status_code == 201, r.text
-    return r.json()
+    baby: dict[str, Any] = r.json()
+    return baby
 
 
 def invite(client, h, baby_id, email, role="parent", **extra):
@@ -96,15 +98,6 @@ def test_funnel_b_partner_invited_by_email(client, signup, caplog):
     assert client.get(f"/api/invitations/{token_from(inv['link'])}").json()["status"] == "accepted"
     other = signup("someone@x.com")
     assert accept(client, other, inv["link"]).status_code == 410
-
-
-def test_invite_accepted_by_account_with_different_email(client, signup):
-    """The token is the proof: Michal invited at work email, signs up with Gmail."""
-    mom = signup("mom@x.com")
-    baby = add_baby(client, mom)
-    link = invite(client, mom, baby["id"], "michal@work.com").json()["link"]
-    michal = signup("michal@gmail.com")
-    assert accept(client, michal, link).status_code == 200
 
 
 def test_accepting_twice_is_harmless(client, signup):

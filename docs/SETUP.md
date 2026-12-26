@@ -295,7 +295,7 @@ The app shows a small banner with these same steps (or a one-tap **Install** but
 
 **UptimeRobot (uptime alerts):**
 1. Sign up at https://uptimerobot.com. Click **New monitor** and choose type **HTTP(s)**.
-2. URL: `https://baby-sleep-XXXX.onrender.com/api/health`, interval **5 minutes**, alert by email.
+2. URL: `https://baby-sleep-XXXX.onrender.com/api/health`, interval **5 minutes**, alert by email. The monitor may send HEAD (often the default) or GET: both get 200 when the app and database are up, 503 when the database isn't.
 
 This also keeps the database busy enough that Supabase never pauses the free project for inactivity.
 
@@ -495,6 +495,147 @@ This **replaces** the current data with the backup's. Only do it if the data is 
 
 The backup includes the migration version, so the next deploy carries on from the right place.
 
+### Task table (`tools/tasks.html`)
+Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", status and the days it was created and closed, with a filter under every column. You choose a task's milestone, priority and status from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
+
+**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 10, and one more for every 100 further issues and pull requests, so about 5 openings an hour; with a token it is 5,000 requests).
+
+**Make the token** (once, 2 min; needed only to change tasks):
+1. GitHub → your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token (the "fine-grained token" link in the page's token window opens this form).
+2. Name: `task table`. Expiration: **30 days**, so a token that was copied somewhere stops working by itself (after it expires the page says the token was not accepted; make a new one the same way).
+3. Repository access: **Only select repositories** → `baby-sleep-app`.
+4. Permissions → Repository permissions → **Issues: Read and write**. Nothing else (GitHub adds "Metadata: Read-only" by itself).
+5. Generate, copy the token, and in the page press **GitHub token…**, paste, **Save** (or Enter). The top line now says "Editing on". The page accepts only fine-grained tokens (they start with `github_pat_`): a classic token (`ghp_…`) would reach every repository of your account.
+
+**Where the token is, and what it is worth.**
+- It is saved in that browser (its `localStorage`) until you press **Forget token** in the same window, and the page sends it only to `api.github.com`. It is not in the repository.
+- **Any other HTML file you open from this computer in the same browser can read it** (an email attachment, a downloaded report, a saved web page): Chrome and Edge keep one storage for all files opened from disk. You accepted this risk on 20 Dec, while the page is a local file that only you use; it is looked at again if the page is ever hosted or shared. Until then: the 30-day expiration, and don't open HTML files you don't trust in that browser.
+- **The worst someone holding it could do:** open, edit, label and close issues of this repository, and write, edit and delete comments on its issues and pull requests, all under your name. That matters here because the agents build what the issues say and act on your comments, so a stranger could give them work in your name, and mark it to be built first. It can't read or change code, settings, secrets or the app's data.
+- **If it may have leaked**, in this order: (1) delete the token on [GitHub's token page](https://github.com/settings/personal-access-tokens) (it stops working at once); (2) look through the recent issues, edits and comments made under your name in this repository, and undo what isn't yours; (3) make a new token and paste it in the page.
+
+**The two yes/no columns** are calculated, not set by hand:
+- **This dev cycle: Yes** = the agents may build it in the next cycle: open, in the current milestone (the open one with the lowest number), with P1/P2/P3, and not waiting for triage, a decision or a spec ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)). Under a No the row says why.
+- **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished, and one that an earlier release shipped is No too.
+
+**Closed tasks** are in the table too, after the open ones, the latest first. **Status** is Open, Done, or Not done (closed as "not planned" or as a duplicate); its filter also has "Closed (all)".
+
+**Change the status** (#513): choose **Done** or **Not done** to close the issue on GitHub, or **Open** to reopen it. It saves at once and changes nothing else on the issue. A message below the table says what was done, with an **Undo** until your next change or reload.
+- By keyboard, each arrow key press on a closed dropdown saves (Down from Open is Done, again is Not done). Press N for Not done at once, or Alt+Down to open the list and choose there.
+- The milestone and the priority of a closed task are locked: reopen it to change them.
+- GitHub sets the closing day. If you reopen an old task and close it again (also with Undo), it counts as closed today, so a Done one shows "This release: Yes".
+- If the status was changed on GitHub since the table was loaded, the page doesn't overwrite it: the row shows the real one and a message says so.
+
+**Created** is the day the issue was opened, on your computer's clock. Click the column name to see the oldest first; its filter has "Last 7 days", "Last 30 days" and "Over 30 days". **Closed** works the same way for the day it was closed.
+
+**Overview** (the second tab) counts the open tasks: per milestone by priority, and per milestone by type. Click a number to see those tasks. A third table counts the PRDs per milestone, with links. It reads the list in [prd/README.md](prd/README.md) on `dev`, so a PRD is counted once its pull request is merged, under its main milestone only.
+
+**Triage from the table.** Giving a task a milestone and a priority is the triage: when a task has both after your choice, the page also removes its `needs-triage` label in the same change, so the agents may start it. A row that waits for triage says what is still missing ("choose a priority"); one that already has both shows **Mark as triaged**, one click that removes only that label. Choosing "— none —" never puts the label back. A task that someone else opened says "by <their name>" under its title: anyone can open an issue in a public repository, so look at it on GitHub before you triage it.
+
+**Start with this** (#385). A row that says "This dev cycle: Yes" has a "Start with this" switch. On, it puts the label `do-first` on the issue and the row says "Starts the next cycle"; off, it removes the label. Nothing else on the issue changes. An untriaged S1 bug ("Yes, S1: fixed immediately") has no switch: the agents fix it immediately anyway.
+- Several tasks may be marked: the next cycle builds them first, highest priority first, then goes on in its usual order. The agents take the label off when the task's PR is merged (or when they have to park the task). This counts for the agents only once the rules change of #385 is merged ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)); before that the label does nothing.
+- The marked rows are on top of the table, and the "This dev cycle" filter has "Yes, start with this". A marked task that is "No" (for example, moved to a later milestone) says the agents skip it and offers "Remove the mark".
+- The label `do-first` should be created on GitHub the first time you switch a task on (not confirmed). If GitHub refuses, the page says so: create the label once (Issues → Labels → New label, name `do-first`) and switch again.
+
+**Types.** `ui`, `bug` or `feature` from the label (a task with the label `ui` shows as ui even if it is also a bug); otherwise from the title ("fix: …" is a bug, "feat: …" a feature, and "docs: …", "refactor(x): …", "test: …", "ci: …", "chore: …", "ui: …", "Analysis …" are what they say); anything else is a chore. The label `ui` doesn't exist on GitHub yet: create it there the first time you want it.
+
+This page is a tool for running the project, not part of the phone app: it is in English only and made for a desktop screen, so the app's rules "English and Hebrew together" and "360 px first" don't apply to `tools/`. Its tests (`tests/e2e/test_task_table.py`) run against a simulated GitHub; agents never use a real token.
+
+### Project dashboards (Grafana)
+Four dashboards in Grafana Cloud show how the project runs, by UTC day: agent tokens, code changes, free-tier use and how the app is used, production and staging apart (#376, [PRD 0004](prd/0004-376-project-dashboards.md)). Only you see them. What each number means: [PROJECT_METRICS.md](PROJECT_METRICS.md). The numbers live in a `metrics` schema in the **staging** database; production gets nothing new.
+
+**Once, after #379 is merged into `dev` (about 15 min).** Agents can't do these steps: they need your Supabase and Grafana accounts.
+
+1. **Make the SQL** (your PC, in the repository after `git pull` on `dev`): `uv run baby-sleep metrics-staging-sql`. It prints two new passwords first: save both in your password manager (`metrics_collector`, `metrics_grafana`); they aren't shown again. Below them is the SQL. It holds only each password's hash (a SCRAM verifier), so the passwords never reach Supabase's query history or logs.
+2. **Run it on staging** (never production): Supabase → the **staging** project → SQL Editor → paste everything the command printed below the passwords → Run. The last result is a check: it lists anything either login could reach beyond its limits, and should be **empty** ("Success. No rows returned"). If it shows rows, stop and paste them into the PR. Rows for `extensions.pg_stat_statements` or `pg_stat_statements_info` (if any) are Postgres's own statistics view, not app data, and it hides other logins' queries; paste them anyway, so they can be checked.
+   - It creates the two logins, the `metrics` schema (owned by `metrics_collector`) and its first table. `metrics_grafana` may only read `metrics`.
+   - Don't add `metrics` to Settings → API → **Exposed schemas**: the app's API never serves it.
+   - Running it a second time fails at the first line ("role already exists") and changes nothing.
+3. **Find the session pooler's address** (Grafana Cloud reaches databases over IPv4; Supabase's direct address is IPv6 only on the free plan): staging project → **Connect** → **Session pooler**. Note the host (like `aws-0-eu-central-1.pooler.supabase.com`), the port (`5432`) and the user, which reads `postgres.<project-ref>`.
+4. **Add the data source in Grafana** (needs your Admin login; the agents' service account can't): `https://tinymonorail3193.grafana.net` → Connections → Data sources → **Add new data source** → PostgreSQL:
+   - **Name:** `baby-sleep-metrics` (exactly: the dashboards find their data source by this name)
+   - **Host URL:** `<pooler host>:5432` · **Database name:** `postgres`
+   - **Username:** `metrics_grafana.<project-ref>` (the pooler's user with `postgres` replaced) · **Password:** the `metrics_grafana` password from step 1
+   - **TLS/SSL Mode:** try **`verify-full`** first (encrypted, and Grafana checks it is really Supabase). Supabase → the staging project → Database settings → **SSL configuration** → **Download certificate**; in Grafana set **TLS/SSL Method** to "Certificate content" and paste the file's text into **TLS/SSL Root Certificate**. If "Save & test" then fails with a certificate error (the session pooler may use another certificate), switch to **`require`** (still encrypted, the certificate isn't checked) and clear the certificate field.
+   - **Max open connections:** `2` (the login allows 5)
+   - **Save & test** → "Database Connection OK".
+5. **Look:** Dashboards → folder **Baby Sleep project** → **0. It works (metrics connection)**: it shows the schema version (**1** after step 2; **3** once the collector below has run: 2 for code changes, 3 for agent tokens). "No data" or a red corner means step 2 or 4 needs a look; the red corner's message says which.
+6. **Keep the `metrics_collector` password**: it goes into the collector's secret below.
+
+**The daily collector (once, after #380 is merged into `dev`, about 5 min).** A GitHub Actions workflow, **Project metrics (daily, staging)** (`.github/workflows/project-metrics.yml`), runs every day at about 06:10 UTC: it reads the last 35 days of PRs from GitHub and writes the counts to staging's `metrics` schema as `metrics_collector` (what it counts: [PROJECT_METRICS.md](PROJECT_METRICS.md)). Its log shows row counts only.
+
+1. **Build the connection string** from step 3's pooler address, with the collector's login: `postgresql://metrics_collector.<project-ref>:<metrics_collector password>@<pooler host>:5432/postgres?sslmode=require`. If the password has characters such as `@`, `/`, `:` or `#`, write them URL-encoded (`%40`, `%2F`, `%3A`, `%23`). The pooler is needed: GitHub's runners reach the internet over IPv4 only. (`sslmode=verify-full` is stricter, but needs Supabase's certificate file on the runner: not for now.)
+2. **Add the secret:** GitHub → the repository → Settings → Secrets and variables → **Actions** → New repository secret → Name **`METRICS_COLLECTOR_DB_URL`**, Secret: the string from step 1.
+3. **Run it once:** Actions → **Project metrics (daily, staging)** → **Run workflow** (branch `dev`). After a minute or two it is green and its log says `code changes: N rows written`. Red with "Add the METRICS_COLLECTOR_DB_URL secret" means step 2; "The metrics database failed (OperationalError)" means the string of step 1 (host, user `metrics_collector.<project-ref>`, password).
+4. **Look:** Grafana → Baby Sleep project → **2. Code changes** shows the last 30 days (after the dashboard files are copied, which the session that merges #380 does).
+
+**Agent tokens (after #381 is merged into `dev`; nothing to set up).** The same workflow also reads the usage records on issue #344 and writes `metrics.agent_tokens`; its log then has a second line, `agent tokens: N rows written` (0 until the first record is posted). Dashboard **1. Agent tokens** fills from the first nightly cycle that posts its record (a few minutes after it ends); **0. It works** shows **3**. Since #497 a third line follows, `plan limits: N rows written` (the table `metrics.plan_limits`, made by the first run; **0. It works** then shows **6**). Cloud sessions are recorded by the nightly cycle.
+
+**Usage by service (once, after #382 is merged into `dev`, about 20 min).** The collector also counts each free tier's use per day, for staging and for **production**: LLM calls and tokens, database size, GitHub Actions run time, Render hours and bandwidth (what each means: [PROJECT_METRICS.md](PROJECT_METRICS.md#usage-by-service-dashboard-3)). It reads each app database with a login of its own, `metrics_reader`, which may read a few columns and nothing else. Until steps 1 to 4 are done the daily run is **red** (the other sources are still written). Agents can't do these steps.
+
+**Before any step: answer questions 8 and 9 of PR #397**, because the answers change the steps. Question 8 (may the production login read rows of its four columns, or only a view of daily totals?) decides **step 1's SQL**: with the view, the SQL below is replaced by another, and running today's first would create a login and a policy that then have to be removed. Question 9 (repository secrets, or a GitHub environment that only `dev` may use?) decides **where step 4's secrets go**.
+
+0. **First, in Grafana, and before step 4:** make sure sharing is off (no public dashboards, no snapshots shared outside; your answer on #388). Where: #388's question 5 named Administration → General (default preferences / feature settings: snapshots, and external or public sharing). The agents couldn't open Grafana's admin screens, so this path isn't verified and the names may differ in your Grafana Cloud version; if it isn't there, search the Administration pages for "public dashboards" and "snapshots". How to see it worked: open any dashboard → **Share**: it no longer offers a public (externally shared) link or "Publish snapshot". Nothing in the code can check this. Merging the PR sends nothing from production: production's counts start only when the secret `METRICS_PROD_READ_DB_URL` exists (step 4), so this step must be done before that one.
+   - **What you are giving in step 1** ([PROJECT_METRICS.md](PROJECT_METRICS.md#usage-by-service-dashboard-3), "How the app databases are read"): the login can read those four columns of **every row** of `llm_calls` (when each chatbot answer was given, its model and tokens; no user, baby or text), not only daily totals; like any Postgres login it can see roughly how many rows every table has; and its connection string, as a repository secret, can be used by any workflow on any pushed branch.
+1. **Production's login.** On your PC: `uv run baby-sleep metrics-reader-sql prod`. Save the password it prints first (`metrics_reader` (PRODUCTION)). Supabase → the **production** project → SQL Editor → paste everything below the password → Run. It creates the login `metrics_reader`, lets it read four columns of `llm_calls` (`created_at`, `model`, `input_tokens`, `output_tokens`) and adds one row-level-security policy on `llm_calls` for that login only (without it the login would read no row). Nothing else: no table, no view, no other right. The last result is a check and should be **empty**; if it lists rows, stop and paste them into the PR (rows for `extensions.pg_stat_statements…`, if any, are Postgres's own statistics view; paste them anyway).
+2. **Staging's login.** `uv run baby-sleep metrics-reader-sql dev`, save its password (`metrics_reader` (STAGING)), and run the SQL in the **staging** project's SQL Editor. The same, plus two columns of `chat_traces` (`created_at`, `error`) for the 429 refusals, which production's login never gets. The check should be empty here too.
+3. **Two connection strings**, each through its own project's **session pooler** (project → Connect → Session pooler), like the collector's: `postgresql://metrics_reader.<project-ref>:<password>@<pooler host>:5432/postgres?sslmode=require`. Production's project ref and pooler host differ from staging's.
+4. **Two Actions secrets**, after step 0. **Where depends on your answer to question 9:** if you chose the GitHub environment, create them **in that environment** (GitHub → Settings → Environments → `project-metrics` → Environment secrets), never under repository secrets, and only after the workflow has its `environment: project-metrics` line (a small change to PR #397; without it the run can't see them and is red). Otherwise as repository secrets (GitHub → Settings → Secrets and variables → Actions), where any pushed branch's workflow can use them: **`METRICS_PROD_READ_DB_URL`** (production's string) and **`METRICS_STAGING_READ_DB_URL`** (staging's). **Check the project ref in each string before saving:** both logins are called `metrics_reader`, so production's string in the staging secret would work and show production's numbers as `dev` without any error.
+5. **Render (optional, your decision in #382's PR).** Three more secrets: **`RENDER_API_KEY`**, a **new** read-only key made like the agents' one ([MCP.md](MCP.md), "Render key"): Render → Account Settings → API Keys → Create API key, name `metrics-collector`, **Clear all**, then grant only **Monitoring: Read** (leave Services off: its Read level also shows environment variable values); and **`RENDER_PRODUCTION_SERVICE_ID`** and **`RENDER_STAGING_SERVICE_ID`**, the `srv-…` in the URL of `baby-sleep` and of `baby-sleep-staging` on Render. Without them the two Render sources are skipped (the run stays green) and the dashboard's Render link is the place to look. A run with a key logs `render bandwidth: N rows written` and `render hours: N rows written`, or a short error such as `Render: GET /metrics/cpu: 403`. Hours are counted from Render's CPU samples, 1 minute each (#410); `render hours: 0 rows written` means Render sent no samples. **If the key is refused (403), leave Render out** (delete the secret; the sources are skipped again). Never add "Services: Read" to make it work: that key could read production's environment variables, and it would sit where any pushed workflow can use it.
+   - **Compare the first run with Render's own page before trusting the charts.** After step 6, open Render → Billing (or the workspace's usage page) and compare this month's free instance hours and bandwidth with the dashboard's "Render hours this month" and the bandwidth chart, for the days both cover. Hours are an estimate from 1-minute samples: expect them slightly below Render's (a few percent) for a service that often sleeps and wakes up ([PROJECT_METRICS.md](PROJECT_METRICS.md#usage-by-service-dashboard-3)). Only the days since the first run with a key (and the 6 before it) are in the dashboard. If the numbers are far apart, delete the `RENDER_API_KEY` secret and say so in an issue: the charts stop growing and the link at the top of the dashboard stays.
+6. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `llm use (dev)`, `llm rate limits (dev)`, `database size (dev)`, `llm use (prod)` and `database size (prod)`, each followed by `written` (no number: the log is public, and how many rows production has says how often its chatbot is used), then `actions minutes`, `render bandwidth` and `render hours` with a row count (or `skipped`). `FAILED … (METRICS_PROD_READ_DATABASE_URL is not set)` means step 4; `(OperationalError)` means the string of step 3; `(no row-level-security policy lets this login read llm_calls)` means step 1's SQL didn't run whole.
+7. **Look:** Grafana → Baby Sleep project → **3. Usage by service** (after the dashboard files are copied); **0. It works** shows **4**. For staging, the day's LLM calls and tokens equal `uv run baby-sleep usage` run with staging's settings that day. One difference is possible in the **provider**, not in the totals: the collector has no LLM settings, so it tells the provider from the model's name; a model whose name it doesn't know is `other` on the dashboard (and has no limit line) where `usage`, with the server's settings, shows it under Groq. Likewise a provider or model name that isn't a short label shows as `other`.
+
+**User interaction (once, after #383 is merged into `dev`, about 5 min; no new secret).** The collector also counts how the app is used per day: new sign-ups, active people, sleeps logged, comments, chat questions and chat answers by step ([PROJECT_METRICS.md](PROJECT_METRICS.md#user-interaction-dashboard-4)). The `metrics_reader` login gets **no new right on any table** for this. Instead the SQL below creates three small functions in each database, in a schema of their own (`metrics_counts`), that return only counts per day, and lets `metrics_reader` call them ([what the login can reach](PROJECT_METRICS.md#what-the-login-can-reach-for-these-counts)). Until you run it, the daily run is red for these sources only ("the counting functions are missing"); everything else is written as before.
+
+1. **Production.** Which command depends on whether you already ran step 1 of "Usage by service" above:
+   - **The login exists** (you ran it): on your PC, on an up-to-date `dev` (`git pull` first; an older copy has no `--add`), `uv run baby-sleep metrics-reader-sql prod --add`. It prints no password; the login, its secret and its table rights stay as they are. Supabase → the **production** project → SQL Editor → paste the SQL, from the first line that starts with `--` (the plain sentences above it are for you and fail as SQL) → Run. Run it **in the SQL Editor** (as `postgres`, which owns the app's tables): the functions count with the rights of whoever creates them.
+   - **The login doesn't exist yet:** do step 1 of "Usage by service" as written (`metrics-reader-sql prod`, without `--add`): since #383 that SQL makes the functions too. Don't run both.
+   - Not sure which? Run `--add`: where the login is missing it stops with "the login metrics_reader does not exist here" and changes nothing.
+   - The last result is the check ("everything the login can reach beyond the list") and should be **empty**. A row there names what is wrong: another function the login may call that runs with its owner's rights, someone else who may call the counting functions, a counting function that is missing or not as created (its `search_path`, its owner), a group the login belongs to. (On Supabase this check was not run before the merge; if it lists a function of Supabase's own, tell the agents: it is a finding, not something to ignore.)
+   - **Don't add `metrics_counts` to "Exposed schemas"** (Supabase → Settings → API): it must stay out of the Data API.
+2. **Staging.** The same with `dev`: `uv run baby-sleep metrics-reader-sql dev --add` (or the full `dev` SQL if the login doesn't exist), in the **staging** project's SQL Editor.
+3. **Run it once:** Actions → **Project metrics (daily, staging)** → Run workflow. Its log adds `user interaction (dev)`, `chat answers (dev)`, `user interaction (prod)` and `chat answers (prod)`, each followed by `written` (never a number). What a `FAILED` line means; in each case the other sources are still written and the earlier rows stay:
+   - `the counting functions are missing` or `this login may not call the counting functions`: step 1 or 2 wasn't run in that project, or not all of it (one function missing or closed gives the same line).
+   - `the counting functions are version N, the collector expects M`: a definition changed in the code since you ran the SQL. Run the `--add` SQL of the current `dev` again in that project (it replaces the functions; nothing else changes).
+   - `the counting functions refused to count: row level security hides the app tables from their owner`: the functions were created by a login that can't read the app's tables. Run the `--add` SQL again in the SQL Editor.
+4. **Look:** Grafana → Baby Sleep project → **4. User interaction** (after the dashboard files are copied): production first, the **Environment** switch at the top shows staging. The last day shown is **yesterday (UTC)**: only finished days are counted. **0. It works** shows **5**. Staging's demo baby and its accounts are counted like any other, so staging shows at least 1 active person and a few sleeps every day (the daily demo refresh).
+5. **Later, when a definition changes** (a PR that changes `reader_counts.sql` says so under "What you need to do"): run `--add` again in both projects, as in the second point of step 3. Such a PR always has a security review: these functions run with `postgres`'s rights.
+
+**Empty dashboards, but the daily run is green or its log ends with `dashboards: FAILED`** (#436). Row level security was switched on for a table of `metrics` (the repository does that for `metrics.plan_limits` only; Supabase's advisor suggests it for the others) and no policy lets `metrics_grafana` read it: Grafana then gets 0 rows and no error. The numbers are safe, they are only hidden. (Green and still empty after step 1: a *restrictive* policy added by hand isn't caught; look for one in Supabase → Authentication → Policies, schema `metrics`.)
+
+1. **Run the collector:** Actions → **Project metrics (daily, staging)** → Run workflow. Every run gives each table that lacks one the policy `metrics_grafana_reads` (read only, for `metrics_grafana` only), then checks. Green: reload the dashboard. Row level security can stay on.
+2. **Still red with `row level security hides 'metrics.…' from Grafana` or `Grafana has no SELECT right on 'metrics.…'`:** another login made that table, so the collector can't add the policy and Grafana wasn't given the right to read it (or someone took the right away). **First check what the table holds:** only daily counts belong in `metrics`. If you don't recognise it, or it holds anything about a person, don't run this; find out who made it. Then, in the **staging** project's SQL Editor, for each table named (`some_table` here):
+
+```sql
+DROP POLICY IF EXISTS metrics_grafana_reads ON metrics.some_table;
+CREATE POLICY metrics_grafana_reads ON metrics.some_table FOR SELECT TO metrics_grafana USING (true);
+GRANT SELECT ON metrics.some_table TO metrics_grafana;
+```
+
+3. **`the policy of 'metrics.…' failed (…)` or `the check failed (…)`:** the day's rows were written, but that table was busy or the check couldn't finish. Run the workflow again; if it stays, open an issue with that line.
+
+**To take a login away again** (for example when its password may have leaked): `uv run baby-sleep metrics-reader-sql prod --remove` (or `dev`) prints the SQL; run it in that project's SQL Editor and delete the Actions secret. For production it is:
+
+```sql
+BEGIN;
+ALTER ROLE metrics_reader NOLOGIN;  -- closes the door at once
+COMMIT;                             -- ...and for good, even if a line below fails
+DROP POLICY IF EXISTS metrics_reader_reads ON public.llm_calls;
+REVOKE ALL ON public.llm_calls FROM metrics_reader;
+REVOKE ALL ON SCHEMA public FROM metrics_reader;
+DROP FUNCTION IF EXISTS metrics_counts.version();
+DROP FUNCTION IF EXISTS metrics_counts.interaction_daily(date, date);
+DROP FUNCTION IF EXISTS metrics_counts.chat_answers(date, date);
+DROP SCHEMA IF EXISTS metrics_counts;  -- (#383) the counting functions go with the login
+DROP ROLE metrics_reader;
+```
+
+Staging's has two more lines, for `chat_traces`. The last result is a check and should be empty. (`DROP OWNED BY metrics_reader` looks shorter but Postgres refuses it to a login that isn't a superuser, as Supabase's `postgres` isn't.)
+
+**Reading the dashboards from a Claude session (#384).** Sessions that load `.mcp.json` get Grafana's MCP server, read-only: it lists the dashboards and shows their panels and SQL as Grafana has them. Nothing to set up in the cloud; what it can and can't do, and what the `claude-dashboards` token can reach: [MCP.md](MCP.md).
+
+**Changing a dashboard.** The files in `grafana/dashboards/` are the source. A change is a PR; after it merges into `dev`, the session that merged it runs `uv run baby-sleep grafana-dashboards` (or `--dry-run` first to see what would change). A chart you change by hand in Grafana is overwritten at the next copy: to keep it, export its JSON (Share → Export) into the file in a PR, without Grafana's `id` and `version` lines.
+
 ---
 
 ## Where secrets live (checklist)
@@ -514,6 +655,13 @@ The backup includes the migration version, so the next deploy carries on from th
 | `SENTRY_DSN` | optional | ✅ | – | – |
 | Supabase access token for the agents' MCP (`claude-agents-mcp`, [MCP.md](MCP.md)) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 | Render API key for the agents' MCP (`claude-agents-mcp`) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
+| GitHub token for the task table ([Task table](#task-table-toolstaskshtml): this repository only, Issues read and write, 30 days) | optional | – | – | the browser you open `tools/tasks.html` in (readable by other local HTML files; if leaked, delete it on GitHub first) |
+| Staging `metrics_collector` password (project dashboards, [Project dashboards](#project-dashboards-grafana)) | ✅ | – | ✅ `METRICS_COLLECTOR_DB_URL`, the whole connection string (#380, the daily collector) | – |
+| Production `metrics_reader` password (#382: reads four columns of `llm_calls`; #383: may also call the three counting functions, which return daily counts, [described here](PROJECT_METRICS.md#what-the-login-can-reach-for-these-counts)) | ✅ | – | ✅ `METRICS_PROD_READ_DB_URL`, the whole connection string | – |
+| Staging `metrics_reader` password (#382) | ✅ | – | ✅ `METRICS_STAGING_READ_DB_URL`, the whole connection string | – |
+| Render API key for the collector (#382, optional; a key of its own with Monitoring: Read only, not the agents' MCP key) | ✅ | – | ✅ `RENDER_API_KEY` (and the two service ids, `RENDER_PRODUCTION_SERVICE_ID`, `RENDER_STAGING_SERVICE_ID`) | – |
+| Staging `metrics_grafana` password | ✅ | – | – | – (in Grafana's data source `baby-sleep-metrics`) |
+| Grafana token for the agents (`claude-dashboards`, Editor) | ✅ | – | – | – (network secret on the cloud environment `baby-sleep-app`) |
 
 A secret that leaked (pasted in a chat, an issue or a screenshot)? Replace it the way [Replace the secrets pasted on 3 Dec](#replace-the-secrets-pasted-on-3-dec-s016) does: a new one, everywhere in its row above, a check, then revoke the old one.
 

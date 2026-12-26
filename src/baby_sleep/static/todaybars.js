@@ -16,6 +16,8 @@
 // Yesterday's line takes its numbers from yesterday's GET /stats row as they are: the app never
 // adds up the log's durations for it (#92: those sums differ from /stats by a minute or two).
 //
+// earlierDay says when Today's "since" line names the day (#222), by the sleep day too.
+//
 // This module holds only the logic that needs no page: tested in node
 // (tests/js/today_bars.test.cjs); app.js draws what it returns.
 
@@ -64,6 +66,18 @@ export function localInstant(date, hour, timeZone) {
  *  calendar date, or the day before when it is earlier than 07:00 (SLEEP_METRICS §1). */
 export function sleepDayOf(ms, timeZone) {
   return new Date(wallMs(ms, timeZone) - DAY_START_HOUR * HOUR_MS).toISOString().slice(0, 10);
+}
+
+/** The baby's calendar date ("YYYY-MM-DD") of instant ``ms`` when a screen should name it
+ *  beside the time, else null (#222: Today's "since Monday 21/12/2026 06:00"). The day is left
+ *  out only when ``ms`` is plainly recent: on today's date (06:30 this morning) or in the
+ *  current sleep day (13:00 yesterday, seen at 02:00 tonight). The same rule as the server's
+ *  for "Was this right?" (services/prompts.py ``_earlier_day``, #196); the screen needs it on
+ *  the phone because the answer changes with the clock while Today stays open. */
+export function earlierDay(ms, nowMs, timeZone) {
+  const dateOf = (x) => new Date(wallMs(x, timeZone)).toISOString().slice(0, 10);
+  if (dateOf(ms) === dateOf(nowMs) || sleepDayOf(ms, timeZone) === sleepDayOf(nowMs, timeZone)) return null;
+  return dateOf(ms);
 }
 
 /** One track: the sleep day ``date``, from its 07:00 to the next day's 07:00 (ms), its length

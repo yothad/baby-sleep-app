@@ -41,12 +41,7 @@ function topLevel(kind, name, optional = false) {
   const end = /^\}/m.exec(APP_JS.slice(start.index));
   return APP_JS.slice(start.index, start.index + end.index + 1);
 }
-/** A one-line top-level `const name = ...;` from app.js. */
-function constLine(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, "m").exec(APP_JS);
-  assert.ok(m, `const ${name} not found in app.js`);
-  return m[0];
-}
+const { constLine } = require("./helpers.cjs");
 
 const CODE = [
   topLevel("class", "ApiError"),
@@ -150,6 +145,7 @@ function sandbox() {
     wait: async () => {},
     chatBubble: (m) => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}">${m.content}</div>`,
     scrollChatToEnd: () => {},
+    offerChatRetry: () => {}, // the "can't answer" Try again (#294): e2e/test_chat_fallback.py
     show: (v) => { view.hidden = v !== "chat"; },
     $: (id) => ({ "chat-list": list, "chat-error": error, "view-chat": view, "chat-form": form })[id]
       || list.children.find((c) => c.id === id) || null,

@@ -8,12 +8,12 @@ consultant see, 320 and 360 px, English and Hebrew).
 
 import json
 import re
-from pathlib import Path
 
 import pytest
 
-STATIC = Path(__file__).resolve().parents[1] / "src" / "baby_sleep" / "static"
-HTML = (STATIC / "index.html").read_text("utf-8")
+from tests.helpers import STATIC, static_text
+
+HTML = static_text("index.html")
 TAB_IDS = ["tab-today", "log-btn", "trends-btn", "chat-btn", "tab-more"]
 TAB_KEYS = ["tabs.today", "tabs.log", "tabs.trends", "tabs.ask", "tabs.more"]
 TAB_SCREENS = ["view-main", "view-log", "view-trends", "view-chat"]
@@ -27,7 +27,7 @@ def _section(view: str) -> str:
 
 def _declarations(selector: str) -> dict[str, str]:
     """The declarations of every top-level ``selector { ... }`` block in styles.css."""
-    css = re.sub(r"/\*.*?\*/", "", (STATIC / "styles.css").read_text("utf-8"), flags=re.S)
+    css = re.sub(r"/\*.*?\*/", "", static_text("styles.css"), flags=re.S)
     found: dict[str, str] = {}
     for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if sel.strip() != selector:

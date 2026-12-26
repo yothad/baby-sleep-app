@@ -3,12 +3,20 @@ ticking, so tests that log sleeps "hours ago" can run at a fixed time of day."""
 
 import time
 from datetime import UTC, datetime, timedelta
+from types import ModuleType
 
 from baby_sleep import clock
 from baby_sleep.models import utcnow
 from baby_sleep.routers.stats import get_now
 from baby_sleep.services import export, sleep, sleep_import
 from tests.conftest import ClockAt, today_at
+
+
+def _app_datetime(module: ModuleType) -> type[datetime]:
+    """The ``datetime`` class an app module uses right now (the moved one while ``clock_at``
+    runs). Read from the module's own names: it imports ``datetime`` for itself, not to share."""
+    moved: type[datetime] = vars(module)["datetime"]
+    return moved
 
 
 def test_every_app_clock_reads_the_moment(clock_at: ClockAt) -> None:
@@ -33,7 +41,7 @@ def test_naive_now_is_local_wall_time(clock_at: ClockAt) -> None:
     """``datetime.now()`` with no zone still means the server's local time, as before."""
     moment = today_at(14)
     clock_at(moment)
-    naive = sleep.datetime.now()
+    naive = _app_datetime(sleep).now()
     assert naive.tzinfo is None
     assert abs(naive.astimezone(UTC) - moment) < timedelta(seconds=5)
 
@@ -51,9 +59,10 @@ def test_ordinary_datetimes_still_count_as_datetimes(clock_at: ClockAt) -> None:
     cell = datetime(2026, 11, 1, 7, 0)
     before = export._csv_cell(cell)
     clock_at(today_at(14))
-    assert export.datetime is not datetime  # the module's clock is the moved one
-    assert isinstance(cell, export.datetime)
-    assert issubclass(datetime, export.datetime)
-    assert isinstance(export.datetime.now(UTC), export.datetime)
+    export_datetime = _app_datetime(export)
+    assert export_datetime is not datetime  # the module's clock is the moved one
+    assert isinstance(cell, export_datetime)
+    assert issubclass(datetime, export_datetime)
+    assert isinstance(export_datetime.now(UTC), export_datetime)
     assert export._csv_cell(cell) == before == "2026-11-01 07:00"
     assert sleep_import._cell_text(cell) == "2026-11-01 07:00"

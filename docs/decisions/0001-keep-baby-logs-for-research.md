@@ -22,4 +22,4 @@ Option 2. At sign-up, an unticked checkbox asks whether the baby's sleep times m
 - With only a few families, removing the name doesn't make a log truly anonymous, so consent is the real safeguard.
 
 ## When to revisit
-When #269 reports what Israeli privacy law, GDPR and Google Play require; before strangers use the app (Milestone 3); or if the research data is ever published or shared.
+When #269 reports what Israeli privacy law, GDPR and Google Play require; before strangers use the app (Milestone 4, Google Play); or if the research data is ever published or shared.

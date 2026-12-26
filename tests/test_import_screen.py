@@ -6,10 +6,7 @@ checks below keep the screen, the server, ``tuning.py`` and the locale files in 
 browser runs (EN + HE, 360 px) are in the PR.
 """
 
-import json
 import re
-import shutil
-import subprocess
 import typing
 from pathlib import Path
 
@@ -19,32 +16,18 @@ from baby_sleep import tuning
 from baby_sleep.schemas import SleepImportFileProblem
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
 from baby_sleep.services.sleep_import import COLUMNS
+from tests.helpers import NODE, run_node_test, static_text
+from tests.helpers import locale_strings as _strings
 
-ROOT = Path(__file__).resolve().parents[1]
-STATIC = ROOT / "src" / "baby_sleep" / "static"
-APP_JS = (STATIC / "app.js").read_text("utf-8")
-HTML = (STATIC / "index.html").read_text("utf-8")
-NODE = shutil.which("node")
+APP_JS = static_text("app.js")
+HTML = static_text("index.html")
 TEST = Path(__file__).resolve().parent / "js" / "import_screen.test.cjs"
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
 def test_import_screen_in_node() -> None:
     assert NODE is not None
-    run = subprocess.run(  # noqa: S603 - fixed args: node and our own test file
-        [NODE, "--test", "--test-reporter=tap", str(TEST)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert run.returncode == 0, run.stdout + run.stderr
-    assert "# fail 0" in run.stdout and "# pass 0" not in run.stdout, run.stdout
-
-
-def _strings(lang: str) -> dict[str, str]:
-    data: dict[str, str] = json.loads((STATIC / "locales" / f"{lang}.json").read_text("utf-8"))
-    return data
+    run_node_test(TEST)
 
 
 def _js_object(name: str) -> dict[str, str]:
@@ -70,6 +53,7 @@ def test_every_whole_file_problem_has_a_translated_text() -> None:
         for key in ("import.err.tooManyRows", "import.err.tooManyNew"):
             assert "{max}" in strings[key], (lang, key)
             assert "{rows}" in strings[key], (lang, key)
+        assert "{line}" in strings["import.err.badQuote"], lang  # #247
 
 
 def test_the_screen_names_the_columns_the_server_reads() -> None:
@@ -120,6 +104,6 @@ def test_buttons_are_on_their_screens() -> None:
 
 
 def test_service_worker_cache_was_bumped() -> None:
-    sw = (STATIC / "sw.js").read_text("utf-8")
+    sw = static_text("sw.js")
     version = int(re.search(r'"sleep-log-v(\d+)"', sw).group(1))  # type: ignore[union-attr]
     assert version >= 44
