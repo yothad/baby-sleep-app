@@ -1,7 +1,7 @@
 # 0005: The app says when the baby is likely to be sleepy next
 
 - **Issue:** #493 · **Milestone:** Milestone 3, the app says what's next ([ROADMAP](../product/ROADMAP.md))
-- **Status:** draft (26 Dec 2026), waiting for Yotam's answers. Approving it doesn't start the work: Milestones 1 and 2 come first ([decision 0015](../decisions/0015-one-milestone-at-a-time.md)).
+- **Status:** approved (26 Dec 2026) by Yotam, with the recommended answers (1A 2B 3A 4A 5A 6A 7A). The Hebrew wording is still a draft he checks before slice 4. Approving doesn't start the work: Milestones 1 and 2 come first ([decision 0015](../decisions/0015-one-milestone-at-a-time.md)).
 - **Flagged areas** (DEVELOPMENT.md §2): database (new tables) · outside services (Supabase Cron, the phones' push services) · settings (new keys). All three only for the reminder.
 - **Depends on:** #215 (typical ranges checked). **Related:** #37 (normal day-to-day noise), #24 (per-baby night window).
 
@@ -171,8 +171,8 @@ Slices 5 to 7 are flagged, so each waits for Yotam's OK. Slice 1 also adds `pred
 
 **Roadmap exit criteria:** tested on real logs → 1, 2 · window with reason → 3, 4 · under 4 months → 3, 4 · fallback → 2, 3 · reminder → 5, 6, 7.
 
-## Open questions
-Yotam answers on the PRD PR, e.g. "1A 2B 3A".
+## Questions, answered by Yotam (26 Dec 2026)
+**1A 2B 3A 4A 5A 6A 7A**, the recommended answer each time. The options are kept to show what was weighed.
 
 1. **Whose logs may the back-test use?**
    - A: your own baby, plus a friend's family only if those parents say yes in writing to this exact use. *Recommended:* clear consent, and a friend's baby tells you more than more weeks of yours.
@@ -206,3 +206,4 @@ Repo files are named in the text. The web links were found by search on 26 Dec 2
 
 ## Change log
 - 26 Dec 2026: draft
+- 26 Dec 2026: approved by Yotam with the recommended answers
