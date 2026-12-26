@@ -686,7 +686,7 @@ def panel_sql() -> dict[str, str]:
     return {p["title"]: t["rawSql"] for p in dashboard_panels(dashboard()) for t in p["targets"]}
 
 
-def test_dashboard_reads_only_agent_tokens_through_the_metrics_data_source() -> None:
+def test_dashboard_reads_only_its_two_tables_through_the_metrics_data_source() -> None:
     board = dashboard()
     assert (board["uid"], board["title"]) == ("bsp-agent-tokens", "1. Agent tokens")
     assert board["time"] == {"from": "now-30d", "to": "now"}
@@ -699,7 +699,8 @@ def test_dashboard_reads_only_agent_tokens_through_the_metrics_data_source() -> 
     for panel in dashboard_panels(board):
         assert panel["datasource"]["uid"] == "${metrics_db}"
     for title, sql in panel_sql().items():
-        assert set(re.findall(r"metrics\.\w+", sql)) == {"metrics.agent_tokens"}, title
+        table = "plan_limits" if "limit" in title else "agent_tokens"  # the limits: #497
+        assert set(re.findall(r"metrics\.\w+", sql)) == {f"metrics.{table}"}, title
 
 
 COST_ROW = "Value at API prices (not your bill)"
@@ -713,7 +714,7 @@ def test_dashboard_shows_no_money_outside_the_closed_row_at_the_bottom() -> None
     assert all(row["gridPos"]["y"] >= p["gridPos"]["y"] + p["gridPos"]["h"] for p in shown)
     for panel in shown:
         assert "cost" not in json.dumps([panel["title"], panel["targets"]]).lower()
-        assert "USD" not in panel["fieldConfig"]["defaults"]["unit"]
+        assert "USD" not in panel["fieldConfig"]["defaults"].get("unit", "")
     assert len(row["panels"]) == 5
     for panel in row["panels"]:
         assert panel["title"].startswith("At API prices"), panel["title"]
@@ -725,7 +726,11 @@ def test_dashboard_shows_no_money_outside_the_closed_row_at_the_bottom() -> None
 
 def test_dashboard_lines_break_on_a_day_without_a_record() -> None:
     """A gap, not a zero and not a line drawn across the missing days."""
-    charts = [p for p in dashboard_panels(dashboard()) if p["type"] == "timeseries"]
+    charts = [
+        p
+        for p in dashboard_panels(dashboard())
+        if p["type"] == "timeseries" and "limit" not in p["title"]
+    ]
     assert len(charts) == 6
     for panel in charts:
         custom = panel["fieldConfig"]["defaults"]["custom"]

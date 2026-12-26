@@ -25,7 +25,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
     AwareDatetime,
@@ -79,6 +79,7 @@ MAX_COUNT = 10**12  # tokens or messages of one role and model
 MAX_COST_USD = 100_000.0
 MAX_ROWS = 2_000  # rows per day, role and model: a session of many days has many
 MAX_SESSIONS = 50
+MAX_LIMITS = 5_000  # readings of the plan's limits (plan_limits.py)
 FIRST_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 LAST_TIME = datetime(2100, 1, 1, tzinfo=UTC)
 Count = Annotated[int, Field(ge=0, le=MAX_COUNT)]
@@ -130,6 +131,9 @@ class UsageRecord(_RecordModel):
     # What a nightly record was counted from: "transcripts" or "event_log" (#452). None in
     # a record from before #496, which was always the transcripts.
     source: Annotated[str, Field(max_length=MAX_LABEL_LENGTH)] | None = None
+    # How much of the Claude plan's limits was used (#497). Not checked here: plan_limits.py
+    # reads them one by one, so an odd one never costs the record its tokens.
+    limits: Annotated[list[Any], Field(max_length=MAX_LIMITS)] = []
 
     @model_validator(mode="after")
     def _days_are_inside_the_record(self) -> Self:
@@ -314,6 +318,26 @@ def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
     ]
 
 
+def posted_records(
+    github: GitHubClient, issues: Sequence[int], first_day: date
+) -> list[UsageRecord]:
+    """Every record on ``issues`` by someone who may post one, the oldest comment first.
+
+    Only comments written or edited since ``first_day`` are asked for: a record is posted
+    after the work it counts.
+    """
+    since = datetime.combine(first_day, time.min, tzinfo=UTC)
+    records = []
+    for issue in issues:
+        for comment in github.comments(issue, since=since):
+            if comment.author_association not in COUNTED_AUTHORS:
+                continue
+            record = record_from_comment(comment.body)
+            if record is not None:
+                records.append(record)
+    return records
+
+
 class AgentTokensSource:
     """The collector's source for ``metrics.agent_tokens``: the usage records on GitHub."""
 
@@ -331,18 +355,9 @@ class AgentTokensSource:
     def rows(self, first_day: date, last_day: date) -> list[AgentTokensRow]:
         """Rows for the work done from ``first_day`` to ``last_day``.
 
-        Only comments written or edited since ``first_day`` are asked for: a record is
-        posted after the work it counts. A record that began before ``first_day`` gives its
-        later days, whole: every other record of those days was posted after them too.
+        A record that began before ``first_day`` gives its later days, whole: every other
+        record of those days was posted after them too.
         """
-        since = datetime.combine(first_day, time.min, tzinfo=UTC)
-        records = []
-        for issue in self.issues:
-            for comment in self.github.comments(issue, since=since):
-                if comment.author_association not in COUNTED_AUTHORS:
-                    continue
-                record = record_from_comment(comment.body)
-                if record is not None:
-                    records.append(record)
+        records = posted_records(self.github, self.issues, first_day)
         rows = aggregate(counted_records(records))
         return [r for r in rows if first_day <= r.day <= last_day]

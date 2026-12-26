@@ -8,7 +8,7 @@ import importlib.util
 import json
 import sys
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any, TypedDict
@@ -703,6 +703,10 @@ OPUS, SONNET, FABLE = "claude-opus-5-5", "claude-sonnet-5-6", "claude-fable-5-2"
 NIGHT = date(2026, 12, 23)
 
 
+def epoch(at: str) -> int:
+    return int(datetime.fromisoformat(at).timestamp())
+
+
 class FakeLog:
     """A made-up event log in the shape ``list_events`` returns it.
 
@@ -770,6 +774,21 @@ class FakeLog:
             for model, n in self.totals.items()
         }
         self.add(at, "result", subtype="success", modelUsage=usage, **changes)
+
+    def limits(self, at: str, **windows: Any) -> None:
+        """A reading of the plan's limits: window -> (share used, reset time)."""
+        info = {
+            "status": "allowed",
+            "rateLimitType": "five_hour",
+            "usageScopes": {"others": {MARKER_TEXT: {"utilization": 0.9}}},
+            "unifiedWindows": {
+                name: value
+                if isinstance(value, dict)
+                else {"utilization": value[0], "resetsAt": epoch(value[1]), "status": "allowed"}
+                for name, value in windows.items()
+            },
+        }
+        self.add(at, "rate_limit_event", rate_limit_info=info)
 
     def scheduled(self, at: str) -> None:
         content = f"a prompt with {MARKER_TEXT}"
@@ -1112,3 +1131,53 @@ def test_not_measured_leaves_no_comment_to_post(
 )
 def test_the_default_night_is_the_one_before(now: str, night: date) -> None:
     assert nu.default_night(nu.parse_time(now)) == night
+
+
+# ---------- the plan's limits (#497) ----------
+
+WEEK_END = "2026-12-28T21:00:00Z"
+
+
+def log_with_limits() -> FakeLog:
+    log = night_log()
+    five = "2026-12-24T03:30:00Z"
+    log.limits("2026-12-24T14:00:00.7Z", five_hour=(0.01, "2026-12-24T18:30:00Z"),
+               seven_day=(0.12, WEEK_END), seven_day_overage_included=(0.5, WEEK_END))  # fmt: skip
+    log.limits("2026-12-24T14:01:00Z", five_hour=(0.01, "2026-12-24T18:30:00Z"),
+               seven_day=(0.12, WEEK_END))  # fmt: skip
+    log.limits("2026-12-24T14:05:00Z", five_hour=(0.075, "2026-12-24T18:30:00Z"),
+               seven_day=(0.12, WEEK_END))  # fmt: skip
+    # not in the known form, each skipped on its own
+    log.limits("2026-12-24T14:06:00Z", five_hour=(0.2, five), seven_day=("12%", WEEK_END))
+    log.limits("2026-12-24T14:07:00Z", five_hour=(0.3, WEEK_END), seven_day=(12, WEEK_END))
+    log.limits("2026-12-24T14:08:00Z", five_hour={}, seven_day={"utilization": 0.4})
+    log.add("2026-12-24T14:09:00Z", "rate_limit_event", rate_limit_info=[MARKER_TEXT])
+    return log
+
+
+def test_a_night_record_carries_the_limit_readings_and_nothing_else_of_the_event(
+    tmp_path: Path,
+) -> None:
+    record = record_of(log_with_limits(), tmp_path)
+    five, week = "2026-12-24T18:30:00Z", WEEK_END
+    assert [tuple(r.values()) for r in record["limits"]] == [
+        ("2026-12-24T14:00:00Z", "five_hour", 1.0, five),
+        ("2026-12-24T14:00:00Z", "seven_day", 12.0, week),
+        # 14:01 said the same as 14:00: left out
+        ("2026-12-24T14:05:00Z", "five_hour", 7.5, five),
+        ("2026-12-24T14:05:00Z", "seven_day", 12.0, week),  # the newest one is always kept
+    ]
+    assert {tuple(r) for r in record["limits"]} == {("at", "window", "used_pct", "resets_at")}
+    published = nu.comment_body(nu.render(record), record)
+    assert MARKER_TEXT not in published and "overage" not in published
+    assert (
+        f"- Claude plan, weekly limit: 12% used at 2026-12-24T14:05:00Z, resets at {week}."
+        in published
+    )
+    assert "- Claude plan, 5-hour limit: 7.5% used at" in published
+
+
+def test_a_log_without_limit_readings_still_gives_a_record(tmp_path: Path) -> None:
+    record = record_of(night_log(), tmp_path)
+    assert record["limits"] == []
+    assert "Claude plan" not in nu.render(record)

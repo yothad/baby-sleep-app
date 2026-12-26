@@ -120,6 +120,7 @@ from baby_sleep.project_metrics.logins import (
     scram_sha256_verifier,
     staging_setup_sql,
 )
+from baby_sleep.project_metrics.plan_limits import PlanLimitsSource
 from baby_sleep.project_metrics.render import API_KEY_VARIABLE as RENDER_API_KEY_VARIABLE
 from baby_sleep.project_metrics.render import (
     SERVICE_ID_VARIABLES as RENDER_SERVICE_ID_VARIABLES,
@@ -703,6 +704,7 @@ def metrics_sources() -> list[MetricsSource]:
     return [
         CodeChangesSource(github),
         AgentTokensSource(github),
+        PlanLimitsSource(github),
         # Staging before production, so production failing never delays staging's rows.
         LlmUsageSource(staging),
         RateLimitSource(staging),

@@ -198,3 +198,20 @@ CREATE TABLE IF NOT EXISTS metrics.chat_answers (
     PRIMARY KEY (day, environment, step)
 );
 INSERT INTO metrics.schema_version (version) VALUES (5) ON CONFLICT (version) DO NOTHING;
+
+-- Version 6 (#497): how much of the Claude plan's 5-hour and weekly limits is used, on the
+-- "1. Agent tokens" dashboard (docs/PROJECT_METRICS.md, "Plan limits"). One row per reading,
+-- taken while a recorded session was running. About the plan: no `environment` column. The
+-- times are minutes, because a table here holds no time or date but `day`.
+CREATE TABLE IF NOT EXISTS metrics.plan_limits (
+    day date NOT NULL,
+    limit_window varchar(10) NOT NULL CHECK (limit_window IN ('five_hour', 'seven_day')),
+    -- when it was read: minutes after 00:00 UTC of `day`
+    read_minute smallint NOT NULL CHECK (read_minute BETWEEN 0 AND 1439),
+    -- percent of the limit used at that time (above 100 with extra usage)
+    used_pct numeric(5, 1) NOT NULL CHECK (used_pct BETWEEN 0 AND 150),
+    -- minutes from then to the window's reset: at most 7 days and an hour
+    minutes_to_reset integer NOT NULL CHECK (minutes_to_reset BETWEEN 0 AND 10141),
+    PRIMARY KEY (day, limit_window, read_minute)
+);
+INSERT INTO metrics.schema_version (version) VALUES (6) ON CONFLICT (version) DO NOTHING;

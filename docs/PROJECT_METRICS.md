@@ -52,7 +52,7 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
-- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), 5 since #383 (the user-interaction tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), 5 since #383 (the user-interaction tables), 6 since #497 (`plan_limits`), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
 
 ### Code changes (dashboard 2)
 
@@ -127,6 +127,25 @@ On the dashboard, tokens come first: the total, the tokens per day with a record
 - **Nightly cycles: yes, one night late**: each cycle records the one before it, from the first cycle that runs after #496's merge. Earlier nights the log still holds can be filled in by hand (`--night`).
 - **Interactive sessions: not by themselves yet.** The record can be made and posted by hand at the end of a session: `python3 scripts/night_usage.py --session-transcript ~/.claude/projects/<project>/<session>.jsonl --comment comment.md`, then `gh api repos/yothad/baby-sleep-app/issues/344/comments -F body=@comment.md`. Posting it automatically when a session ends (a session-end hook in `.claude/settings.json`) is the second half of #381, issue #394, in its own PR because it changes the agents' rules.
 - **Never:** a cloud session that ended before its record was posted (its files are wiped); the claude.ai chat and any Claude outside Claude Code; sessions on other repositories; everything from before the records started; work done more than 400 days before the day of the run.
+
+### Plan limits (dashboard 1, at the top)
+
+How close the Claude plan is to its **weekly** and **5-hour** limits (#497). While Claude Code works, it logs what share of each limit is used and when the limit resets. `scripts/night_usage.py` copies those readings from the nightly thread's event log into the night's record on issue #344: the time, the window, the percentage and the reset time, nothing else. The issue is public, and so are these percentages. Code: `project_metrics/plan_limits.py`.
+
+- **Weekly limit used, newest reading** · the share of the weekly limit used, at the last reading. Empty, with "No reading since the reset", when the week of that reading has already reset: what was used since isn't known · `plan_limits.used_pct` where `limit_window` is `seven_day` · #497.
+- **Newest reading of each limit** · when each limit was last read, when it resets, and whether that window is still the current one. For a window that is over the percentage is left out · the same columns · #497.
+- **Weekly limit used over time** · every reading of the weekly limit. The line breaks where the week reset, and a grey point at 0 marks the reset · #497.
+- **Highest 5-hour limit use per day** · the highest reading of the 5-hour limit on each UTC day. A day without a reading has no bar · #497.
+- **When it was read** is stored as numbers, because a table here holds no time or date but `day`: `read_minute` (minutes after 00:00 UTC of `day`) and `minutes_to_reset` (from then to the reset). Two readings of one limit in the same minute are one, the later.
+
+What to know when you read them:
+
+- **They are never live.** A reading arrives with the next nightly cycle's record and the daily run after it, so the newest is usually up to a day and a half old. The live number is on Claude's own usage page.
+- **They exist only for times the nightly thread was working** (at night, and when somebody writes to it). The percentage itself is of the whole plan, everything you use Claude for. So the weekly number is right at its time, but the highest 5-hour use of a day may have been higher while nothing was recorded. Interactive sessions' records have no readings: their transcripts don't hold them.
+- **There is no monthly limit** in the log, so none is shown. The log sometimes has other limits, one of them without a name; those are left out, not guessed.
+- **A reading in a form the code doesn't know is skipped**, and the tokens of its record still count: an unknown window, a percentage below 0 or above 150, a reset that is already past or further away than the window is long.
+- Every valid reading counts, also one in a record that a later record replaced: it is a fact about the plan at that time, not about the session.
+- The **Sessions** switch doesn't change these panels.
 
 ### Usage by service (dashboard 3)
 

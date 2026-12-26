@@ -557,6 +557,11 @@ _TOTAL_FIELDS = {
     "output": "outputTokens",
     "thinking": "thinkingTokens",
 }
+# The Claude plan's limits that are recorded (#497), and how long each window lasts. The log
+# sometimes has others, whose meaning isn't known: those are left out.
+LIMIT_WINDOWS = {"five_hour": timedelta(hours=5), "seven_day": timedelta(days=7)}
+LIMIT_NAMES = {"five_hour": "5-hour limit", "seven_day": "weekly limit"}
+MAX_USED_PCT = 150.0  # above 100 with extra usage; far above it the number means something else
 _PROMPT_FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h")
 
 
@@ -917,6 +922,52 @@ def night_from_log(log: EventLog, span: NightSpan) -> list[Message]:
     return out
 
 
+def _limit_reading(at: datetime, window: str, values: dict[str, Any]) -> dict[str, Any] | None:
+    """One limit's use at ``at``, or None when it isn't in the form known here."""
+    used, resets = values.get("utilization"), values.get("resetsAt")
+    if (
+        isinstance(used, bool)
+        or not isinstance(used, int | float)
+        or not 0 <= used * 100 <= MAX_USED_PCT
+    ):
+        return None
+    if isinstance(resets, bool) or not isinstance(resets, int):
+        return None
+    left = resets - at.timestamp()
+    if not 0 < left <= LIMIT_WINDOWS[window].total_seconds() + 3600:
+        return None  # already reset, or not the window it is named for
+    return {
+        "at": iso(at),
+        "window": window,
+        "used_pct": round(used * 100, 1),
+        "resets_at": iso(datetime.fromtimestamp(resets, UTC)),
+    }
+
+
+def limit_readings(events: Iterable[Event]) -> list[dict[str, Any]]:
+    """How much of the plan's 5-hour and weekly limits was used, when the log says so (#497).
+
+    The time, the window, the percentage and the reset time; nothing else of the event. Kept
+    per window: each reading that differs from the one before it, and the newest one.
+    """
+    readings: list[dict[str, Any]] = []
+    newest: dict[str, dict[str, Any]] = {}
+    for e in events:
+        if e.kind != "rate_limit_event":
+            continue
+        windows = _dict(_dict(e.body.get("rate_limit_info")).get("unifiedWindows"))
+        for window in LIMIT_WINDOWS:
+            reading = _limit_reading(e.at, window, _dict(windows.get(window)))
+            if reading is None:
+                continue
+            before = newest.get(window)
+            if before is None or any(before[k] != reading[k] for k in ("used_pct", "resets_at")):
+                readings.append(reading)
+            newest[window] = reading
+    readings += [r for r in newest.values() if r not in readings]
+    return sorted(readings, key=lambda r: (r["at"], r["window"]))
+
+
 def night_record(log: EventLog, night: date, merged: int | None, prs: int | None) -> dict[str, Any]:
     """The JSON record of the night of ``night``, from the event log."""
     span = find_night(log, night)
@@ -926,7 +977,12 @@ def night_record(log: EventLog, night: date, merged: int | None, prs: int | None
         replace(m, model=clean_model(m.model), at=min(max(m.at, since), until))
         for m in night_from_log(log, span)
     ]
-    return {**summarize(found, since, until, merged, prs), "source": EVENT_LOG}
+    return {
+        **summarize(found, since, until, merged, prs),
+        "source": EVENT_LOG,
+        # Up to the newest page, so tonight's first readings too: as fresh as the log is.
+        "limits": limit_readings(log.events[span.before :]),
+    }
 
 
 # --- last night's record -------------------------------------------------------------------
@@ -1105,6 +1161,18 @@ def _over_days(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(merged.values(), key=lambda r: -r["cost_usd"])
 
 
+def _limits(record: dict[str, Any]) -> list[str]:
+    """One line per limit of the Claude plan: its newest reading."""
+    newest = {r["window"]: r for r in record.get("limits", [])}
+    if not newest:
+        return []
+    return [""] + [
+        f"- Claude plan, {LIMIT_NAMES[window]}: {r['used_pct']:g}% used at {r['at']}, "
+        f"resets at {r['resets_at']}."
+        for window, r in sorted(newest.items(), reverse=True)
+    ]
+
+
 def _per_day(rows: list[dict[str, Any]]) -> list[str]:
     """One line per UTC day, when there is more than one."""
     days: dict[str, dict[str, int]] = {}
@@ -1166,7 +1234,7 @@ def render(record: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
     t = record["total"]
     from_log = record["source"] == EVENT_LOG
     title = "Token use of the last night" if from_log else "Token use tonight vs last night"
-    lines = [MARKER, f"### {title}", "", *_table(record)]
+    lines = [MARKER, f"### {title}", "", *_table(record), *_limits(record)]
 
     if prev is not None:
         changes = compare(record, prev)
@@ -1241,9 +1309,9 @@ def _record_json(record: dict[str, Any]) -> str:
 
     fields = []
     for key, value in record.items():
-        if key == "rows" and value:
+        if key in ("rows", "limits") and value:
             rows = ",\n  ".join(text(row) for row in value)
-            fields.append(f' "rows": [\n  {rows}\n ]')
+            fields.append(f" {text(key)}: [\n  {rows}\n ]")
         else:
             fields.append(f" {text(key)}: {text(value)}")
     return "{\n" + ",\n".join(fields) + "\n}"
