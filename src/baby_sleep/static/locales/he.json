@@ -101,7 +101,7 @@
   "invite.joinTitle": "הצטרפות ליומן השינה של {baby}",
   "invite.invitedAs": "{who} הזמין/ה אותך בתור {role}.",
   "invite.accessUntil": " תהיה לך גישה עד {date}.",
-  "invite.otherEmail": " (ההזמנה נשלחה אל {to}; התחברת בתור {me}.)",
+  "invite.otherEmailRefused": "ההזמנה נשלחה אל {to}, והתחברת בתור {me}. כדי להצטרף, יש להתחבר עם {to} ולפתוח שוב את הקישור, או לבקש מ{who} הזמנה חדשה אל {me}.",
   "invite.joined": "הצטרפת ליומן השינה של {baby}",
   "nav.welcome": "ברוכים הבאים",
   "nav.account": "חשבון",
