@@ -814,7 +814,7 @@ def render(record: dict[str, Any], earlier: list[dict[str, Any]] | None = None) 
         f"### Token use of {record['day']}",
         "",
         f"From the end of the cycle before to the end of this one: {since} → {until} "
-        f"(UTC). Sessions that used tokens: {record["sessions"]}.",
+        f"(UTC). Sessions that used tokens: {record['sessions']}.",
     ]
     if before and timedelta(0) < start - before[-1]["until"] <= OLDEST_RECORD_USED:
         lines += [
