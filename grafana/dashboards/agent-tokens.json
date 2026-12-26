@@ -1,7 +1,7 @@
 {
   "uid": "bsp-agent-tokens",
   "title": "1. Agent tokens",
-  "description": "Claude Code's token use per UTC day, per agent role and per model, nightly cycles and interactive sessions apart (#381, #496). Tokens, not money: the closed row at the bottom shows what they would cost at API prices, which is not your bill. Definitions: docs/PROJECT_METRICS.md, Agent tokens. Data: staging's metrics.agent_tokens, written daily at about 06:10 UTC by the Project metrics workflow from the usage records on issue #344.",
+  "description": "Claude Code's token use per day, per agent role and per model, nightly cycles and interactive sessions apart (#381, #496). Tokens, not money: the closed row at the bottom shows what they would cost at API prices, which is not your bill. Definitions: docs/PROJECT_METRICS.md, Agent tokens. Data: staging's metrics.agent_tokens, written daily at about 06:10 UTC by the Project metrics workflow from the usage records on issue #344.",
   "tags": [
     "baby-sleep",
     "project-metrics"
@@ -38,7 +38,7 @@
         "name": "session_kind",
         "label": "Sessions",
         "type": "custom",
-        "description": "nightly: the agent cycles. interactive: every other Claude Code session that left a record.",
+        "description": "nightly: the agent cycles. interactive: all other work in Claude Code on this repository, by day.",
         "query": "nightly,interactive",
         "hide": 0,
         "includeAll": true,
@@ -196,7 +196,7 @@
       "id": 4,
       "type": "stat",
       "title": "Days with a record",
-      "description": "UTC days in the time range on which a recorded session or nightly cycle worked.",
+      "description": "Days in the time range that have a usage record. A day begins when the nightly cycle ends and runs to the end of the next one.",
       "gridPos": {
         "h": 4,
         "w": 8,
@@ -255,7 +255,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Total tokens per day, by agent role",
-      "description": "Per UTC day (the day the messages were sent) and agent role; orchestrator is the main session. 'not split by agent' is what a night's log gives per model only: output of a model that several roles used; those roles' own lines are then without their output. Total tokens = input + cache read + cache write + output (thinking is part of output). A day with no usage record has no point (a gap, not zero).",
+      "description": "Per day and agent role. A day runs from the end of one nightly cycle (about 04:00 in Israel) to the end of the next; orchestrator is the main session. 'not split by agent' is what the logs give per model only: output of a model that several roles used; those roles' own lines are then without their output. Total tokens = input + cache read + cache write + output (thinking is part of output). A day with no usage record has no point (a gap, not zero).",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -319,7 +319,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Total tokens per day, by model",
-      "description": "Per UTC day and model. Total tokens = input + cache read + cache write + output (thinking is part of output). A day with no usage record has no point (a gap, not zero).",
+      "description": "Per day and model. Total tokens = input + cache read + cache write + output (thinking is part of output). A day with no usage record has no point (a gap, not zero).",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -383,7 +383,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Total tokens per day, nightly and interactive",
-      "description": "Per UTC day: the nightly agent cycles and the interactive sessions, each its own line (both, whatever is chosen above). A day without a record of that kind has no point.",
+      "description": "Per day: the nightly agent cycles and all other work, each its own line (both, whatever is chosen above). A day without a record of that kind has no point.",
       "gridPos": {
         "h": 9,
         "w": 24,
@@ -577,7 +577,7 @@
           "id": 7,
           "type": "timeseries",
           "title": "At API prices per day, by agent role",
-          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per UTC day and agent role, in US dollars. 'not split by agent': see the token chart. A day with no usage record has no point (a gap, not zero).",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per day and agent role, in US dollars. 'not split by agent': see the token chart. A day with no usage record has no point (a gap, not zero).",
           "gridPos": {
             "h": 9,
             "w": 12,
@@ -641,7 +641,7 @@
           "id": 8,
           "type": "timeseries",
           "title": "At API prices per day, by model",
-          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per UTC day and model, in US dollars. A day with no usage record has no point (a gap, not zero).",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per day and model, in US dollars. A day with no usage record has no point (a gap, not zero).",
           "gridPos": {
             "h": 9,
             "w": 12,
@@ -705,7 +705,7 @@
           "id": 10,
           "type": "timeseries",
           "title": "At API prices per day, nightly and interactive",
-          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per UTC day, in US dollars: the nightly cycles and the interactive sessions, each its own line. A day without a record of that kind has no point.",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per day, in US dollars: the nightly cycles and the interactive sessions, each its own line. A day without a record of that kind has no point.",
           "gridPos": {
             "h": 9,
             "w": 24,

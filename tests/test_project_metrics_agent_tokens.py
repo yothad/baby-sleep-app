@@ -1,9 +1,9 @@
 """Agent tokens: the usage records, their collector source and the dashboard (#381).
 
-Everything here is synthetic: small transcripts in the shape Claude Code writes them (the
-helpers of ``tests/test_night_usage.py``), turned into records by the real
-``scripts/night_usage.py`` and posted on a fake GitHub (``tests/fake_github.py``). No real
-transcript or record is read. The database tests run on a local throwaway Postgres
+Everything here is synthetic: small transcripts and event logs in the shape Claude Code
+writes them (the helpers of ``tests/test_session_usage.py`` and ``test_period_usage.py``),
+turned into records by the real scripts and posted on a fake GitHub (``tests/fake_github.py``).
+No real log or record is read. The database tests run on a local throwaway Postgres
 (``TEST_DATABASE_URL``) and are skipped without it.
 """
 
@@ -22,8 +22,8 @@ import pytest
 
 from baby_sleep import tuning
 from baby_sleep.project_metrics.agent_tokens import (
-    EVENT_LOG,
-    KIND_OF_RECORD,
+    MAX_PERIOD,
+    RECORD_MARKERS,
     RECORDS_ISSUE,
     AgentTokensRow,
     AgentTokensSource,
@@ -45,14 +45,9 @@ from baby_sleep.project_metrics.schema import (
 )
 from tests.fake_github import FakeGitHub
 from tests.metrics_db import Logins, dashboard_panels, needs_postgres
-from tests.test_night_usage import (
-    TokenCounts,
-    assistant,
-    night_log,
-    nu,
-    record_of,
-    write_jsonl,
-)
+from tests.test_period_usage import nightly_thread, pu
+from tests.test_period_usage import record_of as period_of
+from tests.test_session_usage import SID, TokenCounts, assistant, su, write_jsonl
 
 SESSION_MARKER = "<!-- session-usage v1 -->"
 
@@ -61,7 +56,6 @@ TABLE = f"{METRICS_SCHEMA}.agent_tokens"
 TODAY = date(2026, 12, 20)
 FIRST_DAY, LAST_DAY = recompute_window(TODAY)
 OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
-NIGHT_SESSION = "aaaaaaaa-0000-4000-8000-000000000001"
 DAY_SESSION = "bbbbbbbb-0000-4000-8000-000000000002"
 
 
@@ -81,37 +75,40 @@ def session_files(
     return main
 
 
-def night_comment(root: Path, since: str, until: str) -> str:
-    """The comment the nightly cycle posts for the transcripts under ``root``."""
-    messages = nu.read_transcripts(root).messages
-    record = nu.summarize(messages, nu.parse_time(since), nu.parse_time(until), 1, 2)
-    return str(nu.comment_body(nu.render(record), record))
-
-
 def session_comment(transcript: Path) -> str:
     """The comment of one interactive session's record."""
-    record = nu.session_record(nu.read_session(transcript), transcript.stem)
-    return str(nu.comment_body(nu.render_session(record), record))
+    record = su.session_record(su.read_session(transcript), transcript.stem)
+    return str(su.comment_body(su.render_session(record), record))
+
+
+def period_comment(**changes: Any) -> str:
+    """The comment of a period record: it began on 17 December at 01:00 in Israel (still the
+    16th in UTC), and its cycle was orchestrator and developer on opus and qa on sonnet."""
+    counts = {
+        ("orchestrator", OPUS): su.Counts(messages=1, cache_read=1000, output=100),
+        ("developer", OPUS): su.Counts(
+            messages=1, input=10, cache_read=5000, cache_write_5m=400, output=300, thinking=120
+        ),
+        ("qa", SONNET): su.Counts(messages=1, cache_read=4000, output=100),
+    }
+    record: dict[str, Any] = {
+        "kind": pu.RECORD_KIND,
+        "version": pu.RECORD_VERSION,
+        "since": "2026-12-16T23:00:00.5+00:00",
+        "until": "2026-12-17T23:30:00.5+00:00",
+        "sessions": [su.session_label(SID)],
+        "rows": [
+            {"session_kind": "nightly", "role": role, "model": model,
+             **su.priced(c, model).as_dict()}
+            for (role, model), c in counts.items()
+        ],
+    }  # fmt: skip
+    return str(su.comment_body(f"{pu.MARKER}\nwords", {**record, **changes}))
 
 
 @pytest.fixture
-def night(tmp_path: Path) -> str:
-    """A nightly cycle that started on 17 Dec at 23:42 UTC: orchestrator and developer on
-    opus, qa on sonnet."""
-    session_files(
-        tmp_path / "night",
-        NIGHT_SESSION,
-        "2026-12-17T23:42:10Z",
-        {
-            "developer": (
-                "2026-12-17T23:50:00Z",
-                OPUS,
-                {"inp": 10, "read": 5000, "write_5m": 400, "out": 300, "thinking": 120},
-            ),
-            "qa": ("2026-12-18T00:30:00Z", SONNET, {"read": 4000, "out": 100}),
-        },
-    )
-    return night_comment(tmp_path / "night", "2026-12-17T23:42:00Z", "2026-12-18T01:00:00Z")
+def night() -> str:
+    return period_comment()
 
 
 @pytest.fixture
@@ -143,17 +140,17 @@ def keys(rows: list[AgentTokensRow]) -> list[tuple[str, str, str, str, int]]:
 # ---------- records to rows ----------
 
 
-def test_a_nightly_and_an_interactive_record_give_rows_per_day_kind_role_and_model(
+def test_a_period_and_a_session_record_give_rows_per_day_kind_role_and_model(
     night: str, interactive: str
 ) -> None:
     rows = rows_of(night, "a person's note, no record", interactive)
     assert keys(rows) == [
         ("2026-12-17", "nightly", "developer", OPUS, 5710),
         ("2026-12-17", "nightly", "orchestrator", OPUS, 1100),
+        # a period is on one day, the one in Israel when it began
+        ("2026-12-17", "nightly", "qa", SONNET, 4100),
         ("2026-12-18", "interactive", "orchestrator", OPUS, 1100),
         ("2026-12-18", "interactive", "reviewer", SONNET, 3200),
-        # the same cycle, after midnight: on the day the messages were sent (#496)
-        ("2026-12-18", "nightly", "qa", SONNET, 4100),
     ]
     developer = rows[0]
     assert developer.model_dump() == {
@@ -204,41 +201,73 @@ def test_the_same_session_posted_twice_is_counted_once(interactive: str, tmp_pat
     assert keys(rows_of(interactive, interactive)) == expected[1:]
 
 
-def test_the_same_night_posted_twice_is_counted_once(night: str) -> None:
-    assert rows_of(night, night) == rows_of(night)
-
-
-def test_a_session_that_ran_a_cycle_is_not_counted_again_as_interactive(
-    night: str, tmp_path: Path
-) -> None:
-    """If a hook also posts the cycle's own session, the cycle's record already counts it."""
-    own = session_comment(tmp_path / "night" / "proj" / f"{NIGHT_SESSION}.jsonl")
-    assert rows_of(night, own) == rows_of(night)
-    assert {r.session_kind for r in rows_of(own)} == {"interactive"}  # alone, it counts
-
-
 def records(*comments: str) -> list[UsageRecord]:
     found = [record_from_comment(c) for c in comments]
     return [r for r in found if r is not None]
 
 
-def test_a_cycle_counted_twice_over_different_windows_is_one(tmp_path: Path) -> None:
-    """Step 7 run twice with a different ``--since``: two start times, the same session,
-    windows that overlap. The record that ends last is the one counted. Two nights of the
-    same session that don't overlap are two cycles."""
-    session_files(tmp_path, NIGHT_SESSION, "2026-12-17T23:42:10Z", {})
-    first = night_comment(tmp_path, "2026-12-17T23:42:00Z", "2026-12-18T01:00:00Z")
-    again = night_comment(tmp_path, "2026-12-17T23:30:00Z", "2026-12-18T01:30:00Z")
+def test_the_same_period_posted_twice_is_counted_once(night: str) -> None:
+    assert rows_of(night, night) == rows_of(night)
+
+
+def test_of_periods_that_overlap_the_one_that_ends_last_counts() -> None:
+    """And periods that only touch are two: the next begins where this one ended."""
+    first = period_comment()
+    again = period_comment(until="2026-12-18T01:00:00Z")
+    following = period_comment(since="2026-12-17T23:30:00.5Z", until="2026-12-18T23:00:00Z")
     for order in ((first, again), (again, first)):
-        (row,) = rows_of(*order)
-        assert (row.messages, row.total_tokens) == (1, 1100)
         assert counted_records(records(*order)) == records(again)
-    next_night = night_comment(tmp_path, "2026-12-18T23:42:00Z", "2026-12-19T01:00:00Z")
-    assert len(counted_records(records(first, next_night))) == 2
-    # an overlap without a shared session (two machines) is two cycles
-    session_files(tmp_path / "b", DAY_SESSION, "2026-12-17T23:50:00Z", {})
-    other = night_comment(tmp_path / "b", "2026-12-17T23:45:00Z", "2026-12-18T01:10:00Z")
-    assert rows_of(first, other)[0].messages == 2
+    assert counted_records(records(following, first)) == records(first, following)
+    assert {str(r.day) for r in rows_of(first, following)} == {"2026-12-17", "2026-12-18"}
+
+
+def test_a_record_that_cannot_be_a_period_never_takes_the_place_of_one(night: str) -> None:
+    """One that is longer than a period, or ends after the day of the run, would hide every
+    record inside it."""
+    for changes in (
+        {"since": "2026-12-16T10:00:00Z"},  # 37.5 hours
+        {"since": "2026-01-01T00:00:00Z", "until": "2099-01-01T00:00:00Z"},
+        {"since": "2026-12-20T20:00:00Z", "until": "2026-12-21T01:00:00Z"},  # tomorrow
+    ):
+        assert rows_of(night, period_comment(**changes)) == rows_of(night)
+
+
+def test_a_session_in_a_period_is_not_counted_again_from_its_own_record(tmp_path: Path) -> None:
+    """A session posted by hand keeps only the days that no period with it touches; one
+    without days, or one that isn't in the period, is counted whole or not at all."""
+    main = session_files(
+        tmp_path,
+        SID,
+        "2026-12-15T10:00:00Z",
+        {"developer": ("2026-12-17T10:00:00Z", OPUS, {"read": 500, "out": 50}),
+         "qa": ("2026-12-18T10:00:00Z", OPUS, {"read": 70})},
+    )  # fmt: skip
+    by_hand, period = session_comment(main), period_comment()
+    own = {(k[0], k[2], k[4]) for k in keys(rows_of(by_hand, period)) if k[1] == "interactive"}
+    assert own == {("2026-12-15", "orchestrator", 1100), ("2026-12-18", "qa", 70)}
+    assert rows_of(without_days(by_hand), period) == rows_of(period)
+    elsewhere = period_comment(sessions=["0" * 16])
+    assert len(rows_of(by_hand, elsewhere)) == len(rows_of(by_hand)) + len(rows_of(elsewhere))
+    # the record of 20 to 23 December on #344 ended before the first period: both count
+    before = session_files(tmp_path / "b", SID, "2026-12-15T10:00:00Z", {})
+    assert len(rows_of(without_days(session_comment(before)), period)) == 4
+
+
+def test_a_record_of_the_script_is_read_and_its_runs_are_ignored() -> None:
+    """The lines per agent and task (#510) have no table yet: they change nothing here."""
+    record = period_of(nightly_thread())
+    assert record["runs"]
+    comment = su.comment_body(pu.render(record), record)
+    window = (date(2026, 12, 1), date(2027, 1, 2))
+    rows = source_for(comment)[0].rows(*window)
+    assert {(str(r.day), r.session_kind) for r in rows} == {
+        ("2027-01-01", "nightly"), ("2027-01-01", "interactive")
+    }  # fmt: skip
+    assert sum(r.total_tokens for r in rows) == record["total"]["total"]
+    for runs in ([], None, "words", [{"task": "free text"}] * 500):
+        changed = su.comment_body(f"{pu.MARKER}\nwords", {**record, "runs": runs})
+        assert source_for(changed)[0].rows(*window) == rows
+    assert label(pu.NOT_SPLIT) == pu.NOT_SPLIT
 
 
 def test_counts_are_summed_as_whole_numbers() -> None:
@@ -259,7 +288,6 @@ def without_days(comment: str) -> str:
     before, block = comment.split("```json\n")
     record = json.loads(block.split("\n```")[0])
     record["version"] = 1
-    record.pop("source", None)
     for row in record["rows"]:
         del row["day"]
     return f"{before}```json\n{json.dumps(record, indent=1)}\n```\n"
@@ -287,37 +315,8 @@ def test_each_message_of_a_long_session_is_counted_on_its_own_day(tmp_path: Path
     assert rows_of(old, new) == rows_of(new)
 
 
-def event_log_night(folder: Path) -> str:
-    """The comment of the night of 23 December, counted from a made-up event log."""
-    record = record_of(night_log(), folder)
-    return str(nu.comment_body(nu.render(record), record))
-
-
-def test_a_night_from_the_event_log_counts_with_its_unsplit_output(tmp_path: Path) -> None:
-    rows = rows_in_january(event_log_night(tmp_path))
-    assert {r.session_kind for r in rows} == {"nightly"}
-    assert {str(r.day) for r in rows} == {"2026-12-23", "2026-12-24"}
-    unsplit = next(r for r in rows if r.role == "not-split-by-agent")
-    assert (unsplit.messages, unsplit.output_tokens, unsplit.total_tokens) == (0, 720, 720)
-    assert label(nu.NOT_SPLIT) == nu.NOT_SPLIT
-
-
 def rows_in_january(*comments: str) -> list[AgentTokensRow]:
     return source_for(*comments)[0].rows(date(2026, 12, 1), date(2027, 1, 5))
-
-
-def test_a_night_from_the_event_log_and_from_transcripts_is_one(tmp_path: Path) -> None:
-    """Whatever session each names, and in whatever order they were posted. The record that
-    ends last is used: here the event log's, which has the closing result."""
-    session_files(tmp_path / "t", NIGHT_SESSION, "2026-12-23T23:43:00Z", {})
-    transcripts = night_comment(tmp_path / "t", "2026-12-23T23:42:00Z", "2026-12-24T02:00:00Z")
-    from_log = event_log_night(tmp_path / "log")
-    alone = rows_in_january(from_log)
-    for old in (transcripts, without_days(transcripts)):
-        assert rows_in_january(old, from_log) == rows_in_january(from_log, old) == alone
-    # another night of the same source of numbers is another cycle
-    next_night = night_comment(tmp_path / "t", "2026-12-24T23:42:00Z", "2026-12-25T02:00:00Z")
-    assert len(counted_records(records(from_log, next_night))) == 2
 
 
 def test_a_long_session_posted_late_loses_no_day(tmp_path: Path) -> None:
@@ -386,7 +385,9 @@ def fenced(json_text: str) -> str:
         fenced('["a", "list"]'),
         record_block().removeprefix(SESSION_MARKER),  # no marker at the start
         record_block(session="not sixteen hex"),
-        record_block(kind="night_usage", sessions=["0123456789abcdef"] * 51),
+        record_block(kind="night_usage"),  # the first form, counted another way
+        period_comment(sessions=["0123456789abcdef"] * 51),
+        period_comment(sessions=["free text"]),
         # extreme values (QA): skipped as malformed, never a failed source
         fenced('{"kind": "session_usage", "n": ' + "9" * 5000 + "}"),
         fenced("[" * 100_000 + "]" * 100_000),
@@ -401,7 +402,6 @@ def fenced(json_text: str) -> str:
         record_block(rows=one_row(day="2026-12-17")),  # a day the session didn't run on
         record_block(rows=one_row(day="2026-12-19")),
         record_block(rows=one_row(day="someday")),
-        record_block(source="x" * 41),
         record_block(rows="none"),
         record_block(rows=[{"role": "qa", "model": OPUS, "messages": -1}]),
         record_block(since="yesterday"),
@@ -543,18 +543,15 @@ def test_roles_and_models_are_stored_only_as_labels() -> None:
     assert [(r.role, r.model, r.messages) for r in rows] == [("other", "claude-opus-4-1", 2)]
 
 
-def test_the_record_kinds_are_the_ones_the_script_writes() -> None:
-    assert set(KIND_OF_RECORD) == {nu.RECORD_KIND, nu.SESSION_RECORD_KIND}
-    assert nu.EVENT_LOG == EVENT_LOG
+def test_the_markers_are_the_ones_the_scripts_write() -> None:
+    assert RECORD_MARKERS == (pu.MARKER, su.SESSION_MARKER)
+    assert timedelta(0) <= MAX_PERIOD - pu.LONGEST_PERIOD <= timedelta(minutes=1)
 
 
-def test_the_collector_reads_only_numbers_and_labels_from_a_record(night: str) -> None:
-    """The nightly record also holds task labels (free text): none reaches a row."""
-    assert "synthetic task of developer" in night  # the night's own "what each role did"
-    record = record_from_comment(night)
-    assert record is not None
-    assert "synthetic task" not in record.model_dump_json()
-    assert "synthetic task" not in json.dumps([r.model_dump(mode="json") for r in rows_of(night)])
+def test_the_collector_reads_only_numbers_and_labels_from_a_record() -> None:
+    """Whatever else a record holds, no other field of it is kept."""
+    record = record_from_comment(period_comment(note="a synthetic note", runs=["synthetic"]))
+    assert record is not None and "synthetic" not in record.model_dump_json()
 
 
 def test_counted_records_keeps_the_record_posted_last_of_two_that_end_together() -> None:
@@ -754,7 +751,7 @@ def at(day: int) -> datetime:
 def test_dashboard_queries_give_the_expected_numbers(
     admin: psycopg.Connection, night: str, interactive: str, tmp_path: Path
 ) -> None:
-    """Every panel's SQL runs on the real table with synthetic records: nightly on the
+    """Every panel's SQL runs on the real table with synthetic records: a period on the
     17th, interactive on the 18th, nothing on the 19th, interactive again on the 20th."""
     later = session_files(tmp_path / "later", "dddddddd-0000-4000-8000-000000000004",
                           "2026-12-20T09:00:00Z", {})  # fmt: skip
@@ -786,42 +783,42 @@ def test_dashboard_queries_give_the_expected_numbers(
     # a role that didn't run on a day that has a record: a real zero
     assert [r[2] for r in by_role if r[1] == "developer"] == [None, 5710, 0, None, 0]
     by_model = both["Total tokens per day, by model"]
-    assert [r[2] for r in by_model if r[1] == SONNET] == [None, 0, 7300, None, 0]
+    assert [r[2] for r in by_model if r[1] == SONNET] == [None, 4100, 3200, None, 0]
     assert [r[2] for r in by_model if r[1] == OPUS] == [None, 6810, 1100, None, 1100]
     cost_by_model = both["At API prices per day, by model"]
-    assert [r[2] for r in cost_by_model if r[1] == SONNET][2] == pytest.approx(Decimal("0.0037"))
+    assert [r[2] for r in cost_by_model if r[1] == SONNET][2] == pytest.approx(Decimal("0.0023"))
     assert {r[1] for r in both["At API prices per day, by agent role"]} == {
         "developer", "orchestrator", "qa", "reviewer"
     }  # fmt: skip
 
     # nightly and interactive apart: each its own line, with its own gaps
     by_kind = both["Total tokens per day, nightly and interactive"]
-    assert [r[2] for r in by_kind if r[1] == "nightly"] == [None, 6810, 4100, None, None]
+    assert [r[2] for r in by_kind if r[1] == "nightly"] == [None, 10910, None, None, None]
     assert [r[2] for r in by_kind if r[1] == "interactive"] == [None, None, 4300, None, 1100]
     assert len(both["At API prices per day, nightly and interactive"]) == 10
 
     # the switch: nightly only
     nightly = run(("nightly",))
     assert nightly["Total tokens"] == [(10910,)]
-    assert nightly["Days with a record"] == [(2,)]
+    assert nightly["Days with a record"] == [(1,)]
     assert {r[1] for r in nightly["Total tokens per day, by agent role"]} == {
         "developer", "orchestrator", "qa"
     }  # fmt: skip
     only = [r for r in nightly["Total tokens per day, by agent role"] if r[1] == "orchestrator"]
-    assert [r[2] for r in only] == [None, 1100, 0, None, None]
+    assert [r[2] for r in only] == [None, 1100, None, None, None]
 
 
 @needs_postgres
-def test_dashboard_names_the_unsplit_output_in_words(
-    admin: psycopg.Connection, tmp_path: Path
-) -> None:
-    """A night from the event log: the stored label has no spaces, the chart's legend has."""
-    Collector(admin, [source_for(event_log_night(tmp_path))[0]]).run(date(2026, 12, 26))
+def test_dashboard_names_the_unsplit_output_in_words(admin: psycopg.Connection) -> None:
+    """The stored label has no spaces, the chart's legend has."""
+    record = period_of(nightly_thread())
+    comment = su.comment_body(pu.render(record), record)
+    Collector(admin, [source_for(comment)[0]]).run(date(2027, 1, 3))
     for title in ("Total tokens per day, by agent role", "At API prices per day, by agent role"):
-        sql = grafana_macros(panel_sql()[title], date(2026, 12, 23), date(2026, 12, 25), KINDS)
+        sql = grafana_macros(panel_sql()[title], date(2026, 12, 31), date(2027, 1, 2), KINDS)
         rows = admin.execute(sql).fetchall()
         assert {r[1] for r in rows} == {
-            "developer", "not split by agent", "orchestrator", "qa", "spec"
+            "developer", "not split by agent", "orchestrator", "qa"
         }  # fmt: skip
         unsplit = [r[2] for r in rows if r[1] == "not split by agent"]
-        assert unsplit[0] == 0 and unsplit[1] > 0 and unsplit[2] is None
+        assert unsplit[0] is None and unsplit[1] > 0 and unsplit[2] is None
