@@ -4,13 +4,23 @@
 or "We stopped Test Baby's nap at 13:00" reads as today's nap. Which stops get a day (the
 sleep-day rules) is tested in ``test_prompts.py``; the wording in
 ``tests/js/log_prompts.test.cjs``. Here: the real screen, end to end.
+
+#245: an answer about a stop older than the lookback (the sheet left open) closes the sheet
+with its own toast, not "Already answered on another phone".
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from playwright.sync_api import expect
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
-from tests.e2e.harness import TZ, App, days_ago_at
+from baby_sleep.models import SleepSession
+from baby_sleep.tuning import REVIEW_AUTO_STOP_LOOKBACK_DAYS
+from tests.e2e.harness import TZ, App, assert_fits, days_ago_at, en, he
+from tests.live_server import LiveServer
 
 
 def _day_label(d: datetime) -> str:
@@ -43,3 +53,38 @@ def test_review_of_an_earlier_day_names_the_day_beside_a_running_sleep(app: App)
     expect(page.locator("#when-error")).to_contain_text(
         f"({_day_label(start)}, {start.astimezone(TZ):%H:%M})"
     )
+
+
+def _move_back(server: LiveServer, sleep_id: str, days: int) -> None:
+    """Move a sleep ``days`` earlier in the live server's database: as if the sheet had
+    been left open that long (the server's clock can't be moved)."""
+    engine = create_engine(server.database_url)
+    try:
+        with Session(engine) as db:
+            row = db.get(SleepSession, uuid.UUID(sleep_id))
+            assert row is not None and row.end_at is not None
+            row.start_at -= timedelta(days=days)
+            row.end_at -= timedelta(days=days)
+            db.commit()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_an_answer_too_long_after_the_stop_says_so(app: App, server: LiveServer, lang: str) -> None:
+    family = app.new_family()
+    family.api.add_sleep(family.baby_id, days_ago_at(2, 10))  # forgotten: stopped on opening
+    page = app.open(family.parent, lang=lang)
+    expect(page.locator("#when-dialog")).to_be_visible()
+    stopped = next(s for s in family.api.sleeps(family.baby_id) if s["end_reason"] == "auto_limit")
+    _move_back(server, stopped["id"], REVIEW_AUTO_STOP_LOOKBACK_DAYS)
+
+    page.locator("#when-options button[data-answer=right]").click()
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    toast = page.locator("#toast")
+    expect(toast).to_have_text((he if lang == "he" else en)("prompt.tooOld"))
+    assert_fits(page, "#toast", lang)
+    assert (
+        next(s for s in family.api.sleeps(family.baby_id) if s["id"] == stopped["id"])["end_reason"]
+        == "auto_limit"
+    )  # nothing saved

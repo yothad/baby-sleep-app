@@ -59,9 +59,9 @@ Proposed wording, to be checked by a lawyer.
 7. Required: the LangSmith production decision record. Optional: turning tracing on in production.
 
 ## Open questions
-- May other families chat before part 1 is done? Recommended: no (D2).
+- D2, decided 26 Dec 2026: other families may chat before part 1 is done (decision 0025).
 - Are a paid LLM tier, a lawyer and a consultant allowed? Recommended: yes, each as a recorded exception (D3).
-- Who reviews cards and FAQ entries (D1). Retention days (D11).
+- Retention days (D11). D1 is decided: Yotam reviews cards and FAQ entries (decision 0024).
 - Should an emergency message from a parent without consent still get the emergency reply? It needs no outside call. Recommended: yes.
 
 Needs checking outside the repo (from the review; nothing here is asserted):

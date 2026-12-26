@@ -87,7 +87,7 @@ const CODE = [
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
-    "onWhenSubmit", "saveWhen", "endedMeanwhile",
+    "onWhenSubmit", "saveWhen", "endedMeanwhile", "isSleepGone", "closeGoneSleep",
     // A refusal in the app's words (#253): the Add / Edit sheet's words for its code.
     "startStopRefusalText", "sleepRefusalText",
     // The offline queue (#26).

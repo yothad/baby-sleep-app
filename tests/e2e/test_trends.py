@@ -10,6 +10,7 @@ staging variant.
 
 from collections.abc import Iterator
 from datetime import timedelta
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -345,6 +346,54 @@ def test_trends_fit_a_small_phone(app: App, qa_seed: dict[str, Any], lang: str, 
     thirty = page.locator('#trends-days [data-days="30"]').bounding_box()
     assert seven and thirty
     assert (seven["x"] > thirty["x"]) == (lang == "he")
+
+
+# Every day label under the x axis of each chart: [chart, text, left, right, card left,
+# card right, transform]. Plotly writes a tilted label's rotation into its transform.
+XTICKS_JS = """() => [...document.querySelectorAll(".trend-card")].flatMap((card) => {
+  const c = card.getBoundingClientRect();
+  return [...card.querySelectorAll(".xtick text")].map((t) => {
+    const r = t.getBoundingClientRect();
+    return [card.dataset.chart, t.textContent, r.left, r.right, c.left, c.right,
+            t.getAttribute("transform") || ""];
+  });
+})"""
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("role", ["consultant", "parent"])
+def test_14_day_labels_have_a_gap_at_360px(
+    app: App, qa_seed: dict[str, Any], role: str, lang: str
+) -> None:
+    """#220: 14 days label every 3rd day counted back from the newest (5 labels), so at
+    360 px neighbouring dates keep at least 4 px apart in English and Hebrew, level and
+    inside the card, under all four charts, for parents and consultants alike."""
+    baby = qa_seed["babies"]["full"]
+    if role == "consultant":
+        page = _open_trends_as_consultant(app, baby, lang=lang)
+    else:
+        page = app.open(app.auth.people["qa.parent1@example.com"], lang=lang, baby_id=baby)
+        # The QA family's log may ask a question at start (#30): not this test's subject.
+        page.wait_for_load_state("networkidle")
+        if page.locator("#prompt-dialog").is_visible():
+            page.click("#prompt-later")
+            expect(page.locator("#prompt-dialog")).to_be_hidden()
+        page.click("#trends-btn")
+        expect(page.locator(".trend-card")).to_have_count(4)
+    page.click('#trends-days [data-days="14"]')
+    expect(page.locator('#trends-days [data-days="14"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator('.trend-card[data-chart="sleep"] .xtick text')).to_have_count(5)
+    ticks = page.evaluate(XTICKS_JS)
+    charts = sorted({t[0] for t in ticks})
+    assert len(charts) == 4, charts
+    for chart in charts:
+        boxes = sorted((t for t in ticks if t[0] == chart), key=lambda t: t[2])
+        assert len(boxes) == 5, (chart, [b[1] for b in boxes])
+        gaps = [b[2] - a[3] for a, b in pairwise(boxes)]
+        assert min(gaps) >= 4, (lang, chart, [b[1] for b in boxes], gaps)
+        for _, text, left, right, card_left, card_right, transform in boxes:
+            assert card_left <= left and right <= card_right, (chart, text)
+            assert "rotate" not in transform, (chart, text, transform)
 
 
 # ---------- the staging app: typical ranges shown ----------

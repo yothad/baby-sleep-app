@@ -520,14 +520,17 @@ class SleepUpdate(SleepTags):
 # The 409 for a new Supabase account whose email is on a row linked to another one (#289).
 AccountRefusalCode = Literal["email_linked_elsewhere"]
 
+# The 403 for accepting an invitation signed in with another email than the invited one (#478).
+InviteRefusalCode = Literal["invite_other_email"]
+
 
 class RefusalOut(BaseModel):
-    """Body of a refused request (409): the English ``detail`` as before, and the fixed
-    ``code`` the app translates: a sleep change (#112) or a sign-in (#289). A refusal with
-    no code yet leaves ``code`` out."""
+    """Body of a refused request (409, or 403 for an invitation): the English ``detail`` as
+    before, and the fixed ``code`` the app translates: a sleep change (#112), a sign-in (#289)
+    or accepting an invitation (#478). A refusal with no code yet leaves ``code`` out."""
 
     detail: str
-    code: AnyRefusalCode | AccountRefusalCode | None = None
+    code: AnyRefusalCode | AccountRefusalCode | InviteRefusalCode | None = None
 
 
 class SleepOut(ORMModel):
@@ -661,12 +664,20 @@ class SleepImportFileProblem(BaseModel):
 
     The same shape as ``SleepBulkProblem``, with ``loc`` = ``["file"]``. ``ctx`` gives the
     numbers for "too many rows" (sleeps in the file, duplicates included) and "too many new"
-    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``.
+    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``; and for "bad_quote" (a CSV
+    quotation mark never closed or in the wrong place, #247) the line where that row starts,
+    numbered as ``SleepImportRow.line``: ``{"line": 2}``.
     """
 
     loc: list[str]
     type: Literal[
-        "too_big", "unreadable", "missing_columns", "no_rows", "too_many_rows", "too_many_new"
+        "too_big",
+        "unreadable",
+        "bad_quote",
+        "missing_columns",
+        "no_rows",
+        "too_many_rows",
+        "too_many_new",
     ]
     msg: str
     ctx: dict[str, int] | None = None

@@ -47,7 +47,9 @@ SleepRefusalCode = Literal[
 #   different_sleep_open: a WAKE UP kept on the phone names the sleep the parent saw running,
 #   and another sleep is open now (the other parent ended that one and started a new one
 #   while this phone was offline; Yotam on #231). The waiting tap is then not saved.
-AnyRefusalCode = Literal[SleepRefusalCode, "different_sleep_open"]
+#   review_too_old: an answer to "Was this right?" about an automatic stop older than the
+#   lookback (services/prompts.py REVIEW_TOO_OLD, #245); the app shows its own toast.
+AnyRefusalCode = Literal[SleepRefusalCode, "different_sleep_open", "review_too_old"]
 
 
 class SleepError(Exception):

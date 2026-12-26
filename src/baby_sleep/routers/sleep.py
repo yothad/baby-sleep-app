@@ -9,11 +9,14 @@ consultant is shown it as the parents will see it, ending at its automatic stop 
 import re
 import unicodedata
 import uuid
+from collections.abc import Callable, Coroutine
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, File, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi.routing import APIRoute
 
 from baby_sleep import tuning
 from baby_sleep.deps import DB, BabyAccess, ReadAccess, WriteAccess
@@ -22,6 +25,7 @@ from baby_sleep.schemas import (
     AwareDatetime,
     SleepBulkCreate,
     SleepBulkOut,
+    SleepImportFileProblem,
     SleepImportOut,
     SleepLogOut,
     SleepManualCreate,
@@ -68,6 +72,39 @@ def _get_owned(db: DB, baby_id: uuid.UUID, sleep_id: uuid.UUID) -> SleepSession:
     if s is None or s.baby_id != baby_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sleep entry not found")
     return s
+
+
+def file_refused(problem: SleepImportFileProblem) -> HTTPException:
+    """A whole uploaded file refused (too big, unreadable, ...) as a 422 whose ``detail`` is
+    a list of that one problem, ``loc`` = ``["file"]``."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=[problem.model_dump()]
+    )
+
+
+class ImportSizeLimitRoute(APIRoute):
+    """The upload route, refusing a request whose ``Content-Length`` is already too big
+    before its body is received (#247).
+
+    FastAPI receives and stores the whole multipart body before the route function and its
+    dependencies run (checked on FastAPI 0.162), so neither can stop a big upload early.
+    This route class checks the header first, and only then hands over to FastAPI's usual
+    handling. It answers with the same 422 "too big" as the check after reading, so the phone
+    shows the same message. It comes before the access check: anyone may get "too big", which
+    says nothing about the baby."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """FastAPI's handler for this route, with the size check in front."""
+        handler = super().get_route_handler()
+
+        async def check_size_first(request: Request) -> Response:
+            if sleep_import.declared_too_big(request.headers.get("content-length")):
+                raise file_refused(
+                    sleep_import.ImportFileError("too_big", sleep_import.TOO_BIG).problem
+                )
+            return await handler(request)
+
+        return check_size_first
 
 
 def _out_with_comments(db: DB, s: SleepSession) -> SleepOut:
@@ -318,13 +355,6 @@ def import_template_xlsx(access: WriteAccess) -> Response:
     return _download(export.build_template_xlsx(), XLSX_TYPE, "sleep-log-template.xlsx")
 
 
-@router.post(
-    "/import",
-    responses={
-        201: {"description": "Saved (without dry_run)"},
-        422: {"description": "Nothing saved; `detail` lists each problem (a line, or the file)"},
-    },
-)
 def import_file(
     db: DB,
     access: WriteAccess,
@@ -337,8 +367,10 @@ def import_file(
     ``dry_run=true``: 200 with the preview, each line "new", "duplicate" or "problem" with its
     problems; nothing is saved. Without it: the file is saved all or nothing through the same
     checks as ``/bulk`` (201), or 422 with every problem and nothing saved. A file that can't
-    be used at all (not CSV or .xlsx, too big, no "Fell asleep" column, over 200 rows) is a
-    422 with one problem whose ``loc`` is ``["file"]``.
+    be used at all (not CSV or .xlsx, too big, a quotation mark in the wrong place, no "Fell
+    asleep" column, too many rows) is a 422 with one problem whose ``loc`` is ``["file"]``;
+    a request whose Content-Length is already too big gets the same "too big" before its
+    body is read (``ImportSizeLimitRoute``).
     """
     _close_overdue_for_parent(db, access)  # as for start (#29)
     # One byte more than the limit is enough to tell the file is too big.
@@ -346,14 +378,26 @@ def import_file(
     try:
         out = sleep_import.import_file(db, access.baby, access.user, data, save=not dry_run)
     except sleep_import.ImportFileError as e:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=[e.problem.model_dump()]
-        ) from e
+        raise file_refused(e.problem) from e
     except sleep_bulk.BulkRowsInvalid as e:
         raise rows_invalid(e) from e
     if out.saved:
         response.status_code = status.HTTP_201_CREATED
     return out
+
+
+# Added this way, not with @router.post, because only add_api_route takes a route class for
+# one route: the early size check (ImportSizeLimitRoute) is for the upload alone.
+router.add_api_route(
+    "/import",
+    import_file,
+    methods=["POST"],
+    responses={
+        201: {"description": "Saved (without dry_run)"},
+        422: {"description": "Nothing saved; `detail` lists each problem (a line, or the file)"},
+    },
+    route_class_override=ImportSizeLimitRoute,
+)
 
 
 @router.patch("/{sleep_id}")

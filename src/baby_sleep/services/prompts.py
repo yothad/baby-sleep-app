@@ -33,6 +33,7 @@ consultant can't answer (WriteAccess).
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Final
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -74,6 +75,11 @@ from baby_sleep.tuning import (
 # The answer to a question that the other parent has answered meanwhile, or that no longer
 # applies (the log changed): 409, and the app just closes the question.
 ALREADY_ANSWERED = "This question has already been answered"
+# An answer about an automatic stop older than the lookback (``REVIEW_AUTO_STOP_LOOKBACK_DAYS``),
+# which nobody answered (the sheet was left open, #245): 409 with its own code, so the app
+# says "too long ago" instead of "answered on another phone". No number of days: it's tunable.
+REVIEW_TOO_OLD = "This automatic stop is too long ago to answer; edit the sleep in the log instead"
+REVIEW_TOO_OLD_CODE: Final = "review_too_old"
 # "Still asleep" answered too long after the automatic stop (``STILL_ASLEEP_WINDOW_MIN``).
 TOO_LATE_TO_REOPEN = "Too long since the automatic stop to reopen it; set the wake-up time instead"
 
@@ -329,14 +335,16 @@ class PromptService:
         )
         if sleep is None or sleep.baby_id != self.baby.id:
             raise PromptNotFound
-        # Also refused: a stop older than the lookback, which is never asked about.
         if (
             sleep.end_reason != EndReason.AUTO_LIMIT
             or sleep.reviewed_at is not None
             or sleep.end_at is None
-            or sleep.end_at < _review_since(now)
         ):
             raise SleepError(ALREADY_ANSWERED)
+        # Checked second: a stop both answered and too old says "already answered", the true
+        # reason. One older than the lookback is never asked about, so its answer is refused.
+        if sleep.end_at < _review_since(now):
+            raise SleepError(REVIEW_TOO_OLD, REVIEW_TOO_OLD_CODE)
         if body.answer == "still_asleep":
             if not _still_asleep_in_time(sleep, now):
                 raise SleepError(TOO_LATE_TO_REOPEN)

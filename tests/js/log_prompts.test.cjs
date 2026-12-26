@@ -4,7 +4,8 @@
 //     sheet (review mode) or the question sheet; each question at most once per run;
 //   - "Was this right?": the picker holds the automatic end, so Save without a change is
 //     "That's right"; another time is "woke_at"; "Still asleep" only when the server allows it;
-//     "already answered" (the other parent) closes the sheet;
+//     "already answered" (the other parent) closes the sheet; so does "too long ago" (#245),
+//     with its own toast;
 //   - "No night sleep logged" / "Did you forget…?": "No" sends answer "no"; "Add it" opens the
 //     Add sheet with the server's suggested times and saves through the question's endpoint.
 //   - #194: an answer that arrives after a sleep was added on this phone is dropped.
@@ -27,6 +28,7 @@ const CODE = [
   constLine("toBabyInput"),
   constLine("when"),
   constLine("ALREADY_ANSWERED"),
+  constLine("REVIEW_TOO_OLD"),
   constLine("promptKey"),
   constLine("promptPath"),
   // "Tell us about {baby}" (#455) comes after the questions and has its own test.
@@ -211,6 +213,28 @@ test("'Still asleep' sends its answer; 'already answered' on the other phone jus
   await s.$("when-options").buttons[0].click();
   assert.equal(s.$("when-dialog").open, true);
   assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
+});
+
+test("#245: an answer about a stop older than the lookback closes with its own toast", async () => {
+  // The server's 409 for it: English text plus the code (services/prompts.py REVIEW_TOO_OLD).
+  const tooOld = Object.assign(new Error("This stop is too long ago to answer here"), { code: "review_too_old" });
+  for (const answer of ["right", "still_asleep"]) {
+    const s = sandbox({ prompt: STOPPED, post: async () => { throw tooOld; } });
+    await s.app.checkPrompt();
+    await s.$("when-options").buttons.find((b) => b.dataset.answer === answer).click();
+    assert.equal(s.$("when-dialog").open, false, answer);
+    assert.equal(s.$("when-error").textContent, "", answer); // no English text in the sheet
+    assert.deepEqual(plain(s.toasts), ["prompt.tooOld"], answer); // not "another phone"
+  }
+  // "woke_at": a time picked and saved.
+  const s = sandbox({ prompt: STOPPED, post: async () => { throw tooOld; } });
+  await s.app.checkPrompt();
+  s.forms["when-form"].at.value = s.local(NOW - 3 * 60 * MIN);
+  s.app.onWhenSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.posts()[0].body.answer, "woke_at");
+  assert.equal(s.$("when-dialog").open, false);
+  assert.deepEqual(plain(s.toasts), ["prompt.tooOld"]);
 });
 
 const NIGHT = { kind: "missing_night", gap_key: "2026-12-06", night_date: "2026-12-06",
