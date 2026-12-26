@@ -4029,6 +4029,7 @@ let upload = null;
 const IMPORT_FILE_KEYS = {
   too_big: "import.err.tooBig",
   unreadable: "import.err.unreadable",
+  bad_quote: "import.err.badQuote",
   missing_columns: "import.err.missingColumns",
   no_rows: "import.err.noRows",
   too_many_rows: "import.err.tooManyRows",
@@ -4085,7 +4086,8 @@ function uploadErrorText(e) {
   const key = p && IMPORT_FILE_KEYS[p.type];
   // Numbers in the reader's own way: "2,000" (the limits now reach the thousands).
   const num = (x) => (typeof x === "number" ? fmtNum(x) : x);
-  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows) }) : e.message;
+  // A line number (bad_quote, #247) as the preview shows it: "Line 1234".
+  return key ? t(key, { max: num(p.ctx?.max), rows: num(p.ctx?.rows), line: p.ctx?.line }) : e.message;
 }
 /** One problem of a line as text: the column, then what's wrong. An overlap names the other
  *  line by the number the file gives it. */

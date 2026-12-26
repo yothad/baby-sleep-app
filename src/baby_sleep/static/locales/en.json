@@ -381,6 +381,7 @@
   "import.err.overlapsLine": "Overlaps line {n}.",
   "import.err.tooBig": "The file is too big.",
   "import.err.unreadable": "This file can't be read. Upload a CSV (UTF-8) or an Excel (.xlsx) file.",
+  "import.err.badQuote": "Line {line}: a quotation mark (\") isn't closed or is in the wrong place. Fix it and upload the file again.",
   "import.err.missingColumns": "The file needs the columns \"Fell asleep\" and \"Woke up\". Start from the empty file.",
   "import.err.noRows": "The file has no sleeps.",
   "import.err.tooManyRows": "The file has {rows} sleeps; a file may have at most {max}, sleeps already in the log included. Split it into smaller files.",

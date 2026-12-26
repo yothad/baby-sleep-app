@@ -381,6 +381,7 @@
   "import.err.overlapsLine": "חופפת לשורה {n}.",
   "import.err.tooBig": "הקובץ גדול מדי.",
   "import.err.unreadable": "אי אפשר לקרוא את הקובץ. העלו קובץ CSV (UTF-8) או קובץ אקסל (.xlsx).",
+  "import.err.badQuote": "שורה {line}: סימן מירכאות (\") לא נסגר או שהוא במקום הלא נכון. תקנו אותו והעלו את הקובץ שוב.",
   "import.err.missingColumns": "בקובץ צריכות להיות העמודות \"Fell asleep\" ו-\"Woke up\". התחילו מהקובץ הריק.",
   "import.err.noRows": "אין בקובץ שינות.",
   "import.err.tooManyRows": "בקובץ {rows} שינות; בקובץ אחד יכולות להיות עד {max}, כולל שינות שכבר ביומן. חלקו אותו לקבצים קטנים יותר.",

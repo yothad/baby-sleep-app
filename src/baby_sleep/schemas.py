@@ -661,12 +661,20 @@ class SleepImportFileProblem(BaseModel):
 
     The same shape as ``SleepBulkProblem``, with ``loc`` = ``["file"]``. ``ctx`` gives the
     numbers for "too many rows" (sleeps in the file, duplicates included) and "too many new"
-    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``.
+    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``; and for "bad_quote" (a CSV
+    quotation mark never closed or in the wrong place, #247) the line where that row starts,
+    numbered as ``SleepImportRow.line``: ``{"line": 2}``.
     """
 
     loc: list[str]
     type: Literal[
-        "too_big", "unreadable", "missing_columns", "no_rows", "too_many_rows", "too_many_new"
+        "too_big",
+        "unreadable",
+        "bad_quote",
+        "missing_columns",
+        "no_rows",
+        "too_many_rows",
+        "too_many_new",
     ]
     msg: str
     ctx: dict[str, int] | None = None

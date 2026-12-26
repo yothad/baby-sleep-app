@@ -8,6 +8,8 @@ Two levels:
 * the rest use the in-process test client, for the pages and endpoints one by one.
 """
 
+import json
+import socket
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,6 +22,7 @@ from alembic.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect
 
+from baby_sleep import tuning
 from baby_sleep.db import make_engine
 from baby_sleep.models import Base
 from tests.conftest import auth_headers
@@ -108,6 +111,30 @@ def test_main_endpoints_answer(client: TestClient, signup) -> None:
     ):
         r = client.get(path, headers=h)
         assert r.status_code == 200, f"{path}: {r.status_code} {r.text[:200]}"
+
+
+def test_real_server_refuses_a_big_upload_before_receiving_it(server: LiveServer) -> None:
+    """#247: an upload whose Content-Length is over the limit is answered "too big" at once.
+    Only the headers and a few bytes are sent; a server that waited for the 5 MB it was
+    promised would never answer, and the read would time out."""
+    host, port = server.url.removeprefix("http://").split(":")
+    path = f"/api/babies/{uuid.uuid4()}/sleep/import?dry_run=true"
+    size = 5 * tuning.IMPORT_MAX_BYTES
+    with socket.create_connection((host, int(port)), timeout=10) as sock:
+        sock.sendall(
+            f"POST {path} HTTP/1.1\r\nHost: {host}\r\n"
+            f"Content-Type: multipart/form-data; boundary=x\r\nContent-Length: {size}\r\n\r\n"
+            "--x\r\n".encode()
+        )
+        answer = b""
+        while b"\r\n\r\n" not in answer or not answer.rstrip().endswith(b"}"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            answer += chunk
+    head, _, body = answer.partition(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 422"), answer
+    assert json.loads(body)["detail"][0]["type"] == "too_big"
 
 
 def test_migrations_build_an_empty_database(tmp_path: Path) -> None:
