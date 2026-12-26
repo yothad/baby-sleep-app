@@ -59,6 +59,7 @@ class SafetyConfig(Contract):
     harmless_patterns: list[str] = Field(default_factory=list)
     # Long ago or another child: an alarm becomes "weak" (a normal answer with the notice).
     past_patterns: list[str] = Field(default_factory=list)
+    now_patterns: list[str] = Field(default_factory=list)
     urgent_reply: str = ""
     distress_reply: str = ""
     rules: list[Rule] = Field(min_length=1)
