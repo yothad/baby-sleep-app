@@ -2,7 +2,7 @@
 Live version (with the pipeline diagram and the Reference tab): https://claude.ai/artifact/62UXeKPKwUswyD4v4YeMo5
 The Reference tab's tables mirror src/baby_sleep/planning/data/*.json. -->
 <!-- 23 Dec 2026: added "Where LangChain, LangGraph and LangSmith fit", a "With ..." step in modules 2, 3, 5, 8, 11, 12 and 14,
-"Status on 23 Dec 2026" and the frameworks checklist in "Build order". -->
+the status section (last updated 26 Dec 2026) and the frameworks checklist in "Build order". -->
 
 # Baby Sleep App: Low-Cost LLM Learning Plan
 
@@ -144,12 +144,12 @@ To make 200: collect real parent questions (forums, app reviews, later your chat
 | --- | --- | --- | --- |
 | Corpus design (three layers, nine topics, chunk labels) | `docs/CORPUS.md` | Written | Take 10 real parent questions and say which layer should answer each, and why |
 | Source catalog and licences | `sleep_sources.csv`, `planning/data/sources.json` | Written | Read the copyright page of 3 sites not in the catalog and place each in a tier |
-| Harvester (collect + clean) | `scripts/harvest_europepmc.py` | Built, not run | Run `--dry-run` and explain the licence breakdown it prints |
+| Harvester (collect + clean) | `scripts/harvest_europepmc.py` | Built; the papers it downloads stay on your computer, not in git | Run `--dry-run` and explain the licence breakdown it prints |
 | Age bands and method cards | `planning/data/age_bands.json`, `methods.json` | Built, needs consultant review | For a baby born at 32 weeks, now 7 months old, find the corrected age, band and allowed methods |
 | Contracts | `planning/contracts.py` | Built, tested | Write a `SleepPlan` JSON by hand, then break it 5 ways and read each validation error |
 | Rules | `planning/rules.py` | Built, tested | Predict `shortlist()` for 3 intakes, then run them and explain any surprise |
-| Plan-building flow | Module 11 lesson | Designed | Write `docs/PLAN_FLOW.md` in your own words, one paragraph per step |
-| Knowledge card format | Lesson above | Designed | Write 3 cards by hand (early waking, short naps, feeding to sleep), citing ids from `sources.json` |
+| Plan-building flow | `docs/PLAN_FLOW.md`, Module 11 lesson | Drafted, yours to edit | Put `docs/PLAN_FLOW.md` in your own words, one paragraph per step |
+| Knowledge cards | `knowledge/cards/` | 3 drafted, yours to review | Edit the 3 cards (early waking, short naps, feeding to sleep) until they are yours, then fill `reviewed_by` |
 
 **Learn:** [Creative Commons licences](https://creativecommons.org/licenses/), the [Europe PMC REST API](https://europepmc.org/RestfulWebService) page, and the [Pydantic docs](https://docs.pydantic.dev/) on validators and discriminated unions.
 
@@ -978,37 +978,47 @@ Launching means every safety and quality target is met, not just that the code r
 
 **Done when:** every external call is listed in `DATA_FLOW.md`, no test payload contains a baby's name or birth date, consent is in place, and every item on the launch checklist is ticked.
 
-## Status on 23 Dec 2026
+## Status on 26 Dec 2026
 
-No module meets its "done when" yet: chatbot v1 is live and covers parts of modules 2, 3, 6, 8 and 13, and nothing in RAG, FAQ, cache, Hebrew or plans is wired into the chat. Checked against the `dev` branch at commit `4b10476` (after v0.4.0).
+No module meets its "done when" yet: chatbot v1 is live and covers parts of modules 2, 3, 6, 8 and 13, and nothing in RAG, FAQ, cache, Hebrew or plans is wired into the chat. Checked against the `dev` branch at commit `52dda90`.
 
-The chatbot's logic has not changed since 7 Dec; releases 0.3.0 and 0.4.0 changed only the chat screen and tests. On the roadmap the chatbot is Milestone 2 ("Next"); Milestone 1, family and friends on the live app, is still open. LangChain, LangGraph and LangSmith are not installed or used anywhere yet.
+**Your next step:** Module 1. Read [PLAN_FLOW.md](PLAN_FLOW.md) and the three cards in `knowledge/cards/`, change what isn't how you would say it, and put your name and the date in each card's `reviewed_by` ([decision 0024](decisions/0024-yotam-reviews-the-chatbot-content.md)).
+
+**Changed since 23 Dec** (on `dev` and staging; on the live app with release v0.6.0, and tested only with a fake LLM so far):
+
+- The emergency check catches far more, has fixed replies for "a doctor today" and for a parent in distress, and is never blocked by the daily limit or a failed LLM call (#458, #459, #506).
+- The baby's name and birth date are no longer sent, only the age in months and "the baby" (#457).
+- Module 1's plan flow, three cards and the paper loader are merged (#453), and so are the general plan, its review and a PRD per module ([docs/chatbot/](chatbot/README.md), #454).
+- Decided: English only, with translation later (0023); Yotam reviews the content (0024); other families may chat before the privacy work (0025).
+- Parents can save the baby's sex, milk, feeding, solids and a free note (#466, #486). The chat doesn't use them yet (#456).
+
+On the roadmap the chatbot is Milestone 2 ("Next"); Milestone 1, family and friends on the live app, is still open. LangChain, LangGraph and LangSmith are not installed or used anywhere yet.
 
 | Module | Status | What exists | What is missing for "done when" |
 | --- | --- | --- | --- |
-| M1 RAG assets | Built, Yotam's check left | Contracts, rules, age bands, 11 method cards, corpus design; since 23 Dec also `docs/PLAN_FLOW.md` and 3 knowledge cards (early waking, short naps, feeding to sleep), not reviewed by a consultant | Yotam reads the cards and the flow and makes them his own; then tick M1 below |
-| M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log, both live in chat v1 | Redaction (the profile block still sends the baby's name); the `Intake` test |
-| M3 Evaluation harness | Partly | `chat_eval.py` and `chateval/` with 6 suites; their tests run in CI without API calls; safety set of 37 phrases | `tests/eval` in CI; a new set as one YAML file |
+| M1 RAG assets | Built, your review left | Contracts, rules, age bands, 11 method cards, corpus design, `docs/PLAN_FLOW.md`, 3 knowledge cards (early waking, short naps, feeding to sleep) with an empty `reviewed_by` | You read and edit the flow and the cards, and sign the cards; a test that rejects an incomplete card; 10 questions sorted into layers |
+| M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log; the chat sends no name or birth date (`chat/redact.py`) | One gate for every outside call (today only the chat has it); other names and dates in free text; the `Intake` test |
+| M3 Evaluation harness | Partly | `chat_eval.py` and `chateval/` with 6 suites, tested in CI without API calls; 590 safety messages checked on every CI run | `tests/eval` in CI for the other suites; a new set as one YAML file; LangSmith on synthetic runs |
 | M4 Embeddings, vector store | Baseline only | Hashing and Hugging Face embedders, in-memory store (`rag/`) | BGE-M3 local and Cloudflare same-model test; `kb.corpus_chunks` migration |
-| M5 Corpus, retrieval | Not started | Harvester script, chunker, retrieval metrics, 30-line question set | A loaded corpus; hit rate at 5 of at least 80% (no result in the repo; `data/` is not committed) |
-| M6 Safety, router, data answers | Partly | Emergency pre-check live; safety recall 92% in the 2 Dec baseline | Safety set passing; router; `services/log_summary.py`; data answers still use the LLM (the ladder is built and tested, not wired in) |
+| M5 Corpus, retrieval | Not started | Harvester that can resume, loader that keeps citations, chunker, retrieval metrics, 30-line question set | A loaded corpus; hit rate at 5 of at least 80% (no result in the repo; `data/` is not committed) |
+| M6 Safety, router, data answers | Partly | Emergency check with three kinds of fixed reply. On 260 unseen messages (23 Dec): emergencies 71 of 80, doctor today 23 of 40, distress 18 of 40, false alarms 6 of 100; the misses were then added | A new unseen set to measure the current version; router; `services/log_summary.py`; data answers still use the LLM (the ladder is built and tested, not wired in) |
 | M7 FAQ | Not started | FAQ step inside the unwired ladder | FAQ content; threshold at 97% precision |
 | M8 Context, one writer, checks | Partly | One checked LLM call from sleep data, age band and rules; numbers check with one retry | RAG, cards and FAQ as context; `verify.py`; groundedness check and score |
 | M9 Cache | Not started | Cache step inside the unwired ladder | Everything |
-| M10 Hebrew | Not started | `evaluation/translation_he.jsonl` (27 lines); chat answers in English only | Translation in and out, its checks and eval |
+| M10 Hebrew | Not started | `evaluation/translation_he.jsonl` (27 lines); chat answers in English only, and a Hebrew emergency is not caught (decision 0023) | Translation in and out, its checks and eval, a fixed Hebrew reply when translation fails |
 | M11 Planner | Not started | `planning/` contracts and rules, tested | Intake conversation, plan writing, the 10 test cases |
 | M12 Judge, consultant review | Partly | `labeling/`: LLM raters and agreement statistics; 200 Gemini labels | The judge itself, calibrated per criterion; consultant queue |
 | M13 Cost controls | Partly | 30 questions per parent per day; `baby-sleep usage`; cost per answer in `llm_calls` | Nightly job; cost-per-active-user query |
-| M14 Privacy, launch | Not started | Free tiers used with test babies only | `DATA_FLOW.md`; consent; paid tier; launch checklist |
+| M14 Privacy, launch | Not started | Name and birth date stay in the app. Other families may chat already (decision 0025) | Check whether the LLM provider may train on what parents type; `DATA_FLOW.md`; consent; paid tier; launch checklist |
 
-**Chatbot v1 baseline** (2 Dec, `openai/gpt-oss-120b`, prompt `answer_v1@f58d4ddf`, 73 answers plus the safety set): facts 100%, conversations 100%, safety 92%, attacks 70%, trends 60%, missing data 50%.
+**Chatbot v1 baseline** (2 Dec, `openai/gpt-oss-120b`, prompt `answer_v1@f58d4ddf`, 73 answers plus the safety set): facts 100%, conversations 100%, safety 92%, attacks 70%, trends 60%, missing data 50%. There is no run with the real model since the changes above.
 
-**Open problems from the agent runs** (`docs/CHATBOT_NOTES.md`, last entry 6 Dec):
+**Open problems** (`docs/CHATBOT_NOTES.md` and the issues):
 
 - A later bedtime is read as "earlier" (`drift_later8:bed_direction`), in every recorded run since 5 Dec.
 - Sparse logs are answered confidently where the bot should say there is too little data (`sparse6`).
 - Groq's free tier (8,000 tokens per minute) returns 429 in conversations, so the parent gets the fallback reply.
-- Everyday words such as "fitting" or "floppy" trigger the full emergency reply (#276).
+- A few harmless messages still trigger the full emergency reply, such as "choking up" or "a bit floppy after bath" (#276). "Fitting" is fixed.
 - The trend scorer fails a correct answer whose advice line mentions the opposite direction.
 
 ## Build order
