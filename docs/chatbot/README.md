@@ -98,7 +98,7 @@ The learning plan builds the modules in number order. The review found that this
 
 These gates come from the review and are proposals.
 
-- **Before more families use the chat (release A):** the emergency check runs before the daily limit; no name or birth date in any outside call; the emergency bar of Module 6 is met on a newly written English set; Hebrew is not offered until Module 10; consent recorded; a provider that does not train on inputs.
+- **Release A** (the review wanted this before more families use the chat; Yotam allowed them earlier, [decision 0025](../decisions/0025-other-families-may-chat-before-the-privacy-work.md)): the emergency check runs before the daily limit; no name or birth date in any outside call; the emergency bar of Module 6 is met on a newly written English set; Hebrew is not offered until Module 10; consent recorded; a provider that does not train on inputs.
 - **Before answers use cards, FAQ or documents (releases B and D):** every sent answer passes the quote, number and citation checks or falls back to a safe reply; unreviewed content is not served or is labelled; attacks hidden in documents are not obeyed.
 - **Before plans:** every red-flag test case ends in a referral; each rule check has a failing-case test; a consultant approves each of the first plans.
 - **Before launch:** every outside call is listed in `DATA_FLOW.md`; quotas and a daily spending cap are tested; age bands and method cards are reviewed by a consultant.
