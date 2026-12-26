@@ -727,10 +727,6 @@ function rowFor(task) {
 
 /** The top line and the arrows on the column names. */
 function renderSummary(shownCount) {
-  if (state.loading || state.failed) {
-    $("summary").textContent = state.loading ? "Loading…" : "Could not load the tasks.";
-    return;
-  }
   const open = state.issues.filter((t) => t.status === "open");
   const parts = [`Showing ${shownCount} of ${state.issues.length} tasks`, `${open.length} open`];
   if (state.currentMilestone) parts.push(`current milestone ${milestoneLabel(state.currentMilestone)}`);
@@ -741,7 +737,8 @@ function renderSummary(shownCount) {
     parts.push(`${state.issues.filter((t) => t.release).length} finished since ${state.lastRelease.name} ` +
                `(${state.lastRelease.date.slice(0, 10)})`);
   }
-  $("summary").textContent = parts.join(" · ");
+  $("summary").textContent = state.loading ? "Loading…"
+    : state.failed ? "Could not load the tasks." : parts.join(" · ");
   $("tokenState").textContent = state.token ? "Editing on" : "View only";
   renderOverview();
 

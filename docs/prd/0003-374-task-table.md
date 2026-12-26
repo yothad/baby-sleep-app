@@ -1,7 +1,7 @@
 # 0003: Task table
 
 - **Issue:** #374 · **Milestone:** Milestone 1: our family and a few friends ([ROADMAP](../product/ROADMAP.md)); a tool for running the project, not part of the phone app
-- **Status:** draft (questions answered by Yotam on 20 Dec 2026; approved when he merges this PR)
+- **Status:** approved (questions answered by Yotam on 20 Dec 2026) and built
 - **Flagged areas** (DEVELOPMENT.md §2): an outside service (GitHub's API, with a GitHub token kept in the browser). If the page is hosted (open question 2): deploy settings, which only Yotam changes.
 - **Starting point:** `tools/tasks.html` on the branch `claude/task-board`, a first version that isn't tested or documented yet.
 
