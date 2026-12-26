@@ -7,14 +7,14 @@
 - **Flagged areas** (DEVELOPMENT.md §2): outside services, env vars, database (if `llm_calls` or `chat_traces` change)
 
 ## Problem
-Chatbot v1 is live and sends the baby's name, exact birth date and timezone to the LLM provider on every question (review R1). The plan says redaction comes early, but it is not built. Redaction means replacing names and exact dates before text leaves the app. The plan also puts redaction inside the LLM client only. Later calls to other services (embeddings in module 4, translation in module 10, LangSmith traces in module 3) would not pass through it.
+Until #457 (24 Dec, live with v0.6.0) the chat sent the baby's name, exact birth date and timezone to the LLM provider on every question (review R1). Now it sends the age in months and "the baby". Redaction means replacing names and exact dates before text leaves the app. The plan also puts redaction inside the LLM client only. Later calls to other services (embeddings in module 4, translation in module 10, LangSmith traces in module 3) would not pass through it.
 
 ## What exists today
 - `src/baby_sleep/llm/provider.py`: the `LLMProvider` protocol with `complete()`, an OpenAI-compatible provider, a fallback provider and `FakeProvider`. Settings are `LLM_BASE_URL`, `LLM_API_KEY` and model names; the plan's `llm/client.py` and `LLM_PROVIDER` do not exist (review R14).
 - `llm_calls` table (`LLMCall` in `models.py`), written in `chat/pipeline.py`. It holds model, tokens, cost, latency and user id, with no question text and no column for cached tokens, which the plan lists.
 - `chat_traces` stores the full question and the exact messages sent to the LLM.
-- `chat/sources.py` builds the profile line `Name: … Age: … (born YYYY-MM-DD). Times are local (<timezone>)`.
-- Not built: `llm/redact.py` (new file), any `complete_json` with validation and retries, and the `Intake` test.
+- `chat/sources.py` sends only the age in months, and `chat/redact.py` replaces the baby's own name with "the baby" in the parent's messages. Other names and dates in free text still go out.
+- Not built: `llm/redact.py` (new file, one gate for every outside call), any `complete_json` with validation and retries, and the `Intake` test.
 
 ## User stories
 - As a parent, I want my baby's name and birth date to stay inside the app, so that no outside company holds them.
@@ -60,3 +60,4 @@ No new screen. If the name is swapped for a placeholder before the call and put 
 
 ## Change log
 - 23 Dec 2026: draft
+- 26 Dec 2026: "what exists today" updated to the merged work (#453, #457)

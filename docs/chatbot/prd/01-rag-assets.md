@@ -12,7 +12,7 @@ Yotam, as the builder, must know every piece the chatbot will be built on before
 ## What exists today
 - `src/baby_sleep/planning/contracts.py` and `rules.py`, with tests in `tests/test_planning_contracts.py`; `docs/CORPUS.md` (the corpus design); `scripts/harvest_europepmc.py`; the card loader in `src/baby_sleep/rag/documents.py`.
 - `src/baby_sleep/planning/data/age_bands.json` (6 bands), `methods.json` (11 methods) and `sources.json`. All 6 bands and all 11 methods are marked `needs_review`.
-- On the branch of PR 453, not yet on `dev`: `docs/PLAN_FLOW.md`, `knowledge/cards/_TEMPLATE.md`, and three cards: `early-waking.en.md`, `short-naps.en.md`, `feed-sleep-separation.en.md`. Each has an empty `reviewed_by` field, and its `trigger` field is a note that no code reads yet.
+- On `dev` since 24 Dec (#453): `docs/PLAN_FLOW.md`, `knowledge/cards/_TEMPLATE.md`, and three cards: `early-waking.en.md`, `short-naps.en.md`, `feed-sleep-separation.en.md`. Each has an empty `reviewed_by` field, and its `trigger` field is a note that no code reads yet.
 - Not in the repo: `sleep_sources.csv`, which the plan names as the source catalog (review R14).
 
 ## User stories
@@ -27,7 +27,7 @@ Nothing in this module: no card reaches the chat yet. Cards reach parents in mod
 - **Given** the 3 card files, **when** a new completeness test runs, **then** each card has the four sections of the template, an age range, at least one topic, a `trigger`, and at least one id in `cites` (review, pass bar).
 - **Given** any card, **when** the same test runs, **then** every id in `cites` exists in `planning/data/sources.json`, and a card with a fault makes the test fail and name the card.
 - **Given** a card with an empty `reviewed_by`, **when** the loader reads it, **then** the loaded card is marked as not reviewed, and a test checks this (review R7).
-- **Given** PR 453, **when** Yotam has read `PLAN_FLOW.md` and the 3 cards and edited them into his own words, **then** the PR is merged by him and the M1 line in the plan's build order is ticked.
+- **Given** `PLAN_FLOW.md` and the 3 cards, **when** Yotam has read them and edited them into his own words, **then** the M1 line in the plan's build order is ticked.
 - **Given** the plan and the card template, **when** this module closes, **then** both use the same field names (`reviewed_by`, `trigger`), and the plan no longer points to a file that does not exist (review R14).
 - **Given** a consultant has read the 3 cards, **when** the review is recorded, **then** `reviewed_by` holds the reviewer and the date (review, pass bar; needs decision D1).
 
@@ -42,7 +42,7 @@ Nothing in this module: no card reaches the chat yet. Cards reach parents in mod
 - Code that reads the `trigger` field: a later module (the plan picks cards from the log when it gathers context, Module 8).
 
 ## Slices
-1. Yotam reads and edits `PLAN_FLOW.md` and the 3 cards, then merges PR 453.
+1. Yotam reads and edits `PLAN_FLOW.md` and the 3 cards (PR 453 is merged).
 2. Card completeness test, including the check of `cites` against `sources.json`.
 3. The layer exercise: 10 synthetic questions with an answer key, and Yotam's answers.
 4. Align names between the plan and the template, and settle `sleep_sources.csv` (see open questions).
@@ -61,3 +61,4 @@ This module has no LangChain, LangGraph or LangSmith step.
 
 ## Change log
 - 23 Dec 2026: draft
+- 26 Dec 2026: "what exists today" updated to the merged work (#453, #457)
