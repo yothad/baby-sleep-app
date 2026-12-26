@@ -84,7 +84,7 @@
   #notice:empty { display: none; }
   .wrap { flex: 1 1 auto; min-height: 220px; margin: 0 20px 16px; background: var(--card);
           border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
-  table { border-collapse: collapse; width: 100%; min-width: 1080px; }
+  table { border-collapse: collapse; width: 100%; min-width: 1180px; }
   th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
   thead { position: sticky; top: 0; z-index: 1; }
   thead th { background: var(--card); white-space: nowrap; }
@@ -92,9 +92,10 @@
   /* A line under the header that stays with it (a collapsed border scrolls away). */
   thead tr.filters th { padding-top: 2px; font-weight: normal; border-bottom: 0; box-shadow: 0 1px 0 var(--line); }
   thead tr.filters select, thead tr.filters input { width: 100%; }
+  #f-status { min-width: 116px; }   /* its longest choice must be readable */
   tbody tr:last-child td { border-bottom: 0; }
   a { color: var(--accent); }   /* readable in dark mode too; the task names override it below */
-  tbody tr.done td.name a { color: var(--muted); text-decoration: line-through; }
+  tbody tr.done td.name a { color: var(--muted); }
   td.num, td.created { white-space: nowrap; color: var(--muted); }
   /* A very long word (an address, a file path) breaks instead of widening the whole table. */
   td.name { min-width: 220px; overflow-wrap: anywhere; }
@@ -165,7 +166,9 @@
      goes on. The mark comes off when its PR is merged, or when the agents park it. A marked task that is "no" is
      skipped by the agents. An untriaged S1 has no switch: it is fixed immediately anyway.</p>
   <p><b>This release: yes</b> = it is already finished on <code>dev</code> since the last release, so the next weekly
-     release ships it. An open task is "no" until it is finished.</p>
+     release ships it. An open task is "no" until it is finished, and so is one an earlier release shipped.</p>
+  <p><b>Status:</b> Open, Done, or Not done (closed without being built, e.g. a duplicate). Closed tasks come after
+     the open ones, the latest first, and can't be changed here.</p>
 </details>
 
 <div class="wrap" id="tasks-panel" role="tabpanel" aria-labelledby="tab-tasks">
@@ -181,6 +184,7 @@
         <th data-sort="release"><button type="button" class="sort">This release</button></th>
         <th data-sort="status"><button type="button" class="sort">Status</button></th>
         <th data-sort="created"><button type="button" class="sort">Created</button></th>
+        <th data-sort="closed"><button type="button" class="sort">Closed</button></th>
       </tr>
       <tr class="filters">
         <th colspan="2"><input type="text" id="f-title" placeholder="Search name, #number or label" aria-label="Filter by task name, number or label"></th>
@@ -191,6 +195,7 @@
         <th><select id="f-release" aria-label="Filter by this release"></select></th>
         <th><select id="f-status" aria-label="Filter by status"></select></th>
         <th><select id="f-created" aria-label="Filter by when it was created"></select></th>
+        <th><select id="f-closed" aria-label="Filter by when it was closed"></select></th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -247,13 +252,14 @@ const TYPE_LABELS = ["ui", "bug", "feature"];
 // Title prefixes ("docs: …", "fix(log): …") that name the type of a task with none of those labels.
 const PREFIX_TYPES = { fix: "bug", feat: "feature", docs: "docs", refactor: "refactor", test: "test",
                        ci: "ci", chore: "chore", analysis: "analysis", ui: "ui" };
-// Ways GitHub closes an issue that don't mean "finished": such an issue is not in the table.
+// Ways GitHub closes an issue that don't mean "finished": its status is "Not done".
 const NOT_COMPLETED = ["not_planned", "duplicate"];
 // The list of PRDs (specs), as `dev` has it: a PRD appears here once its pull request is merged.
 const PRD_LIST = "/contents/docs/prd/README.md?ref=dev";
 const PRD_FOLDER = "https://github.com/" + REPO + "/blob/dev/docs/prd/";
 const DAY_MS = 24 * 60 * 60 * 1000;
-const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status", "f-created"];
+const STATUS_TEXT = { open: "Open", done: "Done", dropped: "Not done" };
+const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status", "f-created", "f-closed"];
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
                 prds: [], prdProblem: "",   // the PRD list, or why it couldn't be read
@@ -401,7 +407,7 @@ function taskType(issue, labels) {
 /** Is this issue something the next agent cycle may build? Returns {yes, why}. Rules: DEVELOPMENT.md §4. */
 function devCycle(task) {
   const no = (why) => ({ yes: false, why });
-  if (task.status === "done") return no("");
+  if (task.status !== "open") return no("");
   // What parks a task parks an S1 too: only triage, milestone and priority are skipped for an S1.
   if (task.labels.includes("backlog")) return no("backlog");
   const parked = Object.keys(PARKED).filter((label) => task.labels.includes(label));
@@ -437,22 +443,25 @@ function toTask(issue) {
     // Anyone can open an issue in a public repository: say so before it is triaged with one click.
     author: login && login !== OWNER ? login : "",
     milestone: issue.milestone || null, priority: PRIORITIES.find((p) => labels.includes(p)) || "",
-    status: open ? "open" : "done",
+    status: open ? "open" : (NOT_COMPLETED.includes(issue.state_reason) ? "dropped" : "done"),
+    closed: open ? 0 : Date.parse(issue.closed_at) || 0,   // 0: still open
     created: Date.parse(issue.created_at),   // milliseconds, so it sorts and compares as a number
     first: open && labels.includes(FIRST),   // marked "Start with this"
   };
   task.type = taskType(issue, labels);
   task.cycle = devCycle(task);
   // Finished on dev since the last release = the next release ships it.
-  task.release = !open && !NOT_COMPLETED.includes(issue.state_reason);
+  task.release = task.status === "done" && state.lastRelease !== null
+    && task.closed > Date.parse(state.lastRelease.date);
   return task;
 }
 
-/** Read the milestones, the open issues and what was finished since the last release into `state`. */
+/** Read the milestones, every issue (open and closed) and the last release into `state`. */
 async function readLists() {
-  const [milestones, open, tags, prdList] = await Promise.all([
+  const [milestones, open, closed, tags, prdList] = await Promise.all([
     githubAll("/milestones?state=all"),
     githubAll("/issues?state=open"),
+    githubAll("/issues?state=closed"),
     githubAll("/tags"),
     readPrds(),
   ]);
@@ -464,25 +473,25 @@ async function readLists() {
     .filter((tag) => tag && typeof tag.name === "string" && /^v\d+\.\d+\.\d+$/.test(tag.name)
                      && tag.commit && /^[0-9a-f]{40,64}$/.test(tag.commit.sha))
     .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
-  let closed = [], lastRelease = null;
+  let lastRelease = null;
   if (versions.length) {
     const commit = await github("/commits/" + versions[0].commit.sha);
     const date = commit && commit.commit && commit.commit.committer && commit.commit.committer.date;
     if (typeof date !== "string") throw unreadable();
     lastRelease = { name: versions[0].name, date };
-    closed = (await githubAll("/issues?state=closed&since=" + encodeURIComponent(date)))
-      .filter((issue) => issue && issue.closed_at > date && !NOT_COMPLETED.includes(issue.state_reason));
   }
   // The issues endpoint also returns pull requests; a task is an issue.
-  const issues = [...open, ...closed].filter((issue) => issue && !issue.pull_request);
-  if (!issues.every(isIssue)) throw unreadable();
+  const found = [...open, ...closed].filter((issue) => issue && !issue.pull_request);
+  if (!found.every(isIssue)) throw unreadable();
+  // One row per issue, also if it was closed between the two answers and is in both (the later one counts).
+  const issues = [...new Map(found.map((issue) => [issue.number, issue])).values()];
 
   state.milestones = milestones.sort((a, b) => a.number - b.number);
   state.currentMilestone = state.milestones.find((m) => m.state === "open") || null;
   state.lastRelease = lastRelease;
   state.prds = prdList.prds;
   state.prdProblem = prdList.problem;
-  state.issues = issues.map(toTask);   // after currentMilestone: "This dev cycle" needs it
+  state.issues = issues.map(toTask);   // after currentMilestone and lastRelease: the yes/no columns need them
 }
 
 /**
@@ -536,8 +545,10 @@ function fillFilters() {
   fill("f-priority", [...PRIORITIES.map((p) => [p, p]), ["none", "No priority"]]);
   fill("f-cycle", [["yes", "Yes"], ["first", "Yes, start with this"], ["no", "No"]]);
   fill("f-release", [["yes", "Yes"], ["no", "No"]]);
-  fill("f-status", [["open", "Open"], ["done", "Done"]]);
-  fill("f-created", [["7", "Last 7 days"], ["30", "Last 30 days"], ["older", "Over 30 days"]]);
+  fill("f-status", [["open", "Open"], ["done", "Done"], ["dropped", "Not done"], ["closed", "Closed (all)"]]);
+  const days = [["7", "Last 7 days"], ["30", "Last 30 days"], ["older", "Over 30 days"]];
+  fill("f-created", days);
+  fill("f-closed", days);
 }
 
 function passesFilters(task) {
@@ -552,9 +563,15 @@ function passesFilters(task) {
   const cycle = $("f-cycle").value;
   if (cycle === "first" ? !startsCycle(task) : !yesNo(cycle, task.cycle.yes)) return false;
   if (!yesNo($("f-release").value, task.release)) return false;
-  if ($("f-status").value && task.status !== $("f-status").value) return false;
-  const created = $("f-created").value, age = Date.now() - task.created;
-  if (created && (created === "older" ? age <= 30 * DAY_MS : age > Number(created) * DAY_MS)) return false;
+  const status = $("f-status").value;
+  if (status && (status === "closed" ? task.status === "open" : task.status !== status)) return false;
+  const inDays = (value, time) => {
+    const age = Date.now() - time;
+    return !value || (value === "older" ? age > 30 * DAY_MS : age <= Number(value) * DAY_MS);
+  };
+  if (!inDays($("f-created").value, task.created)) return false;
+  // A filter on the closing day leaves out what is still open.
+  if ($("f-closed").value && (!task.closed || !inDays($("f-closed").value, task.closed))) return false;
   return true;
 }
 
@@ -579,12 +596,14 @@ const SORT_VALUE = {
   priority: (t) => t.priority || "P9",
   cycle: (t) => startsCycle(t) ? 0 : (t.cycle.yes ? 1 : 2),
   release: (t) => t.release ? 0 : 1,
-  status: (t) => t.status === "open" ? 0 : 1,
+  status: (t) => ["open", "done", "dropped"].indexOf(t.status),
+  closed: (t) => t.closed,
+  lastClosed: (t) => -t.closed,   // the default order only: among the closed tasks, the latest first
   created: (t) => t.created,
 };
 // Default order: open first, what the agents build next on top (what the cycle starts with above
 // the rest), then milestone, priority, newest.
-const DEFAULT_ORDER = ["status", "cycle", "milestone", "priority"];
+const DEFAULT_ORDER = ["status", "lastClosed", "cycle", "milestone", "priority"];
 
 function compare(a, b) {
   const keys = state.sort.key === "default" ? DEFAULT_ORDER : [state.sort.key];
@@ -674,7 +693,7 @@ function cycleCellFor(task, canEdit, shownFirst) {
 function rowFor(task) {
   const tr = document.createElement("tr");
   tr.dataset.number = task.number;
-  tr.className = [task.status === "done" ? "done" : "", task.saving ? "saving" : ""].join(" ").trim();
+  tr.className = [task.status !== "open" ? "done" : "", task.saving ? "saving" : ""].join(" ").trim();
   const canEdit = Boolean(state.token) && task.status === "open" && !task.saving && !state.loading;
   const editHint = state.token ? "" : NEEDS_TOKEN;
   const pending = task.pending || {};
@@ -719,8 +738,8 @@ function rowFor(task) {
   const typeSpan = small("type " + task.type, task.type);
   tr.append(
     cell("num", `#${task.number}`), nameCell, cell("", typeSpan), cell("milestone", milestoneSelect), cell("", prioritySelect),
-    cycleCellFor(task, canEdit, shownFirst), cell("", pill(task.release)), cell("", task.status === "open" ? "Open" : "Done"),
-    cell("created", dayText(task.created)),
+    cycleCellFor(task, canEdit, shownFirst), cell("", pill(task.release)), cell("", STATUS_TEXT[task.status]),
+    cell("created", dayText(task.created)), cell("created", task.closed ? dayText(task.closed) : ""),
   );
   return tr;
 }

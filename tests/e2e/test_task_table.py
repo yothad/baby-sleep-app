@@ -12,6 +12,7 @@ import base64
 import json
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -36,7 +37,7 @@ RELEASE_SHA = "b" * 40
 RELEASE_DATE = "2026-12-10T10:00:00Z"  # the commit of the newest version tag, v0.10.0
 PRIORITIES = {"P1", "P2", "P3"}
 # The columns of a row, in order.
-NUM, NAME, TYPE, MILESTONE, PRIORITY, CYCLE, RELEASE, STATUS, CREATED = range(9)
+NUM, NAME, TYPE, MILESTONE, PRIORITY, CYCLE, RELEASE, STATUS, CREATED, CLOSED = range(10)
 
 M1 = {"number": 1, "title": "Milestone 1: our family and a few friends", "state": "open"}
 M2 = {"number": 2, "title": "Milestone 2: the chatbot answers well", "state": "open"}
@@ -79,7 +80,7 @@ XSS_TITLE = '<img src="x" onerror="window.hacked=1"> a title with HTML'
 
 
 def standard_issues() -> list[dict[str, Any]]:
-    """19 tasks (18 open, 1 finished since the release), plus what must not be shown."""
+    """21 tasks: 18 open, 1 finished since the release, 1 before it, 1 not done; and 2 PRs."""
     return [
         # Planned for this dev cycle: current milestone, a priority, nothing parking them.
         issue(10, "Night sleep is cut at midnight", ("bug", "P1"), M1),
@@ -137,7 +138,7 @@ def standard_issues() -> list[dict[str, Any]]:
     ]
 
 
-DEFAULT_ORDER = [10, 22, 11, 26, 12, 21, 20, 17, 16, 18, 15, 14, 24, 23, 27, 13, 19, 25, 30]
+DEFAULT_ORDER = [10, 22, 11, 26, 12, 21, 20, 17, 16, 18, 15, 14, 24, 23, 27, 13, 19, 25, 30, 31, 32]
 
 
 # docs/prd/README.md as `dev` has it: text, then the index (made-up PRDs).
@@ -179,6 +180,7 @@ class FakeGitHub:
         self.ignore_writes = False  # a change is answered 200 but not made (GitHub does this)
         # (method, path) -> (status, body as text): a made-up answer, e.g. one that isn't JSON.
         self.raw_answers: dict[tuple[str, str], tuple[int, str]] = {}
+        self.in_both_lists: set[int] = set()  # open in one list, already closed in the other
         self.hold: set[int] = set()  # changes of these issues get no answer until release()
         self._held: list[tuple[Route, dict[str, Any]]] = []
         self.outside: list[str] = []  # paths asked for outside the repository (must be none)
@@ -275,6 +277,9 @@ class FakeGitHub:
         if method == "GET" and rest == "/issues":
             state = query["state"][0]
             found = [i for i in self.issues.values() if i["state"] == state]
+            if state == "closed":
+                done = {"state": "closed", "state_reason": "completed", "closed_at": RELEASE_DATE}
+                found += [{**self.issues[n], **done} for n in sorted(self.in_both_lists)]
             if "since" in query:  # GitHub's "since" is about the last update
                 found = [i for i in found if i["updated_at"] >= query["since"][0]]
             return 200, self._page(found, query), {}
@@ -423,6 +428,7 @@ def test_one_row_per_issue_view_only_without_a_token(board: Board) -> None:
         "This release",
         "Status",
         "Created",
+        "Closed",
     ]
     assert board.cell(10, NUM).inner_text() == "#10"
     link = board.cell(10, NAME).get_by_role("link")
@@ -578,25 +584,26 @@ def test_this_dev_cycle_yes_no_and_the_reason(board: Board) -> None:
 
 def test_this_release_is_what_was_finished_since_the_newest_version_tag(board: Board) -> None:
     """This release, lines 1 and 2: closed as completed after the newest vX.Y.Z tag → in the
-    table, Done, Yes; open → No; closed before the tag or as "not planned" → not shown."""
+    table, Done, Yes; open → No; closed before the tag → Done, No; "not planned" → Not done, No."""
     board.open()
     assert board.cell(30, STATUS).inner_text() == "Done"
     assert board.cell(30, RELEASE).inner_text() == "Yes"
     for number in (10, 13, 21):
         assert board.cell(number, RELEASE).inner_text() == "No"
-    assert 31 not in board.numbers()  # closed before the release
-    assert 32 not in board.numbers()  # closed as "not planned"
+    for number, status in [(31, "Done"), (32, "Not done")]:  # before the release / "not planned"
+        assert board.cell(number, STATUS).inner_text() == status
+        assert board.cell(number, RELEASE).inner_text() == "No"
     # The newest version is v0.10.0 (10 > 2), not the last in the alphabet.
     assert "1 finished since v0.10.0 (2026-12-10)" in board.summary()
     asked_commits = [r["path"] for r in board.github.requests if "/commits/" in r["path"]]
     assert asked_commits == [f"{REPO_PATH}/commits/{RELEASE_SHA}"]
 
 
-def test_no_version_tag_shows_only_open_issues(board: Board) -> None:
-    """This release, line 3: no vX.Y.Z tag → only open issues, every row says No."""
+def test_no_version_tag_means_nothing_is_in_this_release(board: Board) -> None:
+    """This release, line 3: no vX.Y.Z tag → every row says No."""
     board.github.tags = [{"name": "before-redesign", "commit": {"sha": "c" * 40}}]
     board.open()
-    assert sorted(board.numbers()) == sorted(n for n in DEFAULT_ORDER if n != 30)
+    assert board.numbers() == DEFAULT_ORDER
     release_cells = board.page.locator(f"#rows tr td:nth-child({RELEASE + 1})").all_inner_texts()
     assert set(release_cells) == {"No"}
     assert "finished since" not in board.summary()
@@ -610,11 +617,20 @@ def test_a_filter_under_every_column(board: Board) -> None:
     a list starting with "All" under each of the other columns."""
     board.open()
     page = board.page
-    # The filter row covers all nine columns: the search box sits under "#" and "Task".
+    # The filter row covers all ten columns: the search box sits under "#" and "Task".
     spans = page.locator("thead tr.filters th").evaluate_all("cells => cells.map(c => c.colSpan)")
-    assert sum(spans) == 9
+    assert sum(spans) == 10
     assert page.locator("thead tr.filters th").first.locator("input#f-title").count() == 1
-    for column in ("type", "milestone", "priority", "cycle", "release", "status", "created"):
+    for column in (
+        "type",
+        "milestone",
+        "priority",
+        "cycle",
+        "release",
+        "status",
+        "created",
+        "closed",
+    ):
         assert page.locator(f"#f-{column} option").first.inner_text() == "All"
 
     page.locator("#f-title").fill("#17")
@@ -630,10 +646,12 @@ def test_a_filter_under_every_column(board: Board) -> None:
         ("milestone", "2", [14, 24]),
         ("milestone", "none", [13, 19, 21, 25, 27]),
         ("priority", "P1", [10, 14, 20, 30]),
-        ("priority", "none", [15, 21, 24, 25]),
+        ("priority", "none", [15, 21, 24, 25, 31, 32]),
         ("cycle", "yes", [10, 11, 12, 21, 22, 26]),
         ("release", "yes", [30]),
-        ("status", "done", [30]),
+        ("status", "done", [30, 31]),
+        ("status", "dropped", [32]),
+        ("status", "closed", [30, 31, 32]),
     ]:
         board.set_filter(column, value)
         assert sorted(board.numbers()) == expected, (column, value)
@@ -641,28 +659,28 @@ def test_a_filter_under_every_column(board: Board) -> None:
 
 
 def test_filters_combine_and_clear(board: Board) -> None:
-    """Filters, line 2: only rows that match every filter; "Showing 2 of 19 tasks"; the
+    """Filters, line 2: only rows that match every filter; "Showing 2 of 21 tasks"; the
     message when nothing matches; "Clear filters" shows everything again."""
     board.open()
     page = board.page
     board.set_filter("milestone", "1")
     board.set_filter("cycle", "no")
-    assert sorted(board.numbers()) == [15, 16, 17, 18, 20, 30]
+    assert sorted(board.numbers()) == [15, 16, 17, 18, 20, 30, 31, 32]
     board.set_filter("status", "open")
     board.set_filter("priority", "P2")
     assert sorted(board.numbers()) == [16, 17]
-    assert board.summary().startswith("Showing 2 of 19 tasks")
+    assert board.summary().startswith("Showing 2 of 21 tasks")
     expect(page.locator("#empty")).to_be_hidden()
 
     page.locator("#f-title").fill("no task has this text")
     assert board.numbers() == []
-    assert board.summary().startswith("Showing 0 of 19 tasks")
+    assert board.summary().startswith("Showing 0 of 21 tasks")
     expect(page.locator("#empty")).to_be_visible()
     assert page.locator("#empty").inner_text() == "No tasks match these filters."
 
     page.get_by_role("button", name="Clear filters").click()
     assert board.numbers() == DEFAULT_ORDER
-    assert board.summary().startswith("Showing 19 of 19 tasks")
+    assert board.summary().startswith("Showing 21 of 21 tasks")
     expect(page.locator("#empty")).to_be_hidden()
 
 
@@ -759,7 +777,7 @@ def test_filters_stay_after_reload_and_after_a_change(board: Board) -> None:
     board.settled()
     expect(board.row(15)).to_have_count(0)
     assert filters() == before
-    assert board.summary().startswith("Showing 0 of 19 tasks")
+    assert board.summary().startswith("Showing 0 of 21 tasks")
     board.set_filter("cycle", "yes")
     assert board.numbers() == [15]
 
@@ -1170,7 +1188,7 @@ def test_hourly_limit_without_a_token_is_said_in_plain_words(board: Board) -> No
     # After the hour: Reload works and the message is gone.
     board.github.rate_limited = False
     board.page.get_by_role("button", name="Reload").click()
-    expect(board.page.locator("#summary")).to_contain_text("Showing 19 of 19 tasks")
+    expect(board.page.locator("#summary")).to_contain_text("Showing 21 of 21 tasks")
     assert board.notice().inner_text() == ""
 
 
@@ -1198,7 +1216,7 @@ def test_a_saved_token_github_rejects_says_what_to_do(board: Board) -> None:
 
     board.page.get_by_role("button", name="GitHub token…").click()
     board.page.get_by_role("button", name="Forget token").click()
-    expect(board.page.locator("#summary")).to_contain_text("Showing 19 of 19 tasks")
+    expect(board.page.locator("#summary")).to_contain_text("Showing 21 of 21 tasks")
     assert board.notice().inner_text() == ""
 
 
@@ -1455,8 +1473,8 @@ def test_after_a_refusal_the_row_shows_what_github_has_now(board: Board) -> None
 
 
 def test_closed_as_duplicate_is_not_a_finished_task(board: Board) -> None:
-    """This release, line 2: only an issue closed as completed is in the table; one closed as
-    a duplicate is left out like one closed as "not planned"."""
+    """This release, line 2: only an issue closed as completed is Done; one closed as a
+    duplicate is "Not done", like one closed as "not planned"."""
     board.github.issues[33] = issue(
         33,
         "The same as another task",
@@ -1466,7 +1484,8 @@ def test_closed_as_duplicate_is_not_a_finished_task(board: Board) -> None:
         state_reason="duplicate",
     )
     board.open()
-    assert 33 not in board.numbers()
+    assert board.cell(33, STATUS).inner_text() == "Not done"
+    assert board.cell(33, RELEASE).inner_text() == "No"
     assert "1 finished since v0.10.0" in board.summary()
 
 
@@ -1957,3 +1976,58 @@ def test_overview_says_when_the_prd_list_cannot_be_read(board: Board, readme: st
     expect(board.page.get_by_text("The PRD list could not be read.")).to_be_visible()
     assert overview(board, "PRDs by milestone") == [["Milestone", "Number", "PRDs"]]
     assert overview(board, "Open tasks by priority")[-1][-1] == "18"
+
+
+# ---------------------------------------------------------------- closed tasks
+
+
+@pytest.mark.parametrize("board", ["Asia/Jerusalem"], indirect=True)
+def test_closed_tasks_show_sort_and_filter_by_the_day_they_were_closed(board: Board) -> None:
+    """Closed tasks: after the open ones, the latest first, with the day on this computer's
+    clock; the column sorts, and its filter leaves out what is still open."""
+    now = datetime.now(UTC)
+    for number, closed in [(80, now - timedelta(days=3)), (81, now - timedelta(days=20))]:
+        board.github.issues[number] = issue(
+            number, f"chore: made up {number}", ("P3",), M2, closed_at=closed.isoformat()
+        )
+    board.github.issues[31]["closed_at"] = "2026-11-01T22:30:00Z"  # already the 2nd in Israel
+    board.open(TOKEN)
+    page = board.page
+    # Done, the latest first; then what was closed without being done.
+    closed = board.numbers()[-5:]
+    assert (closed[0], closed[-2:]) == (80, [31, 32])
+    assert board.cell(31, CLOSED).inner_text() == "2 Nov 2026"
+    assert board.cell(10, CLOSED).inner_text() == ""
+    expect(board.milestone_select(80)).to_be_disabled()
+
+    page.locator("#f-closed").select_option("7")
+    assert board.numbers() == [80]
+    page.locator("#f-closed").select_option("30")
+    assert {80, 81} <= set(board.numbers())
+    assert not {10, 31} & set(board.numbers())
+    page.locator("#f-closed").select_option("older")
+    assert 31 in board.numbers()
+    assert not {10, 80, 81} & set(board.numbers())
+    page.get_by_role("button", name="Clear filters").click()
+
+    header = page.locator("thead tr.titles th").nth(CLOSED)
+    header.click()
+    header.click()  # the second click: the latest first
+    assert header.get_attribute("aria-sort") == "descending"
+    closed_rows = [n for n in board.numbers() if n in (30, 31, 32, 80, 81)]
+    assert closed_rows == board.numbers()[:5]
+    assert closed_rows[-1] == 31
+
+
+def test_every_page_of_the_closed_tasks_is_read_and_no_task_is_shown_twice(board: Board) -> None:
+    """Closed tasks: all of them, also above 100; an issue closed between GitHub's two answers
+    is in both lists and still has one row, as closed."""
+    for number in range(100, 330):
+        board.github.issues[number] = issue(
+            number, f"chore: made up {number}", (), M1, closed_at="2026-11-05T09:00:00Z"
+        )
+    board.github.in_both_lists.add(10)
+    board.open()
+    assert len(board.numbers()) == 21 + 230
+    assert len(set(board.numbers())) == 21 + 230
+    assert board.cell(10, STATUS).inner_text() == "Done"
