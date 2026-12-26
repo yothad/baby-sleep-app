@@ -1908,6 +1908,10 @@ def test_overview_number_opens_exactly_those_tasks(
     board.page.get_by_role("button", name=name, exact=True).first.click()
     assert sorted(board.numbers()) == expected
     expect(board.page.locator("#tasks-panel")).to_be_visible()
+    expect(board.page.locator("#tab-tasks")).to_be_focused()
+    board.page.keyboard.press("ArrowRight")
+    expect(board.page.locator("#tab-overview")).to_be_focused()
+    expect(board.page.locator("#overview")).to_be_visible()
 
 
 def test_overview_follows_a_change_and_a_reload(board: Board) -> None:
@@ -1935,6 +1939,8 @@ def test_overview_follows_a_change_and_a_reload(board: Board) -> None:
     page.get_by_role("button", name="Reload").click()
     expect(page.locator("#summary")).to_have_text("Could not load the tasks.")
     assert page.locator("#overview table").count() == 0
+    page.get_by_role("tab", name="Tasks").click()
+    expect(page.locator("#summary")).to_have_text("Could not load the tasks.")
 
 
 @pytest.mark.parametrize("readme", [None, "# PRDs, listed in another way\n"])

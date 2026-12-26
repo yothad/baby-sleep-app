@@ -54,7 +54,6 @@
   button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
   button:hover { border-color: var(--accent); }
   button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; display: block; text-align: left; }
-  /* A column name is a button, so the keyboard can sort too (Tab, then Enter). */
   button.count { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
   nav { margin: 0 20px 10px; display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
   nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
@@ -74,6 +73,7 @@
   #overview .zero { color: var(--muted); }
   #overview .prd { display: block; }
   [hidden] { display: none !important; }
+  /* A column name is a button, so the keyboard can sort too (Tab, then Enter). */
   button.sort { all: unset; display: block; width: 100%; cursor: pointer; font-weight: 600; }
   button.sort:hover { color: var(--accent); }
   button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
@@ -257,7 +257,7 @@ const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle",
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
                 prds: [], prdProblem: "",   // the PRD list, or why it couldn't be read
-                tab: "tasks",
+                tab: "tasks", failed: false,   // failed: the last load didn't work
                 sort: { key: "default", dir: 1 }, token: readToken(),
                 loading: false,      // the lists are being read: no change can start meanwhile
                 saves: new Set() };  // the changes on their way to GitHub (promises)
@@ -494,18 +494,17 @@ async function load() {
   if (state.loading) return;
   state.loading = true;
   render();
-  $("summary").textContent = "Loading…";
   setNotice("");
   await Promise.allSettled([...state.saves]);
   let failure = null;
   try { await readLists(); } catch (error) { failure = error; }
   state.loading = false;
+  state.failed = failure !== null;
   if (failure) {
     // Nothing half-loaded stays on the screen: the table is emptied and the message says why.
     state.issues = [];
     state.milestones = [];
     render();
-    $("summary").textContent = "Could not load the tasks.";
     setNotice(failure.message, true);
     return;
   }
@@ -728,6 +727,10 @@ function rowFor(task) {
 
 /** The top line and the arrows on the column names. */
 function renderSummary(shownCount) {
+  if (state.loading || state.failed) {
+    $("summary").textContent = state.loading ? "Loading…" : "Could not load the tasks.";
+    return;
+  }
   const open = state.issues.filter((t) => t.status === "open");
   const parts = [`Showing ${shownCount} of ${state.issues.length} tasks`, `${open.length} open`];
   if (state.currentMilestone) parts.push(`current milestone ${milestoneLabel(state.currentMilestone)}`);
@@ -785,6 +788,7 @@ function countCell(count, label, filters) {
     clearFilters();
     for (const [id, value] of Object.entries({ "f-status": "open", ...filters })) $(id).value = value;
     showTab("tasks");
+    $("tab-tasks").focus();   // the button that was pressed is gone
   });
   return cell("n", button);
 }
@@ -1055,6 +1059,13 @@ for (const th of document.querySelectorAll("tr.titles th")) {
 $("clearBtn").addEventListener("click", () => { clearFilters(); render(); });
 $("tab-tasks").addEventListener("click", () => showTab("tasks"));
 $("tab-overview").addEventListener("click", () => showTab("overview"));
+// The arrow keys move between the two tabs, as keyboard and screen-reader users expect.
+document.querySelector("nav").addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  const other = state.tab === "tasks" ? "overview" : "tasks";
+  showTab(other);
+  $("tab-" + other).focus();
+});
 $("reloadBtn").addEventListener("click", load);
 $("tokenBtn").addEventListener("click", openTokenDialog);
 $("tokenCancel").addEventListener("click", () => { $("tokenInput").value = ""; $("tokenDialog").close(); });
