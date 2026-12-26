@@ -756,3 +756,12 @@ def test_read_from_says_how_far_back_and_whether_a_cycle_is_missing(
 
 def test_clean_deletes_the_pages(machine: Machine) -> None:
     assert left(machine("--clean", logs=(nightly_thread(),))[1]) == []
+
+
+def test_a_page_shown_instead_of_saved_is_said_in_the_comment(
+    machine: Machine, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    args = ("--sessions", "1", "--not-saved", "1", "--out", str(out))
+    assert machine(*args, logs=(nightly_thread(),))[0] == 0
+    assert "1 session(s)" in (out / "period-1.md").read_text(encoding="utf-8")
