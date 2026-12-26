@@ -520,14 +520,17 @@ class SleepUpdate(SleepTags):
 # The 409 for a new Supabase account whose email is on a row linked to another one (#289).
 AccountRefusalCode = Literal["email_linked_elsewhere"]
 
+# The 403 for accepting an invitation signed in with another email than the invited one (#478).
+InviteRefusalCode = Literal["invite_other_email"]
+
 
 class RefusalOut(BaseModel):
-    """Body of a refused request (409): the English ``detail`` as before, and the fixed
-    ``code`` the app translates: a sleep change (#112) or a sign-in (#289). A refusal with
-    no code yet leaves ``code`` out."""
+    """Body of a refused request (409, or 403 for an invitation): the English ``detail`` as
+    before, and the fixed ``code`` the app translates: a sleep change (#112), a sign-in (#289)
+    or accepting an invitation (#478). A refusal with no code yet leaves ``code`` out."""
 
     detail: str
-    code: AnyRefusalCode | AccountRefusalCode | None = None
+    code: AnyRefusalCode | AccountRefusalCode | InviteRefusalCode | None = None
 
 
 class SleepOut(ORMModel):

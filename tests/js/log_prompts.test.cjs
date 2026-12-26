@@ -31,7 +31,9 @@ const CODE = [
   constLine("REVIEW_TOO_OLD"),
   constLine("promptKey"),
   constLine("promptPath"),
-  ...["checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
+  // "Tell us about {baby}" (#455) comes after the questions and has its own test.
+  "function checkDetailsPrompt() {}",
+  ...["mainScreenBusy", "checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
     "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "showManualError", "longSleepQuestion", "logChanged"].map(topLevel),
   // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
   "let manualLongOk = null;",

@@ -94,9 +94,12 @@ const CODE = [
     "mayHaveLanded", "queuedTaps", "withQueued", "keepTap", "renderSyncStatus", "scheduleSync", "syncTaps", "sendQueued", "stopSync", "ownTap",
     "renderDroppedTaps", "dismissDroppedTaps",
     // A question that arrives after a tap on this phone is dropped (#194).
-    "checkPrompt", "openGapPrompt", "openReview", "answerReview",
+    "mainScreenBusy", "checkPrompt", "openGapPrompt", "openReview", "answerReview",
     // Log out with taps waiting (#261), and the rest of the person it deletes (#363).
     "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "forgetPerson", "forgetBabyOnPhone", "logOut"].map((n) => topLevel(n)),
+  // "Tell us about {baby}" (#455): its own test; its "Not now" key goes at Log out.
+  "function checkDetailsPrompt() {}",
+  constLine("detailsLaterKey"),
   // Log out and its question's buttons, wired as at the bottom of app.js (#261).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("logout-')),
   // The "not saved" notice's Dismiss button, wired as at the bottom of app.js (#231).

@@ -199,19 +199,23 @@ CREATE TABLE IF NOT EXISTS metrics.chat_answers (
 );
 INSERT INTO metrics.schema_version (version) VALUES (5) ON CONFLICT (version) DO NOTHING;
 
--- Version 6 (#497): how much of the Claude plan's 5-hour and weekly limits is used, on the
--- "1. Agent tokens" dashboard (docs/PROJECT_METRICS.md, "Plan limits"). One row per reading,
--- taken while a recorded session was running. About the plan: no `environment` column. The
--- times are minutes, because a table here holds no time or date but `day`.
+-- Version 6 (#497): how much of the Claude plan's weekly and 5-hour limits is used, on the
+-- "1. Agent tokens" dashboard (docs/PROJECT_METRICS.md, "Plan limits"). One row per day, the
+-- same day as the usage record the reading came with. About the plan: no `environment` column.
+-- When it was read and when it resets are numbers counted from `day`, because a table here
+-- holds no time or date but `day`.
 CREATE TABLE IF NOT EXISTS metrics.plan_limits (
-    day date NOT NULL,
-    limit_window varchar(10) NOT NULL CHECK (limit_window IN ('five_hour', 'seven_day')),
-    -- when it was read: minutes after 00:00 UTC of `day`
-    read_minute smallint NOT NULL CHECK (read_minute BETWEEN 0 AND 1439),
-    -- percent of the limit used at that time (above 100 with extra usage)
-    used_pct numeric(5, 1) NOT NULL CHECK (used_pct BETWEEN 0 AND 150),
-    -- minutes from then to the window's reset: at most 7 days and an hour
-    minutes_to_reset integer NOT NULL CHECK (minutes_to_reset BETWEEN 0 AND 10141),
-    PRIMARY KEY (day, limit_window, read_minute)
+    day date PRIMARY KEY,
+    -- the weekly limit at the day's last reading, in percent (150 means 150 or more)
+    weekly_used_pct numeric(4, 1) CHECK (weekly_used_pct BETWEEN 0 AND 150),
+    -- when that was: whole hours from 00:00 UTC of `day`
+    weekly_read_hour smallint CHECK (weekly_read_hour BETWEEN -3 AND 72),
+    -- the date (in Israel) that week resets: days after `day`
+    weekly_reset_days smallint CHECK (weekly_reset_days BETWEEN 0 AND 11),
+    -- the highest reading of the 5-hour limit in the day, without its time
+    five_hour_max_pct numeric(4, 1) CHECK (five_hour_max_pct BETWEEN 0 AND 150)
 );
+-- The collector owns the table, so it still reads and writes everything; the policy that lets
+-- Grafana's login read it is added at the end of the same run (grafana_access.py).
+ALTER TABLE metrics.plan_limits ENABLE ROW LEVEL SECURITY;
 INSERT INTO metrics.schema_version (version) VALUES (6) ON CONFLICT (version) DO NOTHING;

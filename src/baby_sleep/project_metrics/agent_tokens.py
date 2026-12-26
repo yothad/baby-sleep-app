@@ -1,21 +1,24 @@
-"""Agent tokens: Claude Code's token use per UTC day (#381, dashboard "1. Agent tokens").
+"""Agent tokens: Claude Code's token use per day (#381, dashboard "1. Agent tokens").
 
 Every definition here is written in plain words in ``docs/PROJECT_METRICS.md`` ("Agent
 tokens"); a change to a rule changes that page in the same PR.
 
-The numbers come from **usage records**: JSON blocks that ``scripts/night_usage.py`` writes
-and that are posted as comments on the records issue (#344). Two kinds:
+The numbers come from **usage records**: JSON blocks posted as comments on the records issue
+(#344). Two kinds:
 
-- a **nightly** record (``kind: night_usage``): one agent cycle, posted by the next cycle
-  (``.claude/commands/agent-cycle.md``, step 7);
-- an **interactive** record (``kind: session_usage``): one other Claude Code session.
+- a **period** record (``kind: period_usage``, ``scripts/period_usage.py``): what all cloud
+  sessions on this repository used from the end of one nightly agent cycle to the end of the
+  next, posted right after the cycle (``.claude/commands/agent-cycle.md``, step 9). It counts
+  on one day: the date in Israel when the period began (Yotam, 26 Dec 2026). Each of its rows
+  says whether it is the cycle's (``nightly``) or not (``interactive``);
+- a **session** record (``kind: session_usage``, ``scripts/session_usage.py``): one session on
+  Yotam's own computer, posted by hand. Its rows count on the UTC day the messages were sent
+  (#496), or on the day the session started if they have none (a record from before that).
 
 A record holds, per agent role and model, the messages, token counts and list-price cost.
 This module reads only those numbers, the role and model names, the times and the session
-labels; anything else in a comment is ignored. Each row is counted on its own UTC ``day``,
-the day the messages were sent (#496); an older record's rows have none and are counted on
-the day the session or cycle started. A session or cycle is counted once, however often it
-was posted.
+labels; anything else in a comment is ignored, such as a period record's ``runs`` (what each
+agent used per task, for #510). The same use is counted once, however often it was posted.
 
 Stored per day, session kind, role and model: counts and sums only.
 """
@@ -24,8 +27,9 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal, Self
+from zoneinfo import ZoneInfo
 
 from pydantic import (
     AwareDatetime,
@@ -43,16 +47,8 @@ from baby_sleep.project_metrics.schema import MAX_LABEL_LENGTH, label_value_prob
 
 SessionKind = Literal["nightly", "interactive"]
 
-EVENT_LOG = "event_log"  # ``source`` of a night counted from the event log (the script's)
-
-# The issue whose comments are the usage records (agent-cycle.md, step 7).
+# The issue whose comments are the usage records (agent-cycle.md, step 9).
 RECORDS_ISSUE = 344
-# The ``kind`` of a record, as scripts/night_usage.py writes it (RECORD_KIND and
-# SESSION_RECORD_KIND there; a test checks the two files agree).
-KIND_OF_RECORD: dict[str, SessionKind] = {
-    "night_usage": "nightly",
-    "session_usage": "interactive",
-}
 # Only records posted by people with a role in the repository count: the repository is
 # public, so anyone could otherwise post a made-up record (the same rule as the review
 # rounds of code_changes.py). GitHub's ``author_association`` of the comment says it.
@@ -63,9 +59,9 @@ OTHER_LABEL = "other"
 # for every stored label (``schema.label_value_problem``).
 _NO_SPACE_LABEL = re.compile(r"[^ ]+")
 
-# A record's comment starts with one of these (MARKER and SESSION_MARKER of the script)
-# and ends with its one fenced ``json`` block (night_usage.comment_body).
-RECORD_MARKERS = ("<!-- night-usage v1 -->", "<!-- session-usage v1 -->")
+# A record's comment starts with one of these (MARKER and SESSION_MARKER of the scripts)
+# and ends with its one fenced ``json`` block (session_usage.comment_body).
+RECORD_MARKERS = ("<!-- period-usage v1 -->", "<!-- session-usage v1 -->")
 _FENCE = "```"
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 # The footer Claude Code's cloud sessions get added to every comment they post on GitHub.
@@ -79,11 +75,15 @@ MAX_COUNT = 10**12  # tokens or messages of one role and model
 MAX_COST_USD = 100_000.0
 MAX_ROWS = 2_000  # rows per day, role and model: a session of many days has many
 MAX_SESSIONS = 50
-MAX_LIMITS = 5_000  # readings of the plan's limits (plan_limits.py)
+# The longest period the script makes, and a minute: a longer one is not a period, and would
+# take the place of every record inside it.
+MAX_PERIOD = timedelta(hours=36, minutes=1)
+# A period counts on the date in Israel when it began.
+ISRAEL = ZoneInfo("Asia/Jerusalem")
 FIRST_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 LAST_TIME = datetime(2100, 1, 1, tzinfo=UTC)
 Count = Annotated[int, Field(ge=0, le=MAX_COUNT)]
-SessionLabel = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]  # night_usage.session_label
+SessionLabel = Annotated[str, Field(pattern=r"^[0-9a-f]{16}$")]  # session_usage.session_label
 RecordTime = Annotated[AwareDatetime, Field(ge=FIRST_TIME, le=LAST_TIME)]
 # The date some model ids end with ("claude-sonnet-4-5-20250929"). It is dropped, so two
 # releases of one model are one line on the chart, and a label never holds a long number.
@@ -101,12 +101,14 @@ class _RecordModel(BaseModel):
 
 
 class UsageRow(_RecordModel):
-    """One day, role and model of a record: its message and token counts and list-price cost.
+    """One role and model of a record: its message and token counts and list-price cost.
 
-    ``day`` is the UTC day the messages were sent; None in a record from before #496.
+    ``day`` (session records) is the UTC day the messages were sent; None in a record from
+    before #496. ``session_kind`` is in period records only.
     """
 
     day: date | None = None
+    session_kind: SessionKind = "interactive"
     role: Annotated[str, Field(min_length=1, max_length=200)]
     model: Annotated[str, Field(min_length=1, max_length=200)]
     messages: Count
@@ -119,125 +121,131 @@ class UsageRow(_RecordModel):
 
 
 class UsageRecord(_RecordModel):
-    """One usage record. ``session`` (interactive) and ``sessions`` (nightly) are labels
-    of session ids (``night_usage.session_label``), used only to count a session once."""
+    """One usage record. ``session`` (session record) and ``sessions`` (period record) are
+    labels of session ids (``session_usage.session_label``), used only to count once."""
 
-    kind: Literal["night_usage", "session_usage"]
+    kind: Literal["period_usage", "session_usage"]
     since: RecordTime
     until: RecordTime
     rows: Annotated[list[UsageRow], Field(max_length=MAX_ROWS)]
     session: SessionLabel | None = None
     sessions: Annotated[list[SessionLabel], Field(max_length=MAX_SESSIONS)] = []
-    # What a nightly record was counted from: "transcripts" or "event_log" (#452). None in
-    # a record from before #496, which was always the transcripts.
-    source: Annotated[str, Field(max_length=MAX_LABEL_LENGTH)] | None = None
-    # How much of the Claude plan's limits was used (#497). Not checked here: plan_limits.py
-    # reads them one by one, so an odd one never costs the record its tokens.
-    limits: Annotated[list[Any], Field(max_length=MAX_LIMITS)] = []
 
     @model_validator(mode="after")
-    def _days_are_inside_the_record(self) -> Self:
-        """A row's day is one of the days the session or cycle ran on."""
+    def _times_make_sense(self) -> Self:
+        """It ends after it began; a period isn't longer than one can be; a session row's
+        day is one of the days the session ran on; a session record names its session (it
+        couldn't be told from a repeat otherwise)."""
+        if self.until < self.since:
+            raise ValueError("the record ends before it begins")
+        if self.is_period:
+            if self.until - self.since > MAX_PERIOD:
+                raise ValueError("the period is too long")
+            return self
         first, last = utc_day(self.since), utc_day(self.until)
         if any(row.day and not first <= row.day <= last for row in self.rows):
             raise ValueError("a row's day is outside the record's time")
+        if self.session is None:
+            raise ValueError("a session record without its session")
         return self
 
     @property
-    def session_kind(self) -> SessionKind:
-        return KIND_OF_RECORD[self.kind]
-
-    @property
-    def from_event_log(self) -> bool:
-        return self.source == EVENT_LOG
+    def is_period(self) -> bool:
+        return self.kind == "period_usage"
 
     def day_of(self, row: UsageRow) -> date:
-        """The UTC day ``row`` is counted on: its own, or the day the record started."""
+        """The day ``row`` is counted on."""
+        if self.is_period:
+            return self.since.astimezone(ISRAEL).date()
         return row.day or utc_day(self.since)
 
-    @property
-    def key(self) -> tuple[SessionKind, str] | None:
-        """What says two records are the same session or cycle; None if it can't be told.
-
-        An interactive record is its session; a cycle is its start time (the same session
-        runs a cycle every night). An interactive record without a session label can't be
-        told from a repeat, so it isn't counted.
-        """
-        if self.kind == "night_usage":
-            return "nightly", self.since.astimezone(UTC).isoformat()
-        return ("interactive", self.session) if self.session else None
+    def overlaps(self, since: datetime, until: datetime) -> bool:
+        """Whether the record has time in common with those (touching isn't enough)."""
+        return self.since < until and since < self.until
 
 
-def record_from_comment(body: str | None) -> UsageRecord | None:
-    """The usage record of a comment, or None when the comment isn't one.
+def record_json(body: str | None, markers: tuple[str, ...] = RECORD_MARKERS) -> Any:
+    """The JSON of a record's comment, or None when the comment isn't in a record's form.
 
-    A record's comment is what ``night_usage.comment_body`` writes: it starts with a record
-    marker and holds exactly one fenced block, the ``json`` record, at its end (only
-    Claude Code's own footer may follow, see ``_CLAUDE_FOOTER``). Anything else gives None
-    and is skipped, never an error: a note, a comment with a second block (text that got
-    into the comment could otherwise pass for the record), broken JSON, a missing, negative
-    or absurdly large count, a time without a zone or far from today.
+    That form is what ``session_usage.comment_body`` writes: it starts with one of
+    ``markers`` and holds exactly one fenced block, the ``json`` record, at its end (only
+    Claude Code's own footer may follow, see ``_CLAUDE_FOOTER``). A comment with a second
+    block is refused: text that got into it could otherwise pass for the record.
     """
     text = (body or "").strip().replace("\r\n", "\n")
     text = _CLAUDE_FOOTER.sub("", text).rstrip()
     blocks = _FENCED_JSON.findall(text)
     if (
-        not text.startswith(RECORD_MARKERS)
+        not text.startswith(markers)
         or len(blocks) != 1
         or text.count(_FENCE) != 2
         or not text.endswith(_FENCE)
     ):
         return None
     try:
-        return UsageRecord.model_validate(json.loads(blocks[0]))
-    except (ValueError, RecursionError):  # broken or extreme JSON, or not a record
+        return json.loads(blocks[0])
+    except (ValueError, RecursionError):  # broken or extreme JSON
         return None
 
 
-def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
-    """Each session or cycle once: the records to count, from all that were posted.
+def record_from_comment(body: str | None) -> UsageRecord | None:
+    """The usage record of a comment, or None when the comment isn't one.
 
-    - The same session or cycle posted more than once (a session that was resumed and
-      ended again, a script run twice) is counted once: the record that ends last wins,
-      and of two that end together, the one posted last.
-    - A cycle is told by its start time. Two nightly records with different start times
-      that overlap in time and share a session are the same cycle counted over two
-      windows (step 7 run twice with a different ``--since``): the one that ends last
-      wins.
-    - So are a night counted from the event log and one counted from transcripts that
-      overlap in time, whatever sessions they name.
-    - A session that ran a nightly cycle is already in the cycle's record, so that
-      session's own record is left out whole (the cycle's record names its sessions).
-      What that session did outside the cycle's window is therefore not counted.
+    Anything malformed is skipped, never an error: a missing, negative or absurdly large
+    count, a time without a zone or far from today.
     """
-    latest: dict[tuple[SessionKind, str], UsageRecord] = {}
-    for record in records:  # oldest comment first
-        key = record.key
-        if key is None or record.until < record.since:
-            continue
-        if key not in latest or record.until >= latest[key].until:
-            latest[key] = record
-    nights: list[UsageRecord] = []
-    for record in sorted(
-        (r for r in latest.values() if r.kind == "night_usage"),
-        key=lambda r: r.until,
-        reverse=True,  # the record that ends last is looked at first, so it is the one kept
-    ):
-        if not any(_same_cycle(record, kept) for kept in nights):
-            nights.append(record)
-    in_a_cycle = {s for r in nights for s in r.sessions}
-    sessions = [
-        r for r in latest.values() if r.kind == "session_usage" and r.session not in in_a_cycle
+    try:
+        return UsageRecord.model_validate(record_json(body))
+    except (ValueError, RecursionError):
+        return None
+
+
+def counted_comments(github: GitHubClient, issues: Sequence[int], first_day: date) -> list[str]:
+    """The comments that may hold a record: written or edited since ``first_day`` (a record is
+    posted after the work it counts), by people with a role in the repository."""
+    since = datetime.combine(first_day, time.min, tzinfo=UTC)
+    return [
+        comment.body or ""
+        for issue in issues
+        for comment in github.comments(issue, since=since)
+        if comment.author_association in COUNTED_AUTHORS
     ]
-    return sorted(nights + sessions, key=lambda r: r.since)
 
 
-def _same_cycle(a: UsageRecord, b: UsageRecord) -> bool:
-    """Two nightly records that overlap in time and are of one session, or of one cycle
-    counted from two sources."""
-    overlap = a.since <= b.until and b.since <= a.until
-    same_session = bool(set(a.sessions) & set(b.sessions))
-    return overlap and (same_session or a.from_event_log != b.from_event_log)
+def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
+    """What to count, each use once, from all the records that were posted.
+
+    - Of period records that overlap in time (the step ran twice), the one that ends last
+      counts; of two that end together, the one posted last.
+    - The same session posted by hand more than once (it was resumed and ended again) counts
+      once, by the same rule.
+    - A session that is in a period record is already counted for that time: a record of it
+      made by hand loses the days the period touches, or all of it when its rows have no days.
+    """
+    newest_first = sorted(reversed(list(records)), key=lambda r: r.until, reverse=True)
+    periods: list[UsageRecord] = []
+    sessions: dict[str | None, UsageRecord] = {}
+    for record in newest_first:
+        if not record.is_period:
+            sessions.setdefault(record.session, record)
+        elif not any(record.overlaps(kept.since, kept.until) for kept in periods):
+            periods.append(record)
+    by_hand = [
+        r.model_copy(update={"rows": [row for row in r.rows if not _in_a_period(r, row, periods)]})
+        for r in sessions.values()
+    ]
+    return sorted(periods + by_hand, key=lambda r: r.since)
+
+
+def _in_a_period(record: UsageRecord, row: UsageRow, periods: list[UsageRecord]) -> bool:
+    """Whether a period record already counts this session at the time of ``row``."""
+    since, until = record.since, record.until
+    if row.day is not None:
+        midnight = datetime.combine(row.day, time.min, tzinfo=UTC)
+        since, until = max(since, midnight), min(until, midnight + timedelta(days=1))
+    # A session of one message begins and ends at the same moment.
+    until = max(until, since + timedelta(seconds=1))
+    return any(record.session in p.sessions and p.overlaps(since, until) for p in periods)
 
 
 def label(value: str) -> str:
@@ -294,7 +302,7 @@ def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
     costs: dict[tuple[date, SessionKind, str, str], float] = defaultdict(float)
     for record in records:
         for row in record.rows:
-            key = (record.day_of(row), record.session_kind, label(row.role), model_label(row.model))
+            key = (record.day_of(row), row.session_kind, label(row.role), model_label(row.model))
             for field in _SUMMED:
                 sums[key][field] += getattr(row, field)
             costs[key] += row.cost_usd
@@ -318,26 +326,6 @@ def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
     ]
 
 
-def posted_records(
-    github: GitHubClient, issues: Sequence[int], first_day: date
-) -> list[UsageRecord]:
-    """Every record on ``issues`` by someone who may post one, the oldest comment first.
-
-    Only comments written or edited since ``first_day`` are asked for: a record is posted
-    after the work it counts.
-    """
-    since = datetime.combine(first_day, time.min, tzinfo=UTC)
-    records = []
-    for issue in issues:
-        for comment in github.comments(issue, since=since):
-            if comment.author_association not in COUNTED_AUTHORS:
-                continue
-            record = record_from_comment(comment.body)
-            if record is not None:
-                records.append(record)
-    return records
-
-
 class AgentTokensSource:
     """The collector's source for ``metrics.agent_tokens``: the usage records on GitHub."""
 
@@ -353,11 +341,13 @@ class AgentTokensSource:
         self.issues = issues
 
     def rows(self, first_day: date, last_day: date) -> list[AgentTokensRow]:
-        """Rows for the work done from ``first_day`` to ``last_day``.
+        """Rows for the days from ``first_day`` to ``last_day`` (today).
 
         A record that began before ``first_day`` gives its later days, whole: every other
-        record of those days was posted after them too.
+        record of those days was posted after them too. One that ends after today is not of
+        work that was done, and is skipped.
         """
-        records = posted_records(self.github, self.issues, first_day)
-        rows = aggregate(counted_records(records))
+        bodies = counted_comments(self.github, self.issues, first_day)
+        found = [record for body in bodies if (record := record_from_comment(body))]
+        rows = aggregate(counted_records(r for r in found if utc_day(r.until) <= last_day))
         return [r for r in rows if first_day <= r.day <= last_day]

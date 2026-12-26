@@ -786,10 +786,13 @@
   <!-- From More's "Baby details". Parents: the questions with the saved answers, Cancel and
        Save; a failed save keeps what was typed and says why (offline: it needs a connection).
        An active consultant: the same fields, read-only, and Close. The phone's back button
-       closes it like Cancel (the dialog's own cancel). -->
+       closes it like Cancel (the dialog's own cancel).
+       Also the "Tell us about {baby}" pop-up for a baby with nothing saved (#455 slice 2):
+       the intro line shows and Cancel reads "Not now"; closing it without Save puts it off. -->
   <dialog id="details-dialog" class="sheet">
     <form id="details-form" class="stack" novalidate>
       <h3 id="details-title"></h3>
+      <p class="muted" id="details-intro" data-i18n="details.ask.intro" hidden>A few questions, all optional. You can change the answers later in More → Baby details.</p>
       <div id="details-fields" class="stack"></div>
       <p class="error" id="details-error" role="alert"></p>
       <div class="sheet-actions">

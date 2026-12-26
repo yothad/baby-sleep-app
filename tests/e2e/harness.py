@@ -299,11 +299,17 @@ class FakeAuth:
         return {"error": f"fake_supabase: unknown action {action}"}
 
 
+# The five baby details (#455), all "not answered": what "Add a baby" sends when every
+# question is left blank.
+NO_DETAILS: dict[str, None] = dict.fromkeys(("sex", "milk", "feeding", "solids", "note"))
+
+
 class Api:
     """Our API as one person: ``Api(url, person).post(f"/api/babies/{id}/sleep", json=...)``.
     Raises on any non-2xx answer, so a broken setup step fails loudly."""
 
     def __init__(self, base_url: str, person: Person) -> None:
+        self.person = person
         self.client = httpx.Client(
             base_url=base_url, headers={"Authorization": f"Bearer {person.token()}"}, timeout=10
         )
@@ -317,6 +323,12 @@ class Api:
         return r.json()
 
     def post(self, path: str, **kw: Any) -> Any:
+        """POST ``path``. A baby a parent adds here is sent with the five baby details
+        blank, as the app's "Add a baby" form does (#455), so it counts as asked and the
+        "Tell us about {baby}" pop-up stays out of tests about other screens. Pass
+        ``"details": None`` in the body for a baby with nothing saved (an existing baby)."""
+        if path == "/api/babies" and self.person.account_type == "parent":
+            kw["json"] = {"details": NO_DETAILS, **kw.get("json", {})}
         r = self.client.post(path, **kw)
         r.raise_for_status()
         return r.json() if r.content else None
@@ -387,13 +399,17 @@ class App:
         self.apis.append(api)
         return api
 
-    def new_family(self, baby_name: str = "Test Baby") -> Family:
+    def new_family(self, baby_name: str = "Test Baby", *, details_saved: bool = True) -> Family:
         """A new parent and baby, made through the API (fast; the screens are tested
-        elsewhere)."""
+        elsewhere). ``details_saved=False``: a baby with no baby details saved, as one added
+        before #455, so its parents get the "Tell us about {baby}" pop-up."""
         parent = self.auth.add(new_person("parent"))
         api = self.api(parent)
         api.get("/api/me")  # the first call creates the account
-        baby = api.post("/api/babies", json={"name": baby_name, "timezone": str(TZ)})
+        body: dict[str, Any] = {"name": baby_name, "timezone": str(TZ)}
+        if not details_saved:
+            body["details"] = None
+        baby = api.post("/api/babies", json=body)
         return Family(parent, baby["id"], baby_name, api)
 
     def join(self, family: Family, person: Person, role: str, until: str | None = None) -> Api:
