@@ -44,7 +44,8 @@ def get_prompt(db: DB, access: ReadAccess, now: Now) -> SleepPromptAnswer:
 @router.post("/review", status_code=status.HTTP_204_NO_CONTENT)
 def answer_review(db: DB, access: WriteAccess, now: Now, body: ReviewAnswer) -> None:
     """Answer "Was this right?": that's right / woke up at ... / still asleep. 409 if it was
-    already answered (by either parent) or the change is refused (e.g. an overlap)."""
+    already answered (by either parent), the stop is older than the lookback (code
+    ``review_too_old``, #245) or the change is refused (e.g. an overlap)."""
     try:
         PromptService(db, access.baby).answer_review(access.user, body, now)
     except PromptNotFound as e:

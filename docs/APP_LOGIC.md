@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.6.0** (25 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 0 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 1 PR |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.6.0, `dev` has no behaviour-changing PRs yet: production and staging are the same.
+- Since v0.6.0, `dev` has 1 behaviour-changing PR (#487); its rules are marked dev only below.
 
 ## Contents
 
@@ -113,7 +113,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **How a sleep ended** (`end_reason`): `button` (WAKE UP), `manual` (added or end typed), `auto_limit` (stopped by the app), empty while open. The database enforces "finished ⇔ has a reason" (check `ck_sleep_sessions_end_reason_iff_ended`, migration `8a1ea4885878`, #158), so a row written outside the app's code can't break it either.
 - **Consultants:** past the limit, the status, log, totals and exports show the sleep ended at its automatic stop, marked "stopped automatically", but nothing is saved; their stats card says that sleep isn't counted yet. Consultants get no questions.
 
-**The questions** (`GET …/sleep/prompt`, parents only): at most one at a time, in this order; asked when the main screen opens or the app returns to the front, never over another sheet; once per app run ("Not now" closes it). An answer that arrives after the log changed on this phone (a SLEEP / WAKE UP tap, saved or kept to send later; an Undo; a sleep added, edited, reopened or deleted, also through "Add several" or an upload) is dropped without opening anything, and isn't counted as shown, so the next check asks it if it still applies. The first parent to answer answers for both; a late answer → **409**, "Already answered on another phone".
+**The questions** (`GET …/sleep/prompt`, parents only): at most one at a time, in this order; asked when the main screen opens or the app returns to the front, never over another sheet; once per app run ("Not now" closes it). An answer that arrives after the log changed on this phone (a SLEEP / WAKE UP tap, saved or kept to send later; an Undo; a sleep added, edited, reopened or deleted, also through "Add several" or an upload) is dropped without opening anything, and isn't counted as shown, so the next check asks it if it still applies. The first parent to answer answers for both; a late answer → **409**, "Already answered on another phone" (also when the end was edited or the sleep reopened meanwhile). An answer to "Was this right?" about an automatic stop older than the 7-day lookback, that nobody answered (the sheet was left open) → **409** with its own code (`review_too_old`); nothing is saved, the sheet closes and the toast says "Too long ago to answer here. You can edit the sleep in the log." / "עבר יותר מדי זמן כדי לענות כאן. אפשר לערוך את השינה ביומן." A stop both answered and too old still gets "Already answered on another phone" (🟡 dev only (#487); on production until the next release: the too-old answer also says "Already answered on another phone").
 
 1. **"Was this right?"** about the oldest unanswered automatic stop of the last **7 days**: "That's right"; a wake-up time (the end becomes `manual`); or **"Still asleep"** (within **2 h** of the stop, only if a reopen is allowed), which reopens it and lets it run at least **2 h** more (`STILL_ASLEEP_*`).
 2. **"No night sleep logged for last night"**, 07:00–**12:00** local, when last night has no night sleep (or it starts at 04:00 or later), only if a night was logged in the 3 sleep days before. "Add it" is prefilled with the free time inside 19:00–07:00.
