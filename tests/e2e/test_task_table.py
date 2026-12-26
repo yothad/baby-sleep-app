@@ -2160,7 +2160,9 @@ def test_a_filtered_out_row_is_said_and_undo_brings_it_back(board: Board) -> Non
     board.status_select(10).select_option("Done")
     board.settled()
     expect(board.row(10)).to_have_count(0)
-    assert "#10 is now Done. It left the list, because of the filters." in board.notice().inner_text()
+    assert (
+        "#10 is now Done. It left the list, because of the filters." in board.notice().inner_text()
+    )
 
     board.undo().click()
     expect(board.row(10)).to_have_count(1)
