@@ -58,11 +58,12 @@ export function minClock(min, cutH) {
   return `${pad(Math.floor(total / 60))}:${pad(total % 60)}:00`;
 }
 
-/** Which days get a label under the x axis: every day for a week, every 2nd day for two
- *  weeks, and one a week for 30 days (five "8 Dec" labels fit at 360 px; six touched),
- *  always ending with the newest day (the one parents look for). */
+/** Which days get a label under the x axis: every day for a week, every 3rd day for two
+ *  weeks, and one a week for 30 days, always ending with the newest day (the one parents
+ *  look for). At 360 px about five "27 Nov" labels fit in a row: seven touched in English
+ *  and overlapped in Hebrew on 14 days (#220), six touched on 30 days (#210). */
 export function tickDates(dates) {
-  const step = dates.length <= 7 ? 1 : dates.length <= 14 ? 2 : 7;
+  const step = dates.length <= 7 ? 1 : dates.length <= 14 ? 3 : 7;
   return dates.filter((_, i) => (dates.length - 1 - i) % step === 0);
 }
 
