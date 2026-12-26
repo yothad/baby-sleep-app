@@ -178,7 +178,6 @@ class FakeGitHub:
         self.rate_limited = False  # the hourly limit is used up
         self.reject_token = False  # a request with a token gets 401
         self.secondary_limited = False  # "slow down": too many requests in a short time
-        self.keep_reason = False  # a closed issue keeps its reason until it is reopened
         self.ignore_writes = False  # a change is answered 200 but not made (GitHub does this)
         # (method, path) -> (status, body as text): a made-up answer, e.g. one that isn't JSON.
         self.raw_answers: dict[tuple[str, str], tuple[int, str]] = {}
@@ -310,7 +309,7 @@ class FakeGitHub:
         elif found["state"] == "open":
             reason = body.get("state_reason", "completed")
             found.update(state="closed", state_reason=reason, closed_at=CLOSED_NOW)
-        elif not self.keep_reason:
+        else:  # still closed: a new reason, the same closing time (tried on the real GitHub)
             found["state_reason"] = body["state_reason"]
 
     @staticmethod
@@ -2121,6 +2120,9 @@ def test_choosing_a_status_sends_one_change_and_nothing_else(
     for select in (board.milestone_select(number), board.priority_select(number)):
         expect(select).to_be_enabled(enabled=choice == "Open")
     expect(board.status_select(number)).to_be_enabled()
+    if number in (31, 32) and choice != "Open":  # Done ↔ Not done: the closing day stays
+        day = {31: "1 Dec 2026", 32: "13 Dec 2026"}[number]
+        assert board.cell(number, CLOSED).inner_text() == day
 
 
 def test_the_table_and_the_overview_follow_a_status(board: Board) -> None:
@@ -2226,8 +2228,7 @@ def test_a_status_changed_on_github_meanwhile_is_not_overwritten(
 
 
 def test_a_refused_status_says_why_and_shows_the_real_one(board: Board) -> None:
-    """Status: refused, or answered "OK" and not made → the reason, the real status, no Undo.
-    When GitHub keeps the reason of an issue that stays closed, the message says what to do."""
+    """Status: refused, or answered "OK" and not made → the reason, the real status, no Undo."""
     board.open(TOKEN)
     board.github.refuse_writes = (403, "Resource not accessible by personal access token")
     board.status_select(10).select_option("Done")
@@ -2242,13 +2243,6 @@ def test_a_refused_status_says_why_and_shows_the_real_one(board: Board) -> None:
     board.settled()
     assert "did not make the change" in board.notice().inner_text()
     assert board.status(10) == "Open"
-
-    board.github.ignore_writes = False
-    board.github.keep_reason = True
-    board.status_select(31).select_option("Not done")
-    board.settled()
-    assert "Choose Open first, and then Not done." in board.notice().inner_text()
-    assert board.status(31) == "Done"
     expect(board.undo()).to_have_count(0)
 
 

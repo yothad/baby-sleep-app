@@ -1105,12 +1105,7 @@ async function changeStatus(task, change, shown) {
   const before = { status: task.status, reason: task.reason };
   const reason = change.status === "open" ? "" : change.reason || CLOSE_REASON[change.status];
   await send(task, reason ? { state: "closed", state_reason: reason } : { state: "open" }, change);
-  if (task.status !== change.status || task.reason !== reason) {
-    // GitHub may ignore a new reason for an issue that stays closed; reopening it first gets around that.
-    throw new Error(before.reason && reason
-      ? `GitHub kept the reason it was closed with. Choose Open first, and then ${STATUS_TEXT[change.status]}.`
-      : NOT_APPLIED);
-  }
+  if (task.status !== change.status || task.reason !== reason) throw new Error(NOT_APPLIED);
   return before;
 }
 

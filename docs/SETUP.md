@@ -523,7 +523,6 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 - The milestone and the priority of a closed task are locked: reopen it to change them.
 - GitHub sets the closing day. If you reopen an old task and close it again (also with Undo), it counts as closed today, so a Done one shows "This release: Yes".
 - If the status was changed on GitHub since the table was loaded, the page doesn't overwrite it: the row shows the real one and a message says so.
-- If GitHub won't swap Done and Not done directly, the message says to choose Open first.
 
 **Created** is the day the issue was opened, on your computer's clock. Click the column name to see the oldest first; its filter has "Last 7 days", "Last 30 days" and "Over 30 days". **Closed** works the same way for the day it was closed.
 
