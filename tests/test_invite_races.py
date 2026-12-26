@@ -3,7 +3,8 @@
 ``services.family.accept_invitation`` is where a new person gets access to a baby, so every
 branch of it has a test here (CLAUDE.md rule 3):
 
-* someone already in the family opens a new invite: the invite is used up, nothing else moves;
+* someone already in the family opens a new invite sent to their (new) email: the invite is
+  used up, nothing else moves;
 * a consultant whose access ended is invited again: the same member row comes back to life
   with the new end date (no second row, no lost history);
 * the family filled up between the invite and the accept: refused, no third parent;
@@ -26,7 +27,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import BabyMember, Invitation, Role, User
 from baby_sleep.services import family
-from tests.conftest import World
+from tests.conftest import World, auth_headers
 from tests.test_family import accept, add_baby, future, invite, token_from
 
 
@@ -93,21 +94,30 @@ def test_ended_consultant_accepting_a_new_invite_gets_access_back(
 def test_someone_already_in_the_family_just_uses_up_the_invite(
     client: TestClient, world: World, db_session_factory: sessionmaker[Session]
 ) -> None:
-    """Dad opens a consultant invite that was meant for someone else (the link is the proof).
+    """Dad, already a parent, opens a consultant invite sent to an address he has since
+    moved his account to (he changed his email in Supabase after the invite was sent).
 
-    He is already a parent: the invite is used up, he stays a parent, and no consultant
-    seat is taken by him.
+    The invite is used up, he stays a parent, and no consultant seat is taken by him. Before
+    #478 any account could do this with any link; now only the invited email can (the refusal
+    itself is tested in test_invite_email_only.py), so the email change is how he gets here.
     """
     _expire_consultant(db_session_factory, world.consultant_member_id)
-    r = invite(client, world.mom, world.baby_id, "c2@x.com", "consultant", access_until=future())
+    r = invite(
+        client, world.mom, world.baby_id, "dad.new@x.com", "consultant", access_until=future()
+    )
     assert r.status_code == 201, r.text
     link = r.json()["link"]
+    assert accept(client, world.dad, link).status_code == 403  # still dad@x.com: refused
 
-    joined = accept(client, world.dad, link)
+    with db_session_factory() as db:
+        dad_auth_id = db.scalar(select(User.auth_id).where(User.email == "dad@x.com"))
+    assert dad_auth_id is not None
+    dad_now = auth_headers(dad_auth_id, "dad.new@x.com")
+    joined = accept(client, dad_now, link)
     assert joined.status_code == 200, joined.text
     assert joined.json()["role"] == "parent"
     assert _status(client, link) == "accepted"
-    assert ("dad@x.com", Role.PARENT) in _members(db_session_factory, world.baby_id)
+    assert ("dad.new@x.com", Role.PARENT) in _members(db_session_factory, world.baby_id)
     # The seat the invite reserved is free again for a real consultant.
     members = client.get(f"/api/babies/{world.baby_id}/members", headers=world.mom).json()
     assert members["can_invite_consultant"] is True
@@ -176,7 +186,7 @@ def test_two_accepts_at_the_same_moment_ask_to_try_again(
 
         db.commit = racing_commit  # type: ignore[method-assign]
         with pytest.raises(family.FamilyError) as caught:
-            family.accept_invitation(db, inv, dad)
+            family.accept_invitation(db, inv, dad, "dad@x.com")
         assert str(caught.value) == "Could not accept this invitation, please try again"
         assert caught.value.status == 409
 

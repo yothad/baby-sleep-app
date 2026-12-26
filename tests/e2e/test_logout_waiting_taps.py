@@ -292,8 +292,13 @@ def test_leaving_a_baby_forgets_that_babys_items_on_the_phone(app: App) -> None:
         "babyId": family.baby_id,
         f"sleepTags:{family.baby_id}": '{"where":"crib","how":null}',
         f"inviteCardDismissed:{family.baby_id}": "1",
+        f"detailsLater:{family.baby_id}": "2026-12-10",  # a "Not now" to the pop-up (#455)
     }
-    kept = {"sleepTags:other-baby": '{"where":null,"how":"breast"}', **PHONE_SETTINGS}
+    kept = {
+        "sleepTags:other-baby": '{"where":null,"how":"breast"}',
+        "detailsLater:other-baby": "2026-12-10",
+        **PHONE_SETTINGS,
+    }
     page.evaluate(
         "(items) => { for (const [k, v] of Object.entries(items)) localStorage.setItem(k, v); }",
         {**gone, **kept},

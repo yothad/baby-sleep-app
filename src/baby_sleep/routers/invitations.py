@@ -2,13 +2,22 @@
 
 from fastapi import APIRouter, HTTPException, status
 
-from baby_sleep.deps import DB, CurrentUser
+from baby_sleep.deps import DB, CurrentUser, TokenEmail
 from baby_sleep.models import Baby, Invitation
 from baby_sleep.routers.me import baby_out
-from baby_sleep.schemas import BabyOut, InvitationPublic
+from baby_sleep.schemas import BabyOut, InvitationPublic, InviteRefusalCode
 from baby_sleep.services import family
 
 router = APIRouter(prefix="/api/invitations", tags=["invitations"])
+
+
+class InvitationRefused(HTTPException):
+    """A refused accept that has a fixed ``code`` (#478: another email). ``main.refused_with_code``
+    answers it with a ``RefusalOut``, so the app shows its own translated words."""
+
+    def __init__(self, status_code: int, detail: str, code: InviteRefusalCode) -> None:
+        super().__init__(status_code=status_code, detail=detail)
+        self.code = code
 
 
 def _get(db: DB, token: str) -> Invitation:
@@ -33,11 +42,14 @@ def show(db: DB, token: str) -> InvitationPublic:
 
 
 @router.post("/{token}/accept")
-def accept(db: DB, user: CurrentUser, token: str) -> BabyOut:
+def accept(db: DB, user: CurrentUser, email: TokenEmail, token: str) -> BabyOut:
+    """Join the baby as invited. Only with the invited email (#478): another one gets 403."""
     inv = _get(db, token)
     try:
-        member = family.accept_invitation(db, inv, user)
+        member = family.accept_invitation(db, inv, user, email)
     except family.FamilyError as e:
+        if e.code is not None:
+            raise InvitationRefused(e.status, str(e), e.code) from e
         raise HTTPException(status_code=e.status, detail=str(e)) from e
     baby = db.get(Baby, member.baby_id)
     if baby is None:  # deleted at the same moment

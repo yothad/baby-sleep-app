@@ -8,6 +8,9 @@ Two families, all synthetic (``@example.com`` addresses, made-up names):
 * **Sparse Baby** (about 4 months old): one parent and only three logged sleeps in the
   last week, for the empty-ish screens.
 
+Both babies have their baby details saved (Full Baby with answers, Sparse Baby all blank),
+so the "Tell us about {baby}" pop-up never covers the QA parents' screens.
+
 Each person gets a fixed Supabase id (``auth_id``), worked out from their email
 (``qa_auth_id``). The browser tests and the QA agents sign a test token with that id
 (the fake sign-in, ``tests/e2e/``), so no real Supabase account is needed. A real sign-up
@@ -15,8 +18,9 @@ with the same email would simply be linked to the row (deps.py, rule 2).
 
 Running it again adds nothing new: people, babies and memberships are found by email and
 name; the full log is only topped up to last night, and the sparse log is only written
-once. It never deletes anything and never changes a row that is already there: a QA email
-already linked to a different Supabase account stops the seed with ``QASeedError``.
+once. The baby details are only filled in while no parent has saved any. It never deletes
+anything and never changes a row that is already there otherwise: a QA email already linked
+to a different Supabase account stops the seed with ``QASeedError``.
 
 Where it may run (``check_target``, called by ``QASeeder.seed`` itself, so no caller can
 skip it): never with ``ENVIRONMENT=prod``, and otherwise only on SQLite or a Postgres on this
@@ -39,7 +43,20 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.config import Settings
 from baby_sleep.devtools import add_fake_days, birth_date_for_age, ensure_app_user
-from baby_sleep.models import AccountType, Baby, BabyMember, Role, SleepSession, SleepSource, User
+from baby_sleep.models import (
+    AccountType,
+    Baby,
+    BabyFeeding,
+    BabyMember,
+    BabyMilk,
+    BabySex,
+    Role,
+    SleepSession,
+    SleepSource,
+    User,
+)
+from baby_sleep.schemas import BabyDetailsIn
+from baby_sleep.services.baby_details import BabyDetailsService
 from baby_sleep.sleepstats.fake import Profile
 from baby_sleep.sleepstats.store import recompute_all
 
@@ -51,6 +68,12 @@ FULL_LOG_DAYS = 30
 ACTIVE_CONSULTANT_DAYS = 30
 FULL_BABY = "Full Baby"
 SPARSE_BABY = "Sparse Baby"
+# The QA babies' baby details (#455): Full Baby has answers; Sparse Baby's parent was
+# asked and skipped every question (all blank, but saved, so neither is asked again).
+FULL_DETAILS = BabyDetailsIn(
+    sex=BabySex.GIRL, milk=BabyMilk.BOTH, feeding=BabyFeeding.BOTH, solids=True, note=None
+)
+SKIPPED_DETAILS = BabyDetailsIn(sex=None, milk=None, feeding=None, solids=None, note=None)
 # Written on the sparse log's sleeps, so they are recognisable as test data.
 QA_NOTE = "qa-seed"
 # Postgres hosts counted as "this machine". An empty host is a local Unix socket.
@@ -226,6 +249,10 @@ class QASeeder:
             SPARSE_BABY,
         )
         added += self._sparse_log(sparse, sp, today)
+        # Both babies count as answered, so the "Tell us about {baby}" pop-up (#486) never
+        # covers the QA parents' screens. Tests that need an unasked baby make their own.
+        self._details(full, FULL_DETAILS)
+        self._details(sparse, SKIPPED_DETAILS)
         self.db.flush()
         return QASeedResult(full.id, sparse.id, added)
 
@@ -248,6 +275,13 @@ class QASeeder:
             )
         self.db.flush()
         return user
+
+    def _details(self, baby: Baby, details: BabyDetailsIn) -> None:
+        """Save ``details`` for ``baby`` the way a parent's Save does, unless a parent has
+        already saved some (a rerun keeps what a tester typed since). ``apply``, not
+        ``save``: the seeder leaves the commit to its caller."""
+        if baby.details_saved_at is None:
+            BabyDetailsService(self.db).apply(baby, details)
 
     def _member(self, baby: Baby, user: User, role: Role, until: datetime | None) -> None:
         """Add ``user`` to ``baby`` unless they are already a member (a rerun keeps the

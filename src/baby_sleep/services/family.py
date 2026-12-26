@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from baby_sleep.config import get_settings
 from baby_sleep.models import AccountType, Baby, BabyMember, Invitation, Role, User, utcnow
-from baby_sleep.schemas import BabyDetailsIn
+from baby_sleep.schemas import BabyDetailsIn, InviteRefusalCode
 from baby_sleep.security import hash_invite_token, new_invite_token
 from baby_sleep.services.baby_details import BabyDetailsService
 
@@ -27,11 +27,15 @@ InviteStatus = Literal["pending", "accepted", "expired", "revoked"]
 
 
 class FamilyError(Exception):
-    """A request that breaks a family rule. ``status`` is the HTTP code to answer with."""
+    """A request that breaks a family rule. ``status`` is the HTTP code to answer with;
+    ``code``, when set, is the fixed word the app translates (see ``schemas.RefusalOut``)."""
 
-    def __init__(self, message: str, status: int = 409) -> None:
+    def __init__(
+        self, message: str, status: int = 409, code: InviteRefusalCode | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 # ---------- helpers ----------
@@ -228,10 +232,32 @@ def invitation_status(inv: Invitation) -> InviteStatus:
     return "pending"
 
 
-def accept_invitation(db: Session, inv: Invitation, user: User) -> BabyMember:
+def accept_invitation(db: Session, inv: Invitation, user: User, signed_in_email: str) -> BabyMember:
+    """Make ``user`` a member as the invitation says, and use the invitation up.
+
+    ``signed_in_email`` is the email in the caller's Supabase sign-in token (``deps.TokenEmail``),
+    not ``user.email``: Supabase has verified the token's, while our copy can be an old one
+    after an email change that clashed (#289).
+
+    Refused with ``FamilyError``: 410 when the invitation is used, revoked or expired; 403
+    (code ``invite_other_email``) when it was sent to another email (#478); 409 when the
+    family is already complete, or another accept was saved at the same moment.
+    """
     status = invitation_status(inv)
     if status != "pending":
         raise FamilyError(f"This invitation is {status}", 410)
+    # Only the invited inbox may accept (#478, Yotam's option (b)): a link forwarded, or left
+    # on a shared phone, can't give someone else the baby. Both sides are lowercased already
+    # (the token's in ``verify_access_token``, the invite's in ``create_invitation``); lowering
+    # again keeps the rule true if either ever changes. Naming the invited email reveals
+    # nothing new: the public invitation page shows it to anyone with the link.
+    if signed_in_email.strip().lower() != inv.email.strip().lower():
+        raise FamilyError(
+            f"This invitation was sent to {inv.email}. "
+            "Log in with that email to accept it, or ask for a new invitation.",
+            403,
+            code="invite_other_email",
+        )
 
     member = db.scalar(
         select(BabyMember).where(BabyMember.baby_id == inv.baby_id, BabyMember.user_id == user.id)

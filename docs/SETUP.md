@@ -498,7 +498,7 @@ The backup includes the migration version, so the next deploy carries on from th
 ### Task table (`tools/tasks.html`)
 Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", status and the day it was created, with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
 
-**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 5, one more for every 100 open issues above the first 100).
+**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 6, one more for every 100 open issues above the first 100).
 
 **Make the token** (once, 2 min; needed only to change milestones and priorities):
 1. GitHub → your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token (the "fine-grained token" link in the page's token window opens this form).
@@ -518,6 +518,8 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 - **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished.
 
 **Created** is the day the issue was opened, on your computer's clock. Click the column name to see the oldest first; its filter has "Last 7 days", "Last 30 days" and "Over 30 days".
+
+**Overview** (the second tab) counts the open tasks: per milestone by priority, and per milestone by type. Click a number to see those tasks. A third table counts the PRDs per milestone, with links. It reads the list in [prd/README.md](prd/README.md) on `dev`, so a PRD is counted once its pull request is merged, under its main milestone only.
 
 **Triage from the table.** Giving a task a milestone and a priority is the triage: when a task has both after your choice, the page also removes its `needs-triage` label in the same change, so the agents may start it. A row that waits for triage says what is still missing ("choose a priority"); one that already has both shows **Mark as triaged**, one click that removes only that label. Choosing "— none —" never puts the label back. A task that someone else opened says "by <their name>" under its title: anyone can open an issue in a public repository, so look at it on GitHub before you triage it.
 
