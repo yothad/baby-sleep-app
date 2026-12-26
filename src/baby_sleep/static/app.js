@@ -2115,6 +2115,9 @@ async function saveWhen(at) {
 // The server's answer when the other parent has answered first (services/prompts.py, 409);
 // tests/test_log_prompts.py keeps the two equal.
 const ALREADY_ANSWERED = "This question has already been answered";
+// The code of the server's 409 for an answer about an automatic stop older than the lookback
+// (services/prompts.py REVIEW_TOO_OLD_CODE, #245): closed with its own toast, not "another phone".
+const REVIEW_TOO_OLD = "review_too_old";
 const promptKey = (p) => `${state.baby.id}:${p.kind}:${p.gap_key}`;
 const promptPath = (p) => babyPath(`/sleep/prompt/${p.kind === "missing_night" ? "missing-night" : "forgot-sleep"}`);
 
@@ -2181,11 +2184,12 @@ async function answerReview(answer, wokeAt = null) {
   const body = { sleep_id: when.sleep.id, answer, ...(answer === "woke_at" ? { woke_at: wokeAt } : {}) };
   try { await api(babyPath("/sleep/prompt/review"), { method: "POST", body }); }
   catch (e) {
-    if (e.message !== ALREADY_ANSWERED) { $("when-error").textContent = e.message; return; }
-    answer = "answered";
+    if (e.code === REVIEW_TOO_OLD) answer = "tooOld";
+    else if (e.message === ALREADY_ANSWERED) answer = "answered";
+    else { $("when-error").textContent = e.message; return; }
   } finally { when.busy = false; }
   $("when-dialog").close();
-  toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered" }[answer]));
+  toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered", tooOld: "prompt.tooOld" }[answer]));
   refreshStatus();
 }
 
