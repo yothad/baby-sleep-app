@@ -2352,7 +2352,8 @@ def test_the_message_says_when_a_filtered_out_row_is_still_shown(board: Board) -
 
 
 def test_a_failed_undo_can_be_tried_again(board: Board) -> None:
-    """Status: when GitHub refuses an Undo, its button stays, also for a duplicate."""
+    """Status: when GitHub refuses an Undo, its button stays, also for a duplicate; when the
+    answer got lost it may have worked, so there is no button, only "press Reload"."""
     board.github.issues[32]["state_reason"] = "duplicate"
     board.open(TOKEN)
     board.status_select(32).select_option("Open")
@@ -2368,6 +2369,49 @@ def test_a_failed_undo_can_be_tried_again(board: Board) -> None:
     expect(board.notice()).to_contain_text("#32 is Not done again.")
     expect(board.undo()).to_have_count(0)
     assert board.github.issues[32]["state_reason"] == "duplicate"
+
+    board.status_select(10).select_option("Done")
+    board.settled()
+    board.github.lose_answers = True
+    board.undo().click()
+    expect(board.notice()).to_contain_text("#10: The connection to GitHub was lost")
+    expect(board.undo()).to_have_count(0)
+
+
+@pytest.mark.parametrize(("width", "height"), [(1280, 600), (1280, 650), (1024, 600), (1280, 900)])
+def test_a_refusal_is_in_view_in_a_low_window_with_the_help_open(
+    board: Board, width: int, height: int
+) -> None:
+    """Changing: with the help open in a low window the message is in view without scrolling the
+    page, and it covers neither the row in use nor the last row; the help itself can scroll."""
+    for number in range(100, 160):
+        board.github.issues[number] = issue(number, f"chore: made up {number}", ("P2",), M1)
+    board.page.set_viewport_size({"width": width, "height": height})
+    board.open(TOKEN)
+    page = board.page
+    page.locator("#help summary").click()
+    board.github.refuse_writes = (403, "Resource not accessible by personal access token")
+
+    for number in (140, board.numbers()[-1]):  # one in the middle, and the last row
+        select = board.status_select(number)
+        select.scroll_into_view_if_needed()
+        before = select.bounding_box()
+        select.select_option("dropped")
+        expect(board.notice()).to_contain_text(f"#{number} was not changed. GitHub answered 403")
+        board.settled()
+        expect(board.notice()).to_be_in_viewport(ratio=1)
+        assert page.evaluate("document.documentElement.scrollHeight <= window.innerHeight")
+        frame = page.locator("#tasks-panel").bounding_box()
+        message = board.notice().bounding_box()
+        assert before and frame and message and frame["y"] + frame["height"] <= message["y"]
+        # Nothing lies over the row: it can still be clicked, at most after scrolling the table.
+        board.status_select(number).click(trial=True)
+        if number == 140:
+            assert board.status_select(number).bounding_box() == before
+
+    last_line = page.locator("#help p").last
+    last_line.scroll_into_view_if_needed()
+    expect(last_line).to_be_in_viewport()
 
 
 def test_undo_never_outlives_a_reload(board: Board) -> None:

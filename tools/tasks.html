@@ -131,7 +131,9 @@
   dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
   dialog #tokenError { color: var(--err); }
   dialog #tokenError:empty, dialog #tokenInUse:empty { display: none; }
-  details { margin: 0 20px 12px; color: var(--muted); }
+  /* In a low window the open help scrolls inside itself: 460px is what the rest needs (the top, the table's
+     220px and a message of two lines), so a message stays in view and covers no row. */
+  details { flex: none; max-height: max(90px, 100vh - 460px); overflow: auto; margin: 0 20px 12px; color: var(--muted); }
   details p { margin: 6px 0; max-width: 900px; }
   /* A smaller window (a 1280 px laptop): all ten columns still fit without scrolling sideways. */
   @media (max-width: 1360px) {
@@ -1031,8 +1033,8 @@ async function save(task, change, field) {
   if (error) {
     // afterWrite: the request was sent but no readable answer came, so "not changed" might be untrue.
     addNotice(error.afterWrite ? `#${task.number}: ${error.message}` : `#${task.number} was not changed. ${error.message}`, true,
-              // An Undo that failed can be tried again, unless the status is another one by now.
-              change.undo && task.status === change.undo ? undoButton(task, change) : null);
+              // An Undo that failed can be tried again, unless the status is another one by now or it may have worked.
+              change.undo && !error.afterWrite && task.status === change.undo ? undoButton(task, change) : null);
   }
   // The control was switched off while saving, which drops the focus: give it back (keyboard use),
   // unless Yotam has moved on to something else meanwhile. "Mark as triaged" and "Remove the mark"
