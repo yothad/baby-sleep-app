@@ -23,6 +23,7 @@ import pytest
 from baby_sleep import tuning
 from baby_sleep.project_metrics.agent_tokens import (
     MAX_PERIOD,
+    NOT_MEASURED,
     RECORD_MARKERS,
     RECORDS_ISSUE,
     AgentTokensRow,
@@ -268,6 +269,21 @@ def test_a_record_of_the_script_is_read_and_its_runs_are_ignored() -> None:
         changed = su.comment_body(f"{pu.MARKER}\nwords", {**record, "runs": runs})
         assert source_for(changed)[0].rows(*window) == rows
     assert label(pu.NOT_SPLIT) == pu.NOT_SPLIT
+
+
+def test_a_day_with_a_session_missing_has_a_row_that_says_so(night: str) -> None:
+    """All zeros: the day's other numbers stay as they are."""
+    rows = rows_of(period_comment(sessions_missing=2))
+    (flag,) = [r for r in rows if r.role == NOT_MEASURED]
+    assert (str(flag.day), flag.session_kind, flag.model) == (
+        "2026-12-17", "interactive", NOT_MEASURED,
+    )  # fmt: skip
+    assert flag.messages == flag.total_tokens == flag.list_cost_usd == 0
+    assert (
+        [r for r in rows if r != flag]
+        == rows_of(night)
+        == rows_of(period_comment(sessions_missing=0))
+    )
 
 
 def test_counts_are_summed_as_whole_numbers() -> None:
@@ -811,6 +827,14 @@ def test_dashboard_queries_give_the_expected_numbers(
     }  # fmt: skip
     only = [r for r in nightly["Total tokens per day, by agent role"] if r[1] == "orchestrator"]
     assert [r[2] for r in only] == [None, 1100, None, None, None]
+
+    # the same night with a session missing: one panel says so, and nothing else changes
+    assert both.pop("Days with a session missing") == [(0,)]
+    missing = [period_comment(sessions_missing=1), interactive, session_comment(later)]
+    Collector(admin, [source_for(*missing)[0]]).run(TODAY)
+    now = run(KINDS)
+    assert now.pop("Days with a session missing") == [(1,)]
+    assert now == both
 
 
 @needs_postgres

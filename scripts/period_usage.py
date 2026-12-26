@@ -14,7 +14,8 @@ counts, and deletes them. In the follow-up turn after a cycle:
     gh api --paginate --slurp 'repos/<repo>/issues/344/comments?per_page=100' > prev.json
     python3 scripts/period_usage.py --previous prev.json --read-from
     (the agents usage-reader read the logs back to the time printed)
-    python3 scripts/period_usage.py --previous prev.json --sessions 3 --not-saved 0 --out usage
+    python3 scripts/period_usage.py --previous prev.json --out usage \\
+        --session session_01… <first event id> <last event id> --session session_02… (…)
 
 It writes ``usage/period-1.md`` (and ``-2`` … when a cycle was missed): one comment each for
 the records issue, with tables for people and a JSON record for the collector.
@@ -73,9 +74,10 @@ LIMITS_MARKER = "<!-- plan-limits v1 -->"
 LIMITS_KIND = "plan_limits"
 ISRAEL = ZoneInfo("Asia/Jerusalem")
 
-# What the scheduled message that starts the nightly cycle always has, and what the message
-# the cycle schedules for itself at its end starts with (agent-cycle.md, steps 0 and 9).
-CYCLE_PROMPT = "/agent-cycle"
+# How the scheduled message that starts the nightly cycle begins, and how the one that the
+# cycle schedules for itself at its end does (agent-cycle.md, step 8). Only the beginning
+# counts: a reminder may name the command, or its file, further on.
+_CYCLE_PROMPT = re.compile(r"(?:Run )?/agent-cycle(?:\s|$)")
 FOLLOW_UP = "[token-use-follow-up]"
 
 # Used by a model that several roles used at the same time: the log doesn't say by whom.
@@ -104,9 +106,16 @@ _TOTAL_FIELDS = {
 }
 _PROMPT_FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h")
 _ALL_FIELDS = (*_PROMPT_FIELDS, "output", "thinking")
-# How a saved answer of list_events starts; one of list_sessions has an id first.
-_PAGE_START = re.compile(r'\{"ccr":\{"data":\[(?!\{"id":)')
+# Claude Code names the file of a saved answer after the tool, or "toolu_…" after the call.
+# The second kind is known by how it starts: the tool's own frame, then a page of events (a
+# list of sessions or scheduled tasks, or one session, has an id first).
+_PAGE_FILE = "mcp-claude-code-remote-list_events-"
+_LIST_FILE = re.compile(r"mcp-claude-code-remote-(?:list_sessions|list_triggers|get_session)-")
+_FRAME = r"\s*(?:<other-session [^>]*>[^{]*)?"
+_PAGE_START = re.compile(_FRAME + r'\{"ccr":\{"data":\[(?!\{"id":)')
+_LIST_START = re.compile(_FRAME + r'\{(?:"ccr":\{)?(?:"data":\[\{)?"id":"(?:session|trig)_')
 _EVENT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_SESSION_ID = re.compile(r"session_[0-9A-Za-z]{10,40}")
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _TASK_NUMBER = re.compile(r"#([1-9][0-9]{0,5})\b")
 _SAYS_PR = re.compile(r"\bPRs?\b|\bpull request", re.IGNORECASE)
@@ -116,6 +125,8 @@ WEEKLY, FIVE_HOUR = "seven_day", "five_hour"
 _WINDOW_LENGTH = {WEEKLY: timedelta(days=7), FIVE_HOUR: timedelta(hours=5)}
 _WINDOW_LEEWAY = timedelta(hours=1)
 MAX_USED_PCT = 150.0  # above 100 with extra usage; anything higher is written as this
+# How many pages the reader is asked for: to fill a hole, or to get further back.
+_HOLE_PAGES, _FURTHER_PAGES = 2, 40
 
 
 class NotMeasured(Exception):
@@ -126,8 +137,21 @@ class NothingToRecord(NotMeasured):
     """Everything up to the last cycle is recorded."""
 
 
+@dataclass(frozen=True)
+class ReadOn:
+    """Where a reader has to go on: in which log, before which event, how many pages."""
+
+    session: str  # as the log's own events name it
+    before: str
+    pages: int
+
+
 class NeedMorePages(NotMeasured):
-    """A log wasn't read back far enough: reading on may help."""
+    """A log wasn't read far enough, or a page of it is missing: reading on may help."""
+
+    def __init__(self, reason: str, *read_on: ReadOn) -> None:
+        super().__init__(reason)
+        self.read_on = read_on
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -158,11 +182,11 @@ class Event:
     @property
     def is_follow_up(self) -> bool:
         """The message a cycle schedules for itself, to record its tokens."""
-        return FOLLOW_UP in self._scheduled_text()
+        return self._scheduled_text().lstrip().startswith(FOLLOW_UP)
 
     @property
     def starts_cycle(self) -> bool:
-        return CYCLE_PROMPT in self._scheduled_text() and not self.is_follow_up
+        return bool(_CYCLE_PROMPT.match(self._scheduled_text().lstrip()))
 
     @property
     def is_outside_message(self) -> bool:
@@ -223,19 +247,27 @@ def read_page(text: str) -> Page | None:
         return None
 
 
-def saved_pages(projects_dir: Path) -> dict[Path, str]:
-    """Every saved page on this machine, whichever run left it there, and its text."""
-    found = {}
+def saved_answers(projects_dir: Path) -> tuple[dict[Path, str], list[Path]]:
+    """What Claude Code saved of the reader's calls on this machine, whichever run left it:
+    the pages of logs with their text, and the lists of sessions and scheduled tasks. A file
+    of any other tool is neither, whatever is in it."""
+    pages, lists = {}, []
     for path in sorted(projects_dir.glob("*/*/tool-results/*")):
-        with contextlib.suppress(OSError):
-            text = path.read_text(encoding="utf-8", errors="replace")
-            if _PAGE_START.search(text[:3000]):
-                found[path] = text
-    return found
+        by_call = path.name.startswith("toolu_")
+        if _LIST_FILE.match(path.name):
+            lists.append(path)
+        elif by_call or path.name.startswith(_PAGE_FILE):
+            with contextlib.suppress(OSError):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                if not by_call or _PAGE_START.match(text):
+                    pages[path] = text
+                elif _LIST_START.match(text):
+                    lists.append(path)
+    return pages, lists
 
 
-def delete(pages: Iterable[Path]) -> None:
-    for path in pages:
+def delete(files: Iterable[Path]) -> None:
+    for path in files:
         path.unlink(missing_ok=True)
 
 
@@ -252,6 +284,7 @@ class SessionLog:
     events: list[Event] = field(default_factory=list)
     holes: set[int] = field(default_factory=set)
     from_start: bool = False  # the oldest page is the session's first one
+    ids: set[str] = field(default_factory=set)  # every event known to be in the log
 
     @classmethod
     def from_pages(cls, pages: Iterable[Page]) -> SessionLog:
@@ -265,7 +298,28 @@ class SessionLog:
                 log.holes.add(len(log.events))
             log.events += new
             seen |= {e.id for e in page.events} | {page.last_id}
+        log.ids = (seen | {p.first_id for p in ordered}) - {""}
         return log
+
+    def holes_in(self, first: int, last: int) -> list[int]:
+        """Where a page is missing between event ``first`` and event ``last``."""
+        return [hole for hole in sorted(self.holes) if first < hole <= last]
+
+    def check_whole(self, first: int, last: int) -> None:
+        if holes := self.holes_in(first, last):
+            raise NeedMorePages(
+                "a page of a session's log is missing",
+                *(self._before(hole, _HOLE_PAGES) for hole in holes),
+            )
+
+    def further_back(self) -> ReadOn:
+        return self._before(0, _FURTHER_PAGES)
+
+    def _before(self, position: int, pages: int) -> ReadOn:
+        """Read on from the page that begins at ``position``. The new page has to share that
+        page's first event, so it is asked for before the second one."""
+        ids = [e.id for e in self.events[position:] if e.id]
+        return ReadOn(self.session, ids[min(1, len(ids) - 1)] if ids else "", pages)
 
     @property
     def results(self) -> list[int]:
@@ -292,41 +346,57 @@ def finished_cycles(log: SessionLog) -> list[Cycle]:
     """The cycles that have ended, oldest first.
 
     A cycle may end several turns (it waits for an agent), so its end is the last result
-    before its own follow-up message. When that didn't come, it is the last result before
+    before its own follow-up message, or the first one after it when the report was still
+    being written as that message came. When it didn't come, it is the last result before
     the next message from outside after its first turn, or before the next cycle; if it still
     went on after that, the rest is in the next period, not lost. A cycle that was cut off
-    before any result has no end: its use is in the next period too.
+    before any result has no end: its use is in the next period too. So is one with a page
+    missing: that page may hold its real end, and a guess must never start a period.
     """
-    starts = [i for i, e in enumerate(log.events) if e.starts_cycle]
+    events = log.events
+    starts = [i for i, e in enumerate(events) if e.starts_cycle]
     cycles = []
     for start, following in zip(starts, [*starts[1:], None], strict=True):
-        inside = range(start, len(log.events) if following is None else following)
+        inside = range(start, len(events) if following is None else following)
         results = [i for i in log.results if i in inside]
         if not results:
             continue
-        over = next((i for i in inside if log.events[i].is_follow_up), None)
+        over = next((i for i in inside if events[i].is_follow_up), None)
         if over is None:
             after_first = range(results[0], inside.stop)
-            over = next((i for i in after_first if log.events[i].is_outside_message), following)
-        ends = [i for i in results if over is not None and i < over]
-        if ends:
-            cycles.append(Cycle(start, ends[-1]))
+            over = next((i for i in after_first if events[i].is_outside_message), following)
+        if over is None:
+            continue  # it may still go on
+        last = max((i for i in results if i < over), default=start)
+        proof = over
+        if events[over].is_follow_up and any(
+            e.kind == "assistant" and not e.agent for e in events[last + 1 : over]
+        ):
+            proof = next((i for i in results if i > over), start)
+        end = last if proof == over else proof
+        if end > start and not log.holes_in(start, proof):
+            cycles.append(Cycle(start, end))
     return cycles
 
 
-def periods(log: SessionLog, recorded: datetime | None) -> list[tuple[datetime, datetime]]:
-    """The periods to record now: from what is ``recorded`` to each cycle that ended since."""
-    ends = [log.events[c.end].at for c in finished_cycles(log)]
+def periods(log: SessionLog, recorded: datetime | None) -> list[tuple[datetime, Cycle]]:
+    """The periods to record now: from what is ``recorded``, each to the end of a cycle that
+    ended since. Without a record, one: from the end of the cycle before the last."""
+    cycles = finished_cycles(log)
     if recorded is None:
-        if len(ends) < 2:
-            raise NeedMorePages("the nightly thread's log doesn't show two cycles that ended")
-        recorded, ends = ends[-2], ends[-1:]
+        if len(cycles) < 2:
+            log.check_whole(0, len(log.events))
+            raise NeedMorePages(
+                "the nightly thread's log doesn't show two cycles that ended", log.further_back()
+            )
+        recorded, cycles = log.events[cycles[-2].end].at, cycles[-1:]
     found = []
-    for end in ends:
-        if end > recorded:
-            found += _parts(recorded, end)
+    for cycle in cycles:
+        if (end := log.events[cycle.end].at) > recorded:
+            found.append((recorded, cycle))
             recorded = end
     if not found:
+        log.check_whole(log.last_result(recorded) or 0, len(log.events))
         raise NothingToRecord("no cycle has ended since the last record")
     return found
 
@@ -488,11 +558,12 @@ def session_use(
     events = log.events
     first, last = log.last_result(since), log.last_result(until)
     if first is None and not log.from_start:
-        raise NeedMorePages("a session's log was not read back to the start of the period")
+        raise NeedMorePages(
+            "a session's log was not read back to its last result before the period",
+            log.further_back(),
+        )
     begin = -1 if first is None else first
-    beyond = next((i for i, e in enumerate(events) if e.at > until), len(events))
-    if any(begin < hole <= beyond for hole in log.holes):
-        raise NotMeasured("a page of a session's log is missing")
+    log.check_whole(begin, next((i for i, e in enumerate(events) if e.at > until), len(events)))
     if last is None or last == first:
         return []  # nothing finished in the period
     totals = {} if first is None else running_totals(events[first])
@@ -621,33 +692,28 @@ def period_record(
     until: datetime,
     sessions_found: int = 0,
     unread_pages: int = 0,
-    final: bool = True,
 ) -> dict[str, Any]:
     """The JSON record of one period: rows per kind of work, role and model, one line per
     agent that ran, and the total.
 
     A session that can't be measured is left out and counted in ``sessions_missing``. So is
     one the reader found but left no pages of, and a page that can't be read or wasn't saved.
-    When reading on may help and this isn't the ``final`` try, ``NeedMorePages`` says so.
+    The nightly thread is most of the use: without it there is no record (``NotMeasured``).
     """
     cycles = finished_cycles(nightly)
-    use: list[Used] = []
-    labels, measured, nightly_measured = set(), 0, False
+    use = session_use(nightly, since, until, cycles)
+    labels, measured = {session_label(nightly.session)} if use else set(), 1
     for log in logs:
+        if log is nightly:
+            continue
         try:
-            own = session_use(log, since, until, cycles if log is nightly else ())
-        except NotMeasured as e:
-            if isinstance(e, NeedMorePages) and not final:
-                raise
+            own = session_use(log, since, until)
+        except NotMeasured:
             continue
         measured += 1
-        nightly_measured |= log is nightly
         use += own
         if own:
             labels.add(session_label(log.session))
-    if not use and not nightly_measured:
-        # The cycle did work: a record of 0 tokens would close the period with nothing in it.
-        raise NotMeasured("none of the sessions' logs could be counted")
     rows: dict[tuple[str, str, str], _Row] = defaultdict(_Row)
     runs: dict[tuple[str, str, str, str], Counts] = defaultdict(Counts)
     tasks: dict[str, Task | None] = {}
@@ -809,7 +875,8 @@ def _comparison(rows: list[dict[str, Any]], earlier: dict[str, Any] | None) -> l
     if not now or not before:
         return ["No earlier cycle counted the same way to compare with."]
     lines = [
-        "The cycle against the one before: input and cache at API prices, without output.",
+        "The cycle against the last one recorded before it: input and cache at API prices, "
+        "without output.",
         "",
         "| Role | This cycle | The one before | Note |",
         "|---|---:|---:|---|",
@@ -837,8 +904,12 @@ def _comparison(rows: list[dict[str, Any]], earlier: dict[str, Any] | None) -> l
     ]
 
 
-def render(record: dict[str, Any], earlier: dict[str, Any] | None = None) -> str:
-    """The comment's text: what was used, by whom, and the cycle against the one before."""
+def render(record: dict[str, Any], earlier: list[dict[str, Any]] | None = None) -> str:
+    """The comment's text: what was used, by whom, and the cycle against the last one among
+    the ``earlier`` periods (a part of a long period may have no cycle in it)."""
+    start = parse_time(record["since"])
+    before = [r for r in earlier or [] if r["until"] <= start]
+    last_cycle = next((r for r in reversed(before) if _nightly_roles(r["rows"])), None)
     rows, missing = record["rows"], record["sessions_missing"]
     since, until = (iso(parse_time(record[key])) for key in ("since", "until"))
     lines = [
@@ -848,6 +919,12 @@ def render(record: dict[str, Any], earlier: dict[str, Any] | None = None) -> str
         f"From the end of the cycle before to the end of this one: {since} → {until} "
         f"(UTC). Sessions that used tokens: {len(record['sessions'])}.",
     ]
+    if before and timedelta(0) < start - before[-1]["until"] <= OLDEST_RECORD_USED:
+        lines += [
+            "",
+            f"**Not measured: {iso(before[-1]['until'])} → {iso(start)}.** The nightly thread's "
+            "log of that time could not be counted, so its day stays empty.",
+        ]
     if missing:
         lines += [
             "",
@@ -860,7 +937,7 @@ def render(record: dict[str, Any], earlier: dict[str, Any] | None = None) -> str
         own = [r for r in rows if r["session_kind"] == kind]
         if own:
             lines += ["", f"**{title}**", "", *_table(own)]
-    lines += ["", *_comparison(rows, earlier), ""]
+    lines += ["", *_comparison(rows, last_cycle), ""]
     if any(r["role"] == NOT_SPLIT for r in rows):
         lines += [NOT_SPLIT_NOTE, ""]
     lines.append(PRICE_NOTE)
@@ -872,24 +949,72 @@ def render(record: dict[str, Any], earlier: dict[str, Any] | None = None) -> str
 # --- the command ----------------------------------------------------------------------------
 
 
+def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, SessionLog]:
+    """The log of each session the reader found, by the id of the session (``session_…``).
+
+    A log's own events don't say that id. An event id that the reader was given for the
+    session (``listed``: the session's id, then those) says which log is its; the first one
+    listed is the reader's own, the nightly thread. A log that is nobody's is of another
+    project, or not a log at all: then nothing here can be trusted.
+    """
+    by_session: dict[str, list[Page]] = defaultdict(list)
+    for page in pages:
+        by_session[page.session].append(page)
+    logs = {}
+    for own in by_session.values():
+        log = SessionLog.from_pages(own)
+        names = {name for name, *ids in listed if log.ids & set(ids)}
+        if len(names) != 1 or names & set(logs):
+            raise NotMeasured("there is a log of a session that was not listed")
+        logs[names.pop()] = log
+    order = [name for name, *_ in listed]
+    return dict(sorted(logs.items(), key=lambda item: order.index(item[0])))
+
+
+def _wanted(
+    logs: list[SessionLog], thread: SessionLog, since: datetime, cycle: Cycle
+) -> list[ReadOn]:
+    """What is still to be read before the period can be counted whole."""
+    found = []
+    for log in logs:
+        try:
+            if log is thread:
+                log.check_whole(log.last_result(since) or 0, len(log.events))
+            session_use(log, since, thread.events[cycle.end].at)
+        except NeedMorePages as e:
+            found += e.read_on
+        except NotMeasured:
+            pass  # reading on doesn't help
+    return found
+
+
 def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> int:
-    """Write one comment per period that isn't recorded yet, the oldest first."""
+    """Write the comments of the periods that aren't recorded yet, the oldest first."""
     earlier = earlier_periods(args.previous.read_text(encoding="utf-8"), now)
     pages = [read_page(text) for text in texts]
-    by_session: dict[str, list[Page]] = defaultdict(list)
-    for page in filter(None, pages):
-        by_session[page.session].append(page)
-    logs = [SessionLog.from_pages(own) for own in by_session.values()]
+    by_name = _listed_logs(filter(None, pages), args.session)
+    recorded = recorded_until(earlier, now)
     try:
-        comments = _period_comments(args, logs, earlier, now, pages.count(None) + args.not_saved)
+        comments = _comments_to_post(
+            list(by_name.values()),
+            earlier,
+            recorded,
+            len({name for name, *_ in args.session}),
+            pages.count(None) + args.not_saved,
+            args.final,
+        )
     except NothingToRecord:
         raise
     except NotMeasured as e:
-        if isinstance(e, NeedMorePages) and not args.final:
-            raise
+        if isinstance(e, NeedMorePages) and e.read_on and not args.final:
+            print(f"read on: {e}.")
+            for want in e.read_on:
+                name = next(name for name, log in by_name.items() if log.session == want.session)
+                print(f"{name} before {want.before}, {want.pages} pages")
+            return 3
         # The plan's limits don't depend on the token count: they are kept all the same.
-        since = max(recorded_until(earlier, now) or now - LONGEST_PERIOD, now - LONGEST_PERIOD)
-        if comment := limits_comment(logs, since, now):
+        since = max(recorded or now - LONGEST_PERIOD, now - LONGEST_PERIOD)
+        if comment := limits_comment(list(by_name.values()), since, now):
             path = args.out / "period-limits.md"
             path.write_text(comment, encoding="utf-8")
             print(f"not measured: {e}. The plan's limits are kept.\nwritten: {path}")
@@ -902,24 +1027,47 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
     return 0
 
 
-def _period_comments(
-    args: argparse.Namespace,
+def _comments_to_post(
     logs: list[SessionLog],
     earlier: list[dict[str, Any]],
-    now: datetime,
-    unread: int,
+    recorded: datetime | None,
+    sessions_found: int,
+    unread_pages: int,
+    final: bool,
 ) -> list[tuple[str, str]]:
-    """The text and the comment of each period that isn't recorded yet, the oldest first."""
+    """The text and the comment of each period to record.
+
+    A period whose nightly thread can't be measured gets no record and stays open: the next
+    cycle tries it again. It is given up, and stays a gap, once a later period is recorded.
+    """
     threads = [log for log in logs if any(e.starts_cycle for e in log.events)]
     if not threads:
-        raise NeedMorePages("the nightly thread's log was not read back to its last cycle")
+        raise NeedMorePages(
+            "the nightly thread's log was not read back to the start of a cycle",
+            *(log.further_back() for log in logs[:1]),
+        )
     thread = max(threads, key=lambda log: log.events[-1].at)
-    comments = []
-    for since, until in periods(thread, recorded_until(earlier, now)):
-        record = period_record(logs, thread, since, until, args.sessions, unread, args.final)
-        text = render(record, next((r for r in reversed(earlier) if r["until"] <= since), None))
-        comments.append((text, comment_body(text, record)))
-        earlier.append({"since": since, "until": until, "rows": record["rows"]})
+    to_do = periods(thread, recorded)
+    wanted = [w for since, cycle in to_do for w in _wanted(logs, thread, since, cycle)]
+    if wanted and not final:
+        raise NeedMorePages("part of a log is missing", *dict.fromkeys(wanted))
+    comments, reason = [], NotMeasured("")
+    for since, cycle in to_do:
+        try:
+            records = [
+                period_record(logs, thread, *part, sessions_found, unread_pages)
+                for part in _parts(since, thread.events[cycle.end].at)
+            ]
+        except NotMeasured as e:
+            reason = e
+            continue
+        for record in records:
+            text = render(record, earlier)
+            comments.append((text, comment_body(text, record)))
+            times = {key: parse_time(record[key]) for key in ("since", "until")}
+            earlier = [*earlier, {**times, "rows": record["rows"]}]
+    if not comments:
+        raise NotMeasured(str(reason))
     return comments
 
 
@@ -937,39 +1085,60 @@ def _read_from(args: argparse.Namespace, now: datetime) -> int:
     return 0
 
 
+def _reported_id(text: str) -> str:
+    """An id from the reader's report: it read text by strangers, so only the known forms."""
+    if _SESSION_ID.fullmatch(text) or _EVENT_ID.fullmatch(text):
+        return text
+    raise argparse.ArgumentTypeError("not the id of a session or an event")
+
+
+def _whole_number(text: str) -> int:
+    if re.fullmatch(r"[0-9]{1,4}", text):
+        return int(text)
+    raise argparse.ArgumentTypeError("not a whole number")
+
+
 def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     """Exit codes: 0 done, 1 not measured, 3 the reader should read on."""
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--previous", type=Path, help="the records issue's comments (JSON)")
     ap.add_argument("--read-from", action="store_true", help="print how far back to read the logs")
-    ap.add_argument("--sessions", type=int, help="how many sessions the reader found")
-    ap.add_argument("--not-saved", type=int, default=0, help="pages shown to the reader instead")
+    ap.add_argument(
+        "--session",
+        type=_reported_id,
+        nargs="+",
+        action="append",
+        default=[],
+        help="a session the reader found, and event ids it was given for it",
+    )
+    ap.add_argument(
+        "--not-saved", type=_whole_number, default=0, help="pages shown to the reader instead"
+    )
     ap.add_argument("--out", type=Path, help="folder for the comments to post")
     ap.add_argument("--final", action="store_true", help="count what is there, read no further")
-    ap.add_argument("--clean", action="store_true", help="only delete the saved log pages")
+    ap.add_argument(
+        "--clean", action="store_true", help="only delete what the reader's calls saved"
+    )
     ap.add_argument("--projects-dir", type=Path, default=Path.home() / ".claude" / "projects")
     args = ap.parse_args(argv)
     now = now or datetime.now(UTC)
-    if args.clean:
-        delete(saved_pages(args.projects_dir))
-        return 0
-    if args.previous is None or not (args.read_from or (args.out and args.sessions is not None)):
-        ap.error("give --previous with --read-from, or --previous with --sessions and --out")
-    if args.read_from:
-        delete(saved_pages(args.projects_dir))  # what an earlier run or agent left
-        return _read_from(args, now)
-
-    # The pages hold the conversations' text: they are deleted on every ending but one, when
-    # the reader is asked to read on.
-    pages, keep = saved_pages(args.projects_dir), False
+    if not args.clean and (args.previous is None or not (args.read_from or args.out)):
+        ap.error("give --clean, or --previous with --read-from or --out")
+    # The pages hold the conversations' text, and the lists the titles and prompts of other
+    # projects: they are deleted on every ending. Only the pages stay when the reader is asked
+    # to read on.
+    pages, lists = saved_answers(args.projects_dir)
+    delete(lists)
+    if args.clean or args.read_from:
+        delete(pages)  # what an earlier run or agent left
+        return 0 if args.clean else _read_from(args, now)
+    keep = False
     try:
         args.out.mkdir(parents=True, exist_ok=True)
         delete(args.out.glob("period-*.md"))  # never leave an older run's file to post
-        return _record(args, now, pages.values())
-    except NeedMorePages as e:
-        keep = not args.final
-        print(f"{'read on' if keep else 'not measured'}: {e}.")
-        return 3 if keep else 1
+        code = _record(args, now, pages.values())
+        keep = code == 3
+        return code
     except NotMeasured as e:
         print(f"not measured: {e}.")
         return 1

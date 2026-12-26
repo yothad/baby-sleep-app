@@ -151,7 +151,7 @@ def test_the_limits_are_kept_when_the_tokens_cannot_be_counted(
     log = limited(nightly_thread(), "2027-01-02T01:41:12.5Z", weekly=0.44, five=0.3)
     odd_total(log, "12")
     out = tmp_path / "out"
-    code, root = machine("--sessions", "1", "--out", str(out), logs=(log,))
+    code, root = machine("--out", str(out), logs=(log,))
     assert code == 1 and left(root) == []
     printed = capsys.readouterr().out
     assert printed.startswith("not measured: ") and "The plan's limits are kept." in printed
@@ -161,9 +161,16 @@ def test_the_limits_are_kept_when_the_tokens_cannot_be_counted(
     assert values(rows_of(body)) == [("2026-12-31", 44.0, 49, 6, 30.0)]
     assert record_from_comment(body) is None  # not a token record
     assert pu.earlier_periods(json.dumps([posted(body)]), NOW) == []
+    # nor with a page of the nightly thread missing, whatever the other sessions say
+    log = limited(nightly_thread(), "2027-01-02T01:41:12.5Z", weekly=0.44, five=0.3)
+    pages = log.pages(4)
+    log.pages = lambda: pages[:1] + pages[2:]  # type: ignore[assignment, misc]
+    code, _ = machine("--out", str(out), "--final", logs=(log, day_session()))
+    assert code == 1 and [f.name for f in out.iterdir()] == ["period-limits.md"]
+    assert values(rows_of((out / "period-limits.md").read_text(encoding="utf-8")))[0][1] == 44.0
     # nothing to say: no comment
     spoiled = odd_total(nightly_thread(), "12")
-    assert machine("--sessions", "1", "--out", str(out), logs=(spoiled,))[0] == 1
+    assert machine("--out", str(out), logs=(spoiled,))[0] == 1
     assert list(out.iterdir()) == []
 
 
