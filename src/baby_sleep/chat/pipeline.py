@@ -1,6 +1,7 @@
 """One chat turn, end to end:
 
-1. emergency pre-check (strong match -> fixed reply, no LLM)
+1. emergency pre-check (strong match -> fixed reply, no LLM; a weak match gets it too
+   whenever there is no LLM answer to put the notice on: #473)
 2. gather context blocks (rules by age, profile, age band, sleep windows, now)
 3. fit to the token budget, render the template (system message)
 4. history (current conversation, older answers as summaries) + the parent's message,
@@ -67,7 +68,10 @@ def load_rows(db: Session, baby_id: object, user_id: object, limit: int = 60) ->
     return list(reversed(rows))
 
 
-def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -> ChatMessage:
+def answer(
+    db: Session, baby: Baby, user: User, question: str, deps: ChatDeps, *, over_limit: bool = False
+) -> ChatMessage:
+    """``over_limit``: only for a possible emergency, which then gets the fixed reply."""
     s = deps.settings
     now = deps.now or datetime.now(UTC)
     question = question.strip()
@@ -83,9 +87,9 @@ def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -
     months = sources.age_months(baby, now.astimezone(ZoneInfo(baby.timezone)).date())
     match = check_emergency(question, deps.safety, months)
     trace.emergency_match = match.model_dump() if match else None
-    if match is not None and match.level == "strong":
-        reply = reply_for(match, deps.safety)
-        return _finish(db, trace, baby, user, now, reply, None, "emergency")
+    alarm = reply_for(match, deps.safety) if match is not None else None
+    if match is not None and (match.level == "strong" or over_limit):
+        return _finish(db, trace, baby, user, now, alarm or "", None, "emergency")
 
     # 2-3. context -> prompt
     rules = rules_for(months, deps.safety)
@@ -119,7 +123,7 @@ def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -
     except LLMError as e:
         trace.messages = [m.model_dump() for m in messages]
         trace.error = str(e)[:2000]
-        return _finish(db, trace, baby, user, now, FALLBACK_ERROR, None, "fallback")
+        return _no_answer(db, trace, baby, user, now, alarm, FALLBACK_ERROR)
     trace.error = "; ".join(errors)[:2000] or None
     trace.provider, trace.model = used.name, result.model
     trace.raw_answer = result.text
@@ -146,10 +150,26 @@ def answer(db: Session, baby: Baby, user: User, question: str, deps: ChatDeps) -
     _add_usage(trace, usage, s)
 
     if not check.passed:
-        return _finish(db, trace, baby, user, now, FALLBACK_UNVERIFIED, None, "fallback")
+        return _no_answer(db, trace, baby, user, now, alarm, FALLBACK_UNVERIFIED)
     if match is not None:  # weak emergency match: answer, with the notice on top
         text = f"{deps.safety.emergency_notice}\n\n{text}"
     return _finish(db, trace, baby, user, now, text, summary, "answer")
+
+
+def _no_answer(
+    db: Session,
+    trace: ChatTrace,
+    baby: Baby,
+    user: User,
+    now: datetime,
+    alarm: str | None,
+    sorry: str,
+) -> ChatMessage:
+    """No LLM answer to show: "sorry", or the fixed reply for a possible emergency. A notice
+    in the "sorry" text wouldn't be seen: the screen shows its own words for a fallback."""
+    if alarm is not None:
+        return _finish(db, trace, baby, user, now, alarm, None, "emergency")
+    return _finish(db, trace, baby, user, now, sorry, None, "fallback")
 
 
 def _split_and_check(raw: str, allowed: str) -> tuple[str, str, CheckResult]:

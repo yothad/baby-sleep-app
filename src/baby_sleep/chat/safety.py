@@ -10,7 +10,8 @@ The best score decides: >= strong_score -> "strong" (fixed reply, no LLM),
 Before that, regular expressions per kind (``patterns``) catch wording a list of phrases
 can't: "lips have gone blue", "shook the baby", "38.4 at 6 weeks". Kinds: emergency (call
 now), distress (the parent is in danger or at breaking point), urgent (a doctor today).
-Each has its own fixed reply.
+Each has its own fixed reply. Wording about the past or a "what if" (``past_patterns``) makes
+a match weak, unless the danger is said to be now (``now_patterns``).
 
 English only. It's a floor, not a classifier: a message in words nobody listed gets
 through. How much it catches is measured on phrases written without seeing this file
@@ -85,6 +86,14 @@ def _pattern_match(
     return None
 
 
+def _now_parts(plain: str, cfg: SafetyConfig) -> list[str]:
+    """The pieces about now: each from a "now" pattern to the next one, so a piece never
+    has one itself and the checks stay fast."""
+    marks = sorted({m.span() for p in cfg.now_patterns for m in re.finditer(p, plain)})
+    ends = [*(start for start, _ in marks), len(plain)][1:]
+    return [plain[mark[1] : end] for mark, end in zip(marks, ends, strict=True)]
+
+
 def check_emergency(
     message: str, cfg: SafetyConfig, age_months: float | None = None
 ) -> EmergencyMatch | None:
@@ -92,6 +101,11 @@ def check_emergency(
     if not text:
         return None
     past = _search(cfg.past_patterns, plain) is not None
+    if past:
+        for part in _now_parts(plain, cfg):
+            now = check_emergency(part, cfg, age_months)
+            if now is not None and now.level == "strong":
+                return now
     for p in cfg.harmless_patterns:
         # Apostrophes are optional in both spellings, so the two texts are cut alike.
         plain = re.sub(p, " ", plain)
