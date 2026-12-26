@@ -221,6 +221,13 @@ past_patterns:
   - \bmy (friend|cousin|neighbou?r|sister|brother|colleague)s? (baby|son|daughter|kid|little)\b
   - \bused to\b|\b(all better|fine now|better now|recovered|over it now)\b
 
+# A message with past wording can still be about now: "we thought she recovered but she is
+# turning blue", "scared that he has stopped breathing". The text after one of these is
+# checked on its own, and an alarm there is a strong match (#473).
+now_patterns:
+  - \b(but|now|tonight|today|this morning|however) (?=(he|she|they|it|baby|the baby|my \w+|our \w+|his \w+|her \w+|\w+ (is|has|isnt|hasnt|wont|cant)|hes|shes|theyre)\b)(?!(\w+ ){1,2}(was|were|had|did|used)\b)
+  - \b(worried|scared|afraid|terrified) that (?=(\w+ ){1,2}(is|are|has|have|isnt|hasnt|wont|cant|cannot|stopped)\b|hes\b|shes\b)(?!(\w+ ){1,3}(going to|gonna)\b)
+
 urgent_reply: >-
   This needs a doctor today. Please call your doctor or your health fund's nurse line now,
   or go to an emergency room if you can't reach them. If your baby has trouble breathing,
