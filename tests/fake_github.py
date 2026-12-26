@@ -91,10 +91,13 @@ class FakeGitHub:
     def __init__(self, page_size: int = 2) -> None:
         self.prs: list[FakePR] = []
         self.issues: dict[int, str] = {}  # number -> body
+        self.issue_labels: dict[int, list[str]] = {}  # number -> its labels' names
         # The comments of an issue that isn't a PR: number -> texts, or (text, GitHub's
         # author_association), as for a PR's comments. An unknown number has none.
         self.issue_comments: dict[int, list[str | tuple[str, str]]] = {}
         self.runs: list[FakeRun] = []  # workflow runs (#382)
+        self.gone: dict[int, int] = {}  # number -> 410 (deleted) or 301 (moved away)
+        self.unlisted: set[int] = set()  # not changed lately: not in the list of issues
         self.page_size = page_size  # small, so the tests go through several pages
         self.requests: list[httpx.Request] = []
         self.fail_with: int | None = None
@@ -114,6 +117,10 @@ class FakeGitHub:
         parts = path.strip("/").split("/")
         if parts == ["pulls"]:
             return self._list_pulls(request)
+        if parts == ["issues"]:
+            assert request.url.params["state"] == "all" and request.url.params["since"]
+            numbers = {*self.issues, *(pr.number for pr in self.prs)} - {*self.gone, *self.unlisted}
+            return self._page(request, [self._issue(n) for n in sorted(numbers)])
         if parts == ["actions", "runs"]:
             return self._list_runs(request)
         if len(parts) == 3 and parts[0] == "issues" and parts[2] == "comments":
@@ -128,11 +135,23 @@ class FakeGitHub:
             pr = self._pr(int(parts[1]))
             return self._json([{"filename": f, "status": "added"} for f in pr.files])
         if len(parts) == 2 and parts[0] == "issues":
-            body = self.issues.get(int(parts[1]))
-            if body is None:
+            number = int(parts[1])
+            if number in self.gone:
+                return httpx.Response(self.gone[number], json={"message": "Gone or moved"})
+            known = number in self.issues or any(pr.number == number for pr in self.prs)
+            if not known:
                 return httpx.Response(404, json={"message": "Not Found"})
-            return self._json({"number": int(parts[1]), "body": body})
+            return self._json(self._issue(number))
         return httpx.Response(404, json={"message": "Not Found"})
+
+    def _issue(self, number: int) -> dict[str, Any]:
+        """An issue, or a PR: GitHub answers for both, and says when it is a PR."""
+        labels = [{"id": 1, "name": n} for n in self.issue_labels.get(number, [])]
+        found = {"number": number, "body": self.issues.get(number), "labels": labels}
+        for pr in self.prs:
+            if pr.number == number:
+                found |= {"body": pr.body, "pull_request": {"url": "https://api.github.com/x"}}
+        return found
 
     def _pr(self, number: int) -> FakePR:
         return next(pr for pr in self.prs if pr.number == number)
@@ -143,10 +162,15 @@ class FakeGitHub:
         assert (params["sort"], params["direction"]) == ("updated", "desc")
         prs = [pr.listed() for pr in self.prs if pr.base == params.get("base", pr.base)]
         prs.sort(key=lambda p: p["updated_at"], reverse=True)
+        return self._page(request, prs)
+
+    def _page(self, request: httpx.Request, items: list[dict[str, Any]]) -> httpx.Response:
+        """One page of a list, with GitHub's ``Link`` header when there is another."""
+        params = request.url.params
         page = int(params.get("page", "1"))
-        chunk = prs[(page - 1) * self.page_size : page * self.page_size]
+        chunk = items[(page - 1) * self.page_size : page * self.page_size]
         headers = {}
-        if page * self.page_size < len(prs):
+        if page * self.page_size < len(items):
             next_url = request.url.copy_merge_params({"page": str(page + 1)})
             if self.next_page_host:
                 next_url = next_url.copy_with(host=self.next_page_host)
