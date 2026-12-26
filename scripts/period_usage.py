@@ -99,8 +99,8 @@ _TOTAL_FIELDS = {
 }
 _PROMPT_FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h")
 _ALL_FIELDS = (*_PROMPT_FIELDS, "output", "thinking")
-# How a saved answer of list_events starts (an answer of list_sessions starts with an id).
-_PAGE_START = re.compile(r'\{"ccr":\{"data":\[\{"created_at":')
+# How a saved answer of list_events starts; one of list_sessions has an id first.
+_PAGE_START = re.compile(r'\{"ccr":\{"data":\[(?!\{"id":)')
 _EVENT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _TASK_NUMBER = re.compile(r"#([1-9][0-9]{0,5})\b")
