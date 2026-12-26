@@ -67,7 +67,7 @@ Phrases alone caught 71 of 80 emergencies and 18 of 40 distress messages on word
 
 ## Open questions
 - D5: recommended, Milestone 3 owns "next nap". D6: recommended, `LogSummary` comes from `sleepstats`. D10: one minimum age, set by the consultant.
-- D2: may other families chat before part 1 ships? Recommended: no.
+- D2, decided 26 Dec 2026: other families may chat before part 1 ships (decision 0025).
 - D1: who approves the distress and referral wording, and which help lines are named?
 - Is the doctor route (slice 3) in release A? Recommended: yes.
 - Which release holds part 2? Recommended: release B.
