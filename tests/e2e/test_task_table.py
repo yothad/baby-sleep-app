@@ -35,6 +35,7 @@ CORS = {
 }
 RELEASE_SHA = "b" * 40
 RELEASE_DATE = "2026-12-10T10:00:00Z"  # the commit of the newest version tag, v0.10.0
+CLOSED_NOW = "2026-12-20T09:00:00Z"  # the closing time the fake GitHub gives, after the release
 PRIORITIES = {"P1", "P2", "P3"}
 # The columns of a row, in order.
 NUM, NAME, TYPE, MILESTONE, PRIORITY, CYCLE, RELEASE, STATUS, CREATED, CLOSED = range(10)
@@ -177,6 +178,7 @@ class FakeGitHub:
         self.rate_limited = False  # the hourly limit is used up
         self.reject_token = False  # a request with a token gets 401
         self.secondary_limited = False  # "slow down": too many requests in a short time
+        self.keep_reason = False  # a closed issue keeps its reason until it is reopened
         self.ignore_writes = False  # a change is answered 200 but not made (GitHub does this)
         # (method, path) -> (status, body as text): a made-up answer, e.g. one that isn't JSON.
         self.raw_answers: dict[tuple[str, str], tuple[int, str]] = {}
@@ -289,13 +291,27 @@ class FakeGitHub:
             return 404, {"message": "Not Found"}, {}
         found_issue = self.issues[int(match.group(1))]
         if method == "PATCH" and not self.ignore_writes:
-            assert body and set(body) <= {"milestone", "labels"}, f"not the page's: {body}"
+            assert body and set(body) <= {"milestone", "labels", "state", "state_reason"}, (
+                f"not the page's: {body}"
+            )
             if "milestone" in body:
                 by_number = {m["number"]: m for m in self.milestones}
                 found_issue["milestone"] = by_number.get(body["milestone"])
             if "labels" in body:
                 found_issue["labels"] = [{"name": name} for name in body["labels"]]
+            if "state" in body:
+                self._set_state(found_issue, body)
         return 200, found_issue, {}
+
+    def _set_state(self, found: dict[str, Any], body: dict[str, Any]) -> None:
+        """Close or reopen an issue as GitHub does: it sets the closing time itself."""
+        if body["state"] == "open":
+            found.update(state="open", state_reason="reopened", closed_at=None)
+        elif found["state"] == "open":
+            reason = body.get("state_reason", "completed")
+            found.update(state="closed", state_reason=reason, closed_at=CLOSED_NOW)
+        elif not self.keep_reason:
+            found["state_reason"] = body["state_reason"]
 
     @staticmethod
     def _page(items: list[dict[str, Any]], query: dict[str, list[str]]) -> list[dict[str, Any]]:
@@ -358,6 +374,16 @@ class Board:
 
     def priority_select(self, number: int) -> Locator:
         return self.page.get_by_label(f"Priority of #{number}", exact=True)
+
+    def status_select(self, number: int) -> Locator:
+        return self.page.get_by_label(f"Status of #{number}", exact=True)
+
+    def status(self, number: int) -> str:
+        """The status a row shows: "Open", "Done" or "Not done"."""
+        return self.chosen(self.status_select(number))
+
+    def undo(self) -> Locator:
+        return self.notice().get_by_role("button")
 
     def chosen(self, select: Locator) -> str:
         """The text of the option a dropdown shows."""
@@ -434,11 +460,11 @@ def test_one_row_per_issue_view_only_without_a_token(board: Board) -> None:
     link = board.cell(10, NAME).get_by_role("link")
     assert link.inner_text() == "Night sleep is cut at midnight"
     assert link.get_attribute("href") == "https://github.com/yothad/baby-sleep-app/issues/10"
-    assert board.cell(10, STATUS).inner_text() == "Open"
+    assert board.status(10) == "Open"
 
     assert page.locator("#tokenState").inner_text() == "View only"
     assert page.locator("#rows select:enabled").count() == 0
-    assert page.locator("#rows select:disabled").count() == 2 * len(DEFAULT_ORDER)
+    assert page.locator("#rows select:disabled").count() == 3 * len(DEFAULT_ORDER)
     assert page.locator("#rows button").count() == 0  # a row has no other control
 
     assert board.github.requests, "the page asked GitHub for nothing"
@@ -586,12 +612,12 @@ def test_this_release_is_what_was_finished_since_the_newest_version_tag(board: B
     """This release, lines 1 and 2: closed as completed after the newest vX.Y.Z tag → in the
     table, Done, Yes; open → No; closed before the tag → Done, No; "not planned" → Not done, No."""
     board.open()
-    assert board.cell(30, STATUS).inner_text() == "Done"
+    assert board.status(30) == "Done"
     assert board.cell(30, RELEASE).inner_text() == "Yes"
     for number in (10, 13, 21):
         assert board.cell(number, RELEASE).inner_text() == "No"
     for number, status in [(31, "Done"), (32, "Not done")]:  # before the release / "not planned"
-        assert board.cell(number, STATUS).inner_text() == status
+        assert board.status(number) == status
         assert board.cell(number, RELEASE).inner_text() == "No"
     # The newest version is v0.10.0 (10 > 2), not the last in the alphabet.
     assert "1 finished since v0.10.0 (2026-12-10)" in board.summary()
@@ -1452,7 +1478,7 @@ def test_a_task_closed_on_github_since_the_load_is_not_changed(board: Board) -> 
     assert board.github.writes == []
     assert "#10 was not changed" in board.notice().inner_text()
     assert "closed on GitHub" in board.notice().inner_text()
-    assert board.cell(10, STATUS).inner_text() == "Done"
+    assert board.status(10) == "Done"
     assert board.cell(10, RELEASE).inner_text() == "Yes"
     expect(board.priority_select(10)).to_be_disabled()
     assert board.priority_select(10).input_value() == "P1"
@@ -1484,7 +1510,7 @@ def test_closed_as_duplicate_is_not_a_finished_task(board: Board) -> None:
         state_reason="duplicate",
     )
     board.open()
-    assert board.cell(33, STATUS).inner_text() == "Not done"
+    assert board.status(33) == "Not done"
     assert board.cell(33, RELEASE).inner_text() == "No"
     assert "1 finished since v0.10.0" in board.summary()
 
@@ -2052,4 +2078,233 @@ def test_every_page_of_the_closed_tasks_is_read_and_no_task_is_shown_twice(board
     board.open()
     assert len(board.numbers()) == 21 + 230
     assert len(set(board.numbers())) == 21 + 230
-    assert board.cell(10, STATUS).inner_text() == "Done"
+    assert board.status(10) == "Done"
+
+
+# ---------------------------------------------------------------- changing the status (#513)
+
+COMPLETED = {"state": "closed", "state_reason": "completed"}
+NOT_PLANNED = {"state": "closed", "state_reason": "not_planned"}
+
+
+@pytest.mark.parametrize(
+    ("number", "choice", "body"),
+    [
+        (10, "Done", COMPLETED),
+        (16, "Not done", NOT_PLANNED),  # waits for triage, with a milestone and a priority
+        (31, "Open", {"state": "open"}),
+        (32, "Open", {"state": "open"}),
+        (31, "Not done", NOT_PLANNED),
+        (32, "Done", COMPLETED),
+    ],
+)
+def test_choosing_a_status_sends_one_change_and_nothing_else(
+    board: Board, number: int, choice: str, body: dict[str, str]
+) -> None:
+    """Status: each choice is one request with the state and the reason; the labels
+    (`do-first` and `needs-triage` too) and the milestone stay as they are."""
+    board.github.issues[number]["labels"].append({"name": "do-first"})
+    labels = board.github.labels(number)
+    milestone = board.github.issues[number]["milestone"]
+    board.open(TOKEN)
+    board.status_select(number).select_option(choice)
+    board.settled()
+
+    assert [(w["path"], w["body"]) for w in board.github.writes] == [
+        (f"{REPO_PATH}/issues/{number}", body)
+    ]
+    assert board.github.labels(number) == labels
+    assert board.github.issues[number]["milestone"] == milestone
+    assert board.status(number) == choice
+    assert board.notice().inner_text().startswith(f"#{number} is now {choice}.")
+    # The milestone and the priority can be changed only while it is open.
+    for select in (board.milestone_select(number), board.priority_select(number)):
+        expect(select).to_be_enabled(enabled=choice == "Open")
+    expect(board.status_select(number)).to_be_enabled()
+
+
+def test_the_table_and_the_overview_follow_a_status(board: Board) -> None:
+    """Status: the closing day is the one GitHub answered, and the order, the two yes/no
+    columns, the counts and the Overview follow, without a reload."""
+    board.open(TOKEN)
+    lists_read = len(board.github.requests)
+    board.status_select(10).select_option("Done")
+    board.settled()
+    assert board.cell(10, CLOSED).inner_text() == "20 Dec 2026"
+    assert board.cell(10, RELEASE).inner_text() == "Yes"
+    assert board.cell(10, CYCLE).inner_text() == "No"
+    assert board.numbers() == [*DEFAULT_ORDER[1:18], 10, *DEFAULT_ORDER[18:]]  # the latest closed
+    assert "17 open" in board.summary()
+    assert "2 finished since v0.10.0" in board.summary()
+    board.page.get_by_role("tab", name="Overview").click()
+    assert overview(board, "Open tasks by type")[-1][:2] == ["All", "2"]  # bugs: 21 and 25
+    board.page.get_by_role("tab", name="Tasks").click()
+
+    board.status_select(31).select_option("Open")  # finished before the release
+    board.settled()
+    assert board.cell(31, CLOSED).inner_text() == ""
+    assert board.numbers().index(31) < 18
+    assert "18 open" in board.summary()
+
+    board.page.get_by_role("tab", name="Overview").click()
+    assert overview(board, "Open tasks by type")[-1][:2] == ["All", "3"]  # and 31
+    read_again = [r for r in board.github.requests[lists_read:] if r["path"].endswith("/issues")]
+    assert read_again == []
+
+
+def test_a_filtered_out_row_is_said_and_undo_brings_it_back(board: Board) -> None:
+    """Status: a row the filters no longer match leaves with a message and an Undo; Undo goes
+    away once used, and at the next change."""
+    board.open(TOKEN)
+    board.set_filter("status", "open")
+    board.status_select(10).select_option("Done")
+    board.settled()
+    expect(board.row(10)).to_have_count(0)
+    assert "#10 is now Done. It left the list, because of the filters." in board.notice().inner_text()
+
+    board.undo().click()
+    expect(board.row(10)).to_have_count(1)
+    board.settled()
+    assert board.status(10) == "Open"
+    assert board.github.writes[-1]["body"] == {"state": "open"}
+    assert board.notice().inner_text() == "#10 is Open again."
+    expect(board.undo()).to_have_count(0)
+
+    board.status_select(10).select_option("Done")
+    board.settled()
+    expect(board.undo()).to_have_count(1)
+    board.priority_select(11).select_option("P3")
+    board.settled()
+    assert board.notice().inner_text() == ""
+
+
+@pytest.mark.parametrize("choice", ["Open", "Done"])
+def test_undo_puts_back_a_duplicate(board: Board, choice: str) -> None:
+    """Status: a duplicate shows as Not done, and Undo closes it as a duplicate again, not as
+    "not planned". GitHub gives a reopened one a new closing day, and the message says so."""
+    board.github.issues[32]["state_reason"] = "duplicate"
+    board.open(TOKEN)
+    assert board.status(32) == "Not done"
+    board.status_select(32).select_option(choice)
+    board.settled()
+    board.undo().click()
+    expect(board.undo()).to_have_count(0)
+    board.settled()
+    assert board.github.writes[-1]["body"] == {"state": "closed", "state_reason": "duplicate"}
+    assert board.github.issues[32]["state_reason"] == "duplicate"
+    assert board.status(32) == "Not done"
+    new_day = " Its closing day is 20 Dec 2026." if choice == "Open" else ""
+    assert board.notice().inner_text() == "#32 is Not done again." + new_day
+
+
+@pytest.mark.parametrize("by_undo", [False, True])
+def test_a_status_changed_on_github_meanwhile_is_not_overwritten(
+    board: Board, by_undo: bool
+) -> None:
+    """Status: GitHub has another status than the row showed → nothing is sent, the row shows
+    the real one and a message says so. The same for Undo."""
+    board.open(TOKEN)
+    if by_undo:
+        board.status_select(10).select_option("Done")
+        board.settled()
+    writes = len(board.github.writes)
+    board.github.issues[10].update(
+        state="closed", state_reason="not_planned", closed_at="2026-12-16T09:00:00Z"
+    )
+    if by_undo:
+        board.undo().click()
+        expect(board.undo()).to_have_count(0)
+    else:
+        board.status_select(10).select_option("Done")
+    board.settled()
+    assert len(board.github.writes) == writes
+    assert "#10 was not changed. On GitHub it is Not done now" in board.notice().inner_text()
+    assert board.status(10) == "Not done"
+    assert board.cell(10, CLOSED).inner_text() == "16 Dec 2026"
+
+
+def test_a_refused_status_says_why_and_shows_the_real_one(board: Board) -> None:
+    """Status: refused, or answered "OK" and not made → the reason, the real status, no Undo.
+    When GitHub keeps the reason of an issue that stays closed, the message says what to do."""
+    board.open(TOKEN)
+    board.github.refuse_writes = (403, "Resource not accessible by personal access token")
+    board.status_select(10).select_option("Done")
+    board.settled()
+    assert "#10 was not changed. GitHub answered 403" in board.notice().inner_text()
+    assert board.status(10) == "Open"
+    expect(board.undo()).to_have_count(0)
+
+    board.github.refuse_writes = None
+    board.github.ignore_writes = True
+    board.status_select(10).select_option("Done")
+    board.settled()
+    assert "did not make the change" in board.notice().inner_text()
+    assert board.status(10) == "Open"
+
+    board.github.ignore_writes = False
+    board.github.keep_reason = True
+    board.status_select(31).select_option("Not done")
+    board.settled()
+    assert "Choose Open first, and then Not done." in board.notice().inner_text()
+    assert board.status(31) == "Done"
+    expect(board.undo()).to_have_count(0)
+
+
+def test_two_changes_that_end_together_keep_both_messages(board: Board) -> None:
+    """Status: a change that ends while another one's message is shown doesn't hide it."""
+    board.open(TOKEN)
+    board.github.hold = {10, 11}
+    board.status_select(10).select_option("Done")
+    board.status_select(11).select_option("Not done")
+    expect(board.page.locator("#rows tr.saving")).to_have_count(2)
+    assert board.status(10) == "Done"  # the chosen one shows while it is on its way
+    # Both must have been sent before they are answered.
+    for _ in range(100):
+        if len(board.github.writes) == 2:
+            break
+        board.page.wait_for_timeout(20)
+    board.github.release()
+    board.settled()
+    assert "#10 is now Done." in board.notice().inner_text()
+    assert "#11 is now Not done." in board.notice().inner_text()
+    board.page.get_by_role("button", name="Undo the change of #10").click()
+    expect(board.status_select(10)).to_have_value("open")
+    board.settled()
+    assert board.status(11) == "Not done"
+
+
+def test_status_by_keyboard_keeps_the_place_in_a_long_list(board: Board) -> None:
+    """Status, by keyboard: the focus stays on the row's dropdown while it is in view. When the
+    row has moved out of view or is filtered out, the focus is on Undo and the list doesn't
+    jump; Undo gives the focus back to the row."""
+    for number in range(100, 160):
+        board.github.issues[number] = issue(number, f"chore: made up {number}", ("P2",), M1)
+    board.open(TOKEN)
+    page = board.page
+    wrap = page.locator("#tasks-panel")
+    board.status_select(140).focus()
+    before = wrap.evaluate("e => e.scrollTop")
+    assert before > 0
+    page.keyboard.press("ArrowDown")  # Open → Done: it goes below the open tasks
+    expect(board.undo()).to_be_focused()
+    board.settled()
+    assert board.status(140) == "Done"
+    assert abs(wrap.evaluate("e => e.scrollTop") - before) < 5
+
+    page.keyboard.press("Enter")
+    expect(board.status_select(140)).to_be_focused()
+    assert board.status(140) == "Open"
+    expect(board.status_select(140)).to_be_in_viewport()
+
+    page.locator("#f-title").fill("made up 14")  # a short list: the row stays in view
+    board.status_select(140).focus()
+    page.keyboard.press("ArrowDown")
+    board.settled()
+    assert board.status(140) == "Done"
+    expect(board.status_select(140)).to_be_focused()
+
+    board.set_filter("status", "open")
+    board.status_select(141).focus()
+    page.keyboard.press("ArrowDown")
+    expect(board.undo()).to_be_focused()
+    expect(board.row(141)).to_have_count(0)
