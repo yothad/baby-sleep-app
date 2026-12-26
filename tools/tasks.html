@@ -55,6 +55,25 @@
   button:hover { border-color: var(--accent); }
   button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; display: block; text-align: left; }
   /* A column name is a button, so the keyboard can sort too (Tab, then Enter). */
+  button.count { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+  nav { margin: 0 20px 10px; display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  nav button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); }
+  nav button[aria-selected=true] { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+  /* The Overview tab: three tables under each other; the tab scrolls, not the page. */
+  #overview { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 20px 16px; }
+  #overview h2 { font-size: 16px; margin: 12px 0 2px; }
+  #overview p { margin: 0 0 8px; color: var(--muted); }
+  #overview .frame { width: fit-content; max-width: 100%; overflow-x: auto; background: var(--card);
+                     border: 1px solid var(--line); border-radius: 8px; margin-bottom: 20px; }
+  #overview table { width: auto; min-width: 0; }
+  #overview thead { position: static; }
+  #overview tbody th { font-weight: normal; }
+  #overview tbody tr:last-child th { border-bottom: 0; }
+  #overview tr.total th, #overview tr.total td { font-weight: 600; }
+  #overview .n { text-align: right; min-width: 64px; }
+  #overview .zero { color: var(--muted); }
+  #overview .prd { display: block; }
+  [hidden] { display: none !important; }
   button.sort { all: unset; display: block; width: 100%; cursor: pointer; font-weight: 600; }
   button.sort:hover { color: var(--accent); }
   button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
@@ -126,9 +145,14 @@
   </div>
 </header>
 
+<nav role="tablist" aria-label="Views">
+  <button type="button" role="tab" id="tab-tasks" aria-controls="tasks-panel" aria-selected="true">Tasks</button>
+  <button type="button" role="tab" id="tab-overview" aria-controls="overview" aria-selected="false">Overview</button>
+</nav>
+
 <div id="notice" role="status"></div>
 
-<details>
+<details id="help">
   <summary>What the two yes/no columns mean</summary>
   <p><b>This dev cycle: yes</b> = the agents may pick it up in the next cycle: it is open, in the current milestone
      (the open milestone with the lowest number), has a priority (P1/P2/P3), and isn't waiting for triage, a decision
@@ -144,7 +168,7 @@
      release ships it. An open task is "no" until it is finished.</p>
 </details>
 
-<div class="wrap">
+<div class="wrap" id="tasks-panel" role="tabpanel" aria-labelledby="tab-tasks">
   <table>
     <thead>
       <tr class="titles">
@@ -173,6 +197,9 @@
   </table>
   <div id="empty" hidden>No tasks match these filters.</div>
 </div>
+
+<!-- Filled by renderOverview() while its tab is open. -->
+<div id="overview" role="tabpanel" aria-labelledby="tab-overview" hidden></div>
 
 <dialog id="tokenDialog">
   <h2>GitHub token</h2>
@@ -222,10 +249,15 @@ const PREFIX_TYPES = { fix: "bug", feat: "feature", docs: "docs", refactor: "ref
                        ci: "ci", chore: "chore", analysis: "analysis", ui: "ui" };
 // Ways GitHub closes an issue that don't mean "finished": such an issue is not in the table.
 const NOT_COMPLETED = ["not_planned", "duplicate"];
+// The list of PRDs (specs), as `dev` has it: a PRD appears here once its pull request is merged.
+const PRD_LIST = "/contents/docs/prd/README.md?ref=dev";
+const PRD_FOLDER = "https://github.com/" + REPO + "/blob/dev/docs/prd/";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status", "f-created"];
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
+                prds: [], prdProblem: "",   // the PRD list, or why it couldn't be read
+                tab: "tasks",
                 sort: { key: "default", dir: 1 }, token: readToken(),
                 loading: false,      // the lists are being read: no change can start meanwhile
                 saves: new Set() };  // the changes on their way to GitHub (promises)
@@ -317,6 +349,43 @@ function milestoneLabel(milestone) {
   return match ? `${match[1]}: ${match[2]}` : `${milestone.number}: ${milestone.title}`;
 }
 
+/** The roadmap's number of a milestone ("Milestone 3: …" → 3); GitHub's own number for another title. */
+function milestoneNumber(milestone) {
+  return Number(milestoneLabel(milestone).split(":")[0]);
+}
+
+/**
+ * The PRDs in the index of docs/prd/README.md, one per line:
+ *   - [0001: Account deletion](0001-39-account-deletion.md) · #39 · Milestone 1 · approved
+ * A line without a milestone still counts (milestone null), so a PRD never goes missing silently.
+ */
+function parsePrds(text) {
+  const prds = [];
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^- \[(\d{4}: [^\]]+)\]\(([\w.-]+\.md)\)(.*)$/.exec(line);
+    if (!match) continue;
+    const milestone = /·\s*Milestone\s+(\d+)\s*(?:·\s*(.*))?$/.exec(match[3]);
+    prds.push({ name: match[1], url: PRD_FOLDER + match[2],
+                milestone: milestone ? Number(milestone[1]) : null, status: milestone?.[2] || "" });
+  }
+  return prds;
+}
+
+/** Read the PRD list. A problem here is said above that one table and never stops the tasks from loading. */
+async function readPrds() {
+  try {
+    const file = await github(PRD_LIST);
+    if (!file || typeof file.content !== "string") throw unreadable();
+    // GitHub sends the file as base64 of UTF-8 text.
+    const bytes = Uint8Array.from(atob(file.content.replace(/\s/g, "")), (c) => c.charCodeAt(0));
+    const prds = parsePrds(new TextDecoder().decode(bytes));
+    if (!prds.length) throw new Error("No PRD was found in docs/prd/README.md: its list may be written in another form now.");
+    return { prds, problem: "" };
+  } catch (error) {
+    return { prds: [], problem: error.message };
+  }
+}
+
 /** The type of a task: from its label (ui, bug, feature), else from its title's prefix, else "chore". */
 function taskType(issue, labels) {
   const fromLabel = TYPE_LABELS.find((label) => labels.includes(label));
@@ -381,10 +450,11 @@ function toTask(issue) {
 
 /** Read the milestones, the open issues and what was finished since the last release into `state`. */
 async function readLists() {
-  const [milestones, open, tags] = await Promise.all([
+  const [milestones, open, tags, prdList] = await Promise.all([
     githubAll("/milestones?state=all"),
     githubAll("/issues?state=open"),
     githubAll("/tags"),
+    readPrds(),
   ]);
   if (!milestones.every(isMilestone)) throw unreadable();
 
@@ -410,6 +480,8 @@ async function readLists() {
   state.milestones = milestones.sort((a, b) => a.number - b.number);
   state.currentMilestone = state.milestones.find((m) => m.state === "open") || null;
   state.lastRelease = lastRelease;
+  state.prds = prdList.prds;
+  state.prdProblem = prdList.problem;
   state.issues = issues.map(toTask);   // after currentMilestone: "This dev cycle" needs it
 }
 
@@ -431,6 +503,7 @@ async function load() {
   if (failure) {
     // Nothing half-loaded stays on the screen: the table is emptied and the message says why.
     state.issues = [];
+    state.milestones = [];
     render();
     $("summary").textContent = "Could not load the tasks.";
     setNotice(failure.message, true);
@@ -667,12 +740,133 @@ function renderSummary(shownCount) {
   }
   $("summary").textContent = parts.join(" · ");
   $("tokenState").textContent = state.token ? "Editing on" : "View only";
+  renderOverview();
 
   for (const th of document.querySelectorAll("tr.titles th")) {
     const active = th.dataset.sort === state.sort.key, button = th.querySelector("button");
     th.setAttribute("aria-sort", active ? (state.sort.dir === 1 ? "ascending" : "descending") : "none");
     button.textContent = button.textContent.replace(/ [▲▼]$/, "") + (active ? (state.sort.dir === 1 ? " ▲" : " ▼") : "");
   }
+}
+
+/** One table of the Overview: a title, a line under it, the column names and the rows (lists of cells). */
+function overviewTable(title, note, columns, rows) {
+  const heading = document.createElement("h2"), text = document.createElement("p");
+  heading.textContent = title; text.textContent = note;
+  const table = document.createElement("table"), head = document.createElement("thead"), body = document.createElement("tbody");
+  table.setAttribute("aria-label", title);
+  const names = document.createElement("tr");
+  names.append(...columns.map((column, i) => {
+    const th = document.createElement("th");
+    th.scope = "col"; th.textContent = column; if (i && column !== "PRDs") th.className = "n";
+    return th;
+  }));
+  head.append(names);
+  body.append(...rows.map(({ name, cells, total }) => {
+    const tr = document.createElement("tr"), th = document.createElement("th");
+    if (total) tr.className = "total";
+    th.scope = "row"; th.textContent = name;
+    tr.append(th, ...cells);
+    return tr;
+  }));
+  table.append(head, body);
+  const frame = document.createElement("div");
+  frame.className = "frame"; frame.append(table);
+  return [heading, text, frame];
+}
+
+/** A number in the Overview. Above 0 it is a button that opens the Tasks tab with those tasks (`filters`). */
+function countCell(count, label, filters) {
+  if (!count) return cell("n zero", "0");
+  const button = document.createElement("button");
+  button.type = "button"; button.className = "count"; button.textContent = count;
+  button.setAttribute("aria-label", `${count}: ${label}`); button.title = "Show these tasks";
+  button.addEventListener("click", () => {
+    clearFilters();
+    for (const [id, value] of Object.entries({ "f-status": "open", ...filters })) $(id).value = value;
+    showTab("tasks");
+  });
+  return cell("n", button);
+}
+
+/** Open tasks per milestone (rows) and per value of one field (columns), with totals both ways. */
+function countTable(title, note, milestones, columns) {
+  const open = state.issues.filter((task) => task.status === "open");
+  const row = (name, tasks, filter, total = false) => ({ name, total, cells: [
+    ...columns.map((column) => countCell(tasks.filter(column.has).length, `${name}, ${column.name}`,
+                                         { ...filter, ...column.filter })),
+    countCell(tasks.length, `${name}, total`, filter),
+  ] });
+  return overviewTable(title, note, ["Milestone", ...columns.map((column) => column.name), "Total"], [
+    ...milestones.map((m) => row(milestoneLabel(m), open.filter((task) => task.milestone?.number === m.number),
+                                 { "f-milestone": String(m.number) })),
+    row("No milestone", open.filter((task) => !task.milestone), { "f-milestone": "none" }),
+    row("All", open, {}, true),
+  ]);
+}
+
+/** Draw the Overview tab (only while it is open): open tasks by priority, by type, and the PRDs. */
+function renderOverview() {
+  if (state.tab !== "overview") return;
+  if (!state.milestones.length) { $("overview").replaceChildren(); return; }   // nothing loaded (yet)
+  const prdsOf = (m) => state.prds.filter((prd) => prd.milestone === milestoneNumber(m));
+  // A closed milestone is listed only while it still has open tasks or PRDs.
+  const milestones = state.milestones.filter((m) => m.state === "open" || prdsOf(m).length
+    || state.issues.some((task) => task.status === "open" && task.milestone?.number === m.number));
+
+  const priorities = [...PRIORITIES.map((p) => ({ name: p, has: (task) => task.priority === p, filter: { "f-priority": p } })),
+                      { name: "No priority", has: (task) => !task.priority, filter: { "f-priority": "none" } }];
+  // Always bug, feature and ui, then the other types that have an open task, in a fixed order.
+  const order = ["bug", "feature", "ui", ...Object.values(PREFIX_TYPES)];
+  const types = [...new Set(["bug", "feature", "ui",
+                             ...state.issues.filter((task) => task.status === "open").map((task) => task.type)])]
+    .sort((a, b) => order.indexOf(a) - order.indexOf(b))
+    .map((type) => ({ name: type, has: (task) => task.type === type, filter: { "f-type": type } }));
+
+  const prdRow = (name, prds) => {
+    const links = prds.map((prd) => {
+      const line = document.createElement("span"), a = document.createElement("a");
+      a.href = prd.url; a.target = "_blank"; a.rel = "noopener"; a.textContent = prd.name;
+      line.className = "prd"; line.append(a, prd.status ? ` · ${prd.status}` : "");
+      return line;
+    });
+    return { name, cells: [cell("n" + (prds.length ? "" : " zero"), String(prds.length)), cell("", ...links)] };
+  };
+  // A PRD whose milestone number isn't on GitHub (a typo, or renumbered) gets a row too, so the rows add up.
+  const known = new Set(milestones.flatMap(prdsOf));
+  const others = state.prds.filter((prd) => prd.milestone !== null && !known.has(prd));
+  const prdTable = overviewTable("PRDs by milestone",
+    state.prdProblem ? "The PRD list could not be read. " + state.prdProblem
+      : "Specs already merged into dev, each under its main milestone. A draft that is still in a pull request isn't counted.",
+    ["Milestone", "Number", "PRDs"],
+    state.prdProblem ? [] : [
+      ...milestones.map((m) => prdRow(milestoneLabel(m), prdsOf(m))),
+      ...(others.length ? [prdRow("Unknown milestone", others)] : []),
+      prdRow("No milestone", state.prds.filter((prd) => prd.milestone === null)),
+      { ...prdRow("All", state.prds), total: true, cells: [cell("n", String(state.prds.length)), cell("")] },
+    ]);
+
+  $("overview").replaceChildren(
+    ...countTable("Open tasks by priority", "Click a number to see those tasks.", milestones, priorities),
+    ...countTable("Open tasks by type", "Click a number to see those tasks.", milestones, types),
+    ...prdTable);
+}
+
+/** Switch between the Tasks and the Overview tab. */
+function showTab(tab) {
+  state.tab = tab;
+  for (const name of ["tasks", "overview"]) {
+    $("tab-" + name).setAttribute("aria-selected", String(name === tab));
+  }
+  $("tasks-panel").hidden = $("help").hidden = $("clearBtn").hidden = tab !== "tasks";
+  $("overview").hidden = tab !== "overview";
+  if (tab === "overview") renderOverview(); else { $("overview").replaceChildren(); render(); }
+}
+
+/** Every filter off and the default order. */
+function clearFilters() {
+  for (const id of FILTER_IDS) $(id).value = "";
+  state.sort = { key: "default", dir: 1 };
 }
 
 /** Draw the whole table: the rows that pass the filters, in order. */
@@ -858,11 +1052,9 @@ for (const th of document.querySelectorAll("tr.titles th")) {
     render();
   });
 }
-$("clearBtn").addEventListener("click", () => {
-  for (const id of FILTER_IDS) $(id).value = "";
-  state.sort = { key: "default", dir: 1 };
-  render();
-});
+$("clearBtn").addEventListener("click", () => { clearFilters(); render(); });
+$("tab-tasks").addEventListener("click", () => showTab("tasks"));
+$("tab-overview").addEventListener("click", () => showTab("overview"));
 $("reloadBtn").addEventListener("click", load);
 $("tokenBtn").addEventListener("click", openTokenDialog);
 $("tokenCancel").addEventListener("click", () => { $("tokenInput").value = ""; $("tokenDialog").close(); });

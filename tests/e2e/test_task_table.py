@@ -8,6 +8,7 @@ test. These tests need Chromium only: no app server, no database.
 Each test names the PRD's acceptance criteria it covers.
 """
 
+import base64
 import json
 import re
 from collections.abc import Iterator
@@ -139,6 +140,20 @@ def standard_issues() -> list[dict[str, Any]]:
 DEFAULT_ORDER = [10, 22, 11, 26, 12, 21, 20, 17, 16, 18, 15, 14, 24, 23, 27, 13, 19, 25, 30]
 
 
+# docs/prd/README.md as `dev` has it: text, then the index (made-up PRDs).
+PRD_README = """# PRDs — specs
+
+- Not a PRD: see [the template](_TEMPLATE.md)
+
+## Index
+- [0001: Export “everything”](0001-11-export.md) · #11 · Milestone 1 · approved
+- [0002: Bigger buttons](0002-23-buttons.md) · #23 · Milestone 1 · draft (questions open)
+- [0003: Naps in the chatbot](0003-20-naps.md) · #20 · Milestone 2 · approved
+- [0004: No milestone yet](0004-19-goals.md) · #19
+- [0005: A number GitHub does not have](0005-99-other.md) · #99 · Milestone 9 · approved
+"""
+
+
 class FakeGitHub:
     """Plays api.github.com for the page: answers from its own lists, changes them when the
     page changes an issue, and keeps every request so a test can check what was sent."""
@@ -151,6 +166,7 @@ class FakeGitHub:
             {"name": "v0.10.0", "commit": {"sha": RELEASE_SHA}},  # newest: 10 > 2
             {"name": "before-redesign", "commit": {"sha": "c" * 40}},
         ]
+        self.prd_readme: str | None = PRD_README  # None: the file isn't there (404)
         self.requests: list[dict[str, Any]] = []  # every request to api.github.com
         self.elsewhere: list[str] = []  # requests to any other address (there must be none)
         # Switches a test sets to make GitHub refuse:
@@ -248,6 +264,10 @@ class FakeGitHub:
 
         if method == "GET" and rest == "/milestones":
             return 200, self._page(self.milestones, query), {}
+        if method == "GET" and rest == "/contents/docs/prd/README.md" and self.prd_readme:
+            assert query["ref"] == ["dev"]
+            content = base64.encodebytes(self.prd_readme.encode()).decode()  # in lines, as GitHub
+            return 200, {"encoding": "base64", "content": content}, {}
         if method == "GET" and rest == "/tags":
             return 200, self._page(self.tags, query), {}
         if method == "GET" and rest == f"/commits/{RELEASE_SHA}":
@@ -1808,3 +1828,124 @@ def test_focus_after_a_link_that_disappears_by_keyboard(board: Board) -> None:
     board.settled()
     assert "#14 was not changed" in board.notice().inner_text()
     expect(board.row(14).get_by_role("button", name="Remove the mark")).to_be_focused()
+
+
+# ---------------------------------------------------------------- the Overview tab
+
+
+def overview(board: Board, title: str) -> list[list[str]]:
+    """One table of the Overview tab as text: the column names, then the rows."""
+    table = board.page.get_by_role("table", name=title, exact=True)
+    return table.locator("tr").evaluate_all(
+        "rows => rows.map(r => [...r.cells].map(c => c.innerText.trim()))"
+    )
+
+
+NAME_1 = "1: our family and a few friends"
+NAME_2 = "2: the chatbot answers well"
+
+
+def test_overview_counts_open_tasks_and_prds_per_milestone(board: Board) -> None:
+    """Overview: open tasks per milestone by priority and by type, with totals (the finished
+    task isn't counted), and the PRDs of docs/prd/README.md; "Tasks" goes back to the table."""
+    board.open()
+    page = board.page
+    page.get_by_role("tab", name="Overview").click()
+    expect(page.locator("#tasks-panel")).to_be_hidden()
+    assert overview(board, "Open tasks by priority") == [
+        ["Milestone", "P1", "P2", "P3", "No priority", "Total"],
+        [NAME_1, "2", "4", "3", "1", "10"],
+        [NAME_2, "1", "0", "0", "1", "2"],
+        ["7: Later ideas", "0", "0", "1", "0", "1"],
+        ["No milestone", "0", "2", "1", "2", "5"],
+        ["All", "3", "6", "5", "4", "18"],
+    ]
+    by_type = overview(board, "Open tasks by type")
+    names = ["bug", "feature", "ui", "docs", "refactor", "test", "ci", "chore", "analysis"]
+    assert by_type[0] == ["Milestone", *names, "Total"]
+    assert by_type[1] == [NAME_1, "1", "1", "1", "2", "0", "0", "1", "3", "1", "10"]
+    assert by_type[-1] == ["All", "3", "2", "3", "2", "1", "1", "1", "4", "1", "18"]
+
+    prds = overview(board, "PRDs by milestone")
+    assert [row[:2] for row in prds] == [
+        ["Milestone", "Number"],
+        [NAME_1, "2"],
+        [NAME_2, "1"],
+        ["7: Later ideas", "0"],
+        ["Unknown milestone", "1"],
+        ["No milestone", "1"],
+        ["All", "5"],
+    ]
+    assert "0002: Bigger buttons · draft (questions open)" in prds[1][2]
+    link = page.get_by_role("link", name="0001: Export “everything”")
+    base = "https://github.com/yothad/baby-sleep-app/blob/dev/docs/prd/"
+    assert link.get_attribute("href") == base + "0001-11-export.md"
+
+    page.get_by_role("tab", name="Tasks").click()
+    expect(page.locator("#overview")).to_be_hidden()
+    assert board.numbers() == DEFAULT_ORDER
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        (f"{NAME_1}, P2", [11, 16, 17, 22]),
+        ("No milestone, No priority", [21, 25]),
+        ("All, ui", [23, 24, 26]),
+        (f"{NAME_1}, total", [10, 11, 12, 15, 16, 17, 18, 20, 22, 26]),
+    ],
+)
+def test_overview_number_opens_exactly_those_tasks(
+    board: Board, label: str, expected: list[int]
+) -> None:
+    """Overview: a click on a number opens the Tasks tab with those tasks, whatever was
+    filtered before."""
+    board.open()
+    board.page.locator("#f-title").fill("cache")
+    board.page.get_by_role("tab", name="Overview").click()
+    # A total is in both tables: the first one is enough.
+    name = f"{len(expected)}: {label}"
+    board.page.get_by_role("button", name=name, exact=True).first.click()
+    assert sorted(board.numbers()) == expected
+    expect(board.page.locator("#tasks-panel")).to_be_visible()
+
+
+def test_overview_follows_a_change_and_a_reload(board: Board) -> None:
+    """Overview: the numbers follow a change made in the table, and Reload while it is open;
+    when GitHub refuses the reload no old number stays."""
+    board.open(TOKEN)
+    page = board.page
+    board.priority_select(15).select_option("P1")
+    board.settled()
+    page.get_by_role("tab", name="Overview").click()
+    assert overview(board, "Open tasks by priority")[1] == [NAME_1, "3", "4", "3", "0", "10"]
+
+    board.github.issues[70] = issue(70, "fix: a new one", ("P1",), M1)
+    for number in (23, 24, 26):  # no open ui task any more: its column stays, with zeros
+        board.github.issues[number]["title"] = "chore: made up"
+        board.github.issues[number]["labels"] = [{"name": "P3"}]
+    page.get_by_role("button", name="Reload").click()
+    board.wait_loaded()
+    assert overview(board, "Open tasks by priority")[1] == [NAME_1, "4", "4", "3", "0", "11"]
+    by_type = overview(board, "Open tasks by type")
+    assert by_type[0][1:4] == ["bug", "feature", "ui"]
+    assert by_type[-1][3] == "0"
+
+    board.github.rate_limited = True
+    page.get_by_role("button", name="Reload").click()
+    expect(page.locator("#summary")).to_have_text("Could not load the tasks.")
+    assert page.locator("#overview table").count() == 0
+
+
+@pytest.mark.parametrize("readme", [None, "# PRDs, listed in another way\n"])
+def test_overview_says_when_the_prd_list_cannot_be_read(board: Board, readme: str | None) -> None:
+    """Overview: a missing or changed PRD list is said above that table only; the tasks and
+    the other two tables work."""
+    board.github.prd_readme = readme
+    board.open()
+    assert board.numbers() == DEFAULT_ORDER
+    assert board.notice().inner_text() == ""
+    board.page.get_by_role("tab", name="Overview").click()
+    expect(board.page.get_by_text("The PRD list could not be read.")).to_be_visible()
+    assert overview(board, "PRDs by milestone") == [["Milestone", "Number", "PRDs"]]
+    assert overview(board, "Open tasks by priority")[-1][-1] == "18"
