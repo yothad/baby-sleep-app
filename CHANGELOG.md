@@ -36,7 +36,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 
 **Database:** a check that every finished sleep has an end reason (#357), the unused `users.password_hash` column is removed (#372), and six nullable columns on `babies` hold the baby details (since 0.5.0, #466). All run on deploy.
 
-**Behind the scenes:** the project dashboards in Grafana, with their daily collector and read-only logins (#388, #392, #395, #397, #402, #406, #420, #432, #437, #439, #451); the task table (#378, #386, #389, #391, #421, #423); fixed values gathered in one file per side (#371, #469); shared helpers and tests (#364, #365, #367, #399, #461, #467); a CI check on the app's cache version (#440); an Overview tab in the task table (since 0.5.0, #494); settings, roadmap, PRDs, chatbot decisions and agent rules (#358, #375, #377, #387, #390, #398, #424, #430, #472, #492, #495, #507).
+**Behind the scenes:** the project dashboards in Grafana, with their daily collector and read-only logins (#388, #392, #395, #397, #402, #406, #420, #432, #437, #439, #451); the task table (#378, #386, #389, #391, #421, #423); fixed values gathered in one file per side (#371, #469); shared helpers and tests (#364, #365, #367, #399, #461, #467); a CI check on the app's cache version (#440); an Overview tab and every closed task in the task table (since 0.5.0, #494, #512); settings, roadmap, PRDs, chatbot decisions and agent rules (#358, #375, #377, #387, #390, #398, #424, #430, #472, #492, #495, #507).
 
 **Dependencies:** unchanged.
 
