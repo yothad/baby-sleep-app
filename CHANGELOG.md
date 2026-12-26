@@ -4,7 +4,7 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
-## 0.6.0 — 25 Dec 2026 (#471)
+## 0.6.0 — 26 Dec 2026 (#471)
 
 0.5.0 was never released: its release PR (#471) grew into 0.6.0, so this section holds both. Changes added after 0.5.0 are marked "since 0.5.0".
 
@@ -14,16 +14,18 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - Log out asks first when taps are still waiting to sync, and then deletes them from the phone (#361)
 - "Is this right?" before a sleep over 16 hours is saved (#418)
 - The "since" line on Today names the day when it isn't recent ("since Monday 21/12/2026 06:00") (#445)
+- "Tell us about {baby}": parents of a baby with no details saved are asked the five questions in a pop-up until one of them saves; "Not now" puts it off until 07:00 on the next sleep day, also after signing in again (since 0.5.0, #486, #511)
 
 **Chatbot**
 - An emergency message is always answered, also over the daily limit, and doesn't use up a question (#458)
 - More emergencies are caught, and there are two new fixed replies: "see a doctor today" and help for a parent in distress. English messages only (#459)
+- A message about danger happening now ("we thought she recovered but she is turning blue") always gets the 101 advice, and a possible emergency gets the fixed reply also over the daily limit or when the LLM fails (since 0.5.0, Yotam's fix, #506, closes #473)
 - The baby's name and birth date are no longer sent to the LLM provider: only the age in months and "the baby" (#457)
 - English only, with Hebrew through translation later ([decision 0023](docs/decisions/0023-chatbot-hebrew-through-translation.md), #460)
 - Not in the live chat yet: the first knowledge cards and the paper loader (#453); the general plan, its review and a PRD per module (#454, #450)
 
 **Fixes**
-- Since 0.5.0: an edit can clear a sleep's note (#474); Today stays usable with the phone's large text (#477); the Trends headline says it compares with last week (#475); a "can't answer" chat reply is shown in the app's language, with Try again (#480); the CLI's `add-member --until` ends on the baby's clock, not UTC (#464)
+- Since 0.5.0: an invitation is accepted only by the invited email; another email is told why, and the invitation stays for the invited person (#481); when the other parent deleted a sleep, its sheet closes and says so in the app's language (#490); a CSV with a broken quotation mark is refused with its line number, and a too-big upload is refused before it is received (#488); "Was this right?" about a stop older than 7 days says "Too long ago" (#487); the 14-day Trends charts label every 3rd day, so the labels don't touch at 360 px (#489); a failed Save on Baby details scrolls to its message (#486, closes #485); an edit can clear a sleep's note (#474); Today stays usable with the phone's large text (#477); the Trends headline says it compares with last week (#475); a "can't answer" chat reply is shown in the app's language, with Try again (#480); the CLI's `add-member --until` ends on the baby's clock, not UTC (#464)
 - Saving: two saves at the same moment no longer fail or leave wrong day totals (#415, #462); a refused Save shows its reason above the Save row (#447); an untouched time keeps its value on the night the clocks go back (#366); refusals are shown in the app's language (#403)
 - Today: the big button can't be tapped before the first status is loaded (#449); a tap that was refused is never shown as the baby's state (#400); a late question (#368) or a late answer for another baby (#401) no longer appears
 - Comments: a long thread shows its newest comments (#416)
@@ -34,7 +36,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 
 **Database:** a check that every finished sleep has an end reason (#357), the unused `users.password_hash` column is removed (#372), and six nullable columns on `babies` hold the baby details (since 0.5.0, #466). All run on deploy.
 
-**Behind the scenes:** the project dashboards in Grafana, with their daily collector and read-only logins (#388, #392, #395, #397, #402, #406, #420, #432, #437, #439, #451); the task table (#378, #386, #389, #391, #421, #423); fixed values gathered in one file per side (#371, #469); shared helpers and tests (#364, #365, #367, #399, #461, #467); a CI check on the app's cache version (#440); settings, roadmap, PRDs and agent rules (#358, #375, #377, #387, #390, #398, #424, #430, #472).
+**Behind the scenes:** the project dashboards in Grafana, with their daily collector and read-only logins (#388, #392, #395, #397, #402, #406, #420, #432, #437, #439, #451); the task table (#378, #386, #389, #391, #421, #423); fixed values gathered in one file per side (#371, #469); shared helpers and tests (#364, #365, #367, #399, #461, #467); a CI check on the app's cache version (#440); an Overview tab and every closed task in the task table (since 0.5.0, #494, #512); settings, roadmap, PRDs, chatbot decisions and agent rules (#358, #375, #377, #387, #390, #398, #424, #430, #472, #492, #495, #507).
 
 **Dependencies:** unchanged.
 
