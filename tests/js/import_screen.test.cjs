@@ -8,7 +8,8 @@
 //   - an overlap names the other line by the file's own line number;
 //   - "Import N sleeps" shows only when the preview has no problem and something to add; after
 //     saving, the summary and "View log";
-//   - a whole-file problem (too many rows, unreadable) is shown in the app's words;
+//   - a whole-file problem (too many rows, unreadable, a bad quote with its line) is shown in the
+//     app's words;
 //   - if the log changed between the preview and the save (422 with lines), the new preview is
 //     shown with a message; a second tap while saving sends once; an answer for an older pick
 //     is dropped;
@@ -44,7 +45,8 @@ function sandbox({ answer } = {}) {
   const els = {};
   const $ = (id) => (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", value: "x", click() { this.clicked = (this.clicked || 0) + 1; } });
   const calls = [];
-  const fmt = (k, v = {}) => [k, ...Object.entries(v).map(([a, b]) => `${a}=${b}`)].join(":");
+  // A value left undefined isn't shown: the real t() only uses the ones its text names.
+  const fmt = (k, v = {}) => [k, ...Object.entries(v).filter(([, b]) => b !== undefined).map(([a, b]) => `${a}=${b}`)].join(":");
   const ctx = {
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     $, t: fmt, tn: (k, n, v) => fmt(n === 1 ? `${k}.one` : k, v), lang: () => "en", locale: () => "en-GB",
@@ -211,6 +213,12 @@ test("a whole-file problem is shown in the app's words; other errors as they com
   await s.app.previewUpload(file());
   assert.equal(s.$("import-error").textContent, "import.err.tooManyRows:max=2,000:rows=2,001");
   assert.equal(s.$("import-summary").textContent, "");
+  assert.equal(s.$("import-save").hidden, true);
+
+  // A quotation mark in the wrong place names its line, as the preview numbers it (#247).
+  s = sandbox({ answer: () => { throw apiError(422, [{ loc: ["file"], type: "bad_quote", msg: "x", ctx: { line: 1234 } }]); } });
+  await s.app.previewUpload(file());
+  assert.equal(s.$("import-error").textContent, "import.err.badQuote:line=1234");
   assert.equal(s.$("import-save").hidden, true);
 
   s = sandbox({ answer: () => { throw apiError(0, undefined); } });

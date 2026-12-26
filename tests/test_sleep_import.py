@@ -19,8 +19,10 @@ The rules under test:
 Synthetic babies only.
 """
 
+import asyncio
 import csv
 import io
+import json
 import time
 import tracemalloc
 import uuid
@@ -36,11 +38,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep import tuning
+from baby_sleep.main import create_app
 from baby_sleep.models import Baby, BabyMember, EndReason, SleepSession, SleepSource, User
 from baby_sleep.schemas import BULK_MAX_ROWS
 from baby_sleep.services import sleep_bulk, sleep_import
 from baby_sleep.services.export import SLEEP_LOG_HEADERS
 from tests.conftest import ClockAt, World, assert_stats_match_recompute, today_at
+from tests.helpers import served_api_routes
 from tests.test_export import one_sleep_of_each_ending
 
 IL = ZoneInfo("Asia/Jerusalem")  # the synthetic baby's time zone (the default)
@@ -1376,3 +1380,240 @@ def test_an_ambiguous_line_ending_in_the_last_minute_utc_can_hold_is_not_a_500(
     assert preview.json()["rows"][0]["problems"], preview.text
     saved = _upload(client, world, data, headers=h, baby_id=baby.json()["id"])
     assert saved.status_code == 422, saved.text
+
+
+# ---------- quotes that can't be read (#247) ----------
+# Each file is written out by hand: csv.writer would quote it properly.
+HEADER = "Fell asleep,Woke up,Notes"
+
+
+def _lines_csv(*lines: str, delimiter: str = ",") -> bytes:
+    """A CSV file of these lines as typed, the header first; ``,`` becomes ``delimiter``."""
+    return "\n".join([HEADER, *lines, ""]).replace(",", delimiter).encode()
+
+
+def _assert_bad_quote(r: Any, line: int) -> None:
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == [
+        {
+            "loc": ["file"],
+            "type": "bad_quote",
+            "msg": sleep_import.BAD_QUOTE,
+            "ctx": {"line": line},
+        }
+    ]
+
+
+@pytest.mark.parametrize("delimiter", [",", ";", "\t"])
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_quote_never_closed_names_its_line(
+    client: TestClient,
+    world: World,
+    db_session_factory: sessionmaker[Session],
+    delimiter: str,
+    dry_run: bool,
+) -> None:
+    """Before #247 the note took in every line after it, silently: one sleep, a long note."""
+    data = _lines_csv(
+        f'{_at(9)},{_at(10)},"woke twice',
+        f"{_at(13)},{_at(14)},",
+        f"{_at(16)},{_at(17)},",
+        delimiter=delimiter,
+    )
+    r = _upload(client, world, data, dry_run=dry_run)
+    _assert_bad_quote(r, line=2)
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_stray_quote_closed_on_a_later_line_names_where_it_opened(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], dry_run: bool
+) -> None:
+    """Line 3's opening quote closes line 2's stray one, and text follows it: refused."""
+    data = _lines_csv(
+        f'{_at(9)},{_at(10)},"woke twice',
+        f'{_at(13)},{_at(14)},"teething"',
+        f"{_at(16)},{_at(17)},",
+    )
+    _assert_bad_quote(_upload(client, world, data, dry_run=dry_run), line=2)
+    assert _count(db_session_factory, world.baby_id) == 0
+
+
+def test_text_right_after_a_closing_quote_is_refused(client: TestClient, world: World) -> None:
+    data = _lines_csv(f"{_at(9)},{_at(10)},fine", f'{_at(13)},{_at(14)},"teething" again')
+    _assert_bad_quote(_upload(client, world, data, dry_run=True), line=3)
+
+
+def test_the_line_of_a_bad_quote_counts_like_the_preview(client: TestClient, world: World) -> None:
+    """A note with a line break is one line of the file, as in the preview's numbers (a
+    spreadsheet's rows), and a blank line counts too: the bad quote is on line 4."""
+    good = _lines_csv(f'{_at(9)},{_at(10)},"two\nlines"', "", f"{_at(13)},{_at(14)},")
+    r = _upload(client, world, good, dry_run=True)
+    assert [x["line"] for x in r.json()["rows"]] == [2, 4]
+    bad = _lines_csv(f'{_at(9)},{_at(10)},"two\nlines"', "", f'{_at(13)},{_at(14)},"oops')
+    _assert_bad_quote(_upload(client, world, bad, dry_run=True), line=4)
+
+
+def test_a_quote_never_closed_in_a_long_file_names_its_line(
+    client: TestClient, world: World
+) -> None:
+    """The csv module gives up on a cell over 128 KB before it reaches the end of the file;
+    with a quote opened, that is the same unclosed quote, not an unreadable file."""
+    data = _lines_csv(f'{_at(9)},{_at(10)},"woke twice', *[f"{_at(13)},{_at(14)},x"] * 3000)
+    assert len(data) < tuning.IMPORT_MAX_BYTES
+    _assert_bad_quote(_upload(client, world, data, dry_run=True), line=2)
+
+
+def test_quotes_the_csv_way_are_still_read(client: TestClient, world: World) -> None:
+    """A quoted note with a line break (notes are a text box), doubled quotes, and a quote in
+    the middle of an unquoted cell are all fine."""
+    data = _lines_csv(
+        f'{_at(9)},{_at(10)},"woke twice\r\nthen slept"',
+        f'{_at(13)},{_at(14)},"say ""hi"""',
+        f'{_at(16)},{_at(17)},slept 5" away',
+    )
+    r = _upload(client, world, data, dry_run=True)
+    assert r.status_code == 200, r.text
+    rows = r.json()["rows"]
+    assert [x["status"] for x in rows] == ["new", "new", "new"]
+    assert [x["notes"] for x in rows] == ["woke twice\r\nthen slept", 'say "hi"', 'slept 5" away']
+
+
+def test_an_export_with_line_breaks_and_quotes_in_notes_uploads_back(
+    client: TestClient, world: World
+) -> None:
+    for hours, note in ((9, "woke twice\nthen slept"), (13, 'say "hi"\n"again"')):
+        start = DAY + timedelta(hours=hours)
+        r = client.post(
+            f"/api/babies/{world.baby_id}/sleep",
+            json={
+                "start_at": start.isoformat(),
+                "end_at": (start + timedelta(hours=1)).isoformat(),
+                "notes": note,
+            },
+            headers=world.mom,
+        )
+        assert r.status_code == 201, r.text
+    exported = client.get(f"/api/babies/{world.baby_id}/sleep/export.csv", headers=world.mom)
+    r = _upload(client, world, exported.content, dry_run=True)
+    assert r.status_code == 200, r.text
+    assert [x["status"] for x in r.json()["rows"]] == ["duplicate", "duplicate"]
+
+
+# ---------- size: exactly the limit, and refused before the body is read (#247) ----------
+
+
+def _padded(size: int) -> bytes:
+    """A valid CSV of exactly ``size`` bytes: one sleep, then blank lines (skipped)."""
+    data = _lines_csv(f"{_at(9)},{_at(10)},")
+    return data + b"\n" * (size - len(data))
+
+
+def test_a_file_of_exactly_the_limit_is_accepted(client: TestClient, world: World) -> None:
+    r = _upload(client, world, _padded(tuning.IMPORT_MAX_BYTES), dry_run=True)
+    assert r.status_code == 200, r.text
+    assert r.json()["added"] == 1
+    r = _upload(client, world, _padded(tuning.IMPORT_MAX_BYTES + 1), dry_run=True)
+    assert r.status_code == 422
+    assert r.json()["detail"] == [
+        {"loc": ["file"], "type": "too_big", "msg": sleep_import.TOO_BIG, "ctx": None}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("content_length", "refused"),
+    [
+        (None, False),  # sent in chunks: today's check after it is received
+        ("", False),
+        ("junk", False),  # the server refuses that itself
+        ("-5", False),
+        ("{limit}", False),  # the early limit: the file's limit plus the wrapping
+        ("{over}", True),
+        ("5000000", True),
+    ],
+)
+def test_the_early_check_reads_only_the_declared_length(
+    content_length: str | None, refused: bool
+) -> None:
+    limit = tuning.IMPORT_MAX_BYTES + tuning.IMPORT_MULTIPART_ALLOWANCE_BYTES
+    if content_length:
+        content_length = content_length.format(limit=limit, over=limit + 1)
+    assert sleep_import.declared_too_big(content_length) is refused
+
+
+def test_the_allowance_fits_a_file_of_the_limit_with_a_long_name(
+    client: TestClient, world: World
+) -> None:
+    """The multipart wrapping of a file of exactly the limit, with a long file name, stays
+    under the early limit, so only the check after reading decides about such a file."""
+    request = client.build_request(
+        "POST",
+        "/import",
+        files={"file": ("x" * 255 + ".csv", _padded(tuning.IMPORT_MAX_BYTES), "text/csv")},
+    )
+    assert not sleep_import.declared_too_big(request.headers["content-length"])
+
+
+def _asgi_post(app: Any, path: str, headers: dict[str, str]) -> tuple[int, Any, int]:
+    """POST ``path`` to ``app`` straight through ASGI with these headers and a body that is
+    never sent: (status, JSON answer, how many times the app asked for the body)."""
+    asked = 0
+    messages: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        nonlocal asked
+        asked += 1
+        await asyncio.sleep(3600)  # the body never comes: a route that waits for it hangs
+        raise AssertionError("unreachable")
+
+    async def send(message: dict[str, Any]) -> None:
+        messages.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"dry_run=true",
+        "root_path": "",
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("127.0.0.1", 1234),
+        "server": ("testserver", 80),
+    }
+    asyncio.run(asyncio.wait_for(app(scope, receive, send), timeout=5))
+    start = next(m for m in messages if m["type"] == "http.response.start")
+    body = b"".join(m.get("body", b"") for m in messages if m["type"] == "http.response.body")
+    return start["status"], json.loads(body), asked
+
+
+@pytest.mark.parametrize("who", ["mom", "consultant", "stranger", "nobody"])
+def test_an_upload_declared_too_big_is_refused_without_reading_it(
+    client: TestClient, world: World, who: str
+) -> None:
+    """Refused from the Content-Length header alone: the body is never asked for (the fake
+    one never comes, so reading it would hang until the timeout). Before the access check
+    too, so anyone gets "too big"; it says nothing about the baby."""
+    headers = {
+        "content-type": "multipart/form-data; boundary=x",
+        "content-length": "5000000",
+        **({} if who == "nobody" else getattr(world, who)),
+    }
+    status, answer, asked = _asgi_post(
+        client.app, f"/api/babies/{world.baby_id}/sleep/import", headers
+    )
+    assert status == 422
+    assert answer == {
+        "detail": [{"loc": ["file"], "type": "too_big", "msg": sleep_import.TOO_BIG, "ctx": None}]
+    }
+    assert asked == 0
+
+
+def test_only_the_import_route_has_the_early_limit() -> None:
+    from baby_sleep.routers.sleep import ImportSizeLimitRoute  # here: a new name (#247)
+
+    routes = served_api_routes(create_app())
+    limited = [path for path, r in routes if isinstance(r, ImportSizeLimitRoute)]
+    assert limited == ["/api/babies/{baby_id}/sleep/import"]

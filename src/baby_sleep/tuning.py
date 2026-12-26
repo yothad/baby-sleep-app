@@ -136,6 +136,14 @@ IMPORT_MAX_FILE_ROWS = 2_000
 # Higher only lets bigger junk through before it is refused.
 IMPORT_MAX_BYTES = 1_000_000
 
+# What an upload's multipart wrapping may add to the file (the field and file names, the
+# boundaries; about 200 bytes plus the file name). An upload whose Content-Length is over
+# IMPORT_MAX_BYTES plus this is refused "too big" before its body is read (#247); a file a
+# little over the limit still passes here and is refused once read. Unit: bytes. Safe range:
+# 2,000 to 50,000. Lower risks refusing a file of the limit with a long name early; higher
+# only lets a request a little bigger be received before it is refused.
+IMPORT_MULTIPART_ALLOWANCE_BYTES = 10_000
+
 # The most an uploaded Excel file may unpack to. An .xlsx file is a zip, and a tiny zip can
 # unpack to gigabytes (a "zip bomb"), so the sizes inside are checked before the file is
 # read. A 2,000-row sheet unpacks to a few MB. Unit: bytes. Safe range: 5 MB to 50 MB.
