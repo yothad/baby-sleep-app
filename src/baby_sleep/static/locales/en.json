@@ -204,6 +204,7 @@
   "overdue.endAtLimit": "At the automatic stop time ({time})",
   "prompt.notNow": "Not now",
   "prompt.answered": "Already answered on another phone",
+  "prompt.tooOld": "Too long ago to answer here. You can edit the sleep in the log.",
   "prompt.add": "Add it",
   "prompt.review.nap": "We stopped {baby}'s nap at {time}, after {dur}: longer than a nap usually lasts. When did {baby} wake up?",
   "prompt.review.night": "We stopped {baby}'s night sleep at {time}, after {dur}: longer than a night usually lasts. When did {baby} wake up?",
