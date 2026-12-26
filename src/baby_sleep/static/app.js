@@ -654,6 +654,8 @@ function onAuthChange(event) {
  *  forgets its answers, so the next person on a shared phone doesn't see them. Without the
  *  language mark, openAddBaby() draws the questions again, in the next person's language. */
 function forgetBabyDetailsForms() {
+  detailsSheet = null; // closed by the sign-out, not a "Not now"
+  detailsKnownSaved.clear();
   $("details-dialog").close();
   $("add-baby-form").reset();
   delete $("add-baby-details").dataset.lang;
@@ -881,6 +883,7 @@ async function onLogin(ev) {
   busy(btn, false);
   if (error) { $("login-error").textContent = authErrorText(error); return; }
   f.password.value = "";
+  forgetDetailsLater(); // "Not now" lasts until the next sign-in (#455)
   await route();
 }
 
@@ -2118,11 +2121,19 @@ const ALREADY_ANSWERED = "This question has already been answered";
 const promptKey = (p) => `${state.baby.id}:${p.kind}:${p.gap_key}`;
 const promptPath = (p) => babyPath(`/sleep/prompt/${p.kind === "missing_night" ? "missing-night" : "forgot-sleep"}`);
 
+/** True when nothing may open over the screen now: Today isn't shown (another screen, the
+ *  invitation), a big-button tap is still being saved, or a sheet is open (a question, "Did
+ *  she fall asleep?", Add…). The rule for the questions about the log and for "Tell us about
+ *  {baby}" (#455): they wait for the next check. */
+function mainScreenBusy() {
+  return Boolean($("view-main").hidden || state.tap || document.querySelector("dialog[open]"));
+}
 /** Ask the question the server has for this baby, if any, on the main screen. Quiet on any
  *  failure (the question can wait for the next open), and never over another sheet or while
- *  a big-button tap is still being saved. */
+ *  a big-button tap is still being saved. With no question to ask, "Tell us about {baby}"
+ *  may come instead (checkDetailsPrompt, #455): never both in one check. */
 async function checkPrompt() {
-  const busyScreen = () => $("view-main").hidden || state.tap || document.querySelector("dialog[open]");
+  const busyScreen = mainScreenBusy;
   if (!isParent() || busyScreen()) return;
   const stale = startRequest("prompt"), changesBefore = state.logChanges;
   let res;
@@ -2132,7 +2143,8 @@ async function checkPrompt() {
   // edit): the server worked the question out before that, so it may no longer apply (#194).
   // Dropped without marking it shown: if it still applies, the next check asks it.
   if (stale() || state.logChanges !== changesBefore) return;
-  if (!p || busyScreen() || state.promptsShown.has(promptKey(p))) return;
+  if (busyScreen()) return;
+  if (!p || state.promptsShown.has(promptKey(p))) return checkDetailsPrompt();
   state.promptsShown.add(promptKey(p));
   state.prompt = p;
   if (p.kind === "review_auto_stop") openReview(p);
@@ -4306,6 +4318,12 @@ async function renderFamily() {
 /** Counts the openings of the sheet, so a save that answers late (slow connection) knows
  *  whether the sheet it came from is still the one shown (QA on #466). */
 let detailsOpening = 0;
+/** The sheet on screen: ``{ baby, ask, saved }``. ``ask``: it is the "Tell us about {baby}"
+ *  pop-up; ``saved``: its Save went through. Null when closed by a sign-out. */
+let detailsSheet = null;
+/** Babies this phone knows have saved details (saved_at set). Saved never goes back to "not
+ *  saved", so the pop-up's check doesn't ask the server about them again in this run. */
+const detailsKnownSaved = new Set();
 /** More's "Baby details": the five answers in their sheet, loaded fresh each time. Parents
  *  can change them and Save; an active consultant sees the same fields read-only (disabled),
  *  with Close instead of Cancel, no Save and no "don't write names" hint (that's for the
@@ -4319,35 +4337,112 @@ async function openDetails() {
   finally { busy(btn, false); }
   if (state.baby?.id !== babyId) return; // another baby was chosen meanwhile
   if ($("view-more").hidden) return; // another screen was opened while it loaded
+  if (d.saved_at) detailsKnownSaved.add(babyId);
+  showDetailsSheet(state.baby, d, { ask: false, parent: isParent() });
+}
+/** Opens the details sheet for ``baby`` (an entry of /api/me) with its answers ``d`` (GET
+ *  …/details). ``ask``: as the "Tell us about {baby}" pop-up, with a line saying the
+ *  questions are optional and where to change them later, and "Not now" instead of Cancel.
+ *  ``parent`` false: read-only, as an active consultant sees it. */
+function showDetailsSheet(baby, d, { ask, parent }) {
   detailsOpening += 1;
-  const f = $("details-form"), parent = isParent();
-  $("details-title").textContent = t("details.title", { baby: isolate(state.baby.name) });
+  detailsSheet = { baby, ask, saved: false };
+  const f = $("details-form");
+  $("details-title").textContent = t(ask ? "details.ask.title" : "details.title", { baby: isolate(baby.name) });
+  $("details-intro").hidden = !ask;
   $("details-fields").innerHTML = detailsFieldsHtml();
   fillDetailsForm(f, d);
   for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
-  f.querySelector(".hint").hidden = !parent;
+  $("details-fields").querySelector(".hint").hidden = !parent; // the note's "don't write names"
   f.querySelector("button[type=submit]").hidden = !parent;
-  $("details-cancel").textContent = t(parent ? "common.cancel" : "common.close");
+  $("details-cancel").textContent = t(ask ? "prompt.notNow" : parent ? "common.cancel" : "common.close");
   $("details-error").textContent = "";
   $("details-dialog").showModal();
 }
 async function onSaveDetails(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]"), opening = detailsOpening;
+  const sheet = detailsSheet;
   // Still the sheet this save came from? Not when it was closed (Cancel, back) or opened
   // again while the save was on its way: then it's neither closed nor written into.
   const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
   busy(btn, true); $("details-error").textContent = "";
   try {
-    await api(babyPath("/details"), { method: "PUT", body: detailsFromForm(f) });
+    // The sheet's own baby: the pop-up may ask about a baby other than the one on screen.
+    await api(`/api/babies/${sheet.baby.id}/details`, { method: "PUT", body: detailsFromForm(f) });
+    detailsKnownSaved.add(sheet.baby.id);
+    sheet.saved = true;
     if (sameSheet()) $("details-dialog").close();
     toast(t("details.saved"));
   } catch (e) {
     // The sheet stays open with what was typed; offline, say that a connection is needed.
     // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
-    if (sameSheet()) $("details-error").textContent = e.status === 0 ? t("details.err.offline") : e.message;
-    else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
+    if (sameSheet()) {
+      const err = $("details-error");
+      err.textContent = e.status === 0 ? t("details.err.offline") : e.message;
+      // The sheet is taller than a phone and its Save row is sticky: without the scroll the
+      // line sits behind Save (as on the Add sheet, showManualError, #411).
+      err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    } else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
   } finally { busy(btn, false); }
+}
+
+// ---------------- "Tell us about {baby}" (#455 slice 2) ----------------
+// Parents of a baby with no details saved (added before #455, by a consultant, or by an older
+// app) are asked the same five questions in the same sheet, when Today opens or the app comes
+// back to the front, after the questions about the log (checkPrompt) and under their rule
+// (mainScreenBusy). Save, even with every question blank, marks them saved on the server: no
+// parent is asked again. "Not now" (or the phone's back button) is kept on this phone for the
+// baby's sleep day (from 07:00, so not again at a night waking) and forgotten at the next
+// sign-in. With two babies, the one on screen first, then the next, each by name.
+/** The key that keeps a "Not now" on this phone: its value is the baby's sleep day. */
+const detailsLaterKey = (babyId) => `detailsLater:${babyId}`;
+
+/** The babies to ask about now, in order: ``current`` (the baby on screen) first, then the
+ *  person's other babies where they are a parent with access (``babies``: /api/me's). Left
+ *  out: babies known to be saved, and babies put off with "Not now" in their sleep day at
+ *  ``nowMs`` (``laterOf(babyId)``: the sleep day kept, or null). */
+function babiesToAskAbout(current, babies, laterOf, nowMs) {
+  const others = babies.filter((b) => b.id !== current.id && b.role === "parent" && b.has_access);
+  return [current, ...others].filter((b) => !detailsKnownSaved.has(b.id)
+    && laterOf(b.id) !== sleepDayOf(nowMs, b.timezone));
+}
+
+/** Opens "Tell us about {baby}" for the first baby in babiesToAskAbout's order whose details
+ *  the server says were never saved. Parents only (the baby on screen), online only (nothing
+ *  to save to otherwise), and never over a busy screen; quiet on any failure: it waits for the
+ *  next check. */
+async function checkDetailsPrompt() {
+  if (!isParent() || mainScreenBusy() || !navigator.onLine) return;
+  const stale = startRequest("detailsPrompt");
+  for (const baby of babiesToAskAbout(state.baby, state.me?.babies ?? [], (id) => store.get(detailsLaterKey(id)), Date.now())) {
+    let d;
+    try { d = await api(`/api/babies/${baby.id}/details`); } catch { return; }
+    if (stale()) return;
+    if (d.saved_at) { detailsKnownSaved.add(baby.id); continue; }
+    if (mainScreenBusy()) return;
+    showDetailsSheet(baby, d, { ask: true, parent: true });
+    return;
+  }
+}
+
+/** The details sheet closed. The pop-up closed without Save ("Not now", the back button) is
+ *  put off for the baby's sleep day on this phone; either way the next baby is asked about. */
+function onDetailsClosed() {
+  const sheet = detailsSheet;
+  detailsSheet = null;
+  if (!sheet?.ask || !state.me) return;
+  if (!sheet.saved) store.set(detailsLaterKey(sheet.baby.id), sleepDayOf(Date.now(), sheet.baby.timezone));
+  checkDetailsPrompt();
+}
+
+/** A new sign-in asks again about every baby put off with "Not now" (#455). The keys name no
+ *  person, so all of them go, whoever's they were. */
+function forgetDetailsLater() {
+  try {
+    const keys = Object.keys(localStorage).filter((k) => k.startsWith("detailsLater:"));
+    for (const k of keys) store.del(k);
+  } catch { /* private mode: nothing kept */ }
 }
 
 // ---------------- invite sheet ----------------
@@ -4678,12 +4773,13 @@ function forgetPerson(me) {
   // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
   try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
 }
-/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time") and the
- *  hidden invite card. On Log out for each of the person's babies, and on leaving a baby: once
+/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time"), the
+ *  hidden invite card and a "Not now" to "Tell us about {baby}" (#455). On Log out for each of the person's babies, and on leaving a baby: once
  *  left, the baby isn't in /api/me any more, so a later Log out wouldn't find these (#363). */
 function forgetBabyOnPhone(babyId) {
   store.del(`sleepTags:${babyId}`);
   store.del(`inviteCardDismissed:${babyId}`);
+  store.del(detailsLaterKey(babyId));
 }
 /** The Log out button, once confirmed: deletes this person's items from the phone (waiting
  *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
@@ -4752,6 +4848,7 @@ $("invite-decline").addEventListener("click", onDeclineInvite);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("more-details").addEventListener("click", openDetails);
 $("details-form").addEventListener("submit", onSaveDetails);
+$("details-dialog").addEventListener("close", onDetailsClosed);
 $("details-cancel").addEventListener("click", () => $("details-dialog").close());
 $("add-family-btn").addEventListener("click", openAddFamily);
 $("add-family-back").addEventListener("click", openClients);

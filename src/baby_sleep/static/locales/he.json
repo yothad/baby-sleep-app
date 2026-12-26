@@ -484,6 +484,8 @@
   "family.left": "עזבת את היומן של {baby}",
   "family.consultantRemoved": "היועץ/ת הוסר/ה",
   "details.title": "על {baby}",
+  "details.ask.title": "ספרו לנו על {baby}",
+  "details.ask.intro": "כמה שאלות, כולן לא חובה. אפשר לשנות את התשובות אחר כך ב„עוד” ← „פרטי התינוק/ת”.",
   "details.addLegend": "כמה שאלות, כולן לא חובה",
   "details.sex": "מין",
   "details.sex.girl": "בת",

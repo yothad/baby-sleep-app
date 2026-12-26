@@ -484,6 +484,8 @@
   "family.left": "You left {baby}'s log",
   "family.consultantRemoved": "Consultant removed",
   "details.title": "About {baby}",
+  "details.ask.title": "Tell us about {baby}",
+  "details.ask.intro": "A few questions, all optional. You can change the answers later in More → Baby details.",
   "details.addLegend": "A few questions, all optional",
   "details.sex": "Sex",
   "details.sex.girl": "Girl",

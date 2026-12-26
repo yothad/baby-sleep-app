@@ -134,6 +134,7 @@ const CODE = [
   topLevel("function", "forgetPhoneTaps"),
   topLevel("function", "forgetPerson"),
   topLevel("function", "forgetBabyOnPhone"),
+  constLine("detailsLaterKey"), // a "Not now" to "Tell us about {baby}" goes at Log out (#455)
   topLevel("function", "retryOffline"),
   topLevel("function", "onOnline"),
   "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline, tapQueue, droppedTaps };",
