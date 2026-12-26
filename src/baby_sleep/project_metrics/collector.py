@@ -47,9 +47,6 @@ class MetricsSource(Protocol):
     order, and one of them is ``day``. ``rows`` returns the rows for the days from
     ``first_day`` to ``last_day`` (UTC, both included), and raises if the source fails.
 
-    A source that also has ``read_stored(conn)`` is given the metrics database before its
-    ``rows``: it may take over what earlier runs found out (the tokens per task, #510).
-
     Five optional attributes, read with their defaults when a source doesn't have them
     (``source_scope``, ``source_window``, ``is_optional``, ``has_private_count``,
     ``replaced_window``):
@@ -266,8 +263,6 @@ class Collector:
         for source in self.sources:
             first_day, last_day = source_window(source, *recompute_window(today))
             try:
-                if read_stored := getattr(source, "read_stored", None):
-                    read_stored(self.conn)
                 rows = source.rows(first_day, last_day)
                 window = replaced_window(source, first_day, last_day, rows)
                 if window is not None:

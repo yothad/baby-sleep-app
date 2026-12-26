@@ -24,6 +24,8 @@ GITHUB_API = "https://api.github.com"
 DEFAULT_REPOSITORY = "yothad/baby-sleep-app"
 # GitHub's largest page: fewer requests, so the daily run stays well under its 3 minutes.
 PAGE_SIZE = 100
+# Not here (any more): never was, deleted, or moved to another repository.
+GONE = frozenset({404, 410, 301})
 # The labels that say what kind of task an issue is; of two, the first here counts.
 ISSUE_KINDS: tuple[Literal["bug", "feature", "analysis"], ...] = ("bug", "feature", "analysis")
 
@@ -74,6 +76,7 @@ class Label(_GitHubModel):
 class Issue(_GitHubModel):
     """An issue, or a PR: GitHub answers for both, and says which (``pull_request``)."""
 
+    number: int
     body: str | None = None
     labels: list[Label] = []
     pull_request: dict[str, Any] | None = None
@@ -128,13 +131,13 @@ class GitHubClient:
         )
 
     def _get(self, url: str, params: dict[str, Any] | None = None) -> httpx.Response | None:
-        """One GET; None when GitHub says 404 (a deleted issue, say)."""
+        """One GET; None when what it asks for is ``GONE`` (a deleted issue, say)."""
         path = httpx.URL(url).path
         try:
             response = self._http.get(url, params=params)
         except httpx.HTTPError as e:
             raise GitHubError(f"GET {path}: {type(e).__name__}") from e
-        if response.status_code == 404:
+        if response.status_code in GONE:
             return None
         if response.is_error:
             raise GitHubError(f"GET {path}: {response.status_code}")
@@ -153,7 +156,7 @@ class GitHubClient:
         while url:
             response = self._get(url, page_params)
             if response is None:
-                raise GitHubError(f"GET {path}: 404")
+                raise GitHubError(f"GET {path}: not found")
             items = response.json()
             if key is not None and isinstance(items, dict):
                 items = items.get(key)
@@ -205,6 +208,13 @@ class GitHubClient:
         path = "/actions/runs"
         pages = self._pages(path, {"created": day.isoformat()}, key="workflow_runs")
         return [_parse(WorkflowRun, run, path) for page in pages for run in page]
+
+    def issues(self, since: datetime) -> dict[int, Issue]:
+        """The issues and PRs changed at ``since`` or later, open or closed, by number."""
+        params = {"state": "all", "since": since.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        pages = self._pages("/issues", params)
+        found = [_parse(Issue, item, "/issues") for page in pages for item in page]
+        return {issue.number: issue for issue in found}
 
     def issue(self, number: int) -> Issue | None:
         """Issue or PR ``number``, or None if it doesn't exist (any more)."""

@@ -3,9 +3,9 @@
 Defined in plain words in ``docs/PROJECT_METRICS.md`` ("Tokens per task"). A **task** is a
 GitHub issue. Each period record on the records issue (#344) lists what every agent sent
 (``runs``: input and cache tokens, exact) and the number in the agent's label, an issue's or a
-PR's. A PR counts for the issue it closes. GitHub is asked once per number: what was linked to
-a task is stored, and read from the table in the next runs. What can't be linked is stored as
-such, never guessed, and asked for again while its day is recomputed.
+PR's. A PR counts for the issue it closes. What each number is, GitHub says anew in every run,
+for the days that are recomputed; older days keep what is stored. What can't be linked to one
+issue is stored as such, never guessed.
 
 Stored per day, session kind, number, role and model: a count of tokens, never a title.
 """
@@ -13,10 +13,9 @@ Stored per day, session kind, number, role and model: a count of tokens, never a
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime, time
 from typing import Annotated, Any, Literal
 
-import psycopg
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, TypeAdapter, ValidationError
 
 from baby_sleep.project_metrics.agent_tokens import (
@@ -32,7 +31,7 @@ from baby_sleep.project_metrics.agent_tokens import (
     utc_day,
 )
 from baby_sleep.project_metrics.code_changes import closed_issues
-from baby_sleep.project_metrics.github import GitHubClient
+from baby_sleep.project_metrics.github import GitHubClient, Issue
 
 # The kinds of task, or why the tokens belong to none:
 # - several or no numbers in the agent's label, or a PR that closes several issues;
@@ -139,19 +138,12 @@ class TaskTokensSource:
 
     def __init__(self, github: GitHubClient) -> None:
         self.github = github
-        self._links: dict[int, Link] = {NO_NUMBER: Link("no-single-task")}
-
-    def read_stored(self, conn: psycopg.Connection) -> None:
-        """Take over the links to a task that earlier runs stored, so each stays as it is and
-        GitHub isn't asked again."""
-        stored = conn.execute(
-            "SELECT DISTINCT ON (github_number) github_number, task_kind, task_number "
-            "FROM metrics.task_tokens WHERE task_number IS NOT NULL ORDER BY github_number, day"
-        )
-        self._links |= {number: Link(kind, task) for number, kind, task in stored.fetchall()}
+        self._issues: dict[int, Issue | None] | None = None
 
     def rows(self, first_day: date, last_day: date) -> list[TaskTokensRow]:
         """Rows for the days from ``first_day`` to ``last_day`` (today)."""
+        self._issues = None  # every run asks GitHub again
+        since = datetime.combine(first_day, time.min, tzinfo=UTC)
         records = []
         for body in counted_comments(self.github, (RECORDS_ISSUE,), first_day):
             try:
@@ -160,13 +152,17 @@ class TaskTokensSource:
                 continue
             if record.is_period and utc_day(record.until) <= last_day:
                 records.append(record)
-        return self._aggregate(r for r in counted_records(records) if r.day >= first_day)
+        counted = (r for r in counted_records(records) if first_day <= r.day <= last_day)
+        return self._aggregate(counted, since)
 
-    def _aggregate(self, records: Iterable[TaskRecord]) -> list[TaskTokensRow]:
+    def _aggregate(self, records: Iterable[TaskRecord], since: datetime) -> list[TaskTokensRow]:
         sums: dict[tuple[date, SessionKind, int, TaskKind, str, str], int] = defaultdict(int)
+        links: dict[int, Link] = {NO_NUMBER: Link("no-single-task")}
         for record in records:
             for (session, role, model, number, why), n in tokens_by_number(record).items():
-                kind = why or self._link(number).kind
+                if number not in links:
+                    links[number] = self._link(number, since)
+                kind = why or links[number].kind
                 key = (record.day, session, number, kind, label(role), model_label(model))
                 sums[key] += n
         return [
@@ -174,7 +170,7 @@ class TaskTokensSource:
                 day=day,
                 session_kind=session,
                 github_number=number,
-                task_number=self._links[number].task,
+                task_number=links[number].task,
                 task_kind=kind,
                 role=role,
                 model=model,
@@ -183,16 +179,10 @@ class TaskTokensSource:
             for (day, session, number, kind, role, model), n in sorted(sums.items())
         ]
 
-    def _link(self, number: int) -> Link:
-        """What ``number`` leads to; GitHub is asked once per number and run."""
-        if number not in self._links:
-            self._links[number] = self._ask(number)
-        return self._links[number]
-
-    def _ask(self, number: int) -> Link:
-        """GitHub's answer for an issue also says whether the number is a PR, so the label's
-        own words ("Review PR #490") aren't needed for it."""
-        found = self.github.issue(number)
+    def _link(self, number: int, since: datetime) -> Link:
+        """What ``number`` leads to. GitHub says whether it is a PR, so the label's own words
+        ("Review PR #490") aren't needed for it."""
+        found = self._issue(number, since)
         if found is None:
             return Link("not-linked")
         if not found.is_pull:
@@ -200,6 +190,16 @@ class TaskTokensSource:
         closed = closed_issues(found.body)
         if len(closed) > 1:
             return Link("no-single-task")
-        if not closed or (issue := self.github.issue(closed[0])) is None or issue.is_pull:
+        issue = self._issue(closed[0], since) if closed else None
+        if issue is None or issue.is_pull:
             return Link("not-linked")
-        return Link(issue.kind, closed[0])
+        return Link(issue.kind, issue.number)
+
+    def _issue(self, number: int, since: datetime) -> Issue | None:
+        """The issue or PR: from GitHub's list of what changed in the recomputed days (a few
+        requests for all of them), or asked for by itself, once, when it isn't in there."""
+        if self._issues is None:
+            self._issues = dict(self.github.issues(since))
+        if number not in self._issues:
+            self._issues[number] = self.github.issue(number)
+        return self._issues[number]

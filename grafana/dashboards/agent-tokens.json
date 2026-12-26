@@ -758,7 +758,7 @@
       "id": 31,
       "type": "table",
       "title": "Tasks per agent role, and average tokens per task",
-      "description": "How many different tasks (GitHub issues) each agent role worked on, and that role's tokens divided by those tasks. A task that went through four roles counts once for each of them, so this column doesn't add up to the number of tasks. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
+      "description": "How many different tasks (GitHub issues) each agent role worked on, and that role's tokens divided by those tasks. A task that went through four roles counts once for each of them, so this column doesn't add up to the number of tasks. The main session's own tokens aren't in it: see the table below. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
       "gridPos": {
         "h": 9,
         "w": 8,
@@ -818,7 +818,7 @@
       "id": 32,
       "type": "table",
       "title": "Average tokens per task, by model",
-      "description": "How many different tasks each model worked on, and that model's tokens divided by those tasks. Most tasks use more than one model and count for each. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
+      "description": "How many different tasks each model worked on, and that model's tokens divided by those tasks. Most tasks use more than one model and count for each. The main session's own tokens aren't in it: see the table below. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
       "gridPos": {
         "h": 9,
         "w": 8,
@@ -878,7 +878,7 @@
       "id": 33,
       "type": "table",
       "title": "Average tokens per task, by kind of task",
-      "description": "All agents' tokens on the tasks of a kind, divided by the number of those tasks. The kind is the issue's label: feature, bug or analysis; an issue without one is a chore. The kinds add up to all tasks. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
+      "description": "All agents' tokens on the tasks of a kind, divided by the number of those tasks. The kind is the issue's label: feature, bug or analysis; an issue without one is a chore. Each task has one kind, the newest one, so the kinds add up to all tasks. A label corrected later is followed for 35 days. The main session's own tokens aren't in it: see the table below. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
       "gridPos": {
         "h": 9,
         "w": 8,
@@ -899,7 +899,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT task_kind AS \"Kind of task\", count(DISTINCT task_number) AS \"Tasks\", round(sum(sent_tokens) / count(DISTINCT task_number))::bigint AS \"Average tokens per task\" FROM metrics.task_tokens WHERE task_number IS NOT NULL AND $__timeFilter(day) AND session_kind IN ($session_kind) GROUP BY 1 ORDER BY 2 DESC, 1"
+          "rawSql": "WITH counted AS (SELECT *, first_value(task_kind) OVER (PARTITION BY task_number ORDER BY day DESC) AS kind FROM metrics.task_tokens WHERE task_number IS NOT NULL AND $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT kind AS \"Kind of task\", count(DISTINCT task_number) AS \"Tasks\", round(sum(sent_tokens) / count(DISTINCT task_number))::bigint AS \"Average tokens per task\" FROM counted GROUP BY 1 ORDER BY 2 DESC, 1"
         }
       ],
       "options": {
@@ -998,7 +998,7 @@
       "id": 35,
       "type": "table",
       "title": "Tasks, with tokens per agent role",
-      "description": "One line per task, the largest first: its number on GitHub (click it to open the issue), its kind and the tokens of each agent role; empty means that role didn't work on it. A PR that closes no issue, or several, has a line of its own that says so, under the PR's number; it isn't counted as a task in the tables above. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
+      "description": "One line per task, the largest first: its number on GitHub (click it to open the issue), its kind and the tokens of each agent role; empty means that role didn't work on it. A PR that closes no issue, or several, has a line of its own that says so, under the PR's number; it isn't counted as a task in the tables above. The main session's own tokens aren't in it: see the table above. Tokens here are input and cache tokens, exact; output isn't in them (about 1% of all tokens), because the logs don't give it per agent. Only the days in the time range count, so a task that began before it has only a part.",
       "gridPos": {
         "h": 14,
         "w": 24,
@@ -1019,7 +1019,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(task_number, github_number) AS \"Number\", CASE task_kind WHEN 'no-single-task' THEN 'PR that closes several issues' WHEN 'not-linked' THEN 'not linked to an issue' ELSE task_kind END AS \"Kind of task\", sum(sent_tokens)::bigint AS \"All agents\", sum(sent_tokens) FILTER (WHERE role = 'spec')::bigint AS \"PRD (spec)\", sum(sent_tokens) FILTER (WHERE role = 'developer')::bigint AS \"Developer\", sum(sent_tokens) FILTER (WHERE role = 'reviewer')::bigint AS \"Reviewer\", sum(sent_tokens) FILTER (WHERE role = 'security-privacy')::bigint AS \"Security\", sum(sent_tokens) FILTER (WHERE role = 'qa')::bigint AS \"QA\", sum(sent_tokens) FILTER (WHERE role = 'analyst')::bigint AS \"Analyst\", sum(sent_tokens) FILTER (WHERE role = 'release')::bigint AS \"Release\", sum(sent_tokens) FILTER (WHERE role NOT IN ('spec', 'developer', 'reviewer', 'security-privacy', 'qa', 'analyst', 'release'))::bigint AS \"Other agents\" FROM metrics.task_tokens WHERE github_number > 0 AND $__timeFilter(day) AND session_kind IN ($session_kind) GROUP BY 1, 2 ORDER BY 3 DESC, 1"
+          "rawSql": "WITH counted AS (SELECT *, first_value(task_kind) OVER (PARTITION BY task_number ORDER BY day DESC) AS kind FROM metrics.task_tokens WHERE github_number > 0 AND $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT COALESCE(task_number, github_number) AS \"Number\", CASE task_kind WHEN 'no-single-task' THEN 'PR that closes several issues' WHEN 'not-linked' THEN 'not linked to an issue' ELSE kind END AS \"Kind of task\", sum(sent_tokens)::bigint AS \"All agents\", sum(sent_tokens) FILTER (WHERE role = 'spec')::bigint AS \"PRD (spec)\", sum(sent_tokens) FILTER (WHERE role = 'developer')::bigint AS \"Developer\", sum(sent_tokens) FILTER (WHERE role = 'reviewer')::bigint AS \"Reviewer\", sum(sent_tokens) FILTER (WHERE role = 'security-privacy')::bigint AS \"Security\", sum(sent_tokens) FILTER (WHERE role = 'qa')::bigint AS \"QA\", sum(sent_tokens) FILTER (WHERE role = 'analyst')::bigint AS \"Analyst\", sum(sent_tokens) FILTER (WHERE role = 'release')::bigint AS \"Release\", sum(sent_tokens) FILTER (WHERE role NOT IN ('spec', 'developer', 'reviewer', 'security-privacy', 'qa', 'analyst', 'release'))::bigint AS \"Other agents\" FROM counted GROUP BY 1, 2 ORDER BY 3 DESC, 1"
         }
       ],
       "options": {

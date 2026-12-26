@@ -58,7 +58,7 @@ COUNTED_AUTHORS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # GitHub's closing keywords followed by an issue number in the same repository
 # ("Closes #380", "fixes: #12"). https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue
 CLOSES_ISSUE = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#(\d+)\b", re.IGNORECASE
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#(\d{1,9})\b", re.IGNORECASE
 )
 # A link to a PRD file: "docs/prd/0002-....md", as a path or inside a GitHub URL.
 PRD_LINK = re.compile(r"docs/prd/[\w.-]+\.md")

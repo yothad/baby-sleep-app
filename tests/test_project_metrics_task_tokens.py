@@ -90,9 +90,13 @@ def links(rows: list[TaskTokensRow]) -> dict[int, tuple[int | None, str]]:
 
 
 def asked(github: FakeGitHub) -> list[int]:
-    """The numbers GitHub was asked about, one entry per request."""
+    """The numbers GitHub was asked about by themselves, one entry per request."""
     paths = [r.url.path.split("/") for r in github.requests]
     return [int(p[-1]) for p in paths if p[-2] == "issues"]
+
+
+def lists(github: FakeGitHub) -> int:
+    return sum(r.url.path.endswith("/issues") for r in github.requests)
 
 
 # ---------- which task ----------
@@ -187,32 +191,84 @@ def test_each_use_is_counted_once_and_only_by_people_of_the_repository() -> None
     assert [r.sent_tokens for r in rows if r.task_number] == [300]
 
 
-# ---------- few requests, and a link stays ----------
+def test_a_deleted_or_moved_issue_and_an_absurd_number_are_not_linked() -> None:
+    """None of them stops the source."""
+    github = github_with(comment(*(run("developer", n, 100) for n in (12, 13, 20, 21))))
+    github.gone = {11: 301, 12: 410, 13: 301}
+    github.prs[1].body = "Closes #" + "1" * 5000
+    rows = TaskTokensSource(github.client()).rows(FIRST, TODAY)
+    assert links(rows) == dict.fromkeys((12, 13, 20, 21), (None, "not-linked"))
+
+
+def test_an_issue_with_two_kinds_is_the_first_of_bug_feature_analysis() -> None:
+    github = github_with(comment(run("developer", 11, 100), run("developer", 12, 100)))
+    github.issue_labels = {11: ["feature", "bug"], 12: ["analysis", "feature"]}
+    rows = TaskTokensSource(github.client()).rows(FIRST, TODAY)
+    assert links(rows) == {11: (11, "bug"), 12: (12, "feature")}
+
+
+def test_records_from_outside_the_days_are_left_out() -> None:
+    """One began the day before the first day; one began after midnight in Israel, tomorrow's
+    date, and ended before midnight UTC."""
+    short = comment(run("qa", 11, 5), since="2027-01-12T22:30:00Z", until="2027-01-12T23:00:00Z")
+    body = comment(run("developer", 11, 100), day=3)
+    source = TaskTokensSource(github_with(body, short).client())
+    assert {str(r.day) for r in source.rows(date(2027, 1, 3), TODAY)} == {"2027-01-03"}
+    assert source.rows(date(2027, 1, 4), TODAY) == []
+
+
+# ---------- few requests, and one kind per task ----------
+
+
+def test_github_is_asked_for_one_list_and_only_for_what_is_not_in_it() -> None:
+    runs = [run(role, n, 100) for role in ("developer", "qa") for n in (11, 20, 21, 98)]
+    github = github_with(comment(*runs), comment(*runs, day=3))
+    github.page_size = 100
+    github.unlisted = {11}
+    source = TaskTokensSource(github.client())
+    assert links(source.rows(FIRST, TODAY))[20] == (11, "feature")
+    assert (lists(github), sorted(asked(github))) == (1, [11, 98])
+    # without a number in any record, nothing is asked
+    github = github_with(comment(run("qa", None, 50)))
+    TaskTokensSource(github.client()).rows(FIRST, TODAY)
+    assert (lists(github), asked(github)) == (0, [])
 
 
 @needs_postgres
-def test_github_is_asked_once_per_number_and_never_for_a_known_one(
+@pytest.mark.parametrize("numbers", [(13, 20), (20, 13)])
+def test_a_task_has_one_kind_when_its_label_is_corrected(
+    admin: psycopg.Connection, numbers: tuple[int, int]
+) -> None:
+    """Between the issue's own run and the run of the PR that closes it, in both orders.
+    Within the recomputed days every row follows; an older one keeps its kind, and the
+    dashboard uses the newest."""
+    github = github_with(comment(run("developer", numbers[0], 100)))
+    github.prs[0].body = "Closes #13"
+    source = TaskTokensSource(github.client())
+    Collector(admin, [source]).run(date(2027, 1, 2))
+    assert stored(admin) == {numbers[0]: (13, "chore")}
+    github.issue_labels[13] = ["bug"]
+    github.issue_comments[RECORDS_ISSUE].append(comment(run("qa", numbers[1], 300), day=9))
+
+    Collector(admin, [source]).run(date(2027, 1, 10))
+    assert stored(admin) == dict.fromkeys(numbers, (13, "bug"))
+
+    admin.execute("UPDATE metrics.task_tokens SET task_kind = 'chore' WHERE role = 'developer'")
+    found = results(admin)
+    assert found[33] == [("bug", 1, 400)]
+    assert [row[:3] for row in found[35]] == [(13, "bug", 400)]
+
+
+@needs_postgres
+def test_days_that_are_not_recomputed_any_more_keep_what_is_stored(
     admin: psycopg.Connection,
 ) -> None:
-    runs = [run(role, n, 100) for role in ("developer", "qa") for n in (11, 20, 21)]
-    github = github_with(comment(*runs), comment(*runs, day=3))
+    github = github_with(comment(run("developer", 11, 100)))
     source = TaskTokensSource(github.client())
     Collector(admin, [source]).run(TODAY)
-    assert sorted(asked(github)) == [11, 11, 20, 21]  # 11 also as the issue that 20 closes
-
-    # the next day: only what had no task yet is asked for, and what had one keeps it
-    github.requests.clear()
     github.issue_labels[11] = ["bug"]
-    github.prs[0].body = "Closes #12"
-    github.prs[1].body = "Closes #12"
-    before = stored(admin)
-    Collector(admin, [TaskTokensSource(github.client())]).run(TODAY)
-    assert sorted(asked(github)) == [12, 21]
-    after = stored(admin)
-    assert {k: v for k, v in after.items() if k != 21} == {
-        k: v for k, v in before.items() if k != 21
-    } == {11: (11, "feature"), 20: (11, "feature")}  # fmt: skip
-    assert (before[21], after[21]) == ((None, "not-linked"), (12, "bug"))
+    Collector(admin, [source]).run(date(2027, 3, 1))
+    assert stored(admin) == {11: (11, "feature")}
 
 
 def stored(conn: psycopg.Connection) -> dict[int, tuple[int | None, str]]:
@@ -348,6 +404,9 @@ def test_without_records_the_panels_are_empty_and_say_when_history_starts(
     apply_schema(admin)
     assert set(map(len, results(admin).values())) == {0}
     board = json.loads((DASHBOARDS_DIR / "agent-tokens.json").read_text())
+    # the averages say that the largest part of the tokens isn't in them
+    for number in (31, 32, 33, 35):
+        assert "The main session's own tokens aren't in it" in panels()[number]["description"]
     title = next(p["title"] for p in board["panels"] if p["id"] == 30)
     assert START in title
     for number in (31, 32, 33, 34):
