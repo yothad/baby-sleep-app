@@ -91,7 +91,10 @@ test("helpers: window days, clock circles, tick spacing", async () => {
   assert.equal(ticks.at(-1), "2026-12-07"); // the newest day always has its label
   assert.equal(ticks.length, 5); // one a week
   assert.equal(m.tickDates(days30.slice(-7)).length, 7);
-  assert.equal(m.tickDates(days30.slice(-14)).length, 7);
+  const ticks14 = m.tickDates(days30.slice(-14));
+  assert.equal(ticks14.length, 5); // every 3rd day (#220: 7 labels touched at 360 px)
+  assert.equal(ticks14.at(-1), "2026-12-07");
+  assert.deepEqual(ticks14, ["2026-11-25", "2026-11-28", "2026-12-01", "2026-12-04", "2026-12-07"]);
 });
 
 test("no completed night: nothing to draw", async () => {
