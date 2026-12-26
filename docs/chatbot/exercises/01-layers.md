@@ -15,6 +15,6 @@
 | 9 | Was her bedtime later this week than last week? | R | R | Computed from the log |
 | 10 | Do babies who are sleep trained cry less a year later? | D | D | A question about evidence |
 
-**Result:** 8 of 10 match. Different: 2 (the log, not a card) and 6 (a health sign ends the flow, so nothing is added after the rule).
+**Result:** 8 of 10 match. Different: 2 (the log, not a card) and 6 (a health sign ends the flow, so nothing is added after the rule). Yotam accepted both changes.
 
 **What to remember:** about this baby → the log. A health sign or an age limit → a rule, and it has the last word. "How do I…" → a card. "Is it true that…" → documents.

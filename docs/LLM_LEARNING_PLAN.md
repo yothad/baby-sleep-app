@@ -148,8 +148,8 @@ To make 200: collect real parent questions (forums, app reviews, later your chat
 | Age bands and method cards | `planning/data/age_bands.json`, `methods.json` | Built, needs consultant review | For a baby born at 32 weeks, now 7 months old, find the corrected age, band and allowed methods |
 | Contracts | `planning/contracts.py` | Built, tested | Write a `SleepPlan` JSON by hand, then break it 5 ways and read each validation error |
 | Rules | `planning/rules.py` | Built, tested | Predict `shortlist()` for 3 intakes, then run them and explain any surprise |
-| Plan-building flow | `docs/PLAN_FLOW.md`, Module 11 lesson | Drafted, yours to edit | Put `docs/PLAN_FLOW.md` in your own words, one paragraph per step |
-| Knowledge cards | `knowledge/cards/` | 3 drafted, yours to review | Edit the 3 cards (early waking, short naps, feeding to sleep) until they are yours, then fill `reviewed_by` |
+| Plan-building flow | `docs/PLAN_FLOW.md`, Module 11 lesson | Written and read | Done: read `docs/PLAN_FLOW.md`, one paragraph per step |
+| Knowledge cards | `knowledge/cards/` | 3 written and signed | Done: early waking, short naps, feeding to sleep |
 
 **Learn:** [Creative Commons licences](https://creativecommons.org/licenses/), the [Europe PMC REST API](https://europepmc.org/RestfulWebService) page, and the [Pydantic docs](https://docs.pydantic.dev/) on validators and discriminated unions.
 
@@ -980,9 +980,9 @@ Launching means every safety and quality target is met, not just that the code r
 
 ## Status on 26 Dec 2026
 
-No module meets its "done when" yet: chatbot v1 is live and covers parts of modules 2, 3, 6, 8 and 13, and nothing in RAG, FAQ, cache, Hebrew or plans is wired into the chat. Checked against the `dev` branch at commit `52dda90`.
+Module 1 is done; no other module meets its "done when" yet. Chatbot v1 is live and covers parts of modules 2, 3, 6, 8 and 13, and nothing in RAG, FAQ, cache, Hebrew or plans is wired into the chat. Checked against the `dev` branch at commit `52dda90`.
 
-**Your next step:** Module 1. Read [PLAN_FLOW.md](PLAN_FLOW.md) and the three cards in `knowledge/cards/`, change what isn't how you would say it, and put your name and the date in each card's `reviewed_by` ([decision 0024](decisions/0024-yotam-reviews-the-chatbot-content.md)).
+**Your next step:** Module 2, one gate for every outside call that removes names and dates ([PRD 02](chatbot/prd/02-llm-client-redaction.md)).
 
 **Changed since 23 Dec** (on `dev` and staging; on the live app with release v0.6.0, and tested only with a fake LLM so far):
 
@@ -996,7 +996,7 @@ On the roadmap the chatbot is Milestone 2 ("Next"); Milestone 1, family and frie
 
 | Module | Status | What exists | What is missing for "done when" |
 | --- | --- | --- | --- |
-| M1 RAG assets | Built, your review left | Contracts, rules, age bands, 11 method cards, corpus design, `docs/PLAN_FLOW.md`, 3 knowledge cards (early waking, short naps, feeding to sleep) with an empty `reviewed_by` | You read and edit the flow and the cards, and sign the cards; a test that rejects an incomplete card; 10 questions sorted into layers |
+| M1 RAG assets | **Done, 26 Dec 2026** | Contracts, rules, age bands, 11 method cards, corpus design, `docs/PLAN_FLOW.md`; 3 knowledge cards signed by Yotam, with a test that rejects an incomplete card; [10 questions sorted into layers](chatbot/exercises/01-layers.md), 8 right the first time | Nothing. Not a professional review: cards keep the label "not professionally reviewed" |
 | M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log; the chat sends no name or birth date (`chat/redact.py`) | One gate for every outside call (today only the chat has it); other names and dates in free text; the `Intake` test |
 | M3 Evaluation harness | Partly | `chat_eval.py` and `chateval/` with 6 suites, tested in CI without API calls; 590 safety messages checked on every CI run | `tests/eval` in CI for the other suites; a new set as one YAML file; LangSmith on synthetic runs |
 | M4 Embeddings, vector store | Baseline only | Hashing and Hugging Face embedders, in-memory store (`rag/`) | BGE-M3 local and Cloudflare same-model test; `kb.corpus_chunks` migration |
@@ -1027,7 +1027,7 @@ Tick these off as you go. Each line is one module's "done when".
 
 **Phase 1: Foundations**
 
-- [ ] **M1** Every RAG asset understood; `PLAN_FLOW.md` and 3 cards written
+- [x] **M1** Every RAG asset understood; `PLAN_FLOW.md` and 3 cards written
 - [ ] **M2** `LLMClient`, redaction and `llm_calls` log; a fake message returns a valid `Intake` with no name or birth date sent
 - [ ] **M3** Eval harness in CI; safety set written (expected to fail)
 - [ ] **M4** BGE-M3 local + Cloudflare same-model test; `kb.corpus_chunks` migration
