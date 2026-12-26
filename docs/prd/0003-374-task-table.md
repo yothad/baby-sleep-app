@@ -18,7 +18,7 @@ Yotam runs the project from the GitHub Issues list and `docs/BACKLOG.md`. Neithe
 Each line becomes a browser test in which the page talks to a **simulated GitHub** (fixed issues, milestones and tags), never the real one. They follow Yotam's answers in "Questions and answers"; (Q*n*) marks the lines an answer decided.
 
 **The table**
-- **Given** open issues, closed issues and pull requests, **when** the page opens with no token, **then** there is one row per issue and none per pull request, with the columns #, Task, Type, Milestone, Priority, This dev cycle, This release, Status, Created; the task name links to the issue on GitHub; the dropdowns are disabled; and no request carries a token.
+- **Given** open issues, closed issues and pull requests, **when** the page opens with no token, **then** there is one row per issue and none per pull request, with the columns #, Task, Type, Milestone, Priority, This dev cycle, This release, Status, Created, Closed; the task name links to the issue on GitHub; the dropdowns are disabled; and no request carries a token.
 - **Given** more than 100 open issues, **then** all of them are shown.
 - **Given** a milestone titled "Milestone 1: our family and a few friends", **then** it is shown as "1: our family and a few friends" in the row and in the filter; a title in another form gets GitHub's milestone number in front.
 - **Given** an issue with the label `ui`, or a title that starts with "ui: …" or "ui(x): …", **then** its type is ui (the label wins over `bug` and `feature`). **Given** an issue with the label `bug` (or `feature`), **then** its type is bug (feature). **Given** none of these, **then** the type comes from the title: "docs: …" docs, "refactor(x): …" refactor, "test: …" test, "ci: …" ci, "chore: …" chore, a title that starts with "Analysis" analysis, anything else chore; a leading "[S3] " is ignored. (Q6)
@@ -32,8 +32,8 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 
 **This release** (calculated) (Q1)
 - **Given** an issue closed as completed after the newest `vX.Y.Z` tag, **then** it is in the table with Status "Done" and This release **Yes**. **Given** an open issue, **then** **No**.
-- **Given** an issue closed before that tag, or closed as "not planned", **then** it is not in the table.
-- **Given** no `vX.Y.Z` tag, **then** only open issues are shown and every row says **No**.
+- **Given** an issue closed before that tag, **then** it is in the table as "Done", with This release **No**. **Given** one closed as "not planned" or as a duplicate, **then** its Status is "Not done" and This release **No**. Closed issues come after the open ones, the latest first, with the day in the Closed column, and can be filtered by Status and by Closed.
+- **Given** no `vX.Y.Z` tag, **then** every row says This release **No**.
 
 **Filters and order**
 - **Given** the table, **then** there is a filter under every column header: a search box under Task (it also matches "#374" and label names) and a list with "All" under each of the others.
@@ -57,7 +57,7 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 ## Not in this feature
 - Creating, closing, renaming or commenting on issues; changing the type or other labels (`bug`, `backlog`, `needs-decision`, …). Those stay on GitHub.
 - Pull requests, and the order of tasks inside a priority (`docs/BACKLOG.md`, "Do first"): the page neither reads nor changes them. So "This dev cycle: Yes" means "the agents **may** build it next", not "they will": the queue's order, a dependency that isn't merged, and the limit of 2 PRs waiting for Yotam also decide.
-- Tasks closed before the last release, and Track B's learning-plan modules.
+- Track B's learning-plan modules.
 - A sign-in, a server, a database, charts, saved views, more than one repository.
 - Any change to the agents' rules: the agents keep reading labels and milestones, as today.
 
@@ -66,7 +66,7 @@ One screen. **This is a desktop tool in English only**: the rules "English and H
 
 - Top line: "Tasks", the summary ("Showing 7 of 112 tasks · 41 open · current milestone 1: our family and a few friends · 9 planned for this dev cycle · 12 finished since v0.3.0"), "View only" / "Editing on", and the buttons "GitHub token…", "Clear filters", "Reload".
 - A fold-out "What the two yes/no columns mean" with the rules in two sentences each.
-- The table: the nine columns, a filter under each header, Yes / No as coloured pills, the reason for a No under the pill.
+- The table: the ten columns, a filter under each header, Yes / No as coloured pills, the reason for a No under the pill.
 - The token window: what the token is for, a link to GitHub's page for making one (fine-grained, this repository only, "Issues: Read and write"), "Save", "Cancel", "Forget token".
 
 ## Data and privacy
@@ -99,6 +99,7 @@ None.
 - No issue ends up with two priority labels or a milestone Yotam didn't choose.
 
 ## Change log
+- 26 Dec 2026: every closed task is in the table, with a Closed column and filter (Yotam); before, only those finished since the last release were.
 - 26 Dec 2026: an Overview tab: open tasks by priority and by type, and PRDs, per milestone (Yotam).
 - 20 Dec 2026: draft, from Yotam's request and the first version on `claude/task-board`.
 - 20 Dec 2026: Yotam's answers: calculated columns; a local file; a priority plus a milestone marks a task as triaged (no separate step); Milestone 1; English, desktop first; a `ui` type added.
