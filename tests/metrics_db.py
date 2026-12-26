@@ -246,3 +246,12 @@ def readers_fixture(
         yield names
     finally:
         drop_readers(admin, names)
+
+
+def dashboard_panels(board: dict[str, Any]) -> list[dict[str, Any]]:
+    """A dashboard's panels in order, those inside a closed row included (a row itself reads
+    nothing, so it is left out)."""
+    found: list[dict[str, Any]] = []
+    for panel in board["panels"]:
+        found += panel["panels"] if panel["type"] == "row" else [panel]
+    return found
