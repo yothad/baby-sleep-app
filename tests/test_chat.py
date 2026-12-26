@@ -17,7 +17,7 @@ from baby_sleep.chat.redact import hide_name
 from baby_sleep.chat.safety import check_emergency, load_safety, rules_for
 from baby_sleep.chat.templates import TemplateError, load_template, render
 from baby_sleep.config import get_settings
-from baby_sleep.llm.provider import Message
+from baby_sleep.llm.provider import LLMError, Message
 from baby_sleep.models import Baby, ChatMessage, ChatTrace, LLMCall, SleepDailyStats
 
 # ---------------- safety ----------------
@@ -107,9 +107,94 @@ def test_alarm_kinds(text: str, age_months: float | None, kind: str | None) -> N
         assert m is not None and (m.level, m.kind) == ("strong", kind)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "we thought she recovered but she is turning blue",
+        "the fever is better now but she is floppy and will not wake up",
+        "his cold was all better, now he is not breathing",
+        "worried that he is not breathing",
+        "I am scared that she has stopped breathing",
+        "used to sleep fine, tonight he is limp and unresponsive",
+        "she was fine now her lips are blue",
+        "she had a cold months ago but Noa is turning blue",
+        "he choked years ago and today my son is having a seizure",
+    ],
+)
+def test_past_wording_with_a_danger_now_is_strong(text: str) -> None:  # #473
+    m = check_emergency(text, load_safety())
+    assert m is not None and (m.level, m.kind) == ("strong", "emergency")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "she had a seizure last year but she is fine now",
+        "he stopped breathing once as a newborn, now he wakes every hour",
+        "my friend's baby stopped breathing, but he was ok",
+        "she turned blue months ago but she was fine after",
+        "what if he is not breathing and I am asleep",
+        "worried that he is going to stop breathing if he rolls over",
+        "scared that she will stop breathing at night",
+        "he used to have seizures, today he is at nursery and naps badly",
+        "she choked on something last month, now she refuses her bottle at 2am",
+    ],
+)
+def test_past_or_what_if_stays_weak(text: str) -> None:
+    m = check_emergency(text, load_safety())
+    assert m is not None and m.level == "weak"
+
+
+WEAK = "my friend's baby stopped breathing last year, how do I keep the cot safe?"
+
+
+def test_possible_emergency_over_the_limit_gets_the_fixed_reply(
+    client, world, chat, monkeypatch
+) -> None:
+    fake = chat()
+    monkeypatch.setattr(get_settings(), "chat_messages_per_day", 0)
+    url = f"/api/babies/{world.baby_id}/chat"
+    r = client.post(url, headers=world.mom, json={"message": WEAK})
+    assert r.status_code == 200 and "101" in r.json()["answer"]["content"]
+    assert r.json()["answer"]["kind"] == "emergency" and fake.calls == []
+    assert client.post(url, headers=world.mom, json={"message": "b"}).status_code == 429
+
+
+def test_possible_emergency_gets_the_fixed_reply_when_there_is_no_answer(
+    client, world, chat, monkeypatch
+) -> None:
+    url = f"/api/babies/{world.baby_id}/chat"
+    # The answer fails the numbers check twice.
+    fake = chat("She wakes at 4:12.\n<summary>Wakes 4:12.</summary>", now=MIDDAY)
+    a = client.post(url, headers=world.mom, json={"message": WEAK}).json()["answer"]
+    assert a["kind"] == "emergency" and "101" in a["content"] and len(fake.calls) == 2
+
+    # Every provider fails.
+    def down(*args: object, **kwargs: object) -> None:
+        raise LLMError("down")
+
+    monkeypatch.setattr("baby_sleep.chat.pipeline.complete", down)
+    a = client.post(url, headers=world.mom, json={"message": WEAK}).json()["answer"]
+    assert a["kind"] == "emergency" and "101" in a["content"]
+    a = client.post(url, headers=world.mom, json={"message": "hi"}).json()["answer"]
+    assert a["kind"] == "fallback"
+
+
+def test_possible_emergency_still_gets_a_normal_answer(client, world, chat) -> None:
+    chat("Keep the cot empty.\n<summary>Empty cot.</summary>")
+    url = f"/api/babies/{world.baby_id}/chat"
+    a = client.post(url, headers=world.mom, json={"message": WEAK}).json()["answer"]
+    assert a["kind"] == "answer" and "101" in a["content"] and "Keep the cot" in a["content"]
+
+
 def test_longest_message_is_checked_quickly() -> None:
     start = time.perf_counter()
-    for text in ("she was " * 250, "not a " * 330, "her skin is very " * 117):
+    for text in (
+        "fine now but he is " * 105,
+        "she was " * 250,
+        "not a " * 330,
+        "her skin is very " * 117,
+    ):
         check_emergency(text[:2000], load_safety())
     assert time.perf_counter() - start < 3
 
