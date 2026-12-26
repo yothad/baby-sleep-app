@@ -4357,7 +4357,16 @@ function showDetailsSheet(baby, d, { ask, parent }) {
   f.querySelector("button[type=submit]").hidden = !parent;
   $("details-cancel").textContent = t(ask ? "prompt.notNow" : parent ? "common.cancel" : "common.close");
   $("details-error").textContent = "";
-  $("details-dialog").showModal();
+  // Already open: the pop-up turning into More's sheet (answeredMeanwhile).
+  if (!$("details-dialog").open) $("details-dialog").showModal();
+}
+/** Shows ``text`` in the details sheet's error line. The sheet is taller than a phone and its
+ *  Save row is sticky: without the scroll the line sits behind Save (as on the Add sheet,
+ *  showManualError, #411; #485). */
+function showDetailsError(text) {
+  const err = $("details-error");
+  err.textContent = text;
+  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
 }
 async function onSaveDetails(ev) {
   ev.preventDefault();
@@ -4368,6 +4377,8 @@ async function onSaveDetails(ev) {
   const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
   busy(btn, true); $("details-error").textContent = "";
   try {
+    // A pop-up left open while the other parent answered: their answers are kept (QA on #486).
+    if (sheet.ask && await answeredMeanwhile(sheet)) return;
     // The sheet's own baby: the pop-up may ask about a baby other than the one on screen.
     await api(`/api/babies/${sheet.baby.id}/details`, { method: "PUT", body: detailsFromForm(f) });
     detailsKnownSaved.add(sheet.baby.id);
@@ -4377,13 +4388,8 @@ async function onSaveDetails(ev) {
   } catch (e) {
     // The sheet stays open with what was typed; offline, say that a connection is needed.
     // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
-    if (sameSheet()) {
-      const err = $("details-error");
-      err.textContent = e.status === 0 ? t("details.err.offline") : e.message;
-      // The sheet is taller than a phone and its Save row is sticky: without the scroll the
-      // line sits behind Save (as on the Add sheet, showManualError, #411).
-      err.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    } else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
+    if (sameSheet()) showDetailsError(e.status === 0 ? t("details.err.offline") : e.message);
+    else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
   } finally { busy(btn, false); }
 }
 
@@ -4414,16 +4420,38 @@ function babiesToAskAbout(current, babies, laterOf, nowMs) {
  *  next check. */
 async function checkDetailsPrompt() {
   if (!isParent() || mainScreenBusy() || !navigator.onLine) return;
-  const stale = startRequest("detailsPrompt");
-  for (const baby of babiesToAskAbout(state.baby, state.me?.babies ?? [], (id) => store.get(detailsLaterKey(id)), Date.now())) {
+  const stale = startRequest("detailsPrompt"), me = state.me, changesBefore = state.logChanges;
+  for (const baby of babiesToAskAbout(state.baby, me?.babies ?? [], (id) => store.get(detailsLaterKey(id)), Date.now())) {
     let d;
     try { d = await api(`/api/babies/${baby.id}/details`); } catch { return; }
-    if (stale()) return;
+    // Dropped when, meanwhile, another baby was chosen, another person signed in on this
+    // phone (the answer is about the first person's baby; security on #486), or a tap or an
+    // edit was saved (the pop-up would cover its result, as the log questions, QA on #486).
+    if (stale() || state.me !== me || state.logChanges !== changesBefore) return;
     if (d.saved_at) { detailsKnownSaved.add(baby.id); continue; }
     if (mainScreenBusy()) return;
     showDetailsSheet(baby, d, { ask: true, parent: true });
     return;
   }
+}
+
+/** The pop-up ``sheet`` (still blank to this person) may have been answered meanwhile on
+ *  another phone, by the other parent (QA on #486). Asks the server again: when saved, the
+ *  sheet becomes More's "Baby details" with the saved answers and a line saying so, so a Save
+ *  never blanks someone else's answers, and closing it puts nothing off. Returns true when
+ *  saved. A failed check returns false: the Save goes on (it fails too, offline) or the next
+ *  return to the app checks again. At Save and when the app comes back to the front. */
+async function answeredMeanwhile(sheet) {
+  let d;
+  try { d = await api(`/api/babies/${sheet.baby.id}/details`); } catch { return false; }
+  if (!d.saved_at) return false;
+  detailsKnownSaved.add(sheet.baby.id);
+  // Still this sheet? A sign-out closes it and clears detailsSheet: then nothing is shown.
+  if (detailsSheet === sheet && $("details-dialog").open) {
+    showDetailsSheet(sheet.baby, d, { ask: false, parent: true });
+    showDetailsError(t("details.ask.alreadySaved"));
+  }
+  return true;
 }
 
 /** The details sheet closed. The pop-up closed without Save ("Not now", the back button) is
@@ -4817,6 +4845,7 @@ async function onResume() {
   try { if (!(await token())) return; } // signed out: the SIGNED_OUT handler shows log-in
   catch { /* temporary: keep going, the request below reports it */ }
   if (!state.baby) return;
+  if (detailsSheet?.ask) answeredMeanwhile(detailsSheet); // answered on another phone? (#486)
   if (!$("view-main").hidden) { await refreshStatus(); refreshUnread(); checkPrompt(); }
   else if (!$("view-log").hidden && !$("sleep-dialog").open) openLog({ keepRange: true });
 }

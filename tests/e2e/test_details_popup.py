@@ -281,7 +281,104 @@ def test_offline_it_does_not_open_and_save_keeps_what_was_typed(app: App) -> Non
     page.context.set_offline(True)
     page.click(f"{SHEET} [type=submit]")
     expect(page.locator("#details-error")).to_have_text(en("details.err.offline"))
-    page.wait_for_function(ERROR_ON_SCREEN_JS, timeout=3000)  # not behind the Save row
     expect(page.locator(SHEET)).to_be_visible()
     expect(page.locator("#details-form textarea[name=note]")).to_have_value("Typed while offline")
     assert _saved_at(family) is None
+
+
+@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("sheet", ["more", "pop-up"])
+def test_a_failed_save_shows_its_message_above_save_on_a_small_phone(
+    app: App, sheet: str, lang: str
+) -> None:
+    """#485: at 360 x 640 the sheet is taller than the screen and its Save row is sticky;
+    a failed Save scrolls its message into view, above the row, on More's "Baby details"
+    and on the pop-up, in English and Hebrew."""
+    family = app.new_family("Lior", details_saved=sheet == "more")
+    page = app.open(family.parent, height=640, lang=lang)
+    if sheet == "more":
+        _settled(page)
+        page.click("#tab-more")
+        page.click("#more-details")
+    expect(page.locator(SHEET)).to_be_visible()
+    page.select_option("#details-form select[name=sex]", "girl")
+    page.context.set_offline(True)
+    page.click(f"{SHEET} [type=submit]")
+    expect(page.locator("#details-error")).to_have_text(_t(lang, "details.err.offline"))
+    page.wait_for_function(ERROR_ON_SCREEN_JS, timeout=3000)  # not behind the Save row
+
+
+# QA on #486 (S3): parent A leaves the blank pop-up open, parent B answers on their phone.
+B_ANSWERS = {"sex": "girl", "milk": "formula", "feeding": "bottle", "solids": True, "note": "B's"}
+
+
+def _answered_by_the_other_parent(app: App) -> tuple[Family, Page]:
+    """A's phone with the blank pop-up open, after B saved all five answers on theirs."""
+    family = app.new_family("Lior", details_saved=False)
+    partner = app.auth.add(new_person("partner"))
+    partner_api = app.join(family, partner, "parent")
+    page = app.open(family.parent)
+    expect(page.locator(SHEET)).to_be_visible()
+    page.wait_for_load_state("networkidle")
+    saved = partner_api.client.put(f"/api/babies/{family.baby_id}/details", json=B_ANSWERS)
+    saved.raise_for_status()
+    return family, page
+
+
+def _shows_the_saved_answers(page: Page) -> None:
+    """The sheet became More's "Baby details" with B's answers, and says why."""
+    expect(page.locator(SHEET)).to_be_visible()
+    expect(page.locator("#details-error")).to_have_text(en("details.ask.alreadySaved"))
+    expect(page.locator("#details-title")).to_have_text(
+        en("details.title", baby="\u2068Lior\u2069")
+    )
+    expect(page.locator("#details-intro")).to_be_hidden()
+    expect(page.locator("#details-cancel")).to_have_text(en("common.cancel"))
+    expect(page.locator("#details-form select[name=milk]")).to_have_value("formula")
+    expect(page.locator("#details-form textarea[name=note]")).to_have_value("B's")
+
+
+def _kept(family: Family) -> None:
+    got = family.api.get(f"/api/babies/{family.baby_id}/details")
+    assert {k: got[k] for k in B_ANSWERS} == B_ANSWERS
+
+
+def test_save_on_a_pop_up_answered_meanwhile_keeps_the_other_parents_answers(app: App) -> None:
+    family, page = _answered_by_the_other_parent(app)
+    page.click(f"{SHEET} [type=submit]")  # A's blank form
+    _shows_the_saved_answers(page)
+    _kept(family)
+    page.click("#details-cancel")  # closing it now puts nothing off
+    expect(page.locator(SHEET)).to_be_hidden()
+    assert page.evaluate(f"localStorage.getItem('detailsLater:{family.baby_id}')") is None
+
+
+def test_coming_back_to_a_pop_up_answered_meanwhile_shows_the_saved_answers(app: App) -> None:
+    family, page = _answered_by_the_other_parent(app)
+    _come_back(page)
+    _shows_the_saved_answers(page)
+    page.click(f"{SHEET} [type=submit]")  # saving B's answers again changes nothing
+    expect(page.locator(SHEET)).to_be_hidden()
+    _kept(family)
+
+
+def test_a_sign_out_with_the_pop_up_open_puts_nothing_off_and_leaves_nothing(app: App) -> None:
+    """Security on #486: a forced sign-out while "Tell us about {baby}" is open keeps no
+    "Not now", and the next person on the phone sees neither the sheet nor what was typed."""
+    family = app.new_family("Lior", details_saved=False)
+    page = app.open(family.parent)
+    expect(page.locator(SHEET)).to_be_visible()
+    page.fill("#details-form textarea[name=note]", "Typed before the sign-out")
+    page.evaluate("window.__e2eForceSignOut()")  # Supabase refused the session
+    expect(page.locator("#view-auth")).to_be_visible()
+    expect(page.locator(SHEET)).to_be_hidden()
+    assert page.evaluate(f"localStorage.getItem('detailsLater:{family.baby_id}')") is None
+
+    other = app.new_family("Maya")  # details saved: not asked
+    _sign_in(page, other.parent)
+    _settled(page)
+    expect(page.locator(SHEET)).to_be_hidden()
+    page.click("#tab-more")
+    page.click("#more-details")
+    expect(page.locator("#details-title")).to_contain_text("Maya")
+    expect(page.locator("#details-form textarea[name=note]")).to_have_value("")

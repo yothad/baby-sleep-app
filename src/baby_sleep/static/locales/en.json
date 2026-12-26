@@ -486,6 +486,7 @@
   "details.title": "About {baby}",
   "details.ask.title": "Tell us about {baby}",
   "details.ask.intro": "A few questions, all optional. You can change the answers later in More → Baby details.",
+  "details.ask.alreadySaved": "These were answered meanwhile, on another phone. Here are the saved answers: change them and Save, or Cancel.",
   "details.addLegend": "A few questions, all optional",
   "details.sex": "Sex",
   "details.sex.girl": "Girl",

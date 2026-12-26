@@ -135,6 +135,7 @@ const CODE = [
   topLevel("function", "forgetPerson"),
   topLevel("function", "forgetBabyOnPhone"),
   constLine("detailsLaterKey"), // a "Not now" to "Tell us about {baby}" goes at Log out (#455)
+  "let detailsSheet = null;", // onResume re-checks an open "Tell us about {baby}" (#486): none here
   topLevel("function", "retryOffline"),
   topLevel("function", "onOnline"),
   "globalThis.app = { state, screens, views, offline, ApiError, newSupabaseClient, token, apiFetch, api, isTemporary, onAuthChange, route, onResume, logOut, refreshFailure, retryOffline, onOnline, tapQueue, droppedTaps };",
@@ -394,10 +395,12 @@ test("Log out offline with 2 taps waiting: they're deleted, the other parent's s
 });
 
 /** u1's other items on the phone (#363): the invite they opened, the last baby chosen, and for
- *  their baby b1 the last sleep tags and the hidden invite card; the same two for b9, a baby u1
+ *  their baby b1 the last sleep tags, the hidden invite card and a "Not now" to "Tell us about
+ *  {baby}" (#455); the same three for b9, a baby u1
  *  doesn't belong to (another person's); and the phone's settings, which are nobody's. */
-const PERSONAL = { pendingInvite: "tok-opened-by-u1", babyId: "b1", "sleepTags:b1": '{"where":"crib","how":null}', "inviteCardDismissed:b1": "1" };
-const NOT_U1 = { "sleepTags:b9": '{"where":null,"how":"breast"}', "inviteCardDismissed:b9": "1",
+const PERSONAL = { pendingInvite: "tok-opened-by-u1", babyId: "b1", "sleepTags:b1": '{"where":"crib","how":null}', "inviteCardDismissed:b1": "1",
+  "detailsLater:b1": "2026-12-10" };
+const NOT_U1 = { "sleepTags:b9": '{"where":null,"how":"breast"}', "inviteCardDismissed:b9": "1", "detailsLater:b9": "2026-12-10",
   lang: "he", nightMode: "always", trendsDays: "14", dashCenter: "median", installHintDismissed: "1" };
 function personalOnThePhone(w) {
   for (const [k, v] of Object.entries({ ...PERSONAL, ...NOT_U1 })) w.storage.set(k, v);
@@ -433,12 +436,12 @@ test("Log out removes the items of a baby whose access has ended, and keeps anot
   w.babies = [{ id: "b1", name: "Synthetic", has_access: true, role: "parent" },
     { id: "b3", name: "Synthetic Ended", has_access: false, role: "consultant" }];
   await w.connect();
-  const ended = { "sleepTags:b3": '{"where":"crib","how":null}', "inviteCardDismissed:b3": "1" };
+  const ended = { "sleepTags:b3": '{"where":"crib","how":null}', "inviteCardDismissed:b3": "1", "detailsLater:b3": "2026-12-10" };
   const others = { "sleepTags:b2": '{"where":null,"how":"rocking"}', "inviteCardDismissed:b2": "1" };
   for (const [k, v] of Object.entries({ ...ended, ...others })) w.storage.set(k, v);
   await w.app.logOut();
   assert.equal(w.app.screens.at(-1), "auth");
-  assert.deepEqual(stored(w, ended), { "sleepTags:b3": null, "inviteCardDismissed:b3": null });
+  assert.deepEqual(stored(w, ended), { "sleepTags:b3": null, "inviteCardDismissed:b3": null, "detailsLater:b3": null });
   assert.deepEqual(stored(w, others), others, "b2 isn't u1's baby: byte for byte");
 });
 

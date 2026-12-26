@@ -33,7 +33,7 @@ const COACHED = { id: "coached", name: "Coached", role: "consultant", has_access
 
 /** A sandbox with ``baby`` on screen and ``babies`` in /api/me; ``saved``: ids whose details
  *  the server has saved. ``opened`` collects the babies the pop-up opened for. */
-function sandbox({ baby = LIOR, babies = [LIOR], saved = [], fail = false } = {}) {
+function sandbox({ baby = LIOR, babies = [LIOR], saved = [], fail = false, during = null } = {}) {
   const stored = new Map();
   const asked = [];
   const opened = [];
@@ -42,13 +42,14 @@ function sandbox({ baby = LIOR, babies = [LIOR], saved = [], fail = false } = {}
     $: (id) => ({ hidden: id === "view-main" ? page.mainHidden : false }),
     document: { querySelector: (sel) => (sel === "dialog[open]" && page.dialogOpen ? {} : null) },
     navigator: { onLine: true },
-    state: { baby, me: { babies }, tap: null },
+    state: { baby, me: { babies }, tap: null, logChanges: 0 },
     store: { get: (k) => stored.get(k) ?? null, set: (k, v) => stored.set(k, v) },
     isParent: () => baby.role === "parent",
     sleepDayOf: (ms) => new Date(ms - 7 * 3600e3).toISOString().slice(0, 10),
     Date: { now: () => NOON },
     api: async (path) => {
       asked.push(path);
+      during?.(ctx.state); // something that happens while the request is on its way
       if (fail) throw Object.assign(new Error("offline"), { status: 0 });
       const id = path.split("/")[3];
       return { sex: null, saved_at: saved.includes(id) ? "2026-12-01T10:00:00Z" : null };
@@ -113,6 +114,23 @@ for (const [what, busy] of [
 
 test("a server error opens nothing (it waits for the next check)", async () => {
   const s = sandbox({ fail: true });
+  await s.checkDetailsPrompt();
+  assert.deepEqual(s.opened, []);
+});
+
+// QA on #486 (S4): a tap saved while the details were on their way changes the screen under
+// the pop-up; dropped like the questions about the log, it waits for the next check.
+test("a tap saved while the details load opens nothing", async () => {
+  const s = sandbox({ during: (state) => { state.logChanges += 1; } });
+  await s.checkDetailsPrompt();
+  assert.deepEqual(s.opened, []);
+});
+
+// Security on #486: the person signed out and someone else signed in on the phone while the
+// details were on their way (the baby on screen can be the same one, a shared baby): the
+// first person's other baby must not be shown to them.
+test("another person signed in while the details load: nothing opens", async () => {
+  const s = sandbox({ during: (state) => { state.me = { babies: [LIOR] }; } });
   await s.checkDetailsPrompt();
   assert.deepEqual(s.opened, []);
 });
