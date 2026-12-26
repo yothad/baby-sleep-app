@@ -101,7 +101,7 @@
   "invite.joinTitle": "Join {baby}'s sleep log",
   "invite.invitedAs": "{who} invited you as {role}.",
   "invite.accessUntil": " You'll have access until {date}.",
-  "invite.otherEmail": " (The invitation was sent to {to}; you're logged in as {me}.)",
+  "invite.otherEmailRefused": "This invitation was sent to {to}, and you're logged in as {me}. To join, log in with {to} and open the link again, or ask {who} for a new invitation to {me}.",
   "invite.joined": "You joined {baby}'s sleep log",
   "nav.welcome": "Welcome",
   "nav.account": "Account",

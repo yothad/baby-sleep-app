@@ -67,6 +67,8 @@ const TABS = { main: "tab-today", log: "log-btn", trends: "trends-btn", chat: "c
 const state = { sb: null, me: null, baby: null, status: null, timer: null, recovering: false, firstPassword: false,
   members: null, openSleep: null, dashTimer: null, dashShown: null, todayBars: null, log: null, loggingOut: false, statusRetry: null,
   tap: null, tapRecheck: null, overdueAnswer: null, chatVisitOver: null, tagsFor: null,
+  // invite: the invitation on the invitation screen, for its refusal after Join (#478).
+  invite: null,
   // statusDrawn: the big button shows a status or "Try again" for this baby (#431).
   statusDrawn: false,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
@@ -954,15 +956,31 @@ function showInvite(inv) {
     $("invite-decline").textContent = t("common.continue");
     return;
   }
+  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
+  // Only the invited email may join (#478): signed in with another one, say so at once instead
+  // of offering a Join the server would refuse. The server checks too (403, invite_other_email).
+  if (inv.email.toLowerCase() !== signedInEmail().toLowerCase()) return showInviteOtherEmail(inv);
   $("invite-accept").hidden = false;
   $("invite-decline").textContent = t("invite.notNow");
-  $("invite-title").textContent = t("invite.joinTitle", { baby: isolate(inv.baby_name) });
   let text = t("invite.invitedAs", { who: isolate(inv.invited_by || t("common.someone")), role: roleWords(inv.role) });
   if (inv.role === "consultant" && inv.access_until) text += t("invite.accessUntil", { date: fmtDate(inv.access_until) });
-  if (inv.email.toLowerCase() !== state.me.email.toLowerCase()) {
-    text += t("invite.otherEmail", { to: isolate(inv.email), me: isolate(state.me.email) });
-  }
   $("invite-text").textContent = text;
+  state.invite = inv;
+}
+/** The email this person is signed in with, as Supabase has it: after an email change that
+ *  clashed (#289) our copy (state.me.email) is the old one, and the new one is in
+ *  email_not_updated. The server compares an invitation with the same, the sign-in token's. */
+function signedInEmail() {
+  return state.me.email_not_updated || state.me.email;
+}
+/** The invitation screen for someone signed in with another email than the invited one
+ *  (#478): why they can't join and what to do, no Join button. */
+function showInviteOtherEmail(inv) {
+  $("invite-accept").hidden = true;
+  $("invite-decline").textContent = t("common.continue");
+  $("invite-text").textContent = t("invite.otherEmailRefused", {
+    to: isolate(inv.email), me: isolate(signedInEmail()), who: isolate(inv.invited_by || t("common.someone")),
+  });
 }
 async function onAcceptInvite() {
   const inviteToken = store.get("pendingInvite");
@@ -973,7 +991,11 @@ async function onAcceptInvite() {
     store.set("babyId", baby.id);
     toast(t("invite.joined", { baby: isolate(baby.name) }));
     await route();
-  } catch (e) { $("invite-error").textContent = e.message; }
+  } catch (e) {
+    // The server's check is the one that counts (#478): our copy of the email can be out of date.
+    if (e.code === "invite_other_email" && state.invite) return showInviteOtherEmail(state.invite);
+    $("invite-error").textContent = e.message;
+  }
   finally { busy($("invite-accept"), false); }
 }
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
