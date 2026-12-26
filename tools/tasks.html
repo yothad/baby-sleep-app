@@ -1059,6 +1059,7 @@ $("tab-overview").addEventListener("click", () => showTab("overview"));
 // The arrow keys move between the two tabs, as keyboard and screen-reader users expect.
 document.querySelector("nav").addEventListener("keydown", (event) => {
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  if (event.altKey || event.ctrlKey || event.metaKey) return;   // e.g. Alt+Left, the browser's "back"
   const other = state.tab === "tasks" ? "overview" : "tasks";
   showTab(other);
   $("tab-" + other).focus();

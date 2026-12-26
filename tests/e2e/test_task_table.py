@@ -1909,6 +1909,8 @@ def test_overview_number_opens_exactly_those_tasks(
     assert sorted(board.numbers()) == expected
     expect(board.page.locator("#tasks-panel")).to_be_visible()
     expect(board.page.locator("#tab-tasks")).to_be_focused()
+    board.page.keyboard.press("Control+ArrowRight")  # the browser's own shortcuts are left alone
+    expect(board.page.locator("#tab-tasks")).to_be_focused()
     board.page.keyboard.press("ArrowRight")
     expect(board.page.locator("#tab-overview")).to_be_focused()
     expect(board.page.locator("#overview")).to_be_visible()
