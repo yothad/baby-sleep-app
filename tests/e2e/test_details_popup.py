@@ -4,8 +4,8 @@ A parent of a baby with no baby details saved (a baby added before #455, or by a
 is asked the five questions when the app opens, without signing in again. After Save (also
 with every question blank) neither parent is asked again; a consultant is never asked.
 "Not now" (or the phone's back button) puts it off until the baby's next sleep day (from
-07:00) or the next sign-in. With two babies, each is asked about by name, one after the
-other. It never opens over a question about the log (§5), an invitation or offline.
+07:00), also after Log out and a new sign-in. With two babies, each is asked about by name,
+one after the other. It never opens over a question about the log (§5), an invitation or offline.
 Synthetic families only, made through the API.
 """
 
@@ -172,7 +172,7 @@ def test_not_now_waits_for_the_next_sleep_day(app: App) -> None:
     assert _saved_at(family) is None
 
 
-def test_the_back_button_is_not_now_and_a_new_sign_in_asks_again(app: App) -> None:
+def test_the_back_button_is_not_now_and_a_new_sign_in_stays_quiet(app: App) -> None:
     family = app.new_family("Lior", details_saved=False)
     page = app.open(family.parent)
     sheet = page.locator(SHEET)
@@ -191,7 +191,15 @@ def test_the_back_button_is_not_now_and_a_new_sign_in_asks_again(app: App) -> No
     page.click("#more-account")
     page.click("#logout-btn")
     expect(page.locator("#view-auth")).to_be_visible()
-    _sign_in(page, family.parent)
+    # Also here: a "Not now" of long ago, which a new sign-in tidies up.
+    page.evaluate("localStorage.setItem('detailsLater:old-baby', '2020-01-01')")
+    _sign_in(page, family.parent)  # still the same sleep day: not asked
+    _settled(page)
+    expect(sheet).to_be_hidden()
+    assert page.evaluate("localStorage.getItem('detailsLater:old-baby')") is None
+
+    _forget_not_now(page, family.baby_id)  # the next sleep day: asked again
+    page.reload()
     expect(sheet).to_be_visible()
     expect(page.locator("#details-form select[name=sex]")).to_have_value("")
 

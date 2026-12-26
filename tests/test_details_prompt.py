@@ -30,6 +30,7 @@ def test_the_pop_up_comes_only_when_there_is_no_question_about_the_log() -> None
     assert body.index("checkDetailsPrompt()") < body.index("state.promptsShown.add")
 
 
-def test_a_new_sign_in_forgets_not_now() -> None:
-    assert "forgetDetailsLater();" in _function("onLogin")
-    assert "detailsLaterKey(babyId)" in _function("forgetBabyOnPhone")
+def test_not_now_outlasts_log_out_but_not_leaving_the_baby() -> None:
+    assert "forgetOldDetailsLater();" in _function("onLogin")
+    assert "detailsLater" not in _function("forgetBabyOnPhone").split("store.del(", 1)[1]
+    assert "store.del(detailsLaterKey(state.baby.id))" in _function("onMemberAction")

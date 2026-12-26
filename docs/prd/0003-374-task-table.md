@@ -47,15 +47,18 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 - **Given** a saved token, **when** I choose another milestone in a row, **then** GitHub gets one change for that issue with that milestone, the row shows it, and This dev cycle is recalculated without a reload; "— none —" removes the milestone.
 - **Given** a task with P1, **when** I choose P2, **then** the issue ends with the label `P2` and without `P1`; "— none —" removes every priority label. No other label changes, except `needs-triage` (next line).
 - **Given** a task with `needs-triage` and a milestone, **when** I choose a priority (or it has a priority and I choose a milestone), **then** `needs-triage` is removed too: a task with a milestone and a priority is triaged. Choosing "— none —" never puts the label back. There is no separate "Mark as triaged" step. (Q3)
-- **Given** GitHub refuses a change (wrong or expired token, no permission, no connection), **then** a message says "#374 was not changed" and why, and the row shows what the issue has on GitHub.
-- **Given** a closed task, or no token, **then** its dropdowns are disabled.
+- **Given** GitHub refuses a change (wrong or expired token, no permission), or can't be reached before the change is sent, **then** a message says "#374 was not changed" and why, and the row shows what the issue has on GitHub. **Given** the connection drops after the change was sent, **then** the message says the page can't tell whether it was made, and to press Reload.
+- **Given** a closed task, **then** its milestone and priority dropdowns are disabled; its Status still works. **Given** no token, **then** every dropdown is disabled.
+- **Given** a saved token, **when** I choose another Status (Open, Done or Not done), also on a closed task, **then** GitHub gets one change for that issue: closed as completed, closed as not planned, or reopened. No label and no milestone changes. The closing day is the one GitHub answers, and the row, the counts, both yes/no columns and the Overview follow without a reload. (#513)
+- **Given** the status was changed, **then** a message says so, also that the row leaves the list when the filters no longer match it, with an **Undo** until the next change. Undo puts back the exact earlier status (a duplicate is a duplicate again); a reopened task that is closed again gets a new closing day, because GitHub sets it. (#513)
+- **Given** the task has another status on GitHub than the row shows, **when** I choose a status or press Undo, **then** nothing is sent, the row shows the real status and a message says so. (#513)
 
 **Token and limits**
 - **Given** I save a token, **then** it is stored in this browser only and sent only to `api.github.com`; "Forget token" removes it; the page loads nothing (scripts, fonts, images) from any other address.
 - **Given** GitHub's hourly limit for reading without a token (60 requests) is used up, **then** the page says so in plain words and suggests adding a token or waiting.
 
 ## Not in this feature
-- Creating, closing, renaming or commenting on issues; changing the type or other labels (`bug`, `backlog`, `needs-decision`, …). Those stay on GitHub.
+- Creating, renaming or commenting on issues; changing the type or other labels (`bug`, `backlog`, `needs-decision`, …). Those stay on GitHub.
 - Pull requests, and the order of tasks inside a priority (`docs/BACKLOG.md`, "Do first"): the page neither reads nor changes them. So "This dev cycle: Yes" means "the agents **may** build it next", not "they will": the queue's order, a dependency that isn't merged, and the limit of 2 PRs waiting for Yotam also decide.
 - Track B's learning-plan modules.
 - A sign-in, a server, a database, charts, saved views, more than one repository.
@@ -99,6 +102,7 @@ None.
 - No issue ends up with two priority labels or a milestone Yotam didn't choose.
 
 ## Change log
+- 26 Dec 2026: Status is a dropdown: a task can be closed as Done or Not done, or reopened, from the table (Yotam, #513); before, closing was out of scope.
 - 26 Dec 2026: every closed task is in the table, with a Closed column and filter (Yotam); before, only those finished since the last release were.
 - 26 Dec 2026: an Overview tab: open tasks by priority and by type, and PRDs, per milestone (Yotam).
 - 20 Dec 2026: draft, from Yotam's request and the first version on `claude/task-board`.

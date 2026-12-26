@@ -496,11 +496,11 @@ This **replaces** the current data with the backup's. Only do it if the data is 
 The backup includes the migration version, so the next deploy carries on from the right place.
 
 ### Task table (`tools/tasks.html`)
-Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", status and the days it was created and closed, with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
+Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", status and the days it was created and closed, with a filter under every column. You choose a task's milestone, priority and status from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
 
 **Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 10, and one more for every 100 further issues and pull requests, so about 5 openings an hour; with a token it is 5,000 requests).
 
-**Make the token** (once, 2 min; needed only to change milestones and priorities):
+**Make the token** (once, 2 min; needed only to change tasks):
 1. GitHub → your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token (the "fine-grained token" link in the page's token window opens this form).
 2. Name: `task table`. Expiration: **30 days**, so a token that was copied somewhere stops working by itself (after it expires the page says the token was not accepted; make a new one the same way).
 3. Repository access: **Only select repositories** → `baby-sleep-app`.
@@ -517,7 +517,13 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 - **This dev cycle: Yes** = the agents may build it in the next cycle: open, in the current milestone (the open one with the lowest number), with P1/P2/P3, and not waiting for triage, a decision or a spec ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)). Under a No the row says why.
 - **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished, and one that an earlier release shipped is No too.
 
-**Closed tasks** are in the table too, after the open ones, the latest first. **Status** is Open, Done, or Not done (closed as "not planned" or as a duplicate); its filter also has "Closed (all)". They can't be changed here.
+**Closed tasks** are in the table too, after the open ones, the latest first. **Status** is Open, Done, or Not done (closed as "not planned" or as a duplicate); its filter also has "Closed (all)".
+
+**Change the status** (#513): choose **Done** or **Not done** to close the issue on GitHub, or **Open** to reopen it. It saves at once and changes nothing else on the issue. A message below the table says what was done, with an **Undo** until your next change or reload.
+- By keyboard, each arrow key press on a closed dropdown saves (Down from Open is Done, again is Not done). Press N for Not done at once, or Alt+Down to open the list and choose there.
+- The milestone and the priority of a closed task are locked: reopen it to change them.
+- GitHub sets the closing day. If you reopen an old task and close it again (also with Undo), it counts as closed today, so a Done one shows "This release: Yes".
+- If the status was changed on GitHub since the table was loaded, the page doesn't overwrite it: the row shows the real one and a message says so.
 
 **Created** is the day the issue was opened, on your computer's clock. Click the column name to see the oldest first; its filter has "Last 7 days", "Last 30 days" and "Over 30 days". **Closed** works the same way for the day it was closed.
 
