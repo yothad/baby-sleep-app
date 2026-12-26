@@ -81,7 +81,7 @@
       "description": "All tokens in the time range, for the sessions chosen above. Total tokens = input + cache read + cache write + output (thinking is part of output).",
       "gridPos": {
         "h": 4,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 0
       },
@@ -99,7 +99,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(sum(total_tokens), 0) AS \"tokens\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+          "rawSql": "SELECT COALESCE(sum(total_tokens), 0) AS \"tokens\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)"
         }
       ],
       "options": {
@@ -140,8 +140,8 @@
       "description": "The total tokens divided by the days that have a usage record. Days without a record are left out.",
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 0
       },
       "datasource": {
@@ -158,7 +158,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT (sum(total_tokens) / NULLIF(count(DISTINCT day), 0))::float AS \"tokens per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+          "rawSql": "SELECT (sum(total_tokens) / NULLIF(count(DISTINCT day), 0))::float AS \"tokens per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)"
         }
       ],
       "options": {
@@ -199,8 +199,8 @@
       "description": "Days in the time range that have a usage record. A day begins when the nightly cycle ends and runs to the end of the next one.",
       "gridPos": {
         "h": 4,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
         "y": 0
       },
       "datasource": {
@@ -217,7 +217,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT count(DISTINCT day) AS \"days\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+          "rawSql": "SELECT count(DISTINCT day) AS \"days\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)"
         }
       ],
       "options": {
@@ -252,6 +252,69 @@
       }
     },
     {
+      "id": 13,
+      "type": "stat",
+      "title": "Days with a session missing",
+      "description": "Days on which at least one session couldn't be measured: the numbers of those days are too low. How many sessions: in the day's comment on issue #344. The nightly cycle itself is never missing from a day that has a record: without it the day stays empty. The Sessions switch doesn't change it.",
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${metrics_db}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(DISTINCT day) AS \"days\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role = 'not-measured'"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value_and_name",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 5,
       "type": "timeseries",
       "title": "Total tokens per day, by agent role",
@@ -276,7 +339,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, replace(l.metric, 'not-split-by-agent', 'not split by agent') AS metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.total_tokens), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, replace(l.metric, 'not-split-by-agent', 'not split by agent') AS metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.total_tokens), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
         }
       ],
       "options": {
@@ -340,7 +403,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT model AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.total_tokens), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.model = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT model AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.total_tokens), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.model = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
         }
       ],
       "options": {
@@ -404,7 +467,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH labels AS (SELECT DISTINCT session_kind AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day)) SELECT d.day::timestamp AS time, l.metric, sum(t.total_tokens) AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.session_kind = l.metric GROUP BY d.day, l.metric ORDER BY 1, 2"
+          "rawSql": "WITH labels AS (SELECT DISTINCT session_kind AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured') SELECT d.day::timestamp AS time, l.metric, sum(t.total_tokens) AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.session_kind = l.metric AND t.role <> 'not-measured' GROUP BY d.day, l.metric ORDER BY 1, 2"
         }
       ],
       "options": {
@@ -480,7 +543,7 @@
               "editorMode": "code",
               "format": "table",
               "rawQuery": true,
-              "rawSql": "SELECT COALESCE(sum(list_cost_usd), 0)::float AS \"at API prices\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+              "rawSql": "SELECT COALESCE(sum(list_cost_usd), 0)::float AS \"at API prices\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)"
             }
           ],
           "options": {
@@ -539,7 +602,7 @@
               "editorMode": "code",
               "format": "table",
               "rawQuery": true,
-              "rawSql": "SELECT sum(list_cost_usd)::float / NULLIF(count(DISTINCT day), 0) AS \"per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+              "rawSql": "SELECT sum(list_cost_usd)::float / NULLIF(count(DISTINCT day), 0) AS \"per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)"
             }
           ],
           "options": {
@@ -598,7 +661,7 @@
               "editorMode": "code",
               "format": "time_series",
               "rawQuery": true,
-              "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, replace(l.metric, 'not-split-by-agent', 'not split by agent') AS metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+              "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, replace(l.metric, 'not-split-by-agent', 'not split by agent') AS metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
             }
           ],
           "options": {
@@ -662,7 +725,7 @@
               "editorMode": "code",
               "format": "time_series",
               "rawQuery": true,
-              "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT model AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.model = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+              "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT model AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured' AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.model = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
             }
           ],
           "options": {
@@ -726,7 +789,7 @@
               "editorMode": "code",
               "format": "time_series",
               "rawQuery": true,
-              "rawSql": "WITH labels AS (SELECT DISTINCT session_kind AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day)) SELECT d.day::timestamp AS time, l.metric, sum(t.list_cost_usd) AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.session_kind = l.metric GROUP BY d.day, l.metric ORDER BY 1, 2"
+              "rawSql": "WITH labels AS (SELECT DISTINCT session_kind AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role <> 'not-measured') SELECT d.day::timestamp AS time, l.metric, sum(t.list_cost_usd) AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.session_kind = l.metric AND t.role <> 'not-measured' GROUP BY d.day, l.metric ORDER BY 1, 2"
             }
           ],
           "options": {

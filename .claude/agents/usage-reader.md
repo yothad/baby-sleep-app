@@ -16,14 +16,16 @@ You page through event logs for the Baby Sleep Log project. You never need what 
 
 ## Job "find": which sessions to read
 1. `get_session` without arguments gives your own thread (the nightly thread). It always counts.
-2. `list_sessions` with `limit: 100` (follow `has_more` with `after_id`). Keep those with `updated_at` after FROM.
-3. `list_triggers` with `limit: 100` (follow `next_cursor`), because scheduled runs and project threads aren't in that list. Keep each `persistent_session_id`, and each `last_run.session_id` whose `last_run.fired_at` is after FROM (written `cse_…`: the same id with `session_` in front).
+2. `list_sessions` with `limit: 20` (follow `has_more` with `after_id` to the end: the list isn't sorted by last use). Keep those with `updated_at` after FROM.
+3. `list_triggers` with `limit: 20` (follow `next_cursor` to the end), because scheduled runs and project threads aren't in that list. Keep each `persistent_session_id`, and each `last_run.session_id` whose `last_run.fired_at` is after FROM (written `cse_…`: the same id with `session_` in front).
 4. `get_session` for each one kept, once. It belongs to this project only if a `git_repository.url` in its `session_context.sources` is exactly `https://github.com/yothad/baby-sleep-app` (with or without `.git`) and its `updated_at` is after FROM. Leave out all others.
+
+Ask for no more rows at a time: a longer answer is saved to a file, which you can't open. If one is saved all the same, count that call as failed.
 
 Report: the ids of the sessions that belong, your own thread first, and how many calls failed. A session you couldn't look up counts as found: list it as "not checked".
 
 ## Job "read": one session, back to FROM
-Your request gives the session's id, and an event id to begin before if part of it was read already.
+Your request gives the session's id. If part of it was read already, it also gives an event id to begin before and a number of pages: then read that many pages from there, whatever their times (rule 4 below doesn't apply), and stop earlier only at `has_more: false`.
 
 1. Call `list_events` twice, both with the same `session_id` and the same `before_id` (none for the newest page):
    - the page: `limit: 100`, without `kinds`;
@@ -34,4 +36,4 @@ Your request gives the session's id, and an event id to begin before if part of 
 3. The next `before_id` is the pointer's `first_id`, exactly as given.
 4. Stop when the pointer says `has_more: false`, one page after the first pointer with a reading from before FROM, or after **80 pages**.
 
-Report: the session's id, pages read, pages not saved, why you stopped, and the last `before_id` you would use next.
+Report, as plain lines: the session's id, the `first_id` and the `last_id` of the last pointer whose page was saved, pages read, pages not saved, and why you stopped.

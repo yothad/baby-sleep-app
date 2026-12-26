@@ -55,6 +55,9 @@ RECORDS_ISSUE = 344
 COUNTED_AUTHORS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # What a role or model that can't be stored as a label is counted under.
 OTHER_LABEL = "other"
+# The role and model of an empty row (all zeros): what a session used that day couldn't be
+# measured, so the day's numbers are too low. A row, not a column: no table changes for it.
+NOT_MEASURED = "not-measured"
 # A role and a model never have a space ("John Smith" is not an agent), besides the rule
 # for every stored label (``schema.label_value_problem``).
 _NO_SPACE_LABEL = re.compile(r"[^ ]+")
@@ -130,6 +133,7 @@ class UsageRecord(_RecordModel):
     rows: Annotated[list[UsageRow], Field(max_length=MAX_ROWS)]
     session: SessionLabel | None = None
     sessions: Annotated[list[SessionLabel], Field(max_length=MAX_SESSIONS)] = []
+    sessions_missing: Count = 0  # period record: how many couldn't be measured
 
     @model_validator(mode="after")
     def _times_make_sense(self) -> Self:
@@ -271,7 +275,8 @@ _SUMMED = ("messages", "input", "cache_read", "cache_write", "output", "thinking
 
 
 def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
-    """Sum the records into rows per (day, session kind, role, model), in that order."""
+    """Sum the records into rows per (day, session kind, role, model), in that order, and one
+    ``NOT_MEASURED`` row for a day with a session missing."""
     # Counts are summed as whole numbers (a float would round above 2^53); only the cost
     # is a float.
     sums: dict[tuple[date, SessionKind, str, str], dict[str, int]] = defaultdict(
@@ -279,6 +284,9 @@ def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
     )
     costs: dict[tuple[date, SessionKind, str, str], float] = defaultdict(float)
     for record in records:
+        if record.sessions_missing:
+            day = record.since.astimezone(ISRAEL).date()
+            sums[(day, "interactive", NOT_MEASURED, NOT_MEASURED)]["messages"] += 0
         for row in record.rows:
             key = (record.day_of(row), row.session_kind, label(row.role), model_label(row.model))
             for field in _SUMMED:
