@@ -79,7 +79,8 @@
   button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
   select, input[type=text], input[type=password] {
     background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
-  #notice { margin: 0 20px 8px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
+  /* Under the table, so the rows don't move under the mouse when a message comes or goes. */
+  #notice { margin: 0 20px 16px; padding: 8px 12px; border-radius: 6px; background: var(--warn-bg); color: var(--warn); }
   #notice .error { color: var(--err); }
   #notice button { margin-left: 8px; padding: 1px 10px; }
   #notice:empty { display: none; }
@@ -157,8 +158,6 @@
   <button type="button" role="tab" id="tab-overview" aria-controls="overview" aria-selected="false">Overview</button>
 </nav>
 
-<div id="notice" role="status"></div>
-
 <details id="help">
   <summary>What the two yes/no columns mean</summary>
   <p><b>This dev cycle: yes</b> = the agents may pick it up in the next cycle: it is open, in the current milestone
@@ -174,7 +173,7 @@
   <p><b>This release: yes</b> = it is already finished on <code>dev</code> since the last release, so the next weekly
      release ships it. An open task is "no" until it is finished, and so is one an earlier release shipped.</p>
   <p><b>Status:</b> Open, Done, or Not done (closed without being built, e.g. a duplicate). Choosing one
-     saves at once: Done and Not done close the issue on GitHub, Open reopens it. The message above the table has an
+     saves at once: Done and Not done close the issue on GitHub, Open reopens it. The message below the table has an
      Undo until the next change. Closed tasks come after the open ones, the latest first; to change the milestone or
      the priority of one, reopen it.</p>
 </details>
@@ -213,6 +212,8 @@
 
 <!-- Filled by renderOverview() while its tab is open. -->
 <div id="overview" role="tabpanel" aria-labelledby="tab-overview" hidden></div>
+
+<div id="notice" role="status"></div>
 
 <dialog id="tokenDialog">
   <h2>GitHub token</h2>
@@ -308,9 +309,12 @@ async function github(path, options = {}) {
   if (options.body) headers["Content-Type"] = "application/json";
   let response;
   try {
-    response = await fetch(API + path, { ...options, headers, redirect: "error" });
+    response = await fetch(API + path, { ...options, headers, redirect: "error",
+                                        cache: "no-store" });   // GitHub's answers may be reused for a minute
   } catch {
-    throw new Error("The page could not reach GitHub: check the internet connection and try again.");
+    const error = new Error("The page could not reach GitHub: check the internet connection and try again.");
+    error.noAnswer = true;
+    throw error;
   }
   let data = null, readable = true;
   try { data = await response.json(); } catch { readable = false; }
@@ -549,11 +553,15 @@ function setNotice(text, isError = false) {
   if (text) addNotice(text, isError);
 }
 
-/** Add a message under those shown, so two changes that end together don't hide each other's. */
-function addNotice(text, isError = false, ...controls) {
+/**
+ * Add a message under those shown, so two changes that end together don't hide each other's.
+ * `undo` is a button to put after it; during a reload it is left out, as what it undoes may be old by then.
+ */
+function addNotice(text, isError = false, undo = null) {
   const line = document.createElement("div");
   if (isError) line.className = "error";
-  line.append(text, ...controls);
+  line.append(text);
+  if (undo && !state.loading) line.append(undo);
   $("notice").append(line);
 }
 
@@ -959,13 +967,8 @@ function redraw(task) {
   }
 }
 
-/** Say what a status change did, with an Undo that puts back `before` (the status and GitHub's reason). */
-function noticeStatus(task, before, undone) {
-  let text = `#${task.number} is ${undone ? "" : "now "}${STATUS_TEXT[task.status]}${undone ? " again" : ""}.`;
-  // Closed again: GitHub can't put the old closing day back, and "This release" follows that day.
-  if (undone && before.status === "open") text += ` Its closing day is ${dayText(task.closed)}.`;
-  if (!passesFilters(task)) text += " It left the list, because of the filters.";
-  if (undone) { addNotice(text); return; }
+/** The Undo button. `change` is what save() then does: the earlier status and reason, and the status it undoes. */
+function undoButton(task, change) {
   const undo = document.createElement("button");
   undo.type = "button"; undo.textContent = "Undo";
   undo.setAttribute("aria-label", `Undo the change of #${task.number}`);
@@ -973,9 +976,23 @@ function noticeStatus(task, before, undone) {
   undo.addEventListener("click", () => {
     // Looked up again: a reload makes new row data.
     const current = state.issues.find((t) => t.number === task.number);
-    if (current) save(current, { ...before, undo: true }, "status");
+    if (current) save(current, change, "status");
   });
-  addNotice(text, false, undo);
+  return undo;
+}
+
+/** Say what a status change did (once the table is drawn again), with an Undo unless it was one. */
+function noticeStatus(task, before, undone) {
+  let text = `#${task.number} is ${undone ? "" : "now "}${STATUS_TEXT[task.status]}${undone ? " again" : ""}.`;
+  // Closed again: GitHub can't put the old closing day back, and "This release" follows that day.
+  if (undone && before.status === "open") text += ` Its closing day is ${dayText(task.closed)}.`;
+  if (!passesFilters(task)) {
+    // redraw() leaves the row where it is while another row is in use.
+    text += $("rows").querySelector(`tr[data-number="${task.number}"]`)
+      ? " It doesn't match the filters, so it leaves the list the next time the table is drawn."
+      : " It left the list, because of the filters.";
+  }
+  addNotice(text, false, undone ? null : undoButton(task, before));
 }
 
 /** Can this control be seen in the table's frame, below the column names? */
@@ -988,8 +1005,8 @@ function inView(element) {
 /**
  * Change one task on GitHub. `change` is { milestone: number or null }, { priority: "P2" or "" },
  * { triaged: true }, { first: true or false } ("Start with this") or { status: "open", "done" or
- * "dropped" } (Undo adds the exact reason); `field` names the control that was used, to give it
- * the focus back.
+ * "dropped" } (Undo adds the exact reason, and in `undo` the status it undoes); `field` names the
+ * control that was used, to give it the focus back.
  * While it runs the row is grey and off (rowFor()). Afterwards the row shows what GitHub answered;
  * if GitHub refused, a message says why and the row shows what the issue has on GitHub.
  */
@@ -1004,28 +1021,30 @@ async function save(task, change, field) {
   redraw(task);
   const work = changeTask(task, change);
   state.saves.add(work);
-  try {
-    const before = await work;
-    if (before) noticeStatus(task, before, change.undo);
-  } catch (error) {
-    // afterWrite: the request was sent but its answer couldn't be read, so "not changed" might be untrue.
-    addNotice(error.afterWrite ? `#${task.number}: ${error.message}` : `#${task.number} was not changed. ${error.message}`, true);
-  }
+  let before = null, error = null;
+  try { before = await work; } catch (problem) { error = problem; }
   state.saves.delete(work);
   task.saving = false;
   delete task.pending;
   redraw(task);
+  if (before) noticeStatus(task, before, change.undo);
+  if (error) {
+    // afterWrite: the request was sent but no readable answer came, so "not changed" might be untrue.
+    addNotice(error.afterWrite ? `#${task.number}: ${error.message}` : `#${task.number} was not changed. ${error.message}`, true,
+              // An Undo that failed can be tried again, unless the status is another one by now.
+              change.undo && task.status === change.undo ? undoButton(task, change) : null);
+  }
   // The control was switched off while saving, which drops the focus: give it back (keyboard use),
   // unless Yotam has moved on to something else meanwhile. "Mark as triaged" and "Remove the mark"
   // are gone once they worked: then the focus goes to what is left in that cell, else to the priority.
   // After a status change the row may be far away or filtered out: then the focus goes to Undo, so
-  // the list stays where it is.
+  // the list stays where it is. A row that left with no Undo: to the filter of that column.
   if (hadFocus && (document.activeElement === document.body || !document.activeElement)) {
     const row = $("rows").querySelector(`tr[data-number="${task.number}"]`);
     const next = [field, "first", "triaged", "priority"]
       .map((name) => row?.querySelector(`[data-field="${name}"]`)).find(Boolean);
     const undo = $("notice").querySelector(`button[data-number="${task.number}"]`);
-    (undo && !(next && inView(next)) ? undo : next)?.focus();
+    (undo && !(next && inView(next)) ? undo : next || $("f-" + field))?.focus();
   }
 }
 
@@ -1044,7 +1063,7 @@ async function save(task, change, field) {
  * only if unchanged" for issues, and the gap is under a second (accepted, Yotam, 20 Dec).
  */
 async function changeTask(task, change) {
-  const shown = task.status;
+  const shown = change.undo || task.status;
   const fresh = await github(`/issues/${task.number}`);
   if (!isIssue(fresh) || fresh.number !== task.number) throw unreadable();
   Object.assign(task, toTask(fresh));
@@ -1096,13 +1115,14 @@ async function changeTask(task, change) {
 /**
  * Step 2 and 3 for a status: close the issue (as completed or not planned) or reopen it, and
  * nothing else: labels and milestone aren't sent. `shown` is the status the row had when it was
- * chosen: if GitHub has another one by now, that one stays. Returns what Undo has to put back.
+ * chosen (for Undo: the one it undoes): if GitHub has another one by now, that one stays.
+ * Returns what Undo has to put back.
  */
 async function changeStatus(task, change, shown) {
   if (task.status !== shown) {
     throw new Error(`On GitHub it is ${STATUS_TEXT[task.status]} now: it was changed there since the table was loaded.`);
   }
-  const before = { status: task.status, reason: task.reason };
+  const before = { status: task.status, reason: task.reason, undo: change.status };
   const reason = change.status === "open" ? "" : change.reason || CLOSE_REASON[change.status];
   await send(task, reason ? { state: "closed", state_reason: reason } : { state: "open" }, change);
   if (task.status !== change.status || task.reason !== reason) throw new Error(NOT_APPLIED);
@@ -1116,9 +1136,9 @@ async function send(task, body, change) {
     updated = await github(`/issues/${task.number}`, { method: "PATCH", body: JSON.stringify(body) });
     if (!isIssue(updated)) throw unreadable();
   } catch (error) {
-    if (error.unreadable) {
-      error.message = "GitHub's answer could not be read, so the page can't tell whether the change was made. " +
-                      "Press Reload to see what the issue has now.";
+    if (error.unreadable || error.noAnswer) {
+      error.message = (error.noAnswer ? "The connection to GitHub was lost" : "GitHub's answer could not be read") +
+                      ", so the page can't tell whether the change was made. Press Reload to see what the issue has now.";
       error.afterWrite = true;
     }
     if (error.status === 422 && change.first) error.message = error.message.replace(/\.?$/, ".") + NO_FIRST_LABEL;

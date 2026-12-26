@@ -519,7 +519,8 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 
 **Closed tasks** are in the table too, after the open ones, the latest first. **Status** is Open, Done, or Not done (closed as "not planned" or as a duplicate); its filter also has "Closed (all)".
 
-**Change the status** (#513): choose **Done** or **Not done** to close the issue on GitHub, or **Open** to reopen it. It saves at once and changes nothing else on the issue. A message above the table says what was done, with an **Undo** until your next change or reload.
+**Change the status** (#513): choose **Done** or **Not done** to close the issue on GitHub, or **Open** to reopen it. It saves at once and changes nothing else on the issue. A message below the table says what was done, with an **Undo** until your next change or reload.
+- By keyboard, each arrow key press on a closed dropdown saves (Down from Open is Done, again is Not done). Press N for Not done at once, or Alt+Down to open the list and choose there.
 - The milestone and the priority of a closed task are locked: reopen it to change them.
 - GitHub sets the closing day. If you reopen an old task and close it again (also with Undo), it counts as closed today, so a Done one shows "This release: Yes".
 - If the status was changed on GitHub since the table was loaded, the page doesn't overwrite it: the row shows the real one and a message says so.
