@@ -328,11 +328,12 @@ def _answered_by_the_other_parent(app: App) -> tuple[Family, Page]:
 def _shows_the_saved_answers(page: Page) -> None:
     """The sheet became More's "Baby details" with B's answers, and says why."""
     expect(page.locator(SHEET)).to_be_visible()
-    expect(page.locator("#details-error")).to_have_text(en("details.ask.alreadySaved"))
+    # Said in the neutral top line, not the red error line: nothing went wrong (review #486).
+    expect(page.locator("#details-intro")).to_have_text(en("details.ask.alreadySaved"))
+    expect(page.locator("#details-error")).to_have_text("")
     expect(page.locator("#details-title")).to_have_text(
         en("details.title", baby="\u2068Lior\u2069")
     )
-    expect(page.locator("#details-intro")).to_be_hidden()
     expect(page.locator("#details-cancel")).to_have_text(en("common.cancel"))
     expect(page.locator("#details-form select[name=milk]")).to_have_value("formula")
     expect(page.locator("#details-form textarea[name=note]")).to_have_value("B's")

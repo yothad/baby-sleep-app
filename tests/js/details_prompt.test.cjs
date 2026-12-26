@@ -170,3 +170,39 @@ test("put off today: not asked again until 07:00 the next morning", () => {
   assert.deepEqual(at("2026-12-11T06:59:00Z"), []); // a night waking: the same sleep day
   assert.deepEqual(at("2026-12-11T07:00:00Z"), ["lior"]);
 });
+
+// QA on #486 (S4): Save reads the form before its first request. The form is shared: on a slow
+// connection, "Not now" can open the next baby's pop-up in it before the re-check answers,
+// and the first baby must still be saved with what was typed for it.
+test("a stalled Save sends the form as it was at the tap, not the next baby's", async () => {
+  const fields = { sex: "girl", milk: "", feeding: "", solids: "", note: "Lior's note" };
+  const form = {
+    elements: Object.fromEntries(Object.keys(fields).map((k) => [k, { value: fields[k] }])),
+    querySelector: () => ({ disabled: false }),
+  };
+  const sent = [];
+  const ctx = {
+    $: () => ({ open: true, textContent: "" }),
+    busy: () => {},
+    toast: () => {},
+    t: (k) => k,
+    api: async (path, opts) => {
+      if (opts?.method === "PUT") { sent.push({ path, body: opts.body }); return {}; }
+      // The re-check stalls; meanwhile "Not now" opened Maya's blank pop-up in the same form.
+      for (const el of Object.values(form.elements)) el.value = "";
+      return { saved_at: null };
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext([
+    constLine("detailsKnownSaved"),
+    "let detailsOpening = 1;",
+    "let detailsSheet = { baby: { id: 'lior' }, ask: true, saved: false };",
+    ...["detailsFromForm", "showDetailsError", "answeredMeanwhile", "onSaveDetails"].map(topLevel),
+    "globalThis.onSaveDetails = onSaveDetails;",
+  ].join("\n"), ctx);
+  await ctx.onSaveDetails({ preventDefault: () => {}, target: form });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, "/api/babies/lior/details");
+  assert.deepEqual({ ...sent[0].body }, { sex: "girl", milk: null, feeding: null, solids: null, note: "Lior's note" });
+});

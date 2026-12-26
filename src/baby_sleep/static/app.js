@@ -654,6 +654,8 @@ function onAuthChange(event) {
  *  forgets its answers, so the next person on a shared phone doesn't see them. Without the
  *  language mark, openAddBaby() draws the questions again, in the next person's language. */
 function forgetBabyDetailsForms() {
+  // A second guard: the dialog's close event comes after state.me is cleared, so
+  // onDetailsClosed already stops there; this also keeps it from seeing the old sheet.
   detailsSheet = null; // closed by the sign-out, not a "Not now"
   detailsKnownSaved.clear();
   $("details-dialog").close();
@@ -2133,8 +2135,7 @@ function mainScreenBusy() {
  *  a big-button tap is still being saved. With no question to ask, "Tell us about {baby}"
  *  may come instead (checkDetailsPrompt, #455): never both in one check. */
 async function checkPrompt() {
-  const busyScreen = mainScreenBusy;
-  if (!isParent() || busyScreen()) return;
+  if (!isParent() || mainScreenBusy()) return;
   const stale = startRequest("prompt"), changesBefore = state.logChanges;
   let res;
   try { res = await api(babyPath("/sleep/prompt")); } catch { return; }
@@ -2143,7 +2144,7 @@ async function checkPrompt() {
   // edit): the server worked the question out before that, so it may no longer apply (#194).
   // Dropped without marking it shown: if it still applies, the next check asks it.
   if (stale() || state.logChanges !== changesBefore) return;
-  if (busyScreen()) return;
+  if (mainScreenBusy()) return;
   if (!p || state.promptsShown.has(promptKey(p))) return checkDetailsPrompt();
   state.promptsShown.add(promptKey(p));
   state.prompt = p;
@@ -4343,13 +4344,17 @@ async function openDetails() {
 /** Opens the details sheet for ``baby`` (an entry of /api/me) with its answers ``d`` (GET
  *  …/details). ``ask``: as the "Tell us about {baby}" pop-up, with a line saying the
  *  questions are optional and where to change them later, and "Not now" instead of Cancel.
- *  ``parent`` false: read-only, as an active consultant sees it. */
-function showDetailsSheet(baby, d, { ask, parent }) {
+ *  ``parent`` false: read-only, as an active consultant sees it. ``note``: the key of a line
+ *  shown at the top instead (answeredMeanwhile's). */
+function showDetailsSheet(baby, d, { ask, parent, note = null }) {
   detailsOpening += 1;
   detailsSheet = { baby, ask, saved: false };
-  const f = $("details-form");
+  const f = $("details-form"), intro = $("details-intro");
   $("details-title").textContent = t(ask ? "details.ask.title" : "details.title", { baby: isolate(baby.name) });
-  $("details-intro").hidden = !ask;
+  // data-i18n too, so a change of language keeps the line that is shown.
+  intro.dataset.i18n = note ?? "details.ask.intro";
+  intro.textContent = t(intro.dataset.i18n);
+  intro.hidden = !ask && !note;
   $("details-fields").innerHTML = detailsFieldsHtml();
   fillDetailsForm(f, d);
   for (const el of f.querySelectorAll("select, textarea")) el.disabled = !parent;
@@ -4375,12 +4380,15 @@ async function onSaveDetails(ev) {
   // Still the sheet this save came from? Not when it was closed (Cancel, back) or opened
   // again while the save was on its way: then it's neither closed nor written into.
   const sameSheet = () => opening === detailsOpening && $("details-dialog").open;
+  // Read before any await: the form is shared, and while a request stalls "Not now" can
+  // open the next baby's pop-up in it (QA on #486, S4).
+  const body = detailsFromForm(f);
   busy(btn, true); $("details-error").textContent = "";
   try {
     // A pop-up left open while the other parent answered: their answers are kept (QA on #486).
     if (sheet.ask && await answeredMeanwhile(sheet)) return;
     // The sheet's own baby: the pop-up may ask about a baby other than the one on screen.
-    await api(`/api/babies/${sheet.baby.id}/details`, { method: "PUT", body: detailsFromForm(f) });
+    await api(`/api/babies/${sheet.baby.id}/details`, { method: "PUT", body });
     detailsKnownSaved.add(sheet.baby.id);
     sheet.saved = true;
     if (sameSheet()) $("details-dialog").close();
@@ -4448,8 +4456,9 @@ async function answeredMeanwhile(sheet) {
   detailsKnownSaved.add(sheet.baby.id);
   // Still this sheet? A sign-out closes it and clears detailsSheet: then nothing is shown.
   if (detailsSheet === sheet && $("details-dialog").open) {
-    showDetailsSheet(sheet.baby, d, { ask: false, parent: true });
-    showDetailsError(t("details.ask.alreadySaved"));
+    // Said in the sheet's top line, not the red error line: nothing went wrong.
+    showDetailsSheet(sheet.baby, d, { ask: false, parent: true, note: "details.ask.alreadySaved" });
+    $("details-intro").scrollIntoView?.({ block: "center", behavior: "smooth" });
   }
   return true;
 }
@@ -4802,8 +4811,9 @@ function forgetPerson(me) {
   try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
 }
 /** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time"), the
- *  hidden invite card and a "Not now" to "Tell us about {baby}" (#455). On Log out for each of the person's babies, and on leaving a baby: once
- *  left, the baby isn't in /api/me any more, so a later Log out wouldn't find these (#363). */
+ *  hidden invite card and a "Not now" to "Tell us about {baby}" (#455). On Log out for each
+ *  of the person's babies, and on leaving a baby: once left, the baby isn't in /api/me any
+ *  more, so a later Log out wouldn't find these (#363). */
 function forgetBabyOnPhone(babyId) {
   store.del(`sleepTags:${babyId}`);
   store.del(`inviteCardDismissed:${babyId}`);

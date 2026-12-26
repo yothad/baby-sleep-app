@@ -26,7 +26,7 @@ def test_the_pop_up_comes_only_when_there_is_no_question_about_the_log() -> None
     ask, after the busy-screen check: never both in one check."""
     body = _function("checkPrompt")
     assert body.count("checkDetailsPrompt()") == 1
-    assert body.index("if (busyScreen()) return;") < body.index("checkDetailsPrompt()")
+    assert body.index("if (mainScreenBusy()) return;") < body.index("checkDetailsPrompt()")
     assert body.index("checkDetailsPrompt()") < body.index("state.promptsShown.add")
 
 
