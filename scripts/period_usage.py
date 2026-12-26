@@ -532,7 +532,7 @@ def period_record(
     """
     cycles = finished_cycles(nightly)
     use: list[Used] = []
-    labels, measured = set(), 0
+    labels, measured, nightly_measured = set(), 0, False
     for log in logs:
         try:
             own = session_use(log, since, until, cycles if log is nightly else ())
@@ -541,10 +541,12 @@ def period_record(
                 raise
             continue
         measured += 1
+        nightly_measured |= log is nightly
         use += own
         if own:
             labels.add(session_label(log.session))
-    if not measured:
+    if not use and not nightly_measured:
+        # The cycle did work: a record of 0 tokens would close the period with nothing in it.
         raise NotMeasured("none of the sessions' logs could be counted")
     rows: dict[tuple[str, str, str], _Row] = defaultdict(_Row)
     runs: dict[tuple[str, str, str, str], Counts] = defaultdict(Counts)

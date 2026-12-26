@@ -479,6 +479,13 @@ def test_sessions_and_pages_the_reader_could_not_save_are_missing_too() -> None:
     assert record_of(nightly_thread(), unread_pages=1)["sessions_missing"] == 1
     only = nightly_thread()
     odd_total(only, "12")
+    idle = FakeLog(DAY_SID)  # listed, but its last work was before the period
+    idle.person("2026-12-30T10:00:00Z")
+    idle.use(output=5)
+    idle.result("2026-12-30T10:01:00Z")
+    assert record_of(nightly_thread(), idle)["sessions_missing"] == 0
+    with pytest.raises(pu.NotMeasured, match="none of the sessions"):
+        record_of(only, idle)  # not a record of 0 tokens
     with pytest.raises(pu.NotMeasured, match="none of the sessions"):
         record_of(only)
 
