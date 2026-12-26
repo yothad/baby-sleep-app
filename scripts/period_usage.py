@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from session_usage import (
+from token_counts import (
     COUNTED_AUTHORS,
     MAIN_ROLE,
     MAX_COMMENT,
@@ -60,7 +60,6 @@ from session_usage import (
     parse_time,
     price_for,
     priced,
-    session_label,
     tokens,
 )
 
@@ -602,7 +601,7 @@ def period_record(
     """
     cycles = finished_cycles(nightly)
     use = session_use(nightly, since, until, cycles)
-    labels, measured = {session_label(nightly.session)} if use else set(), 1
+    sessions, measured = int(bool(use)), 1
     for log in logs:
         if log is nightly:
             continue
@@ -612,8 +611,7 @@ def period_record(
             continue
         measured += 1
         use += own
-        if own:
-            labels.add(session_label(log.session))
+        sessions += bool(own)
     rows: dict[tuple[str, str, str], _Row] = defaultdict(_Row)
     runs: dict[tuple[str, str, str, str], Counts] = defaultdict(Counts)
     tasks: dict[str, Task | None] = {}
@@ -636,7 +634,7 @@ def period_record(
         # To the last digit: the next period begins at exactly this result.
         "since": since.isoformat(),
         "until": until.isoformat(),
-        "sessions": sorted(labels),
+        "sessions": sessions,
         "sessions_missing": max(max(sessions_found, len(logs)) - measured, unread_pages),
         "rows": [
             {
@@ -816,7 +814,7 @@ def render(record: dict[str, Any], earlier: list[dict[str, Any]] | None = None) 
         f"### Token use of {record['day']}",
         "",
         f"From the end of the cycle before to the end of this one: {since} → {until} "
-        f"(UTC). Sessions that used tokens: {len(record['sessions'])}.",
+        f"(UTC). Sessions that used tokens: {record["sessions"]}.",
     ]
     if before and timedelta(0) < start - before[-1]["until"] <= OLDEST_RECORD_USED:
         lines += [
