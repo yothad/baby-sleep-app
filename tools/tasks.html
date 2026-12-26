@@ -84,7 +84,7 @@
   #notice:empty { display: none; }
   .wrap { flex: 1 1 auto; min-height: 220px; margin: 0 20px 16px; background: var(--card);
           border: 1px solid var(--line); border-radius: 8px; overflow: auto; }
-  table { border-collapse: collapse; width: 100%; min-width: 1180px; }
+  table { border-collapse: collapse; width: 100%; min-width: 1080px; }
   th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
   thead { position: sticky; top: 0; z-index: 1; }
   thead th { background: var(--card); white-space: nowrap; }
@@ -131,6 +131,11 @@
   dialog #tokenError:empty, dialog #tokenInUse:empty { display: none; }
   details { margin: 0 20px 12px; color: var(--muted); }
   details p { margin: 6px 0; max-width: 900px; }
+  /* A smaller window (a 1280 px laptop): all ten columns still fit without scrolling sideways. */
+  @media (max-width: 1360px) {
+    .wrap th, .wrap td { padding-left: 7px; padding-right: 7px; }
+    #f-milestone, td.milestone select { width: 210px; min-width: 0; }
+  }
 </style>
 </head>
 <body>
@@ -258,12 +263,13 @@ const NOT_COMPLETED = ["not_planned", "duplicate"];
 const PRD_LIST = "/contents/docs/prd/README.md?ref=dev";
 const PRD_FOLDER = "https://github.com/" + REPO + "/blob/dev/docs/prd/";
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_PAGES = 50;
 const STATUS_TEXT = { open: "Open", done: "Done", dropped: "Not done" };
 const FILTER_IDS = ["f-title", "f-type", "f-milestone", "f-priority", "f-cycle", "f-release", "f-status", "f-created", "f-closed"];
 
 const state = { issues: [], milestones: [], currentMilestone: null, lastRelease: null,
                 prds: [], prdProblem: "",   // the PRD list, or why it couldn't be read
-                tab: "tasks", failed: false,   // failed: the last load didn't work
+                tab: "tasks", failed: false, cutShort: false,   // the last load didn't work / didn't get everything
                 sort: { key: "default", dir: 1 }, token: readToken(),
                 loading: false,      // the lists are being read: no change can start meanwhile
                 saves: new Set() };  // the changes on their way to GitHub (promises)
@@ -327,12 +333,13 @@ async function github(path, options = {}) {
 /** Every page of a list endpoint (GitHub returns at most 100 per page). */
 async function githubAll(path) {
   const all = [];
-  // Stops after 20 pages (2,000 items), so a wrong answer can never make the page ask forever.
-  for (let page = 1; page <= 20; page++) {
+  // Stops after 50 pages (5,000 items), so a wrong answer can never make the page ask forever.
+  for (let page = 1; page <= MAX_PAGES; page++) {
     const batch = await github(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
     if (!Array.isArray(batch)) throw unreadable();
     all.push(...batch);
     if (batch.length < 100) break;
+    if (page === MAX_PAGES) state.cutShort = true;   // said on the page: never missing in silence
   }
   return all;
 }
@@ -504,6 +511,7 @@ async function load() {
   state.loading = true;
   render();
   setNotice("");
+  state.cutShort = false;
   await Promise.allSettled([...state.saves]);
   let failure = null;
   try { await readLists(); } catch (error) { failure = error; }
@@ -519,6 +527,10 @@ async function load() {
   }
   fillFilters();   // keeps the filters that were chosen
   render();
+  if (state.cutShort) {
+    setNotice(`GitHub has more than ${MAX_PAGES * 100} items in one list, so the oldest are missing here. ` +
+              "Raise MAX_PAGES in tasks.html.", true);
+  }
 }
 
 function setNotice(text, isError = false) {
@@ -598,14 +610,18 @@ const SORT_VALUE = {
   release: (t) => t.release ? 0 : 1,
   status: (t) => ["open", "done", "dropped"].indexOf(t.status),
   closed: (t) => t.closed,
-  lastClosed: (t) => -t.closed,   // the default order only: among the closed tasks, the latest first
+  // For the default order only:
+  openFirst: (t) => t.status === "open" ? 0 : 1,
+  lastClosed: (t) => -t.closed,
   created: (t) => t.created,
 };
 // Default order: open first, what the agents build next on top (what the cycle starts with above
-// the rest), then milestone, priority, newest.
-const DEFAULT_ORDER = ["status", "lastClosed", "cycle", "milestone", "priority"];
+// the rest), then milestone, priority, newest. The closed ones follow, the latest closed first.
+const DEFAULT_ORDER = ["openFirst", "lastClosed", "cycle", "milestone", "priority"];
 
 function compare(a, b) {
+  // An open task has no closing day: sorted by that day it stays below, in both directions.
+  if (state.sort.key === "closed" && !a.closed !== !b.closed) return a.closed ? -1 : 1;
   const keys = state.sort.key === "default" ? DEFAULT_ORDER : [state.sort.key];
   for (const key of keys) {
     const x = SORT_VALUE[key](a), y = SORT_VALUE[key](b);

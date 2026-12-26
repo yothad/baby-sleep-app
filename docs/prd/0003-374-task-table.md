@@ -33,7 +33,7 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 **This release** (calculated) (Q1)
 - **Given** an issue closed as completed after the newest `vX.Y.Z` tag, **then** it is in the table with Status "Done" and This release **Yes**. **Given** an open issue, **then** **No**.
 - **Given** an issue closed before that tag, **then** it is in the table as "Done", with This release **No**. **Given** one closed as "not planned" or as a duplicate, **then** its Status is "Not done" and This release **No**. Closed issues come after the open ones, the latest first, with the day in the Closed column, and can be filtered by Status and by Closed.
-- **Given** no `vX.Y.Z` tag, **then** only open issues are shown and every row says **No**.
+- **Given** no `vX.Y.Z` tag, **then** every row says This release **No**.
 
 **Filters and order**
 - **Given** the table, **then** there is a filter under every column header: a search box under Task (it also matches "#374" and label names) and a list with "All" under each of the others.

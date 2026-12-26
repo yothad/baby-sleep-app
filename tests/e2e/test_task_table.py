@@ -138,7 +138,7 @@ def standard_issues() -> list[dict[str, Any]]:
     ]
 
 
-DEFAULT_ORDER = [10, 22, 11, 26, 12, 21, 20, 17, 16, 18, 15, 14, 24, 23, 27, 13, 19, 25, 30, 31, 32]
+DEFAULT_ORDER = [10, 22, 11, 26, 12, 21, 20, 17, 16, 18, 15, 14, 24, 23, 27, 13, 19, 25, 32, 30, 31]
 
 
 # docs/prd/README.md as `dev` has it: text, then the index (made-up PRDs).
@@ -1993,9 +1993,10 @@ def test_closed_tasks_show_sort_and_filter_by_the_day_they_were_closed(board: Bo
     board.github.issues[31]["closed_at"] = "2026-11-01T22:30:00Z"  # already the 2nd in Israel
     board.open(TOKEN)
     page = board.page
-    # Done, the latest first; then what was closed without being done.
-    closed = board.numbers()[-5:]
-    assert (closed[0], closed[-2:]) == (80, [31, 32])
+    # By the closing day alone, whether done or not.
+    board_order = [n for n in board.numbers() if n in (80, 32, 30, 31)]
+    assert board_order == [80, 32, 30, 31]
+    assert set(board.numbers()[-5:]) == {80, 81, 32, 30, 31}
     assert board.cell(31, CLOSED).inner_text() == "2 Nov 2026"
     assert board.cell(10, CLOSED).inner_text() == ""
     expect(board.milestone_select(80)).to_be_disabled()
@@ -2012,11 +2013,32 @@ def test_closed_tasks_show_sort_and_filter_by_the_day_they_were_closed(board: Bo
 
     header = page.locator("thead tr.titles th").nth(CLOSED)
     header.click()
+    assert board.numbers()[0] == 31  # the oldest first, and no open task above it
     header.click()  # the second click: the latest first
     assert header.get_attribute("aria-sort") == "descending"
     closed_rows = [n for n in board.numbers() if n in (30, 31, 32, 80, 81)]
     assert closed_rows == board.numbers()[:5]
     assert closed_rows[-1] == 31
+
+
+def test_all_columns_fit_in_a_small_laptop_window(board: Board) -> None:
+    """The table: at 1280 px wide every column is in view, without scrolling sideways."""
+    board.page.set_viewport_size({"width": 1280, "height": 720})
+    board.open()
+    wrap = board.page.locator("#tasks-panel")
+    assert wrap.evaluate("e => e.scrollWidth - e.clientWidth") <= 0
+    # What makes room for real, longer names: the narrower milestone dropdown.
+    assert board.milestone_select(10).evaluate("e => e.offsetWidth") == 210
+
+
+def test_a_list_too_long_to_read_is_said(board: Board) -> None:
+    """Closed tasks: the page stops after 5,000 items of one list, and then says so."""
+    board.github.tags += [
+        {"name": f"nightly-{n}", "commit": {"sha": "d" * 40}} for n in range(5000)
+    ]
+    board.open()
+    assert "more than 5000 items" in board.notice().inner_text()
+    assert board.numbers() == DEFAULT_ORDER
 
 
 def test_every_page_of_the_closed_tasks_is_read_and_no_task_is_shown_twice(board: Board) -> None:
