@@ -496,9 +496,9 @@ This **replaces** the current data with the backup's. Only do it if the data is 
 The backup includes the migration version, so the next deploy carries on from the right place.
 
 ### Task table (`tools/tasks.html`)
-Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", status and the day it was created, with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
+Every task (GitHub issue) in one table: name, type, milestone, priority, "This dev cycle", "This release", status and the days it was created and closed, with a filter under every column. You choose a task's milestone and priority from a dropdown and the page changes the issue on GitHub ([PRD 0003](prd/0003-374-task-table.md), #374).
 
-**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 6, one more for every 100 open issues above the first 100).
+**Open it.** In your copy of the repository (after `git pull` on `dev`), double-click `tools\tasks.html`: it opens in the browser. There is nothing to install or start, and no "save" step: each choice in a dropdown changes that issue on GitHub at once, and you close the tab when you're done. Without a token the table is "View only" (GitHub allows 60 requests an hour this way; one opening of the table uses about 10, and one more for every 100 further issues and pull requests, so about 5 openings an hour; with a token it is 5,000 requests).
 
 **Make the token** (once, 2 min; needed only to change milestones and priorities):
 1. GitHub → your picture → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token (the "fine-grained token" link in the page's token window opens this form).
@@ -515,9 +515,11 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 
 **The two yes/no columns** are calculated, not set by hand:
 - **This dev cycle: Yes** = the agents may build it in the next cycle: open, in the current milestone (the open one with the lowest number), with P1/P2/P3, and not waiting for triage, a decision or a spec ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)). Under a No the row says why.
-- **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished.
+- **This release: Yes** = finished (closed as completed) since the last `vX.Y.Z` tag, so the next release ships it. An open task is No until it is finished, and one that an earlier release shipped is No too.
 
-**Created** is the day the issue was opened, on your computer's clock. Click the column name to see the oldest first; its filter has "Last 7 days", "Last 30 days" and "Over 30 days".
+**Closed tasks** are in the table too, after the open ones, the latest first. **Status** is Open, Done, or Not done (closed as "not planned" or as a duplicate); its filter also has "Closed (all)". They can't be changed here.
+
+**Created** is the day the issue was opened, on your computer's clock. Click the column name to see the oldest first; its filter has "Last 7 days", "Last 30 days" and "Over 30 days". **Closed** works the same way for the day it was closed.
 
 **Overview** (the second tab) counts the open tasks: per milestone by priority, and per milestone by type. Click a number to see those tasks. A third table counts the PRDs per milestone, with links. It reads the list in [prd/README.md](prd/README.md) on `dev`, so a PRD is counted once its pull request is merged, under its main milestone only.
 
