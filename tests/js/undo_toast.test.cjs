@@ -23,7 +23,8 @@
 //   - "Still asleep: reopen" (#18) is offered only where the server's `can_reopen` says yes (#175:
 //     not on a sleep stopped automatically or past its automatic stop time), and a reopen the
 //     server refuses (a stale screen) shows a translated message, hides the button and keeps the
-//     sheet open (#29).
+//     sheet open (#29); a reopen of a sleep deleted meanwhile (404) closes the sheet, toasts in
+//     the app's words and reloads the log (#412).
 // Run by tests/test_undo_toast_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -45,7 +46,7 @@ const CODE = [
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
-    "openSleep", "onReopenSleep", "askOverdue", "answerOverdue", "mayHaveLanded", "onAuthChange"].map(topLevel),
+    "openSleep", "onReopenSleep", "isSleepGone", "closeGoneSleep", "askOverdue", "answerOverdue", "mayHaveLanded", "onAuthChange"].map(topLevel),
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   "let deleting = null;",
@@ -175,6 +176,7 @@ function sandbox() {
     // What onAuthChange's SIGNED_OUT calls besides the toast; their own effects are tested elsewhere
     // (session_refresh.test.cjs). cancelTap is the real one: it reads the "when" sheet's mode.
     when: { mode: null }, hideTapRetrying() {}, stopSync() {}, forgetCard() {}, applyTheme() {},
+    forgetBabyDetailsForms() {}, // the baby details forms (#455): e2e/test_baby_details.py
     showAuth: (msg) => { ctx.authShown = msg; }, show() {}, retryOffline() {},
     navigator: {},
     setTimeout: (fn, ms) => { const h = { fn, ms, cleared: false }; timers.push(h); return h; },
@@ -503,4 +505,22 @@ test("a reopen that fails for another reason (offline) keeps its own message and
   await tap; await s.tick();
   assert.equal(s.$("sleep-error").textContent, "common.offline");
   assert.equal(s.$("sleep-reopen").hidden, false, "worth another try");
+});
+
+test("a reopen of a sleep deleted meanwhile closes the sheet, says so and reloads the log (#412)", async () => {
+  // The other parent deleted the sleep while this sheet was open: the server answers 404.
+  const s = sandbox();
+  const row = logWith(s, { id: "b1", baby_id: "baby-a", start_at: new Date(s.clock.now - 40 * 6e4).toISOString(),
+    end_at: new Date(s.clock.now - 5 * 6e4).toISOString(), end_reason: "button", notes: null }, true);
+  s.$("view-log").hidden = false; s.$("view-main").hidden = true;
+  await s.app.openSleep(row);
+  s.ctx.hold = (url) => url.endsWith("/reopen");
+  const tap = s.app.onReopenSleep();
+  s.ctx.held.shift().reject(vm.runInContext('new ApiError("Sleep entry not found", 404)', s.ctx));
+  await tap; await s.tick();
+  assert.equal(s.$("sleep-dialog").open, false, "nothing left to do on that sleep");
+  assert.equal(s.toastText(), "comments.sleepGone", "the app's words, never the server's English");
+  assert.equal(s.$("sleep-error").textContent, "");
+  assert.equal(s.ctx.logReloads, 1, "the log reloads, so the deleted sleep leaves it");
+  assert.equal(s.$("sleep-reopen").disabled, false);
 });

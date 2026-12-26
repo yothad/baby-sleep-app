@@ -38,6 +38,7 @@ function sandbox() {
     t: (k) => k,
     busy: () => {},
     scrollChatToEnd: () => {},
+    offerChatRetry: () => {}, // the "can't answer" Try again (#294): e2e/test_chat_fallback.py
     newChatRequestId: () => "11111111-2222-4333-8444-555555555555",
     chatBubble: (m) => `<div class="chat-msg ${m.role}">${m.content}</div>`,
     askChat: async (text) => { posts.push(text); return { question: { id: 1 }, answer: { id: 2, role: "assistant", content: "ok" } }; },

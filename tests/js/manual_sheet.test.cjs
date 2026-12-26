@@ -55,7 +55,8 @@ const CODE = [
   ...["zonedInput", "zoneOffsetMs", "fromBabyInput"].map(topLevel),
   constLine("toBabyInput"),
   constBlock("BULK_PROBLEM_KEYS"),
-  ...["fmtDur", "longSleepQuestion", "isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "showManualError", "openManual", "onSaveManual", "logChanged"].map(topLevel),
+  ...["fmtDur", "longSleepQuestion", "isClockGap", "wakeBeforeStartKey", "sleepRefusalText", "showManualError", "openManual", "onSaveManual", "logChanged", "isSleepGone", "closeGoneSleep"].map(topLevel),
+  /^class ApiError [^]*?^\}/m.exec(APP_JS)[0], // isSleepGone tells a 404 by it (#412)
   "globalThis.app = { openManual, onSaveManual };",
 ].join("\n");
 

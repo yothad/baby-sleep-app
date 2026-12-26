@@ -90,6 +90,16 @@ AUTO_STOP_NIGHT_CLOCK_CAP = "09:00"
 # the "up to 2000 characters" text of the Excel template in services/export.py.
 NOTES_MAX = 2000
 
+# ---------- baby details (#455) ----------
+
+# The longest "Anything else we should know?" note about a baby, counted after trimming the
+# spaces and line breaks around it. Unit: characters. Safe range: 200 to 2,000. It is also
+# the size of the database column (babies.details_note, VARCHAR(500)): a higher value needs
+# a migration that widens it. The app's own copy is maxlength in static/app.js
+# (BABY_DETAILS_NOTE_MAX; tests/test_baby_details.py keeps the two equal). The chatbot will
+# read the note (#456), so a short limit keeps its prompt small.
+BABY_DETAILS_NOTE_MAX = 500
+
 # ---------- adding several sleeps at once, and uploading a file of them (#38) ----------
 
 # The most rows one "Add several" request may carry, and the most new sleeps one uploaded
@@ -125,6 +135,14 @@ IMPORT_MAX_FILE_ROWS = 2_000
 # but still under this. Unit: bytes. Safe range: 200 KB to 5 MB.
 # Higher only lets bigger junk through before it is refused.
 IMPORT_MAX_BYTES = 1_000_000
+
+# What an upload's multipart wrapping may add to the file (the field and file names, the
+# boundaries; about 200 bytes plus the file name). An upload whose Content-Length is over
+# IMPORT_MAX_BYTES plus this is refused "too big" before its body is read (#247); a file a
+# little over the limit still passes here and is refused once read. Unit: bytes. Safe range:
+# 2,000 to 50,000. Lower risks refusing a file of the limit with a long name early; higher
+# only lets a request a little bigger be received before it is refused.
+IMPORT_MULTIPART_ALLOWANCE_BYTES = 10_000
 
 # The most an uploaded Excel file may unpack to. An .xlsx file is a zip, and a tiny zip can
 # unpack to gigabytes (a "zip bomb"), so the sizes inside are checked before the file is

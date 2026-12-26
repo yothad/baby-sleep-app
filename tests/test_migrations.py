@@ -36,6 +36,7 @@ from baby_sleep.db import make_engine
 from baby_sleep.devtools import add_fake_days, ensure_app_user
 from baby_sleep.models import (
     AccountType,
+    Baby,
     BabyMember,
     ChatRequest,
     ChatRequestStatus,
@@ -818,5 +819,70 @@ def test_password_hash_is_dropped_and_comes_back_empty(db_url: str) -> None:
         command.downgrade(cfg, BEFORE_DROP_HASH)  # the value written above is gone for good
         with engine.connect() as c:
             assert set(c.execute(select(hashes.c.password_hash)).scalars()) == {None}
+    finally:
+        engine.dispose()
+
+
+DETAILS_REV, BEFORE_DETAILS = "a4254ae1825a", "d5a8e9370f6e"
+DETAILS_COLUMNS = {"sex", "milk", "feeding", "solids", "details_note", "details_saved_at"}
+
+
+def test_baby_details_columns_are_add_only(db_url: str) -> None:
+    """a4254ae1825a (#455) adds six nullable columns to babies. A baby saved before it comes
+    back with all of them empty (no backfill) and loads through the model; going down and
+    up keeps every baby and its children (SQLite rebuilds babies in batch mode); the CHECKs
+    refuse values outside the lists; Postgres keeps row level security on."""
+    cfg = _alembic(db_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(db_url)
+    try:
+        _fill(engine)
+        at_head = _counts(engine)
+
+        def columns() -> dict[str, bool]:
+            return {c["name"]: c["nullable"] for c in inspect(engine).get_columns("babies")}
+
+        command.downgrade(cfg, BEFORE_DETAILS)  # babies as they were before #455
+        assert not DETAILS_COLUMNS & columns().keys()
+        _same_rows(at_head, _counts(engine), "down")
+
+        command.upgrade(cfg, DETAILS_REV)
+        assert all(columns()[c] for c in DETAILS_COLUMNS)  # all there, all nullable
+        _same_rows(at_head, _counts(engine), "up")
+        with engine.connect() as c:
+            rows = c.execute(
+                text(
+                    "SELECT sex, milk, feeding, solids, details_note, details_saved_at FROM babies"
+                )
+            ).all()
+            assert len(rows) == at_head["babies"]
+            assert set(rows) == {(None,) * 6}  # no backfill
+            if engine.dialect.name == "postgresql":
+                rls = c.execute(
+                    text("SELECT relrowsecurity FROM pg_class WHERE relname = 'babies'")
+                ).scalar_one()
+                assert rls is True
+        with Session(engine) as db:  # an old baby loads through the model: "not answered"
+            baby = db.scalars(select(Baby)).first()
+            assert baby is not None
+            assert (baby.sex, baby.milk, baby.feeding, baby.solids, baby.details_note) == (
+                None,
+            ) * 5
+
+        for col, bad in (
+            ("sex", "other"),
+            ("milk", "bottle"),  # a feeding answer
+            ("feeding", "formula"),  # a milk answer
+        ):
+            with pytest.raises(IntegrityError), engine.begin() as c:
+                c.execute(text(f"UPDATE babies SET {col} = :v"), {"v": bad})  # noqa: S608
+        with engine.begin() as c:  # allowed values are fine
+            c.execute(
+                text(
+                    "UPDATE babies SET sex = 'girl', milk = 'breast_milk', feeding = 'both',"
+                    " solids = :t, details_note = 'n'"
+                ),
+                {"t": True},
+            )
     finally:
         engine.dispose()

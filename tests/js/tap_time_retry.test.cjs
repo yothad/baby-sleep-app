@@ -87,7 +87,7 @@ const CODE = [
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
-    "onWhenSubmit", "saveWhen", "endedMeanwhile",
+    "onWhenSubmit", "saveWhen", "endedMeanwhile", "isSleepGone", "closeGoneSleep",
     // A refusal in the app's words (#253): the Add / Edit sheet's words for its code.
     "startStopRefusalText", "sleepRefusalText",
     // The offline queue (#26).
@@ -95,8 +95,8 @@ const CODE = [
     "renderDroppedTaps", "dismissDroppedTaps",
     // A question that arrives after a tap on this phone is dropped (#194).
     "checkPrompt", "openGapPrompt", "openReview", "answerReview",
-    // Log out with taps waiting (#261).
-    "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "logOut"].map((n) => topLevel(n)),
+    // Log out with taps waiting (#261), and the rest of the person it deletes (#363).
+    "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "forgetPerson", "forgetBabyOnPhone", "logOut"].map((n) => topLevel(n)),
   // Log out and its question's buttons, wired as at the bottom of app.js (#261).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("logout-')),
   // The "not saved" notice's Dismiss button, wired as at the bottom of app.js (#231).
@@ -254,6 +254,8 @@ function sandbox({ store = null, userId = null } = {}) {
     // `store`: localStorage for the offline queue (#26). The default keeps nothing, like a
     // phone in private mode: the queue can't keep a tap, so the #16 messages stay as they were.
     store: store ?? { get: () => null, set() {}, del() {} }, fillBabyList() {}, applyTheme() {},
+    // Sign-out's clean-up of the baby details forms (#455): tested in e2e/test_baby_details.py.
+    forgetBabyDetailsForms() {},
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => {}, isParent: () => true,
     offerSleepTags() {}, // the where/how chips card (#21) has its own test (sleep_tags.test.cjs)
@@ -1880,6 +1882,17 @@ async function logOutWorld() {
   s.app.droppedTaps.add({ userId: "u2", babyId: "baby-a", isSleeping: true, at: iso(T0 - 70 * 6e4) }, "access");
   s.signOuts = 0;
   s.ctx.state.sb = { auth: { signOut: async () => { s.signOuts += 1; s.ctx.state.me = null; return { error: null }; } } };
+  // u1's other items (#363): the invite they opened, the last baby, and per baby of theirs the
+  // last sleep tags and the hidden invite card; the same for baby-z, which isn't u1's; and the
+  // phone's settings, which are nobody's.
+  Object.assign(s.store.data, { pendingInvite: "tok-u1", babyId: "baby-b",
+    "sleepTags:baby-a": '{"where":"crib","how":null}', "inviteCardDismissed:baby-b": "1",
+    "sleepTags:baby-z": '{"where":"stroller","how":null}', "inviteCardDismissed:baby-z": "1",
+    lang: "en", nightMode: "never", trendsDays: "7", dashCenter: "mean", installHintDismissed: "installed" });
+  s.u1Keys = ["pendingInvite", "babyId", "sleepTags:baby-a", "inviteCardDismissed:baby-b"];
+  s.othersKeys = ["sleepTags:baby-z", "inviteCardDismissed:baby-z", "lang", "nightMode", "trendsDays", "dashCenter", "installHintDismissed"];
+  s.others = () => Object.fromEntries(s.othersKeys.map((k) => [k, s.store.data[k]]));
+  s.othersBefore = s.others();
   s.$("account-dialog").open = true;
   const u2 = (key) => JSON.stringify(JSON.parse(s.store.data[key]).filter((x) => x.userId === "u2"));
   s.u2Before = { queue: u2("tapQueue"), dropped: u2("droppedTaps") };
@@ -1919,6 +1932,8 @@ test("Log out anyway: only this person's waiting taps and not-saved list go, the
   assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), [], "u1's waiting taps, every baby");
   assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "u1's not-saved list");
   assert.deepEqual(s.u2(), s.u2Before, "the other parent's items, byte for byte");
+  assert.deepEqual(s.u1Keys.filter((k) => k in s.store.data), [], "the invite opened, the last baby, u1's babies' items (#363)");
+  assert.deepEqual(s.others(), s.othersBefore, "another baby's items and the phone's settings stay");
   assert.equal(s.ctx.state.loggingOut, false);
 });
 
@@ -1930,6 +1945,8 @@ test("Log out with nothing waiting: no question, signed out, and the not-saved l
   assert.equal(s.signOuts, 1);
   assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), []);
   assert.deepEqual(s.u2(), s.u2Before);
+  assert.deepEqual(s.u1Keys.filter((k) => k in s.store.data), [], "#363's items go without the question too");
+  assert.deepEqual(s.others(), s.othersBefore);
 });
 
 test("Log out anyway after a forced sign-out meanwhile: nothing cleared (a forced sign-out keeps the taps)", async () => {

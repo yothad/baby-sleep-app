@@ -4,9 +4,13 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
-## 0.5.0 — 24 Dec 2026 (#471)
+## 0.6.0 — 25 Dec 2026 (#471)
+
+0.5.0 was never released: its release PR (#471) grew into 0.6.0, so this section holds both. Changes added after 0.5.0 are marked "since 0.5.0".
 
 **Features**
+- Baby details: five optional answers per baby (sex, what milk, how it's given, started solids, a note), asked on "Add a baby" and changed from More → Baby details; an active consultant reads them. Not sent to the chatbot yet (since 0.5.0, #466)
+- Log out deletes the rest of the person from the phone (an opened invitation link, the last baby chosen, "Same as last time", the hidden invite card); with two or more babies and none remembered, a "Which baby?" screen asks which to open (since 0.5.0, #476)
 - Log out asks first when taps are still waiting to sync, and then deletes them from the phone (#361)
 - "Is this right?" before a sleep over 16 hours is saved (#418)
 - The "since" line on Today names the day when it isn't recent ("since Monday 21/12/2026 06:00") (#445)
@@ -19,6 +23,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - Not in the live chat yet: the first knowledge cards and the paper loader (#453); the general plan, its review and a PRD per module (#454, #450)
 
 **Fixes**
+- Since 0.5.0: an edit can clear a sleep's note (#474); Today stays usable with the phone's large text (#477); the Trends headline says it compares with last week (#475); a "can't answer" chat reply is shown in the app's language, with Try again (#480); the CLI's `add-member --until` ends on the baby's clock, not UTC (#464)
 - Saving: two saves at the same moment no longer fail or leave wrong day totals (#415, #462); a refused Save shows its reason above the Save row (#447); an untouched time keeps its value on the night the clocks go back (#366); refusals are shown in the app's language (#403)
 - Today: the big button can't be tapped before the first status is loaded (#449); a tap that was refused is never shown as the baby's state (#400); a late question (#368) or a late answer for another baby (#401) no longer appears
 - Comments: a long thread shows its newest comments (#416)
@@ -27,9 +32,9 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - Look: clearer "Add several" messages and a faded Send while it is disabled (#362); a duration stays on one line (#369)
 - `HEAD /api/health` answers like GET, for uptime monitors (#446)
 
-**Database:** a check that every finished sleep has an end reason (#357), and the unused `users.password_hash` column is removed (#372). Both run on deploy.
+**Database:** a check that every finished sleep has an end reason (#357), the unused `users.password_hash` column is removed (#372), and six nullable columns on `babies` hold the baby details (since 0.5.0, #466). All run on deploy.
 
-**Behind the scenes:** the project dashboards in Grafana, with their daily collector and read-only logins (#388, #392, #395, #397, #402, #406, #420, #432, #437, #439, #451); the task table (#378, #386, #389, #391, #421, #423); fixed values gathered in one file per side (#371, #469); shared helpers and tests (#364, #365, #367, #399, #467); a CI check on the app's cache version (#440); settings, roadmap, PRDs and agent rules (#358, #375, #377, #387, #390, #398, #424, #430).
+**Behind the scenes:** the project dashboards in Grafana, with their daily collector and read-only logins (#388, #392, #395, #397, #402, #406, #420, #432, #437, #439, #451); the task table (#378, #386, #389, #391, #421, #423); fixed values gathered in one file per side (#371, #469); shared helpers and tests (#364, #365, #367, #399, #461, #467); a CI check on the app's cache version (#440); settings, roadmap, PRDs and agent rules (#358, #375, #377, #387, #390, #398, #424, #430, #472).
 
 **Dependencies:** unchanged.
 

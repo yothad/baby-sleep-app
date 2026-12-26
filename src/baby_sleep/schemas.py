@@ -16,6 +16,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    StrictBool,
     StringConstraints,
     model_validator,
 )
@@ -24,6 +25,9 @@ from pydantic_core import PydanticCustomError
 from baby_sleep import tuning
 from baby_sleep.models import (
     AccountType,
+    BabyFeeding,
+    BabyMilk,
+    BabySex,
     EndReason,
     FellAsleepHow,
     FellAsleepWhere,
@@ -226,12 +230,64 @@ def _not_past(dt: datetime | None) -> datetime | None:
 FutureDatetime = Annotated[AwareDatetime, AfterValidator(_not_past)]
 
 
+NOTE_TOO_LONG = f"must be at most {tuning.BABY_DETAILS_NOTE_MAX} characters"
+
+
+def baby_details_note(text: str) -> str | None:
+    """The "Anything else we should know?" note as it is stored (#455): trimmed, and None
+    (not answered) when nothing but spaces and line breaks was typed. Line breaks inside are
+    kept. The length limit counts what is left after trimming, so stray spaces around a full
+    note don't make it too long. The message never repeats the text (the 422 has no input).
+    """
+    text = text.strip()
+    if len(text) > tuning.BABY_DETAILS_NOTE_MAX:
+        raise ValueError(NOTE_TOO_LONG)
+    return text or None
+
+
+# NUL and broken Unicode are refused first (``check_text``), like every free text (§14).
+BabyDetailsNote = Annotated[str, AfterValidator(check_text), AfterValidator(baby_details_note)]
+
+
+class BabyDetailsIn(BaseModel):
+    """The five optional answers about a baby (#455), as the form sends them.
+
+    Every field must be sent (``null`` = not answered), so a body that forgets one is a
+    422 rather than a silent "clear it": saving replaces all five. ``note`` is left out of
+    the model's repr, so it never shows in a Sentry event's local variables.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sex: BabySex | None
+    milk: BabyMilk | None  # what milk: breast milk / formula / both
+    feeding: BabyFeeding | None  # how it is given: breast / bottle / both
+    # Strict: true / false / null only, not Pydantic's lax "yes", 1 or "off".
+    solids: StrictBool | None  # started solids
+    note: BabyDetailsNote | None = Field(repr=False)
+
+
+class BabyDetailsOut(BaseModel):
+    """A baby's answers. ``saved_at``: when a parent last saved them, None if never."""
+
+    sex: BabySex | None
+    milk: BabyMilk | None
+    feeding: BabyFeeding | None
+    solids: bool | None
+    note: str | None = Field(repr=False)
+    saved_at: datetime | None
+
+
 class BabyCreate(BaseModel):
     name: BabyName = Field(min_length=1, max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
     access_until: FutureDatetime | None = None
+    # The parent's "Add a baby" form sends the five answers (#455), even all blank, which
+    # marks them as answered. Parents only: a consultant sending them gets 403. Left out
+    # (older app versions, a consultant's "Add a family"): nothing is saved.
+    details: BabyDetailsIn | None = None
 
     @model_validator(mode="after")
     def _check_birth_date(self) -> Self:
@@ -608,12 +664,20 @@ class SleepImportFileProblem(BaseModel):
 
     The same shape as ``SleepBulkProblem``, with ``loc`` = ``["file"]``. ``ctx`` gives the
     numbers for "too many rows" (sleeps in the file, duplicates included) and "too many new"
-    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``.
+    (sleeps not yet in the log): ``{"max": 200, "rows": 250}``; and for "bad_quote" (a CSV
+    quotation mark never closed or in the wrong place, #247) the line where that row starts,
+    numbered as ``SleepImportRow.line``: ``{"line": 2}``.
     """
 
     loc: list[str]
     type: Literal[
-        "too_big", "unreadable", "missing_columns", "no_rows", "too_many_rows", "too_many_new"
+        "too_big",
+        "unreadable",
+        "bad_quote",
+        "missing_columns",
+        "no_rows",
+        "too_many_rows",
+        "too_many_new",
     ]
     msg: str
     ctx: dict[str, int] | None = None

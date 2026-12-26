@@ -59,7 +59,7 @@ def _select(page: Page, baby_id: str) -> None:
 
 def _open_on_ada(app: App, family: Family) -> Page:
     """The app on Ada's Today, her card drawn from her own members."""
-    page = app.open(family.parent)
+    page = app.open(family.parent, baby_id=family.baby_id)
     _select(page, family.baby_id)
     expect(page.locator("#invite-card-text")).to_have_text(en("main.invitePartner"))
     expect(page.locator("#invite-card")).to_be_visible()

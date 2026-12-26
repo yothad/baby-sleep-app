@@ -49,6 +49,9 @@
         return ask("updateUser", { email: s.user.email, ...attrs }, "USER_UPDATED");
       },
     };
+    // What supabase-js does when Supabase refuses the refresh token: the session goes and
+    // SIGNED_OUT is announced, without the app's Log out. Tests call it (review on #466).
+    window.__e2eForceSignOut = () => auth.signOut();
     return { auth };
   }
   window.supabase = { createClient };

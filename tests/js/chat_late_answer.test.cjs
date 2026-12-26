@@ -145,6 +145,7 @@ function sandbox() {
     wait: async () => {},
     chatBubble: (m) => `<div class="chat-msg ${m.role === "user" ? "user" : "assistant"}">${m.content}</div>`,
     scrollChatToEnd: () => {},
+    offerChatRetry: () => {}, // the "can't answer" Try again (#294): e2e/test_chat_fallback.py
     show: (v) => { view.hidden = v !== "chat"; },
     $: (id) => ({ "chat-list": list, "chat-error": error, "view-chat": view, "chat-form": form })[id]
       || list.children.find((c) => c.id === id) || null,
