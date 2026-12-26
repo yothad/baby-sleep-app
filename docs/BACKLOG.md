@@ -25,7 +25,7 @@ Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit ch
 
 ### Later milestones (not worked on until the one before is closed)
 - **Milestone 2, chatbot (Track B, Yotam):** #276 emergency reply for harmless questions (S2, to triage) · #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
-- **Milestone 3, prediction and reminders (Yotam):** #37 analysis: "stable" thresholds from real data (when there's enough data)
+- **Milestone 3, prediction and reminders (Yotam):** #493 the next sleep and its reminder ([PRD 0005](prd/0005-493-next-sleep.md)): #498–#504 · #37 analysis: "stable" thresholds from real data (when there's enough data)
 - **Milestone 4, Google Play, free:** #283 account deletion web link (slice 5) · #41 own domain ([decision 0013](decisions/0013-own-domain.md))
 - **Milestone 5, sleep plans** and **Milestone 6, charging money:** no issues yet
 - **Milestone 7, consultant:** #8 consultant undoes "End access now" (S1; fix chosen in [decision 0014](decisions/0014-parent-end-access-is-final.md)) · #15 consultants invite only the first parent ([decision 0012](decisions/0012-consultants-invite-first-parent-only.md)) · #22 reminder before access ends · #35 consultant overview · #27 automatic weekly email · #225 consultant's log edges · #256 previous family's card · #262 unread comments per family · #275 consultant can't cancel an invitation
