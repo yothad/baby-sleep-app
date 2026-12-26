@@ -14,7 +14,7 @@ rest of GitHub's JSON is dropped at the boundary. Nothing here writes to GitHub.
 import os
 from collections.abc import Iterator
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -24,6 +24,8 @@ GITHUB_API = "https://api.github.com"
 DEFAULT_REPOSITORY = "yothad/baby-sleep-app"
 # GitHub's largest page: fewer requests, so the daily run stays well under its 3 minutes.
 PAGE_SIZE = 100
+# The labels that say what kind of task an issue is; of two, the first here counts.
+ISSUE_KINDS: tuple[Literal["bug", "feature", "analysis"], ...] = ("bug", "feature", "analysis")
 
 
 class GitHubError(Exception):
@@ -65,8 +67,30 @@ class ChangedFile(_GitHubModel):
     filename: str
 
 
+class Label(_GitHubModel):
+    name: str
+
+
 class Issue(_GitHubModel):
+    """An issue, or a PR: GitHub answers for both, and says which (``pull_request``)."""
+
     body: str | None = None
+    labels: list[Label] = []
+    pull_request: dict[str, Any] | None = None
+
+    @property
+    def is_pull(self) -> bool:
+        return self.pull_request is not None
+
+    @property
+    def kind(self) -> Literal["bug", "feature", "chore", "analysis"]:
+        """The kind of task from the issue's labels; without one it is a chore (decision
+        0017)."""
+        names = {label.name for label in self.labels}
+        for kind in ISSUE_KINDS:
+            if kind in names:
+                return kind
+        return "chore"
 
 
 class WorkflowRun(_GitHubModel):
@@ -183,7 +207,7 @@ class GitHubClient:
         return [_parse(WorkflowRun, run, path) for page in pages for run in page]
 
     def issue(self, number: int) -> Issue | None:
-        """Issue ``number``, or None if it doesn't exist (any more)."""
+        """Issue or PR ``number``, or None if it doesn't exist (any more)."""
         response = self._get(f"/repos/{self.repository}/issues/{number}")
         return None if response is None else _parse(Issue, response.json(), "/issues")
 

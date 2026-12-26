@@ -91,6 +91,7 @@ class FakeGitHub:
     def __init__(self, page_size: int = 2) -> None:
         self.prs: list[FakePR] = []
         self.issues: dict[int, str] = {}  # number -> body
+        self.issue_labels: dict[int, list[str]] = {}  # number -> its labels' names
         # The comments of an issue that isn't a PR: number -> texts, or (text, GitHub's
         # author_association), as for a PR's comments. An unknown number has none.
         self.issue_comments: dict[int, list[str | tuple[str, str]]] = {}
@@ -128,10 +129,18 @@ class FakeGitHub:
             pr = self._pr(int(parts[1]))
             return self._json([{"filename": f, "status": "added"} for f in pr.files])
         if len(parts) == 2 and parts[0] == "issues":
-            body = self.issues.get(int(parts[1]))
+            number = int(parts[1])
+            labels = [{"id": 1, "name": n} for n in self.issue_labels.get(number, [])]
+            pull = next((pr for pr in self.prs if pr.number == number), None)
+            if pull:  # GitHub answers for a PR too, and says that it is one
+                return self._json(
+                    {"number": number, "body": pull.body, "labels": labels,
+                     "pull_request": {"url": "https://api.github.com/pulls"}}
+                )  # fmt: skip
+            body = self.issues.get(number)
             if body is None:
                 return httpx.Response(404, json={"message": "Not Found"})
-            return self._json({"number": int(parts[1]), "body": body})
+            return self._json({"number": number, "body": body, "labels": labels})
         return httpx.Response(404, json={"message": "Not Found"})
 
     def _pr(self, number: int) -> FakePR:
