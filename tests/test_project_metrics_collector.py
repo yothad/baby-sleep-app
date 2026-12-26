@@ -303,9 +303,10 @@ def test_command_writes_and_prints_row_counts_only(
     result = CliRunner().invoke(cli.app, ["collect-metrics"])
     assert result.exit_code == 0, result.output
     # No usage record on the fake's records issue: the agent tokens source writes nothing.
-    assert result.output.split("\n")[:2] == [
+    assert result.output.split("\n")[:3] == [
         "code changes: 3 rows written",
         "agent tokens: 0 rows written",
+        "plan limits: 0 rows written",
     ]
     assert len(table_rows(admin)) == 3
 

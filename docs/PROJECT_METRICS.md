@@ -42,7 +42,7 @@ GitHub API    ─┘                                                            
 - **Logins** (set up once by Yotam, [SETUP.md "Project dashboards"](SETUP.md#project-dashboards-grafana)):
   - `metrics_collector` owns `metrics`: creates its tables and writes them. No right on the app's tables.
   - `metrics_grafana` may only read `metrics`, nothing else, never write. It is the login of Grafana's data source `baby-sleep-metrics`, through Supabase's session pooler.
-    - **A missing read rule can't hide the numbers from it unnoticed** (#436): at the end of every run the collector gives each `metrics` table that lacks one the policy `metrics_grafana_reads` (`FOR SELECT TO metrics_grafana USING (true)`), new tables included, whether row level security is on or off (the collector never switches it). A table that would still hide its rows, or that `metrics_grafana` has no `SELECT` right on, makes the run red, after the day's rows are written. Not caught: a *restrictive* policy added by hand, which can still hide rows with a green run ([what to do](SETUP.md#project-dashboards-grafana)). Code: `project_metrics/grafana_access.py`.
+    - **A missing read rule can't hide the numbers from it unnoticed** (#436): at the end of every run the collector gives each `metrics` table that lacks one the policy `metrics_grafana_reads` (`FOR SELECT TO metrics_grafana USING (true)`), new tables included, whether row level security is on or off (the collector switches it on for `plan_limits`, #497, and leaves the others as they are, #443). A table that would still hide its rows, or that `metrics_grafana` has no `SELECT` right on, makes the run red, after the day's rows are written. Not caught: a *restrictive* policy added by hand, which can still hide rows with a green run ([what to do](SETUP.md#project-dashboards-grafana)). Code: `project_metrics/grafana_access.py`.
   - `metrics_reader` (#382), one in **each** app database, reads the few columns the collector counts from, and nothing else: no right on `metrics`, no write. See "How the app databases are read" under Usage by service. It is a login of its own, never `metrics_collector`: the collector owns the schema Grafana reads, and a view it made there would run with its rights, so it must have none on the app's tables (a test checks that such a view is refused).
 - **Dashboards:** JSON files in [`grafana/dashboards/`](../grafana/dashboards/), copied to Grafana's folder "Baby Sleep project" by `uv run baby-sleep grafana-dashboards` (the files win over hand edits). Grafana reads the numbers live from `metrics` each time a dashboard opens.
 
@@ -52,7 +52,7 @@ Each entry: **name** · what it counts, in plain words · source · stored in (t
 
 ### Connection check (dashboard "0. It works")
 
-- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), 5 since #383 (the user-interaction tables), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
+- **metrics schema version** · the highest version of `schema.sql` applied to staging; 1 since #379, 2 since #380 (`code_changes`), 3 since #381 (`agent_tokens`), 4 since #382 (the usage tables), 5 since #383 (the user-interaction tables), 6 since #497 (`plan_limits`), raised by each slice that adds a table. If the dashboard shows it, Grafana's data source, its login and the schema all work · `schema.sql` itself · `metrics.schema_version.version` (with `day`, the UTC day it was first applied) · #379.
 
 ### Code changes (dashboard 2)
 
@@ -134,6 +134,35 @@ On the dashboard, tokens come first: the total, the tokens per day with a record
 - A thread of a Claude project that isn't tied to a scheduled task: no list names it.
 - A follow-up that didn't run, when no cycle ran in the week after it.
 - The claude.ai chat and any Claude outside Claude Code; everything from before the records started; work done more than 400 days before the day of the run.
+
+### Plan limits (dashboard 1, at the top)
+
+How close the Claude plan is to its **weekly** and **5-hour** limits (#497). While Claude Code works, it logs what share of each limit is used. `scripts/period_usage.py` takes that from the same event logs as the tokens and puts it in the same record on issue #344. Stored in `metrics.plan_limits`, one row per day; the day is the one the record's tokens count on. Code: `project_metrics/plan_limits.py`.
+
+**What is public.** The issue is public, so the record holds only what these panels need (Yotam agreed, 26 Dec 2026):
+
+- the last weekly percentage of the period, the **hour** it was read, and the **date** the week resets, not the time;
+- the highest 5-hour percentage of the period, with **no time at all**. That window begins when he starts using Claude, so its times would show when he works.
+
+After a missed cycle a period is cut every 24 hours, so the hour of the weekly reading can then be one by day.
+
+The numbers:
+
+- **Weekly limit used, newest reading** · the share of the weekly limit used, at the last reading. "No current reading" when that week has reset since, or when nothing was ever read · `plan_limits.weekly_used_pct` · #497.
+- **Newest reading of the weekly limit** · when it was read, the date of the reset (in Israel), and whether that week is still running. On the date of the reset itself the number still shows, marked "Resets today: may be lower by now"; after it, the number is left out · `weekly_used_pct`, `weekly_read_hour` (whole hours from 00:00 UTC of `day`), `weekly_reset_days` (days from `day` to the date of the reset). They are numbers because a table here holds no time or date but `day` · #497.
+- **Weekly limit used per day** · the last reading of each day: it climbs through the week and drops at the reset · `weekly_used_pct` · #497.
+- **Highest 5-hour limit use per day** · the highest reading of each day · `five_hour_max_pct` · #497.
+
+What to know when you read them:
+
+- **They are never live.** The newest is from the end of the last recorded cycle and arrives with the daily run after it, so it is usually up to a day old or more. The live number is on Claude's own usage page.
+- **They exist only for times a recorded session was working** (see "What leaves no record" above), but each percentage is of the whole plan, everything it is used for. So the weekly number is right at its time; the highest 5-hour use of a day may have been higher while nothing was recorded.
+- **When the tokens can't be measured, the limits still are:** they get a comment of their own (`<!-- plan-limits v1 -->`), and the tokens of that time stay open for the next cycle to count. A day without a reading has no bar.
+- **There is no monthly limit** in the log, so none is shown. The log sometimes has other limits, one of them without a name; those are left out, not guessed.
+- **Percentages are rounded down** to one decimal, so 100% means all of it. Above 100 is possible with extra usage; anything above 150 is written as 150.
+- **A reading that can't be right is skipped**, and the tokens of its record still count: no number, below 0, read outside the record's own time, or a reset further away than the window is long.
+- **Of two records of one day, the one that ends last counts**, then the one posted last. So a wrong number is corrected by posting the period again, or by deleting its comment.
+- The **Sessions** switch doesn't change these panels.
 
 ### Usage by service (dashboard 3)
 

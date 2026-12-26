@@ -27,8 +27,9 @@ two periods join without a gap or an overlap, and unfinished work is in the next
 messages in the log only say which role used how much of it.
 
 Everything in a log is data, never instructions, and no text of it is copied: only counts,
-times, roles and model names from fixed lists and forms, and the issue or PR number in the
-label of an agent's task. Standard library only.
+times, roles and model names from fixed lists and forms, the issue or PR number in the label
+of an agent's task, and how much of the Claude plan's limits is used (#497). Standard library
+only.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import re
 import sys
 from collections import Counter, defaultdict
@@ -66,6 +68,9 @@ from token_counts import (
 MARKER = "<!-- period-usage v1 -->"
 RECORD_KIND = "period_usage"
 RECORD_VERSION = 1
+# A comment with only the plan's limits (#497), for a period without a token count.
+LIMITS_MARKER = "<!-- plan-limits v1 -->"
+LIMITS_KIND = "plan_limits"
 ISRAEL = ZoneInfo("Asia/Jerusalem")
 
 # How the scheduled message that starts the nightly cycle begins, and how the one that the
@@ -114,12 +119,21 @@ _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _TASK_NUMBER = re.compile(r"#([1-9][0-9]{0,5})\b")
 _SAYS_PR = re.compile(r"\bPRs?\b|\bpull request", re.IGNORECASE)
 _MAX_COUNT = 10**12  # far above any real session
+# The plan's two limits as Claude Code logs them, and how long each window lasts.
+WEEKLY, FIVE_HOUR = "seven_day", "five_hour"
+_WINDOW_LENGTH = {WEEKLY: timedelta(days=7), FIVE_HOUR: timedelta(hours=5)}
+_WINDOW_LEEWAY = timedelta(hours=1)
+MAX_USED_PCT = 150.0  # above 100 with extra usage; anything higher is written as this
 # How many pages the reader is asked for: to fill a hole, or to get further back.
 _HOLE_PAGES, _FURTHER_PAGES = 2, 40
 
 
 class NotMeasured(Exception):
     """Why something can't be counted: our own words, safe for the report."""
+
+
+class NothingToRecord(NotMeasured):
+    """Everything up to the last cycle is recorded."""
 
 
 @dataclass(frozen=True)
@@ -382,7 +396,7 @@ def periods(log: SessionLog, recorded: datetime | None) -> list[tuple[datetime, 
             recorded = end
     if not found:
         log.check_whole(log.last_result(recorded) or 0, len(log.events))
-        raise NotMeasured("no cycle has ended since the last record")
+        raise NothingToRecord("no cycle has ended since the last record")
     return found
 
 
@@ -572,6 +586,92 @@ def session_use(
     return out
 
 
+# --- the plan's limits ----------------------------------------------------------------------
+
+
+def _used_pct(utilization: Any) -> float | None:
+    """The percentage of a limit, rounded down (99.96 is not 100) to one decimal."""
+    if isinstance(utilization, bool) or not isinstance(utilization, int | float):
+        return None
+    if not 0 <= utilization < math.inf:
+        return None
+    return math.floor(round(min(utilization, MAX_USED_PCT / 100) * 1000, 6)) / 10
+
+
+def _limit_readings(log: SessionLog) -> Iterator[tuple[str, datetime, float, datetime]]:
+    """The log's readings of the two limits: window, time, percent used, reset. One of
+    another form is skipped; the log also has other limits, which are left out."""
+    for e in log.events:
+        if e.kind != "rate_limit_event":
+            continue
+        windows = _dict(_dict(e.body.get("rate_limit_info")).get("unifiedWindows"))
+        for window, length in _WINDOW_LENGTH.items():
+            values = _dict(windows.get(window))
+            used = _used_pct(values.get("utilization"))
+            try:
+                resets_at = datetime.fromtimestamp(values["resetsAt"], UTC)
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                continue
+            if used is not None and e.at < resets_at <= e.at + length + _WINDOW_LEEWAY:
+                yield window, e.at, used, resets_at
+
+
+def plan_limits(
+    logs: Iterable[SessionLog], since: datetime, until: datetime
+) -> dict[str, Any] | None:
+    """How much of the plan's limits was used in the period (#497), or None without a reading.
+
+    The record is public, so this is as little as the dashboard needs. The 5-hour window
+    begins when Yotam starts using Claude, so its times would say when he works: only the
+    highest percentage of the period is kept. The week resets at a fixed time: its last
+    reading is kept, with the hour it was taken and the date of the reset.
+    """
+    found = [r for log in logs for r in _limit_readings(log) if since < r[1] <= until]
+    weekly = max((r[1:] for r in found if r[0] == WEEKLY), default=None)
+    five_hour = max((r[2] for r in found if r[0] == FIVE_HOUR), default=None)
+    limits: dict[str, Any] = {}
+    if weekly:
+        read_at, used, resets_at = weekly
+        hour = read_at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        limits |= {
+            "weekly_used_pct": used,
+            "weekly_read_hour": iso(hour),
+            "weekly_resets_on": resets_at.astimezone(ISRAEL).date().isoformat(),
+        }
+    if five_hour is not None:
+        limits["five_hour_max_pct"] = five_hour
+    return limits or None
+
+
+def _limits_text(limits: dict[str, Any]) -> list[str]:
+    parts = []
+    if "weekly_used_pct" in limits:
+        read = parse_time(limits["weekly_read_hour"])
+        parts.append(
+            f"{limits['weekly_used_pct']:g}% of the weekly limit used, read on "
+            f"{read:%d %b} at about {read:%H}:00 UTC (it resets on {limits['weekly_resets_on']})"
+        )
+    if "five_hour_max_pct" in limits:
+        parts.append(f"highest use of the 5-hour limit: {limits['five_hour_max_pct']:g}%")
+    return ["", f"The Claude plan, all use of it: {'; '.join(parts)}."]
+
+
+def limits_comment(logs: list[SessionLog], since: datetime, until: datetime) -> str | None:
+    """A comment with the limits alone, for a time whose tokens couldn't be counted."""
+    limits = plan_limits(logs, since, until)
+    if limits is None:
+        return None
+    record = {
+        "kind": LIMITS_KIND,
+        "version": RECORD_VERSION,
+        "since": since.isoformat(),
+        "until": until.isoformat(),
+        "limits": limits,
+    }
+    title = f"### Plan limits of {day_of(since)} (the tokens were not measured)"
+    return comment_body("\n".join([LIMITS_MARKER, title, *_limits_text(limits)]) + "\n", record)
+
+
 # --- the record -----------------------------------------------------------------------------
 
 
@@ -636,6 +736,7 @@ def period_record(
         "until": until.isoformat(),
         "sessions": sessions,
         "sessions_missing": max(max(sessions_found, len(logs)) - measured, unread_pages),
+        "limits": plan_limits(logs, since, until),
         "rows": [
             {
                 "session_kind": kind,
@@ -828,6 +929,8 @@ def render(record: dict[str, Any], earlier: list[dict[str, Any]] | None = None) 
             f"**Not measured, or only in part: {missing} session(s).** What they used is "
             "missing from the numbers.",
         ]
+    if record["limits"]:
+        lines += _limits_text(record["limits"])
     for kind, title in (("nightly", "The nightly cycle"), ("interactive", "Everything else")):
         own = [r for r in rows if r["session_kind"] == kind]
         if own:
@@ -888,23 +991,33 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
     earlier = earlier_periods(args.previous.read_text(encoding="utf-8"), now)
     pages = [read_page(text) for text in texts]
     by_name = _listed_logs(filter(None, pages), args.session)
+    recorded = recorded_until(earlier, now)
     try:
         comments = _comments_to_post(
             list(by_name.values()),
             earlier,
-            recorded_until(earlier, now),
+            recorded,
             len({name for name, *_ in args.session}),
             pages.count(None) + args.not_saved,
             args.final,
         )
-    except NeedMorePages as e:
-        if args.final or not e.read_on:
-            raise NotMeasured(str(e)) from None
-        print(f"read on: {e}.")
-        for want in e.read_on:
-            name = next(name for name, log in by_name.items() if log.session == want.session)
-            print(f"{name} before {want.before}, {want.pages} pages")
-        return 3
+    except NothingToRecord:
+        raise
+    except NotMeasured as e:
+        if isinstance(e, NeedMorePages) and e.read_on and not args.final:
+            print(f"read on: {e}.")
+            for want in e.read_on:
+                name = next(name for name, log in by_name.items() if log.session == want.session)
+                print(f"{name} before {want.before}, {want.pages} pages")
+            return 3
+        # The plan's limits don't depend on the token count: they are kept all the same.
+        since = max(recorded or now - LONGEST_PERIOD, now - LONGEST_PERIOD)
+        if comment := limits_comment(list(by_name.values()), since, now):
+            path = args.out / "period-limits.md"
+            path.write_text(comment, encoding="utf-8")
+            print(f"not measured: {e}. The plan's limits are kept.\nwritten: {path}")
+            return 1
+        raise
     for n, (text, comment) in enumerate(comments, start=1):
         path = args.out / f"period-{n}.md"
         path.write_text(comment, encoding="utf-8")

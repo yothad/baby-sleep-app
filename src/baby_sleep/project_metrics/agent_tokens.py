@@ -28,7 +28,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -152,30 +152,52 @@ class UsageRecord(_RecordModel):
         return self.since.astimezone(ISRAEL).date() if self.is_period else utc_day(self.since)
 
 
-def record_from_comment(body: str | None) -> UsageRecord | None:
-    """The usage record of a comment, or None when the comment isn't one.
+def record_json(body: str | None, markers: tuple[str, ...] = RECORD_MARKERS) -> Any:
+    """The JSON of a record's comment, or None when the comment isn't in a record's form.
 
-    A record's comment is what ``token_counts.comment_body`` writes: it starts with a record
-    marker and holds exactly one fenced block, the ``json`` record, at its end (only
-    Claude Code's own footer may follow, see ``_CLAUDE_FOOTER``). Anything else gives None
-    and is skipped, never an error: a note, a comment with a second block (text that got
-    into the comment could otherwise pass for the record), broken JSON, a missing, negative
-    or absurdly large count, a time without a zone or far from today.
+    That form is what ``token_counts.comment_body`` writes: it starts with one of
+    ``markers`` and holds exactly one fenced block, the ``json`` record, at its end (only
+    Claude Code's own footer may follow, see ``_CLAUDE_FOOTER``). A comment with a second
+    block is refused: text that got into it could otherwise pass for the record.
     """
     text = (body or "").strip().replace("\r\n", "\n")
     text = _CLAUDE_FOOTER.sub("", text).rstrip()
     blocks = _FENCED_JSON.findall(text)
     if (
-        not text.startswith(RECORD_MARKERS)
+        not text.startswith(markers)
         or len(blocks) != 1
         or text.count(_FENCE) != 2
         or not text.endswith(_FENCE)
     ):
         return None
     try:
-        return UsageRecord.model_validate(json.loads(blocks[0]))
-    except (ValueError, RecursionError):  # broken or extreme JSON, or not a record
+        return json.loads(blocks[0])
+    except (ValueError, RecursionError):  # broken or extreme JSON
         return None
+
+
+def record_from_comment(body: str | None) -> UsageRecord | None:
+    """The usage record of a comment, or None when the comment isn't one.
+
+    Anything malformed is skipped, never an error: a missing, negative or absurdly large
+    count, a time without a zone or far from today.
+    """
+    try:
+        return UsageRecord.model_validate(record_json(body))
+    except (ValueError, RecursionError):
+        return None
+
+
+def counted_comments(github: GitHubClient, issues: Sequence[int], first_day: date) -> list[str]:
+    """The comments that may hold a record: written or edited since ``first_day`` (a record is
+    posted after the work it counts), by people with a role in the repository."""
+    since = datetime.combine(first_day, time.min, tzinfo=UTC)
+    return [
+        comment.body or ""
+        for issue in issues
+        for comment in github.comments(issue, since=since)
+        if comment.author_association in COUNTED_AUTHORS
+    ]
 
 
 def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
@@ -294,18 +316,9 @@ class AgentTokensSource:
     def rows(self, first_day: date, last_day: date) -> list[AgentTokensRow]:
         """Rows for the days from ``first_day`` to ``last_day`` (today).
 
-        Only comments written or edited since ``first_day`` are asked for: a record is
-        posted after the work it counts. One that ends after today is not of work that was
-        done, and is skipped.
+        One that ends after today is not of work that was done, and is skipped.
         """
-        since = datetime.combine(first_day, time.min, tzinfo=UTC)
-        records = []
-        for issue in self.issues:
-            for comment in self.github.comments(issue, since=since):
-                if comment.author_association not in COUNTED_AUTHORS:
-                    continue
-                record = record_from_comment(comment.body)
-                if record is not None and utc_day(record.until) <= last_day:
-                    records.append(record)
-        rows = aggregate(counted_records(records))
+        bodies = counted_comments(self.github, self.issues, first_day)
+        found = [record for body in bodies if (record := record_from_comment(body))]
+        rows = aggregate(counted_records(r for r in found if utc_day(r.until) <= last_day))
         return [r for r in rows if first_day <= r.day <= last_day]

@@ -1,7 +1,7 @@
 {
   "uid": "bsp-agent-tokens",
   "title": "1. Agent tokens",
-  "description": "Claude Code's token use per day, per agent role and per model, nightly cycles and interactive sessions apart (#381, #496). Tokens, not money: the closed row at the bottom shows what they would cost at API prices, which is not your bill. Definitions: docs/PROJECT_METRICS.md, Agent tokens. Data: staging's metrics.agent_tokens, written daily at about 06:10 UTC by the Project metrics workflow from the usage records on issue #344.",
+  "description": "How close the Claude plan is to its weekly and 5-hour limits (#497), and Claude Code's token use per day, per agent role and per model, nightly cycles and interactive sessions apart (#381, #496). Tokens, not money: the closed row at the bottom shows what they would cost at API prices, which is not your bill. Definitions: docs/PROJECT_METRICS.md, Agent tokens and Plan limits. Data: staging's metrics.agent_tokens and metrics.plan_limits, written daily at about 06:10 UTC by the Project metrics workflow from the usage records on issue #344.",
   "tags": [
     "baby-sleep",
     "project-metrics"
@@ -75,6 +75,241 @@
   },
   "panels": [
     {
+      "id": 20,
+      "type": "stat",
+      "title": "Weekly limit used, newest reading",
+      "description": "How much of the Claude plan's weekly limit was used at the newest reading. Empty when that week has already reset: the use since then isn't known. On the day of the reset it still shows, although it may have dropped by then. When it was read and when it resets: the table next to it. It is as fresh as the last usage record plus the daily run, so usually up to a day old or more: the live number is on Claude's own usage page. It covers everything the plan is used for. The Sessions switch doesn't change it.",
+      "gridPos": {
+        "h": 5,
+        "w": 6,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${metrics_db}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN day + weekly_reset_days >= (now() AT TIME ZONE 'Asia/Jerusalem')::date THEN weekly_used_pct::float END AS \"weekly limit used\" FROM metrics.plan_limits WHERE weekly_used_pct IS NOT NULL ORDER BY day DESC LIMIT 1"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value",
+        "orientation": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 75
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "min": 0,
+          "max": 100,
+          "noValue": "No current reading"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 21,
+      "type": "table",
+      "title": "Newest reading of the weekly limit",
+      "description": "When the weekly limit was last read (UTC, the hour) and the date it resets (in Israel). 'Reset since then' means the reading is of a week that is over, so its number is left out: it says nothing about now. It is as fresh as the last usage record plus the daily run, so usually up to a day old or more: the live number is on Claude's own usage page. It covers everything the plan is used for. The Sessions switch doesn't change it.",
+      "gridPos": {
+        "h": 5,
+        "w": 18,
+        "x": 6,
+        "y": 0
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${metrics_db}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT CASE WHEN day + weekly_reset_days >= (now() AT TIME ZONE 'Asia/Jerusalem')::date THEN weekly_used_pct::text || '%' ELSE '-' END AS \"Used\", to_char(day + weekly_read_hour * interval '1 hour', 'Dy DD Mon HH24:MI') AS \"Read at about (UTC)\", to_char(day + weekly_reset_days, 'Dy DD Mon') AS \"Resets on\", CASE WHEN day + weekly_reset_days > (now() AT TIME ZONE 'Asia/Jerusalem')::date THEN 'Current week' WHEN day + weekly_reset_days = (now() AT TIME ZONE 'Asia/Jerusalem')::date THEN 'Resets today: may be lower by now' ELSE 'Reset since then: not current' END AS \"Is it current?\" FROM metrics.plan_limits WHERE weekly_used_pct IS NOT NULL ORDER BY day DESC LIMIT 1"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Weekly limit used per day",
+      "description": "The last reading of the weekly limit on each day, in percent: it climbs through the week and drops when the week resets. A day runs from the end of one nightly cycle to the end of the next. A day without a reading has no bar. It is as fresh as the last usage record plus the daily run, so usually up to a day old or more: the live number is on Claude's own usage page. It covers everything the plan is used for. The Sessions switch doesn't change it.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${metrics_db}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT day::timestamp AS time, weekly_used_pct::float AS \"weekly limit used\" FROM metrics.plan_limits WHERE weekly_used_pct IS NOT NULL AND $__timeFilter(day) ORDER BY 1"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMax": 100
+          },
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Highest 5-hour limit use per day",
+      "description": "The highest reading of the 5-hour limit on each day, in percent. A day runs from the end of one nightly cycle to the end of the next. A day without a reading has no bar (not zero). It may have been higher when no recorded session was running. It is as fresh as the last usage record plus the daily run, so usually up to a day old or more: the live number is on Claude's own usage page. It covers everything the plan is used for. The Sessions switch doesn't change it.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 5
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${metrics_db}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT day::timestamp AS time, five_hour_max_pct::float AS \"highest 5-hour use\" FROM metrics.plan_limits WHERE five_hour_max_pct IS NOT NULL AND $__timeFilter(day) ORDER BY 1"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMax": 100
+          },
+          "unit": "percent",
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      }
+    },
+    {
       "id": 1,
       "type": "stat",
       "title": "Total tokens",
@@ -83,7 +318,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 0
+        "y": 13
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -142,7 +377,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 0
+        "y": 13
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -201,7 +436,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 0
+        "y": 13
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -260,7 +495,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 0
+        "y": 13
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -323,7 +558,7 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 4
+        "y": 17
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -387,7 +622,7 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 4
+        "y": 17
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -451,7 +686,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 13
+        "y": 26
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -515,7 +750,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 35
       },
       "panels": [
         {
@@ -527,7 +762,7 @@
             "h": 4,
             "w": 12,
             "x": 0,
-            "y": 23
+            "y": 36
           },
           "datasource": {
             "type": "grafana-postgresql-datasource",
@@ -586,7 +821,7 @@
             "h": 4,
             "w": 12,
             "x": 12,
-            "y": 23
+            "y": 36
           },
           "datasource": {
             "type": "grafana-postgresql-datasource",
@@ -645,7 +880,7 @@
             "h": 9,
             "w": 12,
             "x": 0,
-            "y": 27
+            "y": 40
           },
           "datasource": {
             "type": "grafana-postgresql-datasource",
@@ -709,7 +944,7 @@
             "h": 9,
             "w": 12,
             "x": 12,
-            "y": 27
+            "y": 40
           },
           "datasource": {
             "type": "grafana-postgresql-datasource",
@@ -773,7 +1008,7 @@
             "h": 9,
             "w": 24,
             "x": 0,
-            "y": 36
+            "y": 49
           },
           "datasource": {
             "type": "grafana-postgresql-datasource",
