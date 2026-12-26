@@ -1,7 +1,7 @@
 # 0003: Task table
 
 - **Issue:** #374 · **Milestone:** Milestone 1: our family and a few friends ([ROADMAP](../product/ROADMAP.md)); a tool for running the project, not part of the phone app
-- **Status:** draft (questions answered by Yotam on 20 Dec 2026; approved when he merges this PR)
+- **Status:** approved (questions answered by Yotam on 20 Dec 2026) and built
 - **Flagged areas** (DEVELOPMENT.md §2): an outside service (GitHub's API, with a GitHub token kept in the browser). If the page is hosted (open question 2): deploy settings, which only Yotam changes.
 - **Starting point:** `tools/tasks.html` on the branch `claude/task-board`, a first version that isn't tested or documented yet.
 
@@ -40,6 +40,7 @@ Each line becomes a browser test in which the page talks to a **simulated GitHub
 - **Given** two or more filters are set, **then** only rows that match all of them are shown and the top line says "Showing 7 of 112 tasks"; **given** nothing matches, "No tasks match these filters."; "Clear filters" shows everything again.
 - **Given** an issue, **then** Created shows the day it was opened, on this computer's clock; the column sorts by the exact time, and its filter has "Last 7 days", "Last 30 days" and "Over 30 days".
 - **Given** a click on a column header, **then** the rows are sorted by that column; a second click reverses the order. With no click: open tasks first, "this dev cycle: yes" on top, then by milestone, priority and newest.
+- **Given** the Overview tab, **then** it shows the open tasks per milestone by priority and by type, with totals, and the PRDs per milestone from `docs/prd/README.md` on `dev`; a click on a task number opens the Tasks tab with exactly those tasks; **given** the PRD list can't be read, **then** only that table says so and the rest works.
 - **Given** filters are set, **when** I change a task or press Reload, **then** the filters stay as they were.
 
 **Changing a task** (needs a token)
@@ -98,6 +99,7 @@ None.
 - No issue ends up with two priority labels or a milestone Yotam didn't choose.
 
 ## Change log
+- 26 Dec 2026: an Overview tab: open tasks by priority and by type, and PRDs, per milestone (Yotam).
 - 20 Dec 2026: draft, from Yotam's request and the first version on `claude/task-board`.
 - 20 Dec 2026: Yotam's answers: calculated columns; a local file; a priority plus a milestone marks a task as triaged (no separate step); Milestone 1; English, desktop first; a `ui` type added.
 - 20 Dec 2026: changes save at once (no Save button); #374 is P1 in Milestone 1.
