@@ -14,7 +14,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - Log out asks first when taps are still waiting to sync, and then deletes them from the phone (#361)
 - "Is this right?" before a sleep over 16 hours is saved (#418)
 - The "since" line on Today names the day when it isn't recent ("since Monday 21/12/2026 06:00") (#445)
-- "Tell us about {baby}": parents of a baby with no details saved are asked the five questions in a pop-up until one of them saves; "Not now" puts it off to the next day (since 0.5.0, #486)
+- "Tell us about {baby}": parents of a baby with no details saved are asked the five questions in a pop-up until one of them saves; "Not now" puts it off until 07:00 on the next sleep day, also after signing in again (since 0.5.0, #486, #511)
 
 **Chatbot**
 - An emergency message is always answered, also over the daily limit, and doesn't use up a question (#458)
