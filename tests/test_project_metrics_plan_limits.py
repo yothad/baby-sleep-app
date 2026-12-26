@@ -49,7 +49,7 @@ from tests.test_period_usage import (
     pu,
     record_of,
 )
-from tests.test_session_usage import MARKER_TEXT
+from tests.test_token_counts import MARKER_TEXT
 
 FIRST, TODAY = date(2026, 12, 1), date(2027, 1, 12)
 WEEK_END = "2027-01-06T09:00:00Z"  # a made-up Wednesday at 11:00 in Israel

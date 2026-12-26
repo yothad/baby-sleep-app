@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_session_usage import MARKER_TEXT, SID, load_script, su
+from tests.test_token_counts import MARKER_TEXT, SID, load_script, su
 
 pu = load_script("period_usage")
 
@@ -216,7 +216,7 @@ def test_a_period_holds_the_day_and_the_cycle_after_it_and_counts_on_the_day_it_
         ("interactive", "orchestrator"): (3, 7 + 1_000 + 793, 1 + 20 + 40),
     }
     assert record["total"]["total"] == sum(r["total"] for r in record["rows"]) == 14_215
-    assert record["sessions"] == sorted([su.session_label(SID), su.session_label(DAY_SID)])
+    assert record["sessions"] == 2
     assert record["sessions_missing"] == 0
     assert record["total"]["agents"] == 2
 
@@ -494,7 +494,7 @@ def test_a_session_that_cannot_be_measured_is_named_as_missing(
     spoil(other)
     record = record_of(nightly_thread(), other)
     assert record["sessions_missing"] == 1
-    assert record["sessions"] == [su.session_label(SID)]
+    assert record["sessions"] == 1
     assert record["total"] == record_of(nightly_thread())["total"]
     assert "1 session(s)" in pu.render(record)
     night = nightly_thread(stop="follow-up")
