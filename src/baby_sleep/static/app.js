@@ -2084,6 +2084,10 @@ async function saveWhen(at) {
       await logStartOrStop(when.mode === "stop", at);
     }
   } catch (e) {
+    if ((when.mode === "editStart" || when.mode === "fixEnd") && isSleepGone(e)) {
+      if (!$("when-dialog").open || when.sleep?.id !== sleep.id) return; // closed meanwhile
+      closeGoneSleep("comments.sleepGone"); return; // deleted meanwhile (#412)
+    }
     if (when.mode === "editStart" && await endedMeanwhile(when.sleep, e)) {
       // The sheet is about a sleep that is no longer running: every retry would be refused
       // again. Close it, say so in plain words, and show what the server has now (#159).
@@ -3604,6 +3608,7 @@ async function onReopenSleep() {
   logChanged();
   try { await api(babyPath(`/sleep/${entry.id}/reopen`), { method: "POST" }); }
   catch (e) {
+    if (isSleepGone(e)) { closeGoneSleep("comments.sleepGone"); return; } // deleted meanwhile (#412)
     // 409: the screen is out of date (the stop time has passed, or a newer sleep was logged
     // meanwhile). Every such refusal means the same to the parent, so one translated message
     // rather than the server's English (#175, #112), and the button goes. The sheet stays
@@ -3717,6 +3722,8 @@ async function onSaveManual(ev) {
   } catch (e) {
     // The other parent answered first: nothing was added (the server checked), just close.
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
+    // The sleep being edited was deleted meanwhile (#412).
+    if (editing && isSleepGone(e)) { closeGoneSleep("comments.sleepGone"); return; }
     showManualError(sleepRefusalText(e)); return;
   }
   // "Same as last time" follows the newest finished sleep (this week's log is newest first, and a
@@ -3801,6 +3808,27 @@ function sleepRefusalText(e) {
 function startStopRefusalText(e) {
   const key = e instanceof ApiError && e.status === 409 && !e.code ? TAP_REFUSAL_KEYS.get(e.message) : null;
   return key ? t(key) : sleepRefusalText(e);
+}
+
+/** Whether a request about one sleep (Edit save, Delete, Fix start / wake-up time, Reopen)
+ *  was refused because that sleep is gone (#412): the other parent deleted it while a sheet
+ *  about it was open. Told by the status alone, not the server's English ("Sleep entry not
+ *  found"). The same 404 comes when this person lost access to the baby meanwhile ("Baby not
+ *  found"): as for comments (#253), the same words and the same reload serve both. */
+function isSleepGone(e) {
+  return e instanceof ApiError && e.status === 404;
+}
+/** After isSleepGone (#412): close every sheet about that sleep (the delete question, the
+ *  Edit sheet, "Earlier…", the sleep's sheet), say so in the app's words (``key``), and reload
+ *  the screen behind as after a save, so the deleted sleep leaves it. Every retry would be
+ *  refused the same way, so keeping a sheet open would only trap the parent. */
+function closeGoneSleep(key) {
+  deleting = null;
+  for (const id of ["delete-dialog", "manual-dialog", "when-dialog", "sleep-dialog"]) {
+    if ($(id).open) $(id).close();
+  }
+  toast(t(key)); // after the sheets close, so it shows on the screen behind (toastHome)
+  $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
 }
 
 /** An empty row on `date` ("YYYY-MM-DD", the baby's calendar). */
@@ -4220,7 +4248,12 @@ async function onConfirmDelete() {
   busy(btn, true);
   logChanged();
   try { await api(babyPath(`/sleep/${entry.id}`), { method: "DELETE" }); }
-  catch (e) { $("delete-error").textContent = e.message; busy(btn, false); return; }
+  catch (e) {
+    busy(btn, false);
+    // Already deleted elsewhere: gone, as wanted, so "no longer in the log", not "Deleted" (#412).
+    if (isSleepGone(e)) { closeGoneSleep("unread.sleepGone"); return; }
+    $("delete-error").textContent = e.message; return;
+  }
   deleting = null;
   $("delete-dialog").close(); $("manual-dialog").close();
   toast(t("manual.deleted")); openLog({ keepRange: true });

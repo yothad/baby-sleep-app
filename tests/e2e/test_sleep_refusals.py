@@ -213,3 +213,106 @@ def test_comment_on_a_sleep_deleted_meanwhile_says_so_in_the_apps_words(
     assert answer.value.status == 404
     expect(page.locator("#sleep-error")).to_have_text(_text(lang, "comments.sleepGone"))
     assert_fits(page, "#sleep-error", f"the refused comment ({lang})")
+
+
+# ---------- A sleep the other parent deleted meanwhile (#412) ----------
+
+# The server's 404 text for a sleep that isn't there (routers/sleep.py, _get_owned).
+SLEEP_NOT_FOUND = "Sleep entry not found"
+SHEETS = ("#manual-dialog", "#delete-dialog", "#when-dialog", "#sleep-dialog")
+
+
+def _delete_elsewhere(family: Family, sleep_id: str) -> None:
+    """The other parent (or another tab) deletes the sleep while this phone shows it."""
+    family.api.client.delete(f"/api/babies/{family.baby_id}/sleep/{sleep_id}").raise_for_status()
+
+
+def _expect_gone(page: Page, lang: str, key: str, answer: object, sleep_id: str) -> None:
+    """The request answered 404; every sheet closed; the toast says ``key`` in ``lang``, inside
+    the 360 px screen; the server's English shows nowhere; the sleep left the screen."""
+    assert answer.status == 404  # type: ignore[attr-defined]
+    for sheet in SHEETS:
+        expect(page.locator(sheet)).to_be_hidden()
+    expect(page.locator("#toast")).to_have_text(_text(lang, key))
+    assert_fits(page, "#toast", f"the deleted-sleep toast ({lang})")
+    expect(page.locator("body")).not_to_contain_text(SLEEP_NOT_FOUND)
+    expect(page.locator(f'.entry[data-id="{sleep_id}"]')).to_have_count(0)
+
+
+def _open_row(page: Page, sleep_id: str) -> None:
+    """The log, then the sheet of ``sleep_id``."""
+    page.click("#log-btn")
+    expect(page.locator("#view-log")).to_be_visible()
+    show_log_sleep(page, sleep_id)
+    page.locator(f'.entry[data-id="{sleep_id}"]').click()
+    expect(page.locator("#sleep-dialog")).to_be_visible()
+
+
+@LANGS
+def test_edit_save_of_a_sleep_deleted_meanwhile_closes_and_says_so(app: App, lang: str) -> None:
+    """The issue's steps: A has Edit open, B deletes the sleep, A taps Save."""
+    family = app.new_family()
+    day = days_ago_at(3, 0)
+    sid = _logged_sleep(family, day + timedelta(hours=9), day + timedelta(hours=10))
+    page = app.open(family.parent, lang=lang)
+    _open_edit(page, sid)
+    _delete_elsewhere(family, sid)
+    page.fill("#manual-form textarea[name=notes]", "after the walk")
+    with page.expect_response(re.compile(rf"/sleep/{sid}$")) as answer:
+        page.click("#manual-form button[type=submit]")
+    _expect_gone(page, lang, "comments.sleepGone", answer.value, sid)
+    expect(page.locator("#view-log")).to_be_visible()  # the log, reloaded
+    assert family.api.sleeps(family.baby_id) == []
+
+
+@LANGS
+def test_delete_of_a_sleep_deleted_meanwhile_closes_and_says_so(app: App, lang: str) -> None:
+    """Edit → Delete → confirm, after B deleted it: both sheets close, "no longer in the log"
+    (not "Deleted": this phone deleted nothing, but nothing is left unsaved either)."""
+    family = app.new_family()
+    day = days_ago_at(3, 0)
+    sid = _logged_sleep(family, day + timedelta(hours=9), day + timedelta(hours=10))
+    page = app.open(family.parent, lang=lang)
+    _open_edit(page, sid)
+    page.click("#manual-delete")
+    expect(page.locator("#delete-confirm")).to_be_enabled()
+    _delete_elsewhere(family, sid)
+    with page.expect_response(re.compile(rf"/sleep/{sid}$")) as answer:
+        page.click("#delete-confirm")
+    _expect_gone(page, lang, "unread.sleepGone", answer.value, sid)
+    expect(page.locator("#view-log")).to_be_visible()
+
+
+@LANGS
+def test_fix_start_time_of_a_sleep_deleted_meanwhile_closes_and_says_so(
+    app: App, lang: str
+) -> None:
+    """A running sleep: A opens Fix start time on Today, B deletes the sleep, A picks
+    "5 min ago". Today then shows the baby awake, with the SLEEP button."""
+    family = app.new_family()
+    sid = str(family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=30))["id"])
+    page = app.open(family.parent, lang=lang)
+    expect(page.locator("#big-text")).to_have_text(_text(lang, "main.wakeUp"))
+    page.click("#fix-start-btn")
+    expect(page.locator("#when-dialog")).to_be_visible()
+    _delete_elsewhere(family, sid)
+    with page.expect_response(re.compile(rf"/sleep/{sid}$")) as answer:
+        page.locator('#when-options button[data-min="5"]').click()
+    _expect_gone(page, lang, "comments.sleepGone", answer.value, sid)
+    expect(page.locator("#big-text")).to_have_text(_text(lang, "main.sleep"))
+
+
+@LANGS
+def test_reopen_of_a_sleep_deleted_meanwhile_closes_and_says_so(app: App, lang: str) -> None:
+    """A has the sleep's sheet with "Still asleep: reopen", B deletes the sleep, A taps it."""
+    family = app.new_family()
+    now = datetime.now(UTC).replace(microsecond=0)
+    sid = _logged_sleep(family, now - timedelta(minutes=30), now - timedelta(minutes=5))
+    page = app.open(family.parent, lang=lang)
+    _open_row(page, sid)
+    expect(page.locator("#sleep-reopen")).to_be_visible()
+    _delete_elsewhere(family, sid)
+    with page.expect_response(re.compile(rf"/sleep/{sid}/reopen$")) as answer:
+        page.click("#sleep-reopen")
+    _expect_gone(page, lang, "comments.sleepGone", answer.value, sid)
+    expect(page.locator("#view-log")).to_be_visible()
