@@ -887,7 +887,7 @@ async function onLogin(ev) {
   busy(btn, false);
   if (error) { $("login-error").textContent = authErrorText(error); return; }
   f.password.value = "";
-  forgetDetailsLater(); // "Not now" lasts until the next sign-in (#455)
+  forgetOldDetailsLater();
   await route();
 }
 
@@ -4468,8 +4468,8 @@ async function onSaveDetails(ev) {
 // back to the front, after the questions about the log (checkPrompt) and under their rule
 // (mainScreenBusy). Save, even with every question blank, marks them saved on the server: no
 // parent is asked again. "Not now" (or the phone's back button) is kept on this phone for the
-// baby's sleep day (from 07:00, so not again at a night waking) and forgotten at the next
-// sign-in. With two babies, the one on screen first, then the next, each by name.
+// baby's sleep day (until 07:00, so not again at a night waking), also after Log out and a new
+// sign-in (Yotam on #486). With two babies, the one on screen first, then the next, each by name.
 /** The key that keeps a "Not now" on this phone: its value is the baby's sleep day. */
 const detailsLaterKey = (babyId) => `detailsLater:${babyId}`;
 
@@ -4534,12 +4534,13 @@ function onDetailsClosed() {
   checkDetailsPrompt();
 }
 
-/** A new sign-in asks again about every baby put off with "Not now" (#455). The keys name no
- *  person, so all of them go, whoever's they were. */
-function forgetDetailsLater() {
+/** Delete every "Not now" that is over, whoever's it was: Log out keeps them (they last until
+ *  07:00), so a new sign-in tidies up. Two days back is past 07:00 in every timezone. */
+function forgetOldDetailsLater() {
   try {
+    const oldest = sleepDayOf(Date.now() - 48 * 3600e3, "UTC");
     const keys = Object.keys(localStorage).filter((k) => k.startsWith("detailsLater:"));
-    for (const k of keys) store.del(k);
+    for (const k of keys) if (store.get(k) <= oldest) store.del(k);
   } catch { /* private mode: nothing kept */ }
 }
 
@@ -4658,6 +4659,7 @@ async function onMemberAction(act, id, me) {
       $("family-dialog").close();
       toast(t("family.left", { baby: isolate(state.baby.name) }));
       forgetBabyOnPhone(state.baby.id);
+      store.del(detailsLaterKey(state.baby.id));
       store.del("babyId");
       return route();
     }
@@ -4871,14 +4873,14 @@ function forgetPerson(me) {
   // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
   try { sessionStorage.removeItem("emailClashSeen"); } catch { /* private mode: nothing kept */ }
 }
-/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time"), the
- *  hidden invite card and a "Not now" to "Tell us about {baby}" (#455). On Log out for each
+/** Delete what the phone keeps for one baby: its last sleep tags ("Same as last time") and the
+ *  hidden invite card. Not a "Not now" to "Tell us about {baby}": it lasts until 07:00, also
+ *  after a new sign-in (#455); only leaving the baby deletes it. On Log out for each
  *  of the person's babies, and on leaving a baby: once left, the baby isn't in /api/me any
  *  more, so a later Log out wouldn't find these (#363). */
 function forgetBabyOnPhone(babyId) {
   store.del(`sleepTags:${babyId}`);
   store.del(`inviteCardDismissed:${babyId}`);
-  store.del(detailsLaterKey(babyId));
 }
 /** The Log out button, once confirmed: deletes this person's items from the phone (waiting
  *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
