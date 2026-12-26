@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.6.0** (25 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 5 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 6 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.6.0, `dev` has 5 behaviour-changing PRs (#487, #488, #490, #489, #481); their rules are marked dev only below.
+- Since v0.6.0, `dev` has 6 behaviour-changing PRs (#487, #488, #490, #489, #506, #481); their rules are marked dev only below.
 
 ## Contents
 
@@ -235,7 +235,7 @@ Full definitions: [SLEEP_METRICS.md](SLEEP_METRICS.md). The key rules (`sleepsta
 - **The question:** 1–2,000 characters, not blank. **30 questions per parent per 24 h** across their babies (`CHAT_MESSAGES_PER_DAY`), then **429**. An emergency message is always answered and doesn't count.
 - **No double answers:** each question carries a request id; a resend returns the saved answer without a new LLM call or a new count; one still being answered → 409 (the phone checks every 3 s for up to 2 min; after 3 min the server lets the same id ask again); the same id with another baby or question → 422. A late answer stays saved and shows the next time the chat opens.
 - **Each answer:**
-  1. **Emergency check without an LLM:** a strong match gives a fixed reply ("call 101", "a doctor today", or help for a parent in distress), English messages only; a weak one adds an emergency notice to a normal answer.
+  1. **Emergency check without an LLM:** a strong match gives a fixed reply ("call 101", "a doctor today", or help for a parent in distress), English messages only; a weak one (past or "what if" wording) adds an emergency notice to a normal answer. 🟡 dev only (#506): danger said to be **now** is strong even next to past wording ("we thought she recovered but she is turning blue"), and a weak match also gets the fixed reply when there is no LLM answer to show: over the daily limit, when every provider fails, or when the numbers check fails twice. On production until the next release: those messages are weak, and get the "daily limit" or "can't answer" message.
   2. **Context:** age rules, the baby's age in months (never the name or birth date; the name is replaced by "the baby" in the parent's messages too, `chat/redact.py`) and age band, the sleep numbers of the last 1–30 days (§7), "right now", fitted into about 3,000 tokens.
   3. **History:** the last 6 turns; a 6-hour gap starts a new conversation.
   4. **One LLM call** (temperature 0.2, at most 1,200 output tokens): the main provider (Groq), then the optional fallback (Gemini) on an error or empty answer; 30 s timeout per call.
