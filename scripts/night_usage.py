@@ -1,7 +1,18 @@
-"""Token use of one agent cycle, per agent role and model, compared with the night before.
+"""Token use of one agent cycle, per UTC day, agent role and model, vs the night before.
 
 A dev tool for the nightly cycle (`.claude/commands/agent-cycle.md`, step 7), not app code.
-It reads the Claude Code transcripts that the session writes on its own machine:
+
+**The nightly thread** has no transcripts on its machine (#452), so a night is counted from
+the session's event log: the pages the tool ``list_events`` (claude-code-remote) returned,
+saved to files. The next cycle records the night before:
+
+    python3 scripts/night_usage.py --events nightlog --next-page      # which page to read next
+    python3 scripts/night_usage.py --events nightlog --comment comment.md --previous prev.json
+
+See "the session's event log" below for the rules. A night that can't be checked against the
+session's own totals gives "not measured" and the reason, never a number.
+
+**Any other session** has the transcripts Claude Code writes on its own machine:
 
 - the main session (the orchestrator): ``<projects-dir>/<project>/<session>.jsonl``;
 - each subagent: ``<projects-dir>/<project>/<session>/subagents/agent-<id>.jsonl``, with
@@ -17,6 +28,8 @@ transcript text and file contents are never read into the output.
 ``--previous`` takes last night's JSON record, a markdown comment that holds it in a fenced
 ``json`` block, or the comment list ``gh api --paginate --slurp .../issues/<n>/comments`` returns
 (the latest comment with a record from before this window is used).
+
+Each message counts on the UTC day it was sent (#496): a record's rows carry their ``day``.
 
 One session's own record, for a session that isn't a nightly cycle (#381; counts and labels
 only, without the task labels):
@@ -36,13 +49,14 @@ Uses the standard library only, so it runs before ``uv sync``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
 import sys
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -50,14 +64,24 @@ MARKER = "<!-- night-usage v1 -->"
 RECORD_KIND = "night_usage"
 # One session that isn't a nightly cycle (#381): its own marker and kind, so the nightly
 # comparison (``load_previous``) never reads one as "last night".
+MAX_COMMENT = 65_536  # characters GitHub accepts in one comment
 SESSION_MARKER = "<!-- session-usage v1 -->"
 SESSION_RECORD_KIND = "session_usage"
+# Version 2 (#496): each row has its UTC ``day``. A version 1 row has none.
+RECORD_VERSION = 2
+# Where a night was counted from (``source`` of its record).
+TRANSCRIPTS = "transcripts"
+EVENT_LOG = "event_log"
 CHANGE_FLAG_PCT = 25.0  # a role whose cost moved more than this is named in the report
 
 # Whose comments on the records issue may be read back as "last night": people with a role
 # in the repository (GitHub's ``author_association``). The issue is public, so anyone else
 # could post a made-up record. The collector has the same rule (agent_tokens.py).
 COUNTED_AUTHORS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+
+# The role of output that can't be given to one agent role, and of a compaction's tokens (read
+# as "not split by agent"; a label has no spaces). Never an estimate of who used them.
+NOT_SPLIT = "not-split-by-agent"
 
 # What a role or a model may look like in a record: a label, never free text. Letters,
 # digits and a few joining characters, no spaces, at most 40 characters, no UUID and no 8
@@ -136,6 +160,13 @@ PRICE_NOTE = (
 )
 
 
+NOT_SPLIT_NOTE = (
+    f"{NOT_SPLIT}: the log gives output per model only. Output of a model that several roles "
+    "used is on this line, and those roles' own lines are without it. So is what the compaction "
+    "of a long conversation read. Exact per model, never estimated per role."
+)
+
+
 def price_for(model: str) -> Price | None:
     """The list price of ``model``, or None for a model with no known price."""
     for family, price in PRICES.items():
@@ -155,7 +186,7 @@ class Counts:
     cache_write_1h: int = 0
     output: int = 0
     thinking: int = 0  # part of output, shown on its own
-    cost: float = 0.0
+    cost: float = 0.0  # list price, set by ``priced``
     unpriced: int = 0  # messages on a model with no known price (not in ``cost``)
 
     @property
@@ -208,9 +239,14 @@ def counts_from_usage(usage: dict[str, Any], model: str) -> Counts:
         output=int(usage.get("output_tokens") or 0),
         thinking=int(details.get("thinking_tokens") or 0),
     )
+    return priced(c, model)
+
+
+def priced(c: Counts, model: str) -> Counts:
+    """``c`` with its list-price cost on ``model``, or marked as having no known price."""
     p = price_for(model)
     if p is None:
-        c.unpriced = 1
+        c.unpriced = c.messages
     else:
         c.cost = (
             c.input * p.input
@@ -245,6 +281,10 @@ def parse_time(text: str) -> datetime:
 
 def iso(t: datetime) -> str:
     return t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utc_day(t: datetime) -> date:
+    return t.astimezone(UTC).date()
 
 
 def _lines(path: Path) -> Iterator[dict[str, Any]]:
@@ -387,11 +427,12 @@ class Group:
     agents: set[str] = field(default_factory=set)
     labels: list[str] = field(default_factory=list)
 
-    def add(self, m: Message) -> None:
+    def add(self, m: Message, new_agent: bool = True) -> None:
         self.counts.add(m.counts)
         self.models.add(m.model)
         self.efforts.add(m.effort)
-        self.agents.add(m.agent)
+        if new_agent:
+            self.agents.add(m.agent)
         if m.label and m.label not in self.labels:
             self.labels.append(m.label)
 
@@ -403,17 +444,23 @@ def summarize(
     merged: int | None = None,
     prs: int | None = None,
 ) -> dict[str, Any]:
-    """The night's JSON record: rows per role and model, per role, and the total."""
-    rows: dict[tuple[str, str], Group] = {}
+    """The night's JSON record: rows per day, role and model, per role, and the total."""
+    rows: dict[tuple[date, str, str], Group] = {}
     roles: dict[str, Group] = {}
     total = Group()
     sessions: set[str] = set()
     unpriced_models: set[str] = set()
+    # An agent that worked past midnight is counted on its first day only, so the days'
+    # ``agents`` add up (the messages come oldest first).
+    counted: set[tuple[str, str, str]] = set()
     for m in messages:
         if since <= m.at <= until:
             if m.counts.unpriced:
                 unpriced_models.add(m.model)
-            rows.setdefault((m.role, m.model), Group()).add(m)
+            row = rows.setdefault((utc_day(m.at), m.role, m.model), Group())
+            agent = (m.role, m.model, m.agent)
+            row.add(m, new_agent=agent not in counted)
+            counted.add(agent)
             roles.setdefault(m.role, Group()).add(m)
             total.add(m)
             if m.session:
@@ -424,7 +471,8 @@ def summarize(
 
     record: dict[str, Any] = {
         "kind": RECORD_KIND,
-        "version": 1,
+        "version": RECORD_VERSION,
+        "source": TRANSCRIPTS,
         "since": iso(since),
         "until": iso(until),
         # The sessions the cycle ran in, as labels (#381): the collector leaves out a
@@ -435,13 +483,16 @@ def summarize(
         "price_note": PRICE_NOTE,
         "rows": [
             {
+                "day": day.isoformat(),
                 "role": role,
                 "model": model,
                 "effort": sorted(g.efforts),
                 "agents": agent_count(g),
                 **g.counts.as_dict(),
             }
-            for (role, model), g in sorted(rows.items(), key=lambda kv: -kv[1].counts.cost)
+            for (day, role, model), g in sorted(
+                rows.items(), key=lambda kv: (kv[0][0], -kv[1].counts.cost)
+            )
         ],
         "roles": {
             role: {
@@ -461,7 +512,7 @@ def summarize(
 
 
 def session_record(messages: list[Message], session_id: str) -> dict[str, Any]:
-    """One session's JSON record (#381): every message of the session, per role and model.
+    """One session's JSON record (#381): all its messages, per UTC day, role and model.
 
     The same counting as the night's record (``summarize``), with fewer fields: no task
     labels (they are free text written in the session) and no PR counts. So it holds only
@@ -473,10 +524,409 @@ def session_record(messages: list[Message], session_id: str) -> dict[str, Any]:
     kept = ("since", "until", "price_note", "rows", "total", "unpriced_messages", "unpriced_models")
     return {
         "kind": SESSION_RECORD_KIND,
-        "version": 1,
+        "version": RECORD_VERSION,
         "session": session_label(session_id),
         **{key: night[key] for key in kept},
     }
+
+
+# --- the session's event log (#452) --------------------------------------------------------
+#
+# What ``list_events`` returns, one page per file. Used: the ``assistant`` events (each API
+# message with its role, model and input and cache counts), the ``result`` events (written
+# when a turn ends, with the session's running totals per model, subagents included), the
+# compactions, and when prompts came in. Message text is never copied. The rules:
+#
+# - The messages' own output counts are only partial, so output and thinking come from the
+#   change in the running totals. They are known per model, not per agent.
+# - A night is measured only if its messages' input and cache tokens add up to the change in
+#   the totals, per model. The one gap allowed is a compaction's own call, which leaves no
+#   message: at most the size of the conversation that was compacted.
+# - Anything else gives ``NotMeasured`` with the reason: a page is missing, a total fell, the
+#   night has no closing result, or the log looks different from what is known here.
+
+# A nightly cycle starts by itself about 23:42 UTC. The night of a date is the cycle that
+# started from 18:00 that day to 06:00 the next.
+NIGHT_FROM = timedelta(hours=18)
+NIGHT_LENGTH = timedelta(hours=12)
+_TOTAL_FIELDS = {
+    "input": "inputTokens",
+    "cache_read": "cacheReadInputTokens",
+    "cache_write": "cacheCreationInputTokens",
+    "cache_write_1h": "cacheCreationEphemeral1hInputTokens",
+    "output": "outputTokens",
+    "thinking": "thinkingTokens",
+}
+_PROMPT_FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h")
+
+
+class NotMeasured(Exception):
+    """Why a night can't be counted: our own words, safe for the report."""
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+@dataclass(frozen=True)
+class Event:
+    """One event of the log: its id, time, kind (``assistant``, ``result``, …) and fields."""
+
+    id: str
+    at: datetime
+    kind: str
+    body: dict[str, Any]
+
+    @property
+    def is_scheduled_start(self) -> bool:
+        """A scheduled task's message, such as the one that starts the nightly cycle."""
+        return (
+            self.body.get("type") == "queued_notification"
+            and _dict(self.body.get("notification")).get("fire_reason") == "scheduled"
+        )
+
+    @property
+    def is_outside_message(self) -> bool:
+        """A message from a person or another session (not a tool result or an own agent)."""
+        return self.kind == "user" and bool(
+            self.body.get("inbound_origin") or _dict(self.body.get("origin")).get("kind") == "human"
+        )
+
+
+def _event(raw: Any) -> Event:
+    """One event as the tool returns it: ``{created_at, <kind>: {uuid, <catchall>: {…}}}``."""
+    catchall = "internal_anthropic_catchall"
+    raw = _dict(raw)
+    kind = next((k for k in raw if k not in ("created_at", catchall)), "other")
+    outer = raw if kind == "other" else _dict(raw[kind])
+    body = _dict(outer.get(catchall)) or outer
+    try:
+        at = parse_time(str(raw["created_at"]))
+    except (KeyError, ValueError):
+        raise NotMeasured("an event in the log has no readable time") from None
+    return Event(str(outer.get("uuid") or body.get("uuid") or ""), at, kind, body)
+
+
+@dataclass(frozen=True)
+class Page:
+    """One saved page of the log, its events in the log's order."""
+
+    events: list[Event]
+    has_more: bool  # older events remain before this page
+
+    @property
+    def ids(self) -> set[str]:
+        return {e.id for e in self.events if e.id}
+
+
+def read_page(path: Path) -> Page | None:
+    """A saved answer of ``list_events``: some words, then one JSON object. None if empty."""
+    try:
+        text = path.read_text(encoding="utf-8")
+        found, _ = json.JSONDecoder().raw_decode(text, text.index("{"))
+        page = _dict(_dict(found).get("ccr")) or _dict(found)
+        raw = page["data"]
+        if not isinstance(raw, list):
+            raise ValueError
+    except (OSError, ValueError, KeyError, RecursionError):
+        raise NotMeasured(f"{path.name} is not a whole page of the log") from None
+    return Page([_event(e) for e in raw], bool(page.get("has_more"))) if raw else None
+
+
+def page_files(paths: Iterable[Path]) -> list[Path]:
+    """The files named, and every file in the folders named."""
+    return [
+        file
+        for path in paths
+        for file in (sorted(f for f in path.iterdir() if f.is_file()) if path.is_dir() else [path])
+    ]
+
+
+@dataclass
+class EventLog:
+    """The saved pages as one list of events, oldest first.
+
+    Two pages are known to follow each other only when they share an event (``next_page``
+    asks for the pages that way). ``holes`` are the places in ``events`` where that proof is
+    missing: events may be lost before that position.
+    """
+
+    events: list[Event] = field(default_factory=list)
+    holes: set[int] = field(default_factory=set)
+    # The oldest page of the unbroken row of pages that ends with the newest one.
+    oldest: Page | None = None
+
+    @classmethod
+    def from_pages(cls, pages: Iterable[Page | None]) -> EventLog:
+        log = cls()
+        seen: set[str] = set()
+        for page in sorted((p for p in pages if p), key=lambda p: p.events[0].at):
+            new = [e for e in page.events if not e.id or e.id not in seen]
+            if len(new) == len(page.events):  # nothing in common with the pages before
+                log.holes.add(len(log.events))
+                log.oldest = page
+            log.events += new
+            seen |= page.ids
+        return log
+
+    def last(self, kind: str, start: int, stop: int) -> int | None:
+        """The position of the last event of ``kind`` in ``events[start:stop]``."""
+        return next(
+            (i for i in range(stop - 1, start - 1, -1) if self.events[i].kind == kind), None
+        )
+
+
+@dataclass(frozen=True)
+class NightSpan:
+    """Where a night is in the log (positions in ``EventLog.events``)."""
+
+    before: int  # the last result before the cycle: the running totals it started from
+    start: int  # the scheduled message that started the cycle
+    end: int  # the cycle's closing result
+
+
+def default_night(now: datetime) -> date:
+    """The night before the one ``now`` is in: what a cycle records when it starts."""
+    return utc_day(now - NIGHT_FROM) - timedelta(days=1)
+
+
+def _agent(e: Event) -> str:
+    """The id of the subagent an event belongs to, or "" for the main session."""
+    return str(e.body.get("agent_id") or "")
+
+
+def _night_start(log: EventLog, night: date) -> int | None:
+    begin = datetime.combine(night, datetime.min.time(), tzinfo=UTC) + NIGHT_FROM
+    for i, e in enumerate(log.events):
+        if e.is_scheduled_start and begin <= e.at < begin + NIGHT_LENGTH:
+            return i
+    return None
+
+
+def find_night(log: EventLog, night: date) -> NightSpan:
+    """The cycle that started on ``night``, from its scheduled start to its closing result.
+
+    A cycle may end several turns (it waits for an agent, and goes on when the agent is
+    done), so its closing result is the last one before something new starts: a message
+    from a person or another session after the cycle's first result, or the next night's
+    scheduled start. That something must be in the log, or the cycle might still go on.
+    """
+    events = log.events
+    start = _night_start(log, night)
+    if start is None:
+        raise NotMeasured(f"the log pages hold no scheduled start for the night of {night}")
+    before = log.last("result", 0, start)
+    if before is None:
+        raise NotMeasured("the log pages don't go back to the last result before the cycle")
+    first_result = next(
+        (i for i in range(start, len(events)) if events[i].kind == "result"), len(events)
+    )
+    next_start = next(
+        (
+            i
+            for i in range(start + 1, len(events))
+            if (events[i].is_outside_message and i > first_result)
+            or (events[i].is_scheduled_start and events[i].at >= events[start].at + NIGHT_LENGTH)
+        ),
+        None,
+    )
+    end = log.last("result", start, len(events) if next_start is None else next_start)
+    if end is None:
+        raise NotMeasured("the cycle has no closing result, so its totals were never written")
+    if next_start is None:
+        raise NotMeasured("the log pages don't show what came after the cycle")
+    if any(before < hole <= next_start for hole in log.holes):
+        raise NotMeasured("a page of the log is missing")
+    agents = {_agent(e) for e in events[start:end]} - {""}
+    if any(e.kind == "assistant" for e in events[end:next_start]) or any(
+        e.kind == "assistant" and _agent(e) in agents for e in events[next_start:]
+    ):
+        raise NotMeasured("the cycle went on after its last result")
+    if any(e.kind == "assistant" for e in events[before:start]):
+        raise NotMeasured("the work before the cycle has no closing result")
+    return NightSpan(before, start, end)
+
+
+def next_page(log: EventLog, night: date) -> str | None:
+    """The ``before_id`` for the next (older) page, or None when the pages reach far enough.
+
+    Not the page's oldest event but the one after it: so the next page ends with an event
+    this page has too, which proves that nothing between them is missing.
+    """
+    if log.oldest is None:
+        raise NotMeasured("there are no log pages yet: ask for the newest one first")
+    unbroken = EventLog(log.events[max(log.holes) :])
+    start = _night_start(unbroken, night)
+    if start is not None and unbroken.last("result", 0, start) is not None:
+        return None
+    ids = [e.id for e in log.oldest.events if e.id]
+    if not log.oldest.has_more or len(ids) < 2:
+        raise NotMeasured(f"the log has no older pages, and no whole cycle on the night of {night}")
+    return ids[1]
+
+
+def _count(fields: dict[str, Any], key: str) -> int:
+    """A token count of the log: a whole number, not negative (missing or null is 0)."""
+    value = fields.get(key)
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise NotMeasured(f"{key} in the log is not a count")
+    return value
+
+
+def running_totals(result: Event) -> dict[str, Counts]:
+    """The session's totals so far per model, from a ``result`` event (``modelUsage``)."""
+    usage = result.body.get("modelUsage")
+    if not isinstance(usage, dict) or not usage:
+        raise NotMeasured("a result in the log has no totals per model")
+    totals = {}
+    for model, value in usage.items():
+        fields = _dict(value)
+        if any(key not in fields for key in _TOTAL_FIELDS.values()):
+            raise NotMeasured("a total in the log lacks one of the counts")
+        n = {name: _count(fields, key) for name, key in _TOTAL_FIELDS.items()}
+        write_5m = n.pop("cache_write") - n["cache_write_1h"]
+        if write_5m < 0:
+            raise NotMeasured("the cache writes in the log don't add up")
+        totals[str(model)] = Counts(cache_write_5m=write_5m, **n)
+    return totals
+
+
+def _difference(now: Counts, before: Counts) -> Counts:
+    names = (*_PROMPT_FIELDS, "output", "thinking")
+    return Counts(**{name: getattr(now, name) - getattr(before, name) for name in names})
+
+
+def _log_messages(events: Iterable[Event], seen: set[str]) -> list[Message]:
+    """The API messages among ``events``, each once, with the output counts left out.
+
+    ``Message.model`` is the model id as the log gives it, to match the totals.
+    """
+    found = []
+    for e in events:
+        msg = _dict(e.body.get("message"))
+        usage, model, mid = msg.get("usage"), str(msg.get("model") or ""), str(msg.get("id") or "")
+        if e.kind != "assistant" or not isinstance(usage, dict) or not mid or mid in seen:
+            continue
+        if model.startswith("<"):  # written by Claude Code itself, not by the API
+            continue
+        seen.add(mid)
+        for key in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"):
+            _count(usage, key)
+        _count(_dict(usage.get("cache_creation")), "ephemeral_1h_input_tokens")
+        counts = counts_from_usage(
+            {**usage, "output_tokens": 0, "output_tokens_details": {}}, model
+        )
+        is_agent = bool(_agent(e) or e.body.get("parent_tool_use_id"))
+        role = (e.body.get("subagent_type") or "unknown") if is_agent else "orchestrator"
+        found.append(
+            Message(
+                id=mid,
+                at=e.at,
+                role=clean_label(role),
+                model=model,
+                effort=NO_EFFORT,  # the log doesn't say it
+                agent=(_agent(e) or str(role)) if is_agent else "main",
+                label="",  # what an agent was asked is text of the log: not copied
+                counts=counts,
+                session=str(e.body.get("session_id") or ""),
+            )
+        )
+    return found
+
+
+def _stretch(
+    messages: list[Message], used: dict[str, Counts], compactions: list[Event], end: datetime
+) -> list[Message] | None:
+    """The night's messages between two results, with the output they were given.
+
+    ``used`` is the change in the totals per model. None if the messages don't add up to it.
+    What no message can be given becomes an entry without messages of its own:
+
+    - a compaction's tokens go to ``NOT_SPLIT``;
+    - a model's output and thinking go to the role that used the model, when only one did;
+      otherwise to ``NOT_SPLIT``;
+    - their day is the day of the model's messages, when all are on one day. Across midnight
+      it isn't known how much was written before, so all of it is on the day of the result
+      that reports it.
+    """
+    gaps = {}
+    for model in {*used, *(m.model for m in messages)}:
+        sent = Counts()
+        for m in messages:
+            if m.model == model:
+                sent.add(m.counts)
+        gaps[model] = _difference(used.get(model, Counts()), sent)
+    sizes = [getattr(gap, name) for gap in gaps.values() for name in _PROMPT_FIELDS]
+    allowed = sum(_count(_dict(c.body.get("compact_metadata")), "pre_tokens") for c in compactions)
+    if min(sizes, default=0) < 0 or sum(sizes) > allowed:
+        return None
+    out = list(messages)
+    for model, gap in gaps.items():
+        own = [m for m in messages if m.model == model]
+        roles = {m.role for m in own}
+        times = [m.at for m in own]
+        if any(getattr(gap, name) for name in _PROMPT_FIELDS):
+            roles.add(NOT_SPLIT)
+            times += [c.at for c in compactions]
+        role = roles.pop() if len(roles) == 1 else NOT_SPLIT
+        at = max(times) if len({utc_day(t) for t in times}) == 1 else end
+        # The output goes to an agent already counted, so the number of agents stays right.
+        agent = own[-1].agent if own and role != NOT_SPLIT else "main"
+        written = Counts(output=gap.output, thinking=gap.thinking)
+        left = _difference(gap, written)
+        for to, counts in ((role, written), (NOT_SPLIT, left)):
+            if counts.total:
+                out.append(Message("", at, to, model, NO_EFFORT, agent, "", priced(counts, model)))
+    return out
+
+
+def night_from_log(log: EventLog, span: NightSpan) -> list[Message]:
+    """Every token of the night, checked against the session's own totals.
+
+    Checked result by result where the messages add up, so that a turn only one role worked
+    in gives that role its output. An agent still working when a turn ended can put its last
+    message on the other side of the result: those stretches are then checked together.
+    """
+    events = log.events
+    totals = running_totals(events[span.before])
+    seen: set[str] = set()
+    out: list[Message] = []
+    messages: list[Message] = []
+    compactions: list[Event] = []
+    previous, position = totals, span.before
+    for i in range(span.before + 1, span.end + 1):
+        if events[i].kind != "result":
+            continue
+        now = running_totals(events[i])
+        for model, before in previous.items():
+            change = _difference(now.get(model, Counts()), before)
+            if min(getattr(change, n) for n in (*_PROMPT_FIELDS, "output", "thinking")) < 0:
+                raise NotMeasured("the session's totals fell: they were started again")
+        between = events[position:i]
+        messages += _log_messages(between, seen)
+        compactions += [e for e in between if e.body.get("subtype") == "compact_boundary"]
+        used = {m: _difference(c, totals.get(m, Counts())) for m, c in now.items()}
+        done = _stretch(messages, used, compactions, events[i].at)
+        if done is not None:
+            out, messages, compactions, totals = out + done, [], [], now
+        previous, position = now, i
+    if totals is not previous:
+        raise NotMeasured("the messages in the log don't add up to the session's own totals")
+    return out
+
+
+def night_record(log: EventLog, night: date, merged: int | None, prs: int | None) -> dict[str, Any]:
+    """The JSON record of the night of ``night``, from the event log."""
+    span = find_night(log, night)
+    since, until = log.events[span.start].at, log.events[span.end].at
+    found = [
+        # The log's order isn't exactly by time: kept inside the window by a moment.
+        replace(m, model=clean_model(m.model), at=min(max(m.at, since), until))
+        for m in night_from_log(log, span)
+    ]
+    return {**summarize(found, since, until, merged, prs), "source": EVENT_LOG}
 
 
 # --- last night's record -------------------------------------------------------------------
@@ -638,8 +1088,40 @@ def change(now: float | None, before: float | None) -> str:
     return f"{sign}${abs(diff):,.2f}{pct}"
 
 
+_SUMMED = (
+    "agents", "messages", "input", "cache_read", "cache_write", "output", "thinking", "total",
+    "cost_usd",
+)  # fmt: skip
+
+
+def _over_days(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rows per role and model, with the days added up (the most expensive first)."""
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in rows:
+        m = merged.setdefault((r["role"], r["model"]), {"effort": [], **dict.fromkeys(_SUMMED, 0)})
+        m.update(role=r["role"], model=r["model"], effort=sorted({*m["effort"], *r["effort"]}))
+        for key in _SUMMED:
+            m[key] += r[key]
+    return sorted(merged.values(), key=lambda r: -r["cost_usd"])
+
+
+def _per_day(rows: list[dict[str, Any]]) -> list[str]:
+    """One line per UTC day, when there is more than one."""
+    days: dict[str, dict[str, int]] = {}
+    for r in rows:
+        d = days.setdefault(r["day"], {"messages": 0, "total": 0})
+        for key in d:
+            d[key] += r[key]
+    if len(days) < 2:
+        return []
+    lines = ["", "| UTC day | Messages | Total |", "|---|---:|---:|"]
+    return lines + [
+        f"| {day} | {d['messages']:,} | {tokens(d['total'])} |" for day, d in sorted(days.items())
+    ]
+
+
 def _table(record: dict[str, Any]) -> list[str]:
-    """The window line and the table per role and model, with its total row."""
+    """The window line, the table per role and model with its total row, and the days."""
     t = record["total"]
     lines = [
         f"Window {record['since']} → {record['until']} (UTC): {t['messages']:,} API messages "
@@ -649,7 +1131,7 @@ def _table(record: dict[str, Any]) -> list[str]:
         "| Output | of which thinking | Total | List cost |",
         "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
-    for r in record["rows"]:
+    for r in _over_days(record["rows"]):
         lines.append(
             f"| {r['role']} | {r['model']} | {', '.join(r['effort'])} | {r['agents']} "
             f"| {r['messages']:,} | {tokens(r['input'])} | {tokens(r['cache_read'])} "
@@ -661,7 +1143,7 @@ def _table(record: dict[str, Any]) -> list[str]:
         f"| {tokens(t['cache_read'])} | {tokens(t['cache_write'])} | {tokens(t['output'])} "
         f"| {tokens(t['thinking'])} | **{tokens(t['total'])}** | **{money(t['cost_usd'])}** |"
     )
-    return lines
+    return lines + _per_day(record["rows"])
 
 
 def _unpriced_note(record: dict[str, Any]) -> list[str]:
@@ -682,7 +1164,9 @@ def render_session(record: dict[str, Any]) -> str:
 def render(record: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
     """The markdown summary: tables, per-PR cost, flags and what each role did."""
     t = record["total"]
-    lines = [MARKER, "### Token use tonight vs last night", "", *_table(record)]
+    from_log = record["source"] == EVENT_LOG
+    title = "Token use of the last night" if from_log else "Token use tonight vs last night"
+    lines = [MARKER, f"### {title}", "", *_table(record)]
 
     if prev is not None:
         changes = compare(record, prev)
@@ -724,22 +1208,73 @@ def render(record: dict[str, Any], prev: dict[str, Any] | None = None) -> str:
     if per_pr:
         lines += ["", "Cost " + "; ".join(per_pr) + "."]
 
-    lines += ["", "What each role did:"]
-    for role, info in record["roles"].items():
-        did = "; ".join(info["labels"]) if info["labels"] else "(main session)"
-        lines.append(f"- **{role}** ({info['agents']} agents): {did}")
+    if NOT_SPLIT in record["roles"]:
+        lines += ["", NOT_SPLIT_NOTE]
+    if not from_log:  # the event log record has no task labels
+        lines += ["", "What each role did:"]
+        for role, info in record["roles"].items():
+            did = "; ".join(info["labels"]) if info["labels"] else "(main session)"
+            lines.append(f"- **{role}** ({info['agents']} agents): {did}")
 
     lines += ["", PRICE_NOTE, *_unpriced_note(record)]
-    lines.append("Not counted: the orchestrator's turn after this script ran (writing the report).")
+    if not from_log:
+        lines.append(
+            "Not counted: the orchestrator's turn after this script ran (writing the report)."
+        )
     return "\n".join(lines) + "\n"
 
 
 def comment_body(markdown: str, record: dict[str, Any]) -> str:
     """The issue comment: the markdown, then the record the next night reads back."""
-    return f"{markdown}\n```json\n{json.dumps(record, indent=1, ensure_ascii=False)}\n```\n"
+    body = f"{markdown}\n```json\n{_record_json(record)}\n```\n"
+    if len(body) > MAX_COMMENT:
+        raise SystemExit("night_usage: the record is too long for one GitHub comment")
+    return body
 
 
-def main(argv: list[str] | None = None) -> int:
+def _record_json(record: dict[str, Any]) -> str:
+    """The record with one line per field and per row: a long session has many rows, and
+    GitHub refuses a comment of more than 65,536 characters."""
+
+    def text(value: Any) -> str:
+        return json.dumps(value, ensure_ascii=False)
+
+    fields = []
+    for key, value in record.items():
+        if key == "rows" and value:
+            rows = ",\n  ".join(text(row) for row in value)
+            fields.append(f' "rows": [\n  {rows}\n ]')
+        else:
+            fields.append(f" {text(key)}: {text(value)}")
+    return "{\n" + ",\n".join(fields) + "\n}"
+
+
+def _main_events(args: argparse.Namespace, now: datetime) -> int:
+    """``--events``: the next page to read, or the record of a night. 1: not measured."""
+    night: date = args.night or default_night(now)
+    try:
+        log = EventLog.from_pages(read_page(f) for f in page_files(args.events))
+        if args.next_page:
+            cursor = next_page(log, night)
+            print(f"before_id: {cursor}" if cursor else f"enough: the night of {night} is here")
+            return 0
+        record = night_record(log, night, args.merged, args.prs)
+    except NotMeasured as e:
+        for path in (args.json, args.comment):  # never leave an older night's file to post
+            if path:
+                with contextlib.suppress(FileNotFoundError):
+                    path.unlink()
+        print(f"Token use of the night of {night}: not measured. Reason: {e}.")
+        return 1
+    prev = None
+    if args.previous:
+        text = args.previous.read_text(encoding="utf-8")
+        prev = load_previous(text, parse_time(record["since"]))
+    _write(args, record, render(record, prev))
+    return 0
+
+
+def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     ap.add_argument("--since", type=parse_time, help="UTC ISO time; default: the latest cycle")
     ap.add_argument("--until", type=parse_time, help="UTC ISO time; default: the last message")
@@ -754,8 +1289,30 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="one session's record instead of a cycle's: its main transcript (<session>.jsonl)",
     )
+    ap.add_argument(
+        "--events",
+        type=Path,
+        nargs="+",
+        help="count a night from saved list_events pages: files, or folders of them",
+    )
+    ap.add_argument(
+        "--night",
+        type=date.fromisoformat,
+        help="with --events: the UTC date the night started on; default: the night before",
+    )
+    ap.add_argument(
+        "--next-page",
+        action="store_true",
+        help="with --events: print the before_id of the next page to read, or 'enough'",
+    )
     args = ap.parse_args(argv)
 
+    if args.events:
+        if args.session_transcript or args.since or args.until:
+            ap.error("--events counts one night: choose it with --night")
+        return _main_events(args, now or datetime.now(UTC))
+    if args.night or args.next_page:
+        ap.error("--night and --next-page go with --events")
     if args.session_transcript:
         if args.since or args.until or args.previous or args.merged or args.prs:
             ap.error("--session-transcript counts the whole session: no window, PRs or --previous")

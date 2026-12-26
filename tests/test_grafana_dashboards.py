@@ -24,6 +24,7 @@ from baby_sleep.project_metrics.grafana import (
     GrafanaError,
     load_dashboards,
 )
+from tests.metrics_db import dashboard_panels
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -222,7 +223,8 @@ def test_the_repository_dashboards_are_valid_and_use_the_metrics_data_source() -
         assert source["type"] == "datasource"
         assert source["query"] == "grafana-postgresql-datasource"
         assert source["regex"] == f"/^{DATA_SOURCE_NAME}$/"
-        for panel in dashboard.body["panels"]:
+        # A closed row holds its panels itself; it reads nothing.
+        for panel in dashboard_panels(dashboard.body):
             assert panel["datasource"]["uid"] == "${metrics_db}"
             for target in panel["targets"]:
                 assert "metrics." in target["rawSql"], "a panel reads outside the metrics schema"

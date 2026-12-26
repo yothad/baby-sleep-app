@@ -6,14 +6,16 @@ tokens"); a change to a rule changes that page in the same PR.
 The numbers come from **usage records**: JSON blocks that ``scripts/night_usage.py`` writes
 and that are posted as comments on the records issue (#344). Two kinds:
 
-- a **nightly** record (``kind: night_usage``): one agent cycle, posted by the cycle's
-  step 7 (``.claude/commands/agent-cycle.md``);
+- a **nightly** record (``kind: night_usage``): one agent cycle, posted by the next cycle
+  (``.claude/commands/agent-cycle.md``, step 7);
 - an **interactive** record (``kind: session_usage``): one other Claude Code session.
 
 A record holds, per agent role and model, the messages, token counts and list-price cost.
 This module reads only those numbers, the role and model names, the times and the session
-labels; anything else in a comment is ignored. A record is counted on the UTC day its
-session or cycle **started**, once, however often it was posted.
+labels; anything else in a comment is ignored. Each row is counted on its own UTC ``day``,
+the day the messages were sent (#496); an older record's rows have none and are counted on
+the day the session or cycle started. A session or cycle is counted once, however often it
+was posted.
 
 Stored per day, session kind, role and model: counts and sums only.
 """
@@ -23,7 +25,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AwareDatetime,
@@ -32,12 +34,16 @@ from pydantic import (
     Field,
     NonNegativeFloat,
     NonNegativeInt,
+    model_validator,
 )
 
+from baby_sleep import tuning
 from baby_sleep.project_metrics.github import GitHubClient
 from baby_sleep.project_metrics.schema import MAX_LABEL_LENGTH, label_value_problem
 
 SessionKind = Literal["nightly", "interactive"]
+
+EVENT_LOG = "event_log"  # ``source`` of a night counted from the event log (the script's)
 
 # The issue whose comments are the usage records (agent-cycle.md, step 7).
 RECORDS_ISSUE = 344
@@ -71,7 +77,7 @@ _CLAUDE_FOOTER = re.compile(
 # the sums fit the table's columns. A record beyond them is malformed (skipped).
 MAX_COUNT = 10**12  # tokens or messages of one role and model
 MAX_COST_USD = 100_000.0
-MAX_ROWS = 200
+MAX_ROWS = 2_000  # rows per day, role and model: a session of many days has many
 MAX_SESSIONS = 50
 FIRST_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 LAST_TIME = datetime(2100, 1, 1, tzinfo=UTC)
@@ -83,6 +89,10 @@ RecordTime = Annotated[AwareDatetime, Field(ge=FIRST_TIME, le=LAST_TIME)]
 _MODEL_DATE = re.compile(r"-\d{8}$")
 
 
+def utc_day(moment: datetime) -> date:
+    return moment.astimezone(UTC).date()
+
+
 class _RecordModel(BaseModel):
     """A record holds more fields than these (efforts, notes); the rest is ignored."""
 
@@ -90,8 +100,12 @@ class _RecordModel(BaseModel):
 
 
 class UsageRow(_RecordModel):
-    """One role and model of a record: its message and token counts and list-price cost."""
+    """One day, role and model of a record: its message and token counts and list-price cost.
 
+    ``day`` is the UTC day the messages were sent; None in a record from before #496.
+    """
+
+    day: date | None = None
     role: Annotated[str, Field(min_length=1, max_length=200)]
     model: Annotated[str, Field(min_length=1, max_length=200)]
     messages: Count
@@ -113,15 +127,29 @@ class UsageRecord(_RecordModel):
     rows: Annotated[list[UsageRow], Field(max_length=MAX_ROWS)]
     session: SessionLabel | None = None
     sessions: Annotated[list[SessionLabel], Field(max_length=MAX_SESSIONS)] = []
+    # What a nightly record was counted from: "transcripts" or "event_log" (#452). None in
+    # a record from before #496, which was always the transcripts.
+    source: Annotated[str, Field(max_length=MAX_LABEL_LENGTH)] | None = None
+
+    @model_validator(mode="after")
+    def _days_are_inside_the_record(self) -> Self:
+        """A row's day is one of the days the session or cycle ran on."""
+        first, last = utc_day(self.since), utc_day(self.until)
+        if any(row.day and not first <= row.day <= last for row in self.rows):
+            raise ValueError("a row's day is outside the record's time")
+        return self
 
     @property
     def session_kind(self) -> SessionKind:
         return KIND_OF_RECORD[self.kind]
 
     @property
-    def day(self) -> date:
-        """The UTC day the session or cycle started: where all of it is counted."""
-        return self.since.astimezone(UTC).date()
+    def from_event_log(self) -> bool:
+        return self.source == EVENT_LOG
+
+    def day_of(self, row: UsageRow) -> date:
+        """The UTC day ``row`` is counted on: its own, or the day the record started."""
+        return row.day or utc_day(self.since)
 
     @property
     def key(self) -> tuple[SessionKind, str] | None:
@@ -172,6 +200,8 @@ def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
       that overlap in time and share a session are the same cycle counted over two
       windows (step 7 run twice with a different ``--since``): the one that ends last
       wins.
+    - So are a night counted from the event log and one counted from transcripts that
+      overlap in time, whatever sessions they name.
     - A session that ran a nightly cycle is already in the cycle's record, so that
       session's own record is left out whole (the cycle's record names its sessions).
       What that session did outside the cycle's window is therefore not counted.
@@ -199,8 +229,11 @@ def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
 
 
 def _same_cycle(a: UsageRecord, b: UsageRecord) -> bool:
-    """Two nightly records that overlap in time and ran in a same session."""
-    return a.since <= b.until and b.since <= a.until and bool(set(a.sessions) & set(b.sessions))
+    """Two nightly records that overlap in time and are of one session, or of one cycle
+    counted from two sources."""
+    overlap = a.since <= b.until and b.since <= a.until
+    same_session = bool(set(a.sessions) & set(b.sessions))
+    return overlap and (same_session or a.from_event_log != b.from_event_log)
 
 
 def label(value: str) -> str:
@@ -257,7 +290,7 @@ def aggregate(records: Iterable[UsageRecord]) -> list[AgentTokensRow]:
     costs: dict[tuple[date, SessionKind, str, str], float] = defaultdict(float)
     for record in records:
         for row in record.rows:
-            key = (record.day, record.session_kind, label(row.role), model_label(row.model))
+            key = (record.day_of(row), record.session_kind, label(row.role), model_label(row.model))
             for field in _SUMMED:
                 sums[key][field] += getattr(row, field)
             costs[key] += row.cost_usd
@@ -287,16 +320,20 @@ class AgentTokensSource:
     name = "agent tokens"
     table = "agent_tokens"
     row_model = AgentTokensRow
+    # All records are read again in each run, not the last days only: a session's record
+    # is posted after its last day, and may replace one that was counted on other days.
+    recompute_days = tuning.AGENT_TOKENS_RECOMPUTE_DAYS
 
     def __init__(self, github: GitHubClient, issues: Sequence[int] = (RECORDS_ISSUE,)) -> None:
         self.github = github
         self.issues = issues
 
     def rows(self, first_day: date, last_day: date) -> list[AgentTokensRow]:
-        """Rows for the sessions and cycles that started from ``first_day`` to ``last_day``.
+        """Rows for the work done from ``first_day`` to ``last_day``.
 
         Only comments written or edited since ``first_day`` are asked for: a record is
-        posted when its session ends, so after it started.
+        posted after the work it counts. A record that began before ``first_day`` gives its
+        later days, whole: every other record of those days was posted after them too.
         """
         since = datetime.combine(first_day, time.min, tzinfo=UTC)
         records = []
@@ -307,4 +344,5 @@ class AgentTokensSource:
                 record = record_from_comment(comment.body)
                 if record is not None:
                     records.append(record)
-        return aggregate(r for r in counted_records(records) if first_day <= r.day <= last_day)
+        rows = aggregate(counted_records(records))
+        return [r for r in rows if first_day <= r.day <= last_day]

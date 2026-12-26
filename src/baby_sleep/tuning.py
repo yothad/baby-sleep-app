@@ -383,6 +383,13 @@ NEAR_LIMIT_SHARE = 0.8
 # Unit: days. Safe range: 31-90 (more days = more GitHub requests per run).
 METRICS_RECOMPUTE_DAYS = 35
 
+# How many UTC days of agent tokens each run recomputes, today included (#496). Far more than
+# the other sources: a session's record is posted after its last day and may replace an older
+# record that was counted on other days, so days outside the window would be lost or counted
+# twice. Costs one GitHub request per 100 comments on the records issue.
+# Unit: days. Safe range: 90-800 (longer than any session is open).
+AGENT_TOKENS_RECOMPUTE_DAYS = 400
+
 # How many UTC days of Render's metrics each run recomputes, today included (#382).
 # Render answers for the last 30 days at most, so the 35 days of the other sources would be
 # refused. 7 days fill a week of missed runs and are what was checked against Render in one

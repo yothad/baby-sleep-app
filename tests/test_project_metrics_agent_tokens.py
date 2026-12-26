@@ -20,7 +20,9 @@ from typing import Any
 import psycopg
 import pytest
 
+from baby_sleep import tuning
 from baby_sleep.project_metrics.agent_tokens import (
+    EVENT_LOG,
     KIND_OF_RECORD,
     RECORDS_ISSUE,
     AgentTokensRow,
@@ -31,7 +33,7 @@ from baby_sleep.project_metrics.agent_tokens import (
     model_label,
     record_from_comment,
 )
-from baby_sleep.project_metrics.collector import Collector, recompute_window
+from baby_sleep.project_metrics.collector import Collector, recompute_window, source_window
 from baby_sleep.project_metrics.grafana import DASHBOARDS_DIR, DATA_SOURCE_NAME
 from baby_sleep.project_metrics.schema import (
     METRICS_SCHEMA,
@@ -42,8 +44,15 @@ from baby_sleep.project_metrics.schema import (
     privacy_problems,
 )
 from tests.fake_github import FakeGitHub
-from tests.metrics_db import Logins, needs_postgres
-from tests.test_night_usage import TokenCounts, assistant, nu, write_jsonl
+from tests.metrics_db import Logins, dashboard_panels, needs_postgres
+from tests.test_night_usage import (
+    TokenCounts,
+    assistant,
+    night_log,
+    nu,
+    record_of,
+    write_jsonl,
+)
 
 SESSION_MARKER = "<!-- session-usage v1 -->"
 
@@ -139,12 +148,12 @@ def test_a_nightly_and_an_interactive_record_give_rows_per_day_kind_role_and_mod
 ) -> None:
     rows = rows_of(night, "a person's note, no record", interactive)
     assert keys(rows) == [
-        # the cycle: all of it on the day it started, the qa run after midnight included
         ("2026-12-17", "nightly", "developer", OPUS, 5710),
         ("2026-12-17", "nightly", "orchestrator", OPUS, 1100),
-        ("2026-12-17", "nightly", "qa", SONNET, 4100),
         ("2026-12-18", "interactive", "orchestrator", OPUS, 1100),
         ("2026-12-18", "interactive", "reviewer", SONNET, 3200),
+        # the same cycle, after midnight: on the day the messages were sent (#496)
+        ("2026-12-18", "nightly", "qa", SONNET, 4100),
     ]
     developer = rows[0]
     assert developer.model_dump() == {
@@ -245,16 +254,85 @@ def test_counts_are_summed_as_whole_numbers() -> None:
     assert float(row.input_tokens) != row.input_tokens  # a float can't hold it
 
 
-def test_a_session_that_starts_before_midnight_is_counted_on_its_start_day(
-    tmp_path: Path,
-) -> None:
+def without_days(comment: str) -> str:
+    """``comment`` as the script wrote it before #496: rows without their day, version 1."""
+    before, block = comment.split("```json\n")
+    record = json.loads(block.split("\n```")[0])
+    record["version"] = 1
+    record.pop("source", None)
+    for row in record["rows"]:
+        del row["day"]
+    return f"{before}```json\n{json.dumps(record, indent=1)}\n```\n"
+
+
+def test_each_message_of_a_long_session_is_counted_on_its_own_day(tmp_path: Path) -> None:
+    """A record from before #496 has no days: it still counts, on the day it started."""
     main = session_files(
         tmp_path,
         DAY_SESSION,
         "2026-12-18T23:50:00Z",
         {"developer": ("2026-12-19T02:00:00Z", OPUS, {"read": 500, "out": 50})},
     )
-    assert {str(r.day) for r in rows_of(session_comment(main))} == {"2026-12-18"}
+    new = session_comment(main)
+    assert keys(rows_of(new)) == [
+        ("2026-12-18", "interactive", "orchestrator", OPUS, 1100),
+        ("2026-12-19", "interactive", "developer", OPUS, 550),
+    ]
+    old = without_days(new)
+    assert keys(rows_of(old)) == [
+        ("2026-12-18", "interactive", "developer", OPUS, 550),
+        ("2026-12-18", "interactive", "orchestrator", OPUS, 1100),
+    ]
+    # posted again by the new script: the record with days replaces it, and counts once
+    assert rows_of(old, new) == rows_of(new)
+
+
+def event_log_night(folder: Path) -> str:
+    """The comment of the night of 23 December, counted from a made-up event log."""
+    record = record_of(night_log(), folder)
+    return str(nu.comment_body(nu.render(record), record))
+
+
+def test_a_night_from_the_event_log_counts_with_its_unsplit_output(tmp_path: Path) -> None:
+    rows = rows_in_january(event_log_night(tmp_path))
+    assert {r.session_kind for r in rows} == {"nightly"}
+    assert {str(r.day) for r in rows} == {"2026-12-23", "2026-12-24"}
+    unsplit = next(r for r in rows if r.role == "not-split-by-agent")
+    assert (unsplit.messages, unsplit.output_tokens, unsplit.total_tokens) == (0, 720, 720)
+    assert label(nu.NOT_SPLIT) == nu.NOT_SPLIT
+
+
+def rows_in_january(*comments: str) -> list[AgentTokensRow]:
+    return source_for(*comments)[0].rows(date(2026, 12, 1), date(2027, 1, 5))
+
+
+def test_a_night_from_the_event_log_and_from_transcripts_is_one(tmp_path: Path) -> None:
+    """Whatever session each names, and in whatever order they were posted. The record that
+    ends last is used: here the event log's, which has the closing result."""
+    session_files(tmp_path / "t", NIGHT_SESSION, "2026-12-23T23:43:00Z", {})
+    transcripts = night_comment(tmp_path / "t", "2026-12-23T23:42:00Z", "2026-12-24T02:00:00Z")
+    from_log = event_log_night(tmp_path / "log")
+    alone = rows_in_january(from_log)
+    for old in (transcripts, without_days(transcripts)):
+        assert rows_in_january(old, from_log) == rows_in_january(from_log, old) == alone
+    # another night of the same source of numbers is another cycle
+    next_night = night_comment(tmp_path / "t", "2026-12-24T23:42:00Z", "2026-12-25T02:00:00Z")
+    assert len(counted_records(records(from_log, next_night))) == 2
+
+
+def test_a_long_session_posted_late_loses_no_day(tmp_path: Path) -> None:
+    """A session of 60 days: every day is in the days its source recomputes, and the days
+    before a shorter window are never given in part."""
+    first = TODAY - timedelta(days=59)
+    main = tmp_path / "proj" / f"{DAY_SESSION}.jsonl"
+    days = [first + timedelta(days=n) for n in range(60)]
+    write_jsonl(main, [assistant(f"m-{d}", f"{d}T12:00:00Z", OPUS, read=100) for d in days])
+    source, _ = source_for(session_comment(main))
+    window = source_window(source, FIRST_DAY, LAST_DAY)
+    assert window == (TODAY - timedelta(days=tuning.AGENT_TOKENS_RECOMPUTE_DAYS - 1), TODAY)
+    assert [r.day for r in source.rows(*window)] == days
+    shorter = source.rows(FIRST_DAY, LAST_DAY)
+    assert [(r.day, r.total_tokens) for r in shorter] == [(d, 100) for d in days[-35:]]
 
 
 def test_a_day_with_no_record_has_no_row(night: str, interactive: str) -> None:
@@ -262,7 +340,7 @@ def test_a_day_with_no_record_has_no_row(night: str, interactive: str) -> None:
     assert rows_of() == []
 
 
-def test_a_session_that_started_before_the_recomputed_days_is_left_out(tmp_path: Path) -> None:
+def test_work_from_before_the_recomputed_days_is_left_out(tmp_path: Path) -> None:
     old = FIRST_DAY - timedelta(days=1)
     main = session_files(tmp_path, DAY_SESSION, f"{old}T12:00:00Z", {})
     assert rows_of(session_comment(main)) == []
@@ -319,7 +397,11 @@ def fenced(json_text: str) -> str:
         record_block(rows=one_row(cost_usd=1e9)),
         fenced(RECORD_JSON.replace("0.01", "1e400")),
         fenced(RECORD_JSON.replace("0.01", "NaN")),
-        record_block(rows=one_row() * 201),
+        record_block(rows=one_row() * 2001),
+        record_block(rows=one_row(day="2026-12-17")),  # a day the session didn't run on
+        record_block(rows=one_row(day="2026-12-19")),
+        record_block(rows=one_row(day="someday")),
+        record_block(source="x" * 41),
         record_block(rows="none"),
         record_block(rows=[{"role": "qa", "model": OPUS, "messages": -1}]),
         record_block(since="yesterday"),
@@ -394,7 +476,7 @@ def test_extreme_records_next_to_a_good_one_do_not_fail_the_source(
     top = 10**12
     largest = record_block(
         rows=one_row(messages=top, input=top, cache_read=top, cache_write=top, output=top,
-                     thinking=top, cost_usd=100_000) * 200,
+                     thinking=top, cost_usd=100_000) * 2000,
         session="ffffffffffffffff",
     )  # fmt: skip
     extreme = [
@@ -405,7 +487,7 @@ def test_extreme_records_next_to_a_good_one_do_not_fail_the_source(
     results = Collector(admin, [source_for(*extreme, interactive, largest)[0]]).run(TODAY)
     assert [(r.ok, r.rows) for r in results] == [(True, 3)]
     biggest = f"SELECT max(total_tokens), max(messages), max(list_cost_usd) FROM {TABLE}"
-    assert admin.execute(biggest).fetchone() == (200 * 4 * top, 200 * top, Decimal(20_000_000))
+    assert admin.execute(biggest).fetchone() == (2000 * 4 * top, 2000 * top, Decimal(200_000_000))
 
 
 def test_a_well_formed_hand_written_record_counts() -> None:
@@ -463,6 +545,7 @@ def test_roles_and_models_are_stored_only_as_labels() -> None:
 
 def test_the_record_kinds_are_the_ones_the_script_writes() -> None:
     assert set(KIND_OF_RECORD) == {nu.RECORD_KIND, nu.SESSION_RECORD_KIND}
+    assert nu.EVENT_LOG == EVENT_LOG
 
 
 def test_the_collector_reads_only_numbers_and_labels_from_a_record(night: str) -> None:
@@ -514,6 +597,30 @@ def test_two_runs_give_the_same_rows_and_a_new_record_is_added(
         date(2026, 12, 17), "nightly", "developer", OPUS, 1, 10, 5000, 400, 300, 120, 5710,
         Decimal("0.009040"),
     )  # fmt: skip
+
+
+@needs_postgres
+def test_a_reposted_record_replaces_every_day_of_the_old_one(
+    admin: psycopg.Connection, tmp_path: Path
+) -> None:
+    """The old record put all of a long session on its first day, 45 days ago: when the
+    session is posted again with its days, that day gets its own tokens only."""
+    start = TODAY - timedelta(days=45)
+    main = session_files(
+        tmp_path,
+        DAY_SESSION,
+        f"{start}T12:00:00Z",
+        {"developer": (f"{TODAY}T01:00:00Z", OPUS, {"read": 500, "out": 50})},
+    )
+    new = session_comment(main)
+    source, github = source_for(without_days(new))
+    per_day = f"SELECT day, sum(total_tokens)::int FROM {TABLE} GROUP BY day ORDER BY day"
+    Collector(admin, [source]).run(TODAY)
+    assert admin.execute(per_day).fetchall() == [(start, 1650)]
+    github.issue_comments[RECORDS_ISSUE].append(new)
+    for _ in range(2):
+        Collector(admin, [source]).run(TODAY)
+        assert admin.execute(per_day).fetchall() == [(start, 1100), (TODAY, 550)]
 
 
 @needs_postgres
@@ -576,7 +683,7 @@ def dashboard() -> dict[str, Any]:
 
 
 def panel_sql() -> dict[str, str]:
-    return {p["title"]: t["rawSql"] for p in dashboard()["panels"] for t in p["targets"]}
+    return {p["title"]: t["rawSql"] for p in dashboard_panels(dashboard()) for t in p["targets"]}
 
 
 def test_dashboard_reads_only_agent_tokens_through_the_metrics_data_source() -> None:
@@ -589,15 +696,36 @@ def test_dashboard_reads_only_agent_tokens_through_the_metrics_data_source() -> 
     # the nightly / interactive switch
     assert (kinds["name"], kinds["query"]) == ("session_kind", "nightly,interactive")
     assert kinds["multi"] and kinds["includeAll"]
-    for panel in board["panels"]:
+    for panel in dashboard_panels(board):
         assert panel["datasource"]["uid"] == "${metrics_db}"
     for title, sql in panel_sql().items():
         assert set(re.findall(r"metrics\.\w+", sql)) == {"metrics.agent_tokens"}, title
 
 
+COST_ROW = "Value at API prices (not your bill)"
+
+
+def test_dashboard_shows_no_money_outside_the_closed_row_at_the_bottom() -> None:
+    """Yotam read the cost as his bill (#496): it is in one row, closed when the dashboard
+    opens, whose title and every panel say what it is."""
+    *shown, row = dashboard()["panels"]
+    assert (row["type"], row["title"], row["collapsed"]) == ("row", COST_ROW, True)
+    assert all(row["gridPos"]["y"] >= p["gridPos"]["y"] + p["gridPos"]["h"] for p in shown)
+    for panel in shown:
+        assert "cost" not in json.dumps([panel["title"], panel["targets"]]).lower()
+        assert "USD" not in panel["fieldConfig"]["defaults"]["unit"]
+    assert len(row["panels"]) == 5
+    for panel in row["panels"]:
+        assert panel["title"].startswith("At API prices"), panel["title"]
+        assert "Not your bill" in panel["description"]
+        assert "list_cost_usd" in panel["targets"][0]["rawSql"]
+    ids = [p["id"] for p in [*shown, row, *row["panels"]]]
+    assert len(set(ids)) == len(ids)
+
+
 def test_dashboard_lines_break_on_a_day_without_a_record() -> None:
     """A gap, not a zero and not a line drawn across the missing days."""
-    charts = [p for p in dashboard()["panels"] if p["type"] == "timeseries"]
+    charts = [p for p in dashboard_panels(dashboard()) if p["type"] == "timeseries"]
     assert len(charts) == 6
     for panel in charts:
         custom = panel["fieldConfig"]["defaults"]["custom"]
@@ -613,6 +741,9 @@ def grafana_macros(sql: str, first: date, last: date, kinds: tuple[str, ...]) ->
         .replace("$__timeTo()", f"'{last}T23:59:59Z'")
         .replace("$session_kind", ",".join(f"'{k}'" for k in kinds))
     )
+
+
+KINDS = ("nightly", "interactive")
 
 
 def at(day: int) -> datetime:
@@ -639,9 +770,10 @@ def test_dashboard_queries_give_the_expected_numbers(
     both = run(("nightly", "interactive"))
     assert both["Total tokens"] == [(10910 + 4300 + 1100,)]
     assert both["Days with a record"] == [(3,)]
-    (cost,) = both["List-price cost"][0]
+    assert both["Tokens per day with a record"][0][0] == pytest.approx(16310 / 3)
+    (cost,) = both["At API prices"][0]
     assert cost == pytest.approx(0.01264 + 0.0045 + 0.0022)  # the three records
-    assert both["List-price cost per day with a record"][0][0] == pytest.approx(0.01934 / 3)
+    assert both["At API prices, per day with a record"][0][0] == pytest.approx(0.01934 / 3)
 
     by_role = both["Total tokens per day, by agent role"]
     assert [r for r in by_role if r[1] == "orchestrator"] == [
@@ -654,26 +786,42 @@ def test_dashboard_queries_give_the_expected_numbers(
     # a role that didn't run on a day that has a record: a real zero
     assert [r[2] for r in by_role if r[1] == "developer"] == [None, 5710, 0, None, 0]
     by_model = both["Total tokens per day, by model"]
-    assert [r[2] for r in by_model if r[1] == SONNET] == [None, 4100, 3200, None, 0]
+    assert [r[2] for r in by_model if r[1] == SONNET] == [None, 0, 7300, None, 0]
     assert [r[2] for r in by_model if r[1] == OPUS] == [None, 6810, 1100, None, 1100]
-    cost_by_model = both["List-price cost per day, by model"]
-    assert [r[2] for r in cost_by_model if r[1] == SONNET][1] == pytest.approx(Decimal("0.0014"))
-    assert {r[1] for r in both["List-price cost per day, by agent role"]} == {
+    cost_by_model = both["At API prices per day, by model"]
+    assert [r[2] for r in cost_by_model if r[1] == SONNET][2] == pytest.approx(Decimal("0.0037"))
+    assert {r[1] for r in both["At API prices per day, by agent role"]} == {
         "developer", "orchestrator", "qa", "reviewer"
     }  # fmt: skip
 
     # nightly and interactive apart: each its own line, with its own gaps
     by_kind = both["Total tokens per day, nightly and interactive"]
-    assert [r[2] for r in by_kind if r[1] == "nightly"] == [None, 10910, None, None, None]
+    assert [r[2] for r in by_kind if r[1] == "nightly"] == [None, 6810, 4100, None, None]
     assert [r[2] for r in by_kind if r[1] == "interactive"] == [None, None, 4300, None, 1100]
-    assert len(both["List-price cost per day, nightly and interactive"]) == 10
+    assert len(both["At API prices per day, nightly and interactive"]) == 10
 
     # the switch: nightly only
     nightly = run(("nightly",))
     assert nightly["Total tokens"] == [(10910,)]
-    assert nightly["Days with a record"] == [(1,)]
+    assert nightly["Days with a record"] == [(2,)]
     assert {r[1] for r in nightly["Total tokens per day, by agent role"]} == {
         "developer", "orchestrator", "qa"
     }  # fmt: skip
     only = [r for r in nightly["Total tokens per day, by agent role"] if r[1] == "orchestrator"]
-    assert [r[2] for r in only] == [None, 1100, None, None, None]
+    assert [r[2] for r in only] == [None, 1100, 0, None, None]
+
+
+@needs_postgres
+def test_dashboard_names_the_unsplit_output_in_words(
+    admin: psycopg.Connection, tmp_path: Path
+) -> None:
+    """A night from the event log: the stored label has no spaces, the chart's legend has."""
+    Collector(admin, [source_for(event_log_night(tmp_path))[0]]).run(date(2026, 12, 26))
+    for title in ("Total tokens per day, by agent role", "At API prices per day, by agent role"):
+        sql = grafana_macros(panel_sql()[title], date(2026, 12, 23), date(2026, 12, 25), KINDS)
+        rows = admin.execute(sql).fetchall()
+        assert {r[1] for r in rows} == {
+            "developer", "not split by agent", "orchestrator", "qa", "spec"
+        }  # fmt: skip
+        unsplit = [r[2] for r in rows if r[1] == "not split by agent"]
+        assert unsplit[0] == 0 and unsplit[1] > 0 and unsplit[2] is None

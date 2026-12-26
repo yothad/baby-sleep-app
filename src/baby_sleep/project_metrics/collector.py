@@ -54,9 +54,10 @@ class MetricsSource(Protocol):
     - ``scope``: column → value that every row of this source has, such as
       ``{"environment": "prod"}``. Only the rows with those values are replaced, so two
       sources can share a table. Default: none (the source owns the whole table).
-    - ``recompute_days``: replace only the last that many days of the run's window: 1 for
-      a number that can only be read "now" (a database's size), a few for a service that
-      keeps a short history. Default: the whole window.
+    - ``recompute_days``: replace the last that many days instead of the run's window: 1
+      for a number that can only be read "now" (a database's size), a few for a service
+      that keeps a short history, many for one whose old days can still change (the agent
+      tokens). Default: the run's window.
     - ``optional``: True when the source may be left unconfigured; it is then reported
       as skipped, not failed (``NotConfiguredError``). Default: False.
     - ``keep_days_before_first_row``: True for a service that may keep a shorter history
@@ -166,11 +167,11 @@ def source_scope(source: MetricsSource) -> dict[str, str]:
 
 
 def source_window(source: MetricsSource, first_day: date, last_day: date) -> tuple[date, date]:
-    """The days ``source`` replaces: the run's window, or only its last ``recompute_days``."""
+    """The days ``source`` replaces: the run's window, or its own ``recompute_days``."""
     days: int | None = getattr(source, "recompute_days", None)
     if days is None:
         return first_day, last_day
-    return max(first_day, last_day - timedelta(days=days - 1)), last_day
+    return last_day - timedelta(days=days - 1), last_day
 
 
 def replaced_window(

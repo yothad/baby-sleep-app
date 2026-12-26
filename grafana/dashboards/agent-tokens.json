@@ -1,7 +1,7 @@
 {
   "uid": "bsp-agent-tokens",
   "title": "1. Agent tokens",
-  "description": "Claude Code's token use per UTC day, per agent role and per model, nightly cycles and interactive sessions apart (#381). Definitions: docs/PROJECT_METRICS.md, Agent tokens. Data: staging's metrics.agent_tokens, written daily at about 06:10 UTC by the Project metrics workflow from the usage records on issue #344.",
+  "description": "Claude Code's token use per UTC day, per agent role and per model, nightly cycles and interactive sessions apart (#381, #496). Tokens, not money: the closed row at the bottom shows what they would cost at API prices, which is not your bill. Definitions: docs/PROJECT_METRICS.md, Agent tokens. Data: staging's metrics.agent_tokens, written daily at about 06:10 UTC by the Project metrics workflow from the usage records on issue #344.",
   "tags": [
     "baby-sleep",
     "project-metrics"
@@ -81,7 +81,7 @@
       "description": "All tokens in the time range, for the sessions chosen above. Total tokens = input + cache read + cache write + output (thinking is part of output).",
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 0
       },
@@ -134,14 +134,14 @@
       }
     },
     {
-      "id": 2,
+      "id": 11,
       "type": "stat",
-      "title": "List-price cost",
-      "description": "The list-price cost of those tokens. List price: what the tokens would cost at the public price per token, not what is paid (a subscription pays a flat fee).",
+      "title": "Tokens per day with a record",
+      "description": "The total tokens divided by the days that have a usage record. Days without a record are left out.",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 0
       },
       "datasource": {
@@ -158,7 +158,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COALESCE(sum(list_cost_usd), 0)::float AS \"list cost\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+          "rawSql": "SELECT (sum(total_tokens) / NULLIF(count(DISTINCT day), 0))::float AS \"tokens per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
         }
       ],
       "options": {
@@ -177,67 +177,8 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "blue",
-                "value": null
-              }
-            ]
-          }
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 3,
-      "type": "stat",
-      "title": "List-price cost per day with a record",
-      "description": "The list-price cost divided by the days that have a usage record. Days without a record are left out.",
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 0
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "${metrics_db}"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "${metrics_db}"
-          },
-          "editorMode": "code",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT sum(list_cost_usd)::float / NULLIF(count(DISTINCT day), 0) AS \"per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
-        }
-      ],
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "justifyMode": "auto",
-        "textMode": "value_and_name",
-        "orientation": "auto"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "currencyUSD",
-          "decimals": 2,
+          "unit": "short",
+          "decimals": 1,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -255,11 +196,11 @@
       "id": 4,
       "type": "stat",
       "title": "Days with a record",
-      "description": "UTC days in the time range on which a recorded session or nightly cycle started.",
+      "description": "UTC days in the time range on which a recorded session or nightly cycle worked.",
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
+        "w": 8,
+        "x": 16,
         "y": 0
       },
       "datasource": {
@@ -314,7 +255,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Total tokens per day, by agent role",
-      "description": "Per UTC day (the day the session or cycle started) and agent role; orchestrator is the main session. Total tokens = input + cache read + cache write + output (thinking is part of output). A day with no usage record has no point (a gap, not zero).",
+      "description": "Per UTC day (the day the messages were sent) and agent role; orchestrator is the main session. 'not split by agent' is what a night's log gives per model only: output of a model that several roles used; those roles' own lines are then without their output. Total tokens = input + cache read + cache write + output (thinking is part of output). A day with no usage record has no point (a gap, not zero).",
       "gridPos": {
         "h": 9,
         "w": 12,
@@ -335,7 +276,7 @@
           "editorMode": "code",
           "format": "time_series",
           "rawQuery": true,
-          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.total_tokens), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, replace(l.metric, 'not-split-by-agent', 'not split by agent') AS metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.total_tokens), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
         }
       ],
       "options": {
@@ -439,143 +380,15 @@
       }
     },
     {
-      "id": 7,
-      "type": "timeseries",
-      "title": "List-price cost per day, by agent role",
-      "description": "Per UTC day and agent role, in US dollars. List price: what the tokens would cost at the public price per token, not what is paid (a subscription pays a flat fee). A day with no usage record has no point (a gap, not zero).",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 0,
-        "y": 13
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "${metrics_db}"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "${metrics_db}"
-          },
-          "editorMode": "code",
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "sum"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 0,
-            "lineWidth": 2,
-            "showPoints": "always",
-            "pointSize": 5,
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "axisSoftMin": 0
-          },
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "List-price cost per day, by model",
-      "description": "Per UTC day and model, in US dollars. List price: what the tokens would cost at the public price per token, not what is paid (a subscription pays a flat fee). A day with no usage record has no point (a gap, not zero).",
-      "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
-        "y": 13
-      },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "${metrics_db}"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-postgresql-datasource",
-            "uid": "${metrics_db}"
-          },
-          "editorMode": "code",
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT model AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.model = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "sum"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 0,
-            "lineWidth": 2,
-            "showPoints": "always",
-            "pointSize": 5,
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
-            },
-            "axisSoftMin": 0
-          },
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "min": 0
-        },
-        "overrides": []
-      }
-    },
-    {
       "id": 9,
       "type": "timeseries",
       "title": "Total tokens per day, nightly and interactive",
       "description": "Per UTC day: the nightly agent cycles and the interactive sessions, each its own line (both, whatever is chosen above). A day without a record of that kind has no point.",
       "gridPos": {
         "h": 9,
-        "w": 12,
+        "w": 24,
         "x": 0,
-        "y": 22
+        "y": 13
       },
       "datasource": {
         "type": "grafana-postgresql-datasource",
@@ -631,68 +444,328 @@
       }
     },
     {
-      "id": 10,
-      "type": "timeseries",
-      "title": "List-price cost per day, nightly and interactive",
-      "description": "The same in US dollars. List price: what the tokens would cost at the public price per token, not what is paid (a subscription pays a flat fee).",
+      "id": 12,
+      "type": "row",
+      "title": "Value at API prices (not your bill)",
+      "collapsed": true,
       "gridPos": {
-        "h": 9,
-        "w": 12,
-        "x": 12,
+        "h": 1,
+        "w": 24,
+        "x": 0,
         "y": 22
       },
-      "datasource": {
-        "type": "grafana-postgresql-datasource",
-        "uid": "${metrics_db}"
-      },
-      "targets": [
+      "panels": [
         {
-          "refId": "A",
+          "id": 2,
+          "type": "stat",
+          "title": "At API prices",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. For comparing roles and models on one scale.",
+          "gridPos": {
+            "h": 4,
+            "w": 12,
+            "x": 0,
+            "y": 23
+          },
           "datasource": {
             "type": "grafana-postgresql-datasource",
             "uid": "${metrics_db}"
           },
-          "editorMode": "code",
-          "format": "time_series",
-          "rawQuery": true,
-          "rawSql": "WITH labels AS (SELECT DISTINCT session_kind AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day)) SELECT d.day::timestamp AS time, l.metric, sum(t.list_cost_usd) AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.session_kind = l.metric GROUP BY d.day, l.metric ORDER BY 1, 2"
-        }
-      ],
-      "options": {
-        "legend": {
-          "displayMode": "table",
-          "placement": "bottom",
-          "showLegend": true,
-          "calcs": [
-            "sum"
-          ]
-        },
-        "tooltip": {
-          "mode": "multi",
-          "sort": "desc"
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "custom": {
-            "drawStyle": "line",
-            "fillOpacity": 0,
-            "lineWidth": 2,
-            "showPoints": "always",
-            "pointSize": 5,
-            "spanNulls": false,
-            "stacking": {
-              "mode": "none",
-              "group": "A"
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "${metrics_db}"
+              },
+              "editorMode": "code",
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT COALESCE(sum(list_cost_usd), 0)::float AS \"at API prices\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
             },
-            "axisSoftMin": 0
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "textMode": "value_and_name",
+            "orientation": "auto"
           },
-          "unit": "currencyUSD",
-          "decimals": 2,
-          "min": 0
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 2,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
         },
-        "overrides": []
-      }
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "At API prices, per day with a record",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Divided by the days that have a usage record; days without one are left out.",
+          "gridPos": {
+            "h": 4,
+            "w": 12,
+            "x": 12,
+            "y": 23
+          },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "${metrics_db}"
+              },
+              "editorMode": "code",
+              "format": "table",
+              "rawQuery": true,
+              "rawSql": "SELECT sum(list_cost_usd)::float / NULLIF(count(DISTINCT day), 0) AS \"per day\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)"
+            }
+          ],
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ],
+              "fields": "",
+              "values": false
+            },
+            "colorMode": "value",
+            "graphMode": "none",
+            "justifyMode": "auto",
+            "textMode": "value_and_name",
+            "orientation": "auto"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "decimals": 2,
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "blue",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "At API prices per day, by agent role",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per UTC day and agent role, in US dollars. 'not split by agent': see the token chart. A day with no usage record has no point (a gap, not zero).",
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 0,
+            "y": 27
+          },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "${metrics_db}"
+              },
+              "editorMode": "code",
+              "format": "time_series",
+              "rawQuery": true,
+              "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT role AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, replace(l.metric, 'not-split-by-agent', 'not split by agent') AS metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.role = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "sum"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "lineWidth": 2,
+                "showPoints": "always",
+                "pointSize": 5,
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "axisSoftMin": 0
+              },
+              "unit": "currencyUSD",
+              "decimals": 2,
+              "min": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "At API prices per day, by model",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per UTC day and model, in US dollars. A day with no usage record has no point (a gap, not zero).",
+          "gridPos": {
+            "h": 9,
+            "w": 12,
+            "x": 12,
+            "y": 27
+          },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "${metrics_db}"
+              },
+              "editorMode": "code",
+              "format": "time_series",
+              "rawQuery": true,
+              "rawSql": "WITH recorded AS (SELECT DISTINCT day FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)), labels AS (SELECT DISTINCT model AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day) AND session_kind IN ($session_kind)) SELECT d.day::timestamp AS time, l.metric, CASE WHEN r.day IS NOT NULL THEN COALESCE(sum(t.list_cost_usd), 0) END AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN recorded r ON r.day = d.day::date LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.model = l.metric AND t.session_kind IN ($session_kind) GROUP BY d.day, l.metric, r.day ORDER BY 1, 2"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "sum"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "lineWidth": 2,
+                "showPoints": "always",
+                "pointSize": 5,
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "axisSoftMin": 0
+              },
+              "unit": "currencyUSD",
+              "decimals": 2,
+              "min": 0
+            },
+            "overrides": []
+          }
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "At API prices per day, nightly and interactive",
+          "description": "What the tokens would cost at the public API price per token. Not your bill: a subscription has a fixed fee, whatever is used. Per UTC day, in US dollars: the nightly cycles and the interactive sessions, each its own line. A day without a record of that kind has no point.",
+          "gridPos": {
+            "h": 9,
+            "w": 24,
+            "x": 0,
+            "y": 36
+          },
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${metrics_db}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-postgresql-datasource",
+                "uid": "${metrics_db}"
+              },
+              "editorMode": "code",
+              "format": "time_series",
+              "rawQuery": true,
+              "rawSql": "WITH labels AS (SELECT DISTINCT session_kind AS metric FROM metrics.agent_tokens WHERE $__timeFilter(day)) SELECT d.day::timestamp AS time, l.metric, sum(t.list_cost_usd) AS value FROM generate_series($__timeFrom()::date, $__timeTo()::date, interval '1 day') AS d(day) CROSS JOIN labels l LEFT JOIN metrics.agent_tokens t ON t.day = d.day::date AND t.session_kind = l.metric GROUP BY d.day, l.metric ORDER BY 1, 2"
+            }
+          ],
+          "options": {
+            "legend": {
+              "displayMode": "table",
+              "placement": "bottom",
+              "showLegend": true,
+              "calcs": [
+                "sum"
+              ]
+            },
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc"
+            }
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "lineWidth": 2,
+                "showPoints": "always",
+                "pointSize": 5,
+                "spanNulls": false,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "axisSoftMin": 0
+              },
+              "unit": "currencyUSD",
+              "decimals": 2,
+              "min": 0
+            },
+            "overrides": []
+          }
+        }
+      ]
     }
   ]
 }
