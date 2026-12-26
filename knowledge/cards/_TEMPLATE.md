@@ -20,7 +20,8 @@ translation layer (docs/LLM_LEARNING_PLAN.md, Module 10).
 `trigger` says when code should pick the card from the baby's log or intake, using field
 names from src/baby_sleep/planning/contracts.py. It is a note for now: no code reads it.
 `cites` lists source ids from src/baby_sleep/planning/data/sources.json.
-Keep `reviewed_by` empty until a qualified consultant has checked the card.
+Keep `reviewed_by` empty until Yotam has read the card, then write "Yotam, YYYY-MM-DD"
+(decision 0024). That is not a professional review: parents see "not professionally reviewed".
 The "#" headings below become sections, so chunkers can split on them.
 -->
 
