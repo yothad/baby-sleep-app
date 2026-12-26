@@ -130,7 +130,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 
 ## 6. Offline use
 
-- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v113`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
+- **The app itself is saved on the phone** by the service worker (cache `sleep-log-v114`): the page, styles, scripts, translations, icons and the sign-in library. Every change under `static/` bumps the version; the old cache is deleted when the new one takes over.
 - **Sleep data is never cached:** anything under `/api/` always goes to the server. Offline, the app opens but can't show the log or stats.
 - **Slow server** (Render's free plan waking up): opening the app waits up to **3 s** for the server, then uses the saved copy (`SHELL_WAIT_MS`). Good answers refresh the saved copy; error answers never replace it.
 - **The chart library** (about 1 MB) is saved the first time Trends opens, in its own cache, and kept across app updates.
