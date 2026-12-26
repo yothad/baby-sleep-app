@@ -1,7 +1,7 @@
 # Module 01: RAG assets
 
 - **Phase:** 1 Foundations · **Release:** B Cards and FAQ ([general plan](../README.md))
-- **Status:** draft, not approved · **Built so far:** built, Yotam's check left (cards, template and `PLAN_FLOW.md` are in open PR 453, not merged)
+- **Status:** done, 26 Dec 2026 (#517), except the open question on `sleep_sources.csv`
 - **Lesson:** [LLM_LEARNING_PLAN.md, Module 1](../../LLM_LEARNING_PLAN.md)
 - **Depends on:** none · **Needed by:** 5, 7, 8, 11
 - **Flagged areas** (DEVELOPMENT.md §2): none (documents and knowledge files only)
@@ -62,3 +62,4 @@ This module has no LangChain, LangGraph or LangSmith step.
 ## Change log
 - 23 Dec 2026: draft
 - 26 Dec 2026: "what exists today" updated to the merged work (#453, #457)
+- 26 Dec 2026: done (#517): cards signed, card test, layer exercise. Left open: `sleep_sources.csv` (slice 4)
