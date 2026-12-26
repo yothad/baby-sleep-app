@@ -46,12 +46,12 @@ Nothing in this module: no card reaches the chat yet. Cards reach parents in mod
 2. Card completeness test, including the check of `cites` against `sources.json`.
 3. The layer exercise: 10 synthetic questions with an answer key, and Yotam's answers.
 4. Align names between the plan and the template, and settle `sleep_sources.csv` (see open questions).
-5. Consultant review of the 3 cards recorded in `reviewed_by` (waits for decision D1).
+5. Consultant review of the 3 cards recorded in `reviewed_by` (by Yotam, decision 0024).
 
 This module has no LangChain, LangGraph or LangSmith step.
 
 ## Open questions
-- **D1:** who reviews the cards, and is that person paid? Recommended: name one consultant now, and record a paid review as an exception to the "no paid services" rule (D3). Until then, label cards "Not professionally reviewed".
+- **D1, decided 26 Dec 2026:** Yotam reviews the cards (decision 0024). They keep the label "Not professionally reviewed".
 - `sleep_sources.csv` is not in the repo. Recommended: make `planning/data/sources.json` the only catalog and remove the file name from the plan.
 
 ## How we'll know it worked

@@ -59,7 +59,7 @@ Nothing: this module has no screen. The parent gains in Module 8, when answers c
 - Do BY-ND and BY-SA allow chunk headers, restating and Hebrew translation? How is CC BY credit shown? Not checkable in the repo. Recommended: restate ND and SA text with a citation until checked.
 - The review's bar says 100 held-out questions and also a tuning half. Recommended: 100 test plus 50 tuning.
 - Is the corrected-age field built on Track A first? Recommended: yes (R6).
-- D1: who reviews cards? Until then, the label above.
+- D1, decided 26 Dec 2026: Yotam (decision 0024). The label above stays.
 
 ## How we'll know it worked
 The CI report shows hit rate at 5 with its range on the test half, and chunk counts by source type, licence and reviewed state. A manual check of 20 random chunks finds no boilerplate, no preprint and no missing licence.

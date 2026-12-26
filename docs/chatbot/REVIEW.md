@@ -136,8 +136,8 @@ Each has the reviewers' recommendation. The PRDs repeat the ones that block them
 
 | Id | Decision | Recommended |
 | --- | --- | --- |
-| D1 | Who reviews cards, FAQ entries and plans, and is that person paid? | Name one consultant now. Until then, label cards "not professionally reviewed" and keep plans off. |
-| D2 | May other families use the chat before the outbound gate, consent and a provider that doesn't train on inputs exist? | No. Do the privacy minimum first. |
+| D1 | Who reviews cards, FAQ entries and plans, and is that person paid? | **Decided 26 Dec 2026: Yotam** (decision 0024). Shown content keeps the label "not professionally reviewed". |
+| D2 | May other families use the chat before the outbound gate, consent and a provider that doesn't train on inputs exist? | **Decided 26 Dec 2026: yes** (decision 0025). The review had recommended no. |
 | D3 | Are a paid LLM tier, a lawyer and a consultant allowed, given the "no paid services" rule? | Yes, each as a recorded exception in `docs/decisions/`. |
 | D4 | Hebrew: translate at the edges, or keep Hebrew content too? | **Decided 23 Dec 2026: translate; everything else is English** (decision 0023). `RAG_LEARNING.md` is corrected in its own pull request. Still open: choose the embedding model by experiment. |
 | D5 | Who owns "next nap": Module 6 or roadmap Milestone 3? | Milestone 3. |
