@@ -8,7 +8,7 @@ age_max_months: 36
 trigger: sleep_associations includes feeding AND goal is fall_asleep_independently
 licence: own content
 url:
-reviewed_by:
+reviewed_by: Yotam, 2026-12-26
 cites: convention_consultant_practice, aap_2022_safe_sleep
 ---
 

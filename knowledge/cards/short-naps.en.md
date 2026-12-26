@@ -8,7 +8,7 @@ age_max_months: 12
 trigger: median_nap_min < 45
 licence: own content
 url:
-reviewed_by:
+reviewed_by: Yotam, 2026-12-26
 cites: aasm_2016_consensus, convention_consultant_practice
 ---
 

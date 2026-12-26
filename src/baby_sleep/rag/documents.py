@@ -41,7 +41,7 @@ class Document(BaseModel):
     authors: str = ""  # papers: CC BY text may only be shown with credit to the authors
     year: int | None = None
     cites: list[str] = Field(default_factory=list)  # cards: ids from planning/data/sources.json
-    reviewed_by: str = ""  # cards: empty = not checked by a consultant yet
+    reviewed_by: str = ""  # cards: "name, date"; empty = not reviewed yet
     trigger: str = ""  # cards: when code should pick the card; a note, nothing evaluates it yet
     sections: list[Section]
 
