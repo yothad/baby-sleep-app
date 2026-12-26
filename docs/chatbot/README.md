@@ -105,10 +105,8 @@ These gates come from the review and are proposals.
 
 ## Open decisions
 
-The review lists 12 decisions (D1 to D12) with a recommended option for each: [REVIEW.md, "Decisions for Yotam"](REVIEW.md#decisions-for-yotam). The four that block the most work:
+The review lists 12 decisions (D1 to D12) with a recommended option for each: [REVIEW.md, "Decisions for Yotam"](REVIEW.md#decisions-for-yotam). Decided: D1 (Yotam reviews, [0024](../decisions/0024-yotam-reviews-the-chatbot-content.md)), D2 (yes, [0025](../decisions/0025-other-families-may-chat-before-the-privacy-work.md)) and D4 ([0023](../decisions/0023-chatbot-hebrew-through-translation.md)). The open ones that block the most work:
 
-- **D1:** who reviews cards, FAQ entries and plans.
-- **D2:** whether other families may chat before the privacy minimum exists.
 - **D3:** whether a paid LLM tier, a lawyer and a consultant are allowed as recorded exceptions to the "no paid services" rule.
 - **D12:** whether to adopt the releases A to D as the build order.
 

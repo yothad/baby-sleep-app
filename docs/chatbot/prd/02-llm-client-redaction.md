@@ -49,7 +49,7 @@ No new screen. If the name is swapped for a placeholder before the call and put 
 6. Optional (review, "Trim the library work"): a second client with LangChain's `ChatOpenAI`, compared on the same tests. It must call the gate and write `llm_calls`.
 
 ## Open questions
-- **D2:** may other families use the chat before the gate, consent and a provider that does not train on inputs exist? Recommended: no.
+- **D2, decided 26 Dec 2026:** other families may use the chat before the gate, consent and such a provider exist (decision 0025).
 - **D8:** what happens to `llm/ladder.py` (built, not wired in), and are the libraries required? Recommended: mark the ladder as replaced; libraries are for learning only.
 - Does the parent still see the baby's name in answers? Recommended: yes, through a placeholder that the app swaps back after the reply.
 - Which names are removed: names the app knows, or any name in free text? And do dates typed by the parent count? Recommended: known names plus date patterns first, with the limit stated in `DATA_FLOW.md`.

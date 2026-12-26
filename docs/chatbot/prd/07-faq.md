@@ -57,7 +57,7 @@ Until a reviewer is named, an entry that is shown carries "not professionally re
 7. Grow to about 100 entries. The plan has no library step here.
 
 ## Open questions
-- D1 (R13): who reviews entries, and is that person paid? Recommended: name one consultant now; until then show the label and keep the shortcut off.
+- D1 (R13), decided 26 Dec 2026: Yotam reviews entries (decision 0024). The label stays.
 - D4: decided on 23 Dec 2026, English entries only; Hebrew through translation (decision 0023).
 - File: `kb/faq.yaml` (plan) or `knowledge/faq.jsonl` (`RAG_LEARNING.md`)? Recommended: under `knowledge/`, beside the cards.
 - Release B says lookup first, but the shortcut needs embeddings. Recommended: slices 1 to 3 in release B, slices 4 to 6 after Module 4.
