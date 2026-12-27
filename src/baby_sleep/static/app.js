@@ -969,6 +969,7 @@ async function onReset(ev) {
 function showInvite(inv) {
   show("invite");
   $("invite-error").textContent = "";
+  $("invite-switch").hidden = true; // only on the refusal below (showInviteOtherEmail)
   if (inv.status !== "pending") {
     const used = inv.status === "accepted";
     $("invite-title").textContent = t(used ? "invite.usedTitle" : "invite.invalidTitle");
@@ -995,9 +996,11 @@ function signedInEmail() {
   return state.me.email_not_updated || state.me.email;
 }
 /** The invitation screen for someone signed in with another email than the invited one
- *  (#478): why they can't join and what to do, no Join button. */
+ *  (#478): why they can't join and what to do, no Join button. "Log out and switch account"
+ *  (#522) does what the words say in one tap: onSwitchAccount. */
 function showInviteOtherEmail(inv) {
   $("invite-accept").hidden = true;
+  $("invite-switch").hidden = false;
   $("invite-decline").textContent = t("common.continue");
   $("invite-text").textContent = t("invite.otherEmailRefused", {
     to: isolate(inv.email), me: isolate(signedInEmail()), who: isolate(inv.invited_by || t("common.someone")),
@@ -4857,12 +4860,18 @@ $("install-btn").addEventListener("click", async () => {
 $("install-close").addEventListener("click", () => { store.set("installHintDismissed", "1"); showInstallHint(); });
 showInstallHint();
 
+/** Which Log out the "Log out?" question is for, so "Log out anyway" does the same one:
+ *  Account's (``keepInvite`` false), or the invitation refusal screen's "Log out and switch
+ *  account" (true, #522). */
+const logOutChoice = { keepInvite: false };
 /** The Log out button (Account). With taps of this person still waiting on the phone (for any
- *  of their babies), asks first: Log out would delete them (#261). Otherwise logs out at once. */
-function onLogOutButton() {
+ *  of their babies), asks first: Log out would delete them (#261). Otherwise logs out at once.
+ *  ``keepInvite``: keep the opened invitation (onSwitchAccount); Account's button never does. */
+function onLogOutButton({ keepInvite = false } = {}) {
   $("account-dialog").close();
+  logOutChoice.keepInvite = keepInvite === true;
   const n = queuedTaps().length;
-  if (!n) return logOut();
+  if (!n) return logOut({ keepInvite: logOutChoice.keepInvite });
   $("logout-waiting").textContent = tn("logout.waiting", n, { n });
   $("logout-dialog").showModal();
 }
@@ -4870,7 +4879,16 @@ function onLogOutButton() {
  *  forced sign-out, which keeps the taps, so nothing more to do. */
 function onLogOutAnyway() {
   $("logout-dialog").close();
-  if (state.me) logOut();
+  if (state.me) logOut({ keepInvite: logOutChoice.keepInvite });
+}
+/** "Log out and switch account" on the invitation refusal screen (#522): the screen says to
+ *  log in with the invited email, so this is a deliberate Log out (same question with taps
+ *  waiting, the same items deleted) that keeps the opened invitation. The log-in screen then
+ *  offers it with the invited email filled in, and signing in with that email shows Join.
+ *  Safe on a shared phone: only the invited email can join (#478), so the next person can at
+ *  most see this refusal again, with what the link itself shows. */
+function onSwitchAccount() {
+  return onLogOutButton({ keepInvite: true });
 }
 /** Delete ``userId``'s waiting taps and their not-saved list from this phone (Log out, #261):
  *  the phone keeps nothing of a person who logged out on purpose. Everyone else's stay. */
@@ -4885,10 +4903,12 @@ function forgetPhoneTaps(userId) {
  *  person to sign in would be offered it), the last baby chosen, and for each of their babies
  *  the last sleep tags and the hidden invite card. These keys don't name a person, so a baby's
  *  keys go only for the babies ``me`` belongs to: another family's stay. The phone's settings
- *  (language, night mode, trends days, dashboard centre, install hint) are nobody's and stay. */
-function forgetPerson(me) {
+ *  (language, night mode, trends days, dashboard centre, install hint) are nobody's and stay.
+ *  ``keepInvite``: keep the opened invitation (the refusal screen's switch account, #522). */
+function forgetPerson(me, { keepInvite = false } = {}) {
   forgetPhoneTaps(me.id);
-  store.del("pendingInvite");
+  // Kept only by "Log out and switch account" (#522), so the invited person can sign in and join.
+  if (!keepInvite) store.del("pendingInvite");
   store.del("babyId");
   for (const baby of me.babies ?? []) forgetBabyOnPhone(baby.id);
   // This tab's "Email not updated" note holds the person's new email address (noticeEmailClash).
@@ -4906,13 +4926,13 @@ function forgetBabyOnPhone(babyId) {
 /** The Log out button, once confirmed: deletes this person's items from the phone (waiting
  *  taps #261, the rest #363), then ends the session on Supabase and on this phone. Only a
  *  deliberate Log out comes here: a forced sign-out (SIGNED_OUT in onAuthChange) keeps them,
- *  so the taps sync after signing in again. */
-async function logOut() {
+ *  so the taps sync after signing in again. ``keepInvite``: keep the opened invitation (#522). */
+async function logOut({ keepInvite = false } = {}) {
   // Tells the SIGNED_OUT handler this sign-out was asked for, so no "Please log in again".
   state.loggingOut = true;
   // Before signing out: the SIGNED_OUT handler forgets who was signed in, and the log-in
   // screen it shows looks for an opened invitation.
-  if (state.me?.id) forgetPerson(state.me);
+  if (state.me?.id) forgetPerson(state.me, { keepInvite });
   try {
     const { error } = await state.sb.auth.signOut();
     // Offline with an expired access token, signOut() first tries to refresh it, fails, and
@@ -4968,6 +4988,7 @@ window.addEventListener("online", onOnline);
 window.addEventListener("online", syncTaps); // waiting taps go as soon as the phone is back (#26)
 $("dropped-dismiss").addEventListener("click", dismissDroppedTaps); // the not-saved notice (#231)
 $("invite-decline").addEventListener("click", onDeclineInvite);
+$("invite-switch").addEventListener("click", onSwitchAccount);
 $("add-baby-form").addEventListener("submit", onAddBaby);
 $("more-details").addEventListener("click", openDetails);
 $("details-form").addEventListener("submit", onSaveDetails);
@@ -5100,7 +5121,8 @@ document.querySelectorAll("dialog").forEach((d) => d.addEventListener("close", o
 $("account-close").addEventListener("click", () => $("account-dialog").close());
 $("name-form").addEventListener("submit", onSaveName);
 $("password-form").addEventListener("submit", onChangePassword);
-$("logout-btn").addEventListener("click", onLogOutButton);
+// Through a wrapper: the click event isn't an options object for onLogOutButton.
+$("logout-btn").addEventListener("click", () => onLogOutButton());
 // The question before Log out deletes waiting taps (#261): Cancel, ✕ and Esc change nothing.
 $("logout-anyway").addEventListener("click", onLogOutAnyway);
 $("logout-cancel").addEventListener("click", () => $("logout-dialog").close());

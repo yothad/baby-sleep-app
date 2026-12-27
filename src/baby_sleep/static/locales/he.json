@@ -102,6 +102,7 @@
   "invite.invitedAs": "{who} הזמין/ה אותך בתור {role}.",
   "invite.accessUntil": " תהיה לך גישה עד {date}.",
   "invite.otherEmailRefused": "ההזמנה נשלחה אל {to}, והתחברת בתור {me}. כדי להצטרף, יש להתחבר עם {to} ולפתוח שוב את הקישור, או לבקש מ{who} הזמנה חדשה אל {me}.",
+  "invite.switchAccount": "התנתקות והחלפת חשבון",
   "invite.joined": "הצטרפת ליומן השינה של {baby}",
   "nav.welcome": "ברוכים הבאים",
   "nav.account": "חשבון",
