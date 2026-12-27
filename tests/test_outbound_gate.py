@@ -46,8 +46,8 @@ def _family(db, world, baby_name: str, people: list[str]) -> tuple[Baby, User]:
     return baby, parents[0]
 
 
-def test_no_name_or_date_of_the_50_messages_leaves_the_app(world, db_session_factory) -> None:
-    assert len(SET) == 50
+def test_no_name_or_date_of_the_made_up_messages_leaves_the_app(world, db_session_factory) -> None:
+    assert len(SET) >= 50
     leaks = []
     for row in SET:
         fake = FakeProvider("BABY_NAME is fine.\n<summary>BABY_NAME is fine.</summary>")
@@ -81,7 +81,7 @@ def test_cleaning_twice_changes_nothing() -> None:
     ("baby", "text", "expected"),
     [
         ("Noa", "noa woke, NOA's nap was short", "BABY_NAME woke, BABY_NAME's nap was short"),
-        ("Noa", "Noah next door sleeps", "Noah next door sleeps"),  # another name
+        ("Noa", "Nathan next door sleeps", "Nathan next door sleeps"),  # another name
         ("Mia Rose", "Mia Rose is up, Rose naps", "BABY_NAME is up, BABY_NAME naps"),
         ("May", "may I wake her? May is asleep", "may I wake her? BABY_NAME is asleep"),
         ("Baby Levi", "is the baby tired? Levi yawns", "is the baby tired? BABY_NAME yawns"),
@@ -121,12 +121,48 @@ def test_the_familys_names(text: str, expected: str) -> None:
         ("Belly ache, a silly bully", "Belly ache, a silly bully"),  # Bella, Billy
         ("not now, nor a nap", "not now, nor a nap"),
         ("may I use the boob?", "may I use the boob?"),  # Amy, Bob
-        ("Nora naps next door", "Nora naps next door"),  # two letters away: another name
+        ("Nia is up, noha too", "BABY_NAME is up, BABY_NAME too"),  # one letter
+        ("Moa is up, Zoa is up", "BABY_NAME is up, Zoa is up"),  # m is next to n, z is not
+        ("Noa and Nora share a room", "BABY_NAME and someone share a room"),  # someone else
+        ("Noa slept, then Nao woke", "BABY_NAME slept, then BABY_NAME woke"),
+        ("isn't it nice, no?", "isn't it nice, no?"),
     ],
 )
 def test_misspelled_names(text: str, expected: str) -> None:
     people = ["Dana", "Michael", "Bella", "Billy", "Amy", "Bob"]
     assert Redactor("Noa", people).hide(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("נוהע לא ישנה", "BABY_NAME לא ישנה"),  # two letters swapped
+        ("נעה לא ישנה", "BABY_NAME לא ישנה"),  # a vowel letter left out
+        ("נוואה, נוועה", "נוואה, BABY_NAME"),  # two slips are too many
+        ("נואה התעוררה", "BABY_NAME התעוררה"),  # sounds the same
+        ("לנוהע קשה להירדם", "BABY_NAME קשה להירדם"),  # behind a joined word
+        ("טמר השכיבה אותה", "PERSON_1 השכיבה אותה"),
+        ("מיכאלל ער", "PERSON_2 ער"),
+        ("תמיד נועד לישון, היא נעה בלילה", "תמיד נועד לישון, היא BABY_NAME בלילה"),
+        ("תמונה של שינה טובה", "תמונה של שינה טובה"),
+    ],
+)
+def test_misspelled_hebrew_names(text: str, expected: str) -> None:
+    assert Redactor("נועה", ["תמר", "מיכאל"]).hide(text) == expected
+
+
+def test_ordinary_hebrew_is_not_taken_for_misspelled_names() -> None:
+    """Over all the app's own Hebrew text."""
+    text = (ROOT / "src/baby_sleep/static/locales/he.json").read_text("utf-8")
+    text += (ROOT / "evaluation" / "translation_he.jsonl").read_text("utf-8")
+    names = "נועה תמר יעל מאיה דנה איתי נדב יוסי שירה רוני הילה עדי עומר איתן מיכל דניאל אביגיל"
+    changed = {}
+    for name in names.split():
+        r = Redactor(name)
+        before = r.hide_names(text)
+        if (after := r._hide_slips(before)) != before:
+            changed[name] = after.count("BABY_NAME") - before.count("BABY_NAME")
+    assert changed == {}
 
 
 def test_ordinary_messages_are_not_taken_for_misspelled_names() -> None:
@@ -137,6 +173,7 @@ def test_ordinary_messages_are_not_taken_for_misspelled_names() -> None:
     text = " ".join(texts)
     names = "Noa Maya Tamar Yael Adam Ori Eitan Liam Emma Olivia Noah Daniel David Lior Omer Itay"
     names += " Ariel Shira Talia Amit Yonatan Sarah Jenny Kelly Bella Billy Molly Peter Aaron Amy"
+    names += " Mia Tal Gal Adi Eli Ron Dan Tom Ben Sam Leo Ava Zoe Ian Max Ido Dana Lia Rona"
     changed = {}
     for name in names.split():
         r = Redactor(name)

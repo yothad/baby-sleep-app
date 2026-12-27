@@ -8,7 +8,7 @@ A ``Redactor`` is made for one family and one moment. It is used only by the out
 * ``restore``: puts the names back in the answer, so parents read "Noa", not "BABY_NAME".
 
 It knows the names the app knows (the baby, the family's other babies, parents,
-consultants), also with a common typing slip ("Nao", "Noaa", "Noas"). It makes the data
+consultants), also with a common typing slip ("Nao", "Nia", "Noas"). It makes the data
 smaller, not anonymous: other people's names, places,
 dates in words ("the twelfth") and health details in a parent's own words still go out.
 """
@@ -17,12 +17,14 @@ import re
 from collections.abc import Iterable
 from datetime import date
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 
 from rapidfuzz.distance import OSA
 
 BABY = "BABY_NAME"
 PERSON = "PERSON_"
+SOMEONE = "someone"
 # ---------------- names ----------------
 # Names that are also everyday English words. Replaced only when written with a capital,
 # so "may I wake her" and "I hope" stay as they are for a baby called May or Hope.
@@ -77,32 +79,106 @@ def _name_and_parts(name: str) -> list[str]:
 
 # ---------------- misspelled names ----------------
 _WORD = re.compile(r"(?<!\w)[^\W\d_]{3,}(?!\w)")
+# Letters next to each other on the keyboard, and Hebrew letters that sound the same. A slip
+# in the first letter of a name counts only between two of these: "Moa", not "Zoa".
+_KEYS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "קראטוןםפ", "שדגכעיחלךף", "זסבהנמצתץ")
+_SAME_SOUND = ("אע", "טת", "כק", "חכ", "סש", "בו")
+_VOWEL_LETTERS = "אהוי"  # often left out or added in Hebrew: נועה, נעה
+_COMMON_HEBREW = 9000  # rarer words than this may well be the name: נעה
+
+
+def _next_to(rows: Iterable[str]) -> set[str]:
+    return {x + y for r in rows for x, y in [*pairwise(r), *pairwise(r[::-1])]}
+
+
+_SOUNDS = _next_to(_SAME_SOUND)
+_CLOSE = _next_to(_KEYS) | _SOUNDS
+
+
+def _lines(name: str) -> list[str]:
+    lines = (Path(__file__).parent / name).read_text("utf-8").splitlines()
+    return [x for x in lines if not x.startswith("#")]
 
 
 @cache
 def _english_words() -> frozenset[str]:
-    lines = (Path(__file__).parent / "english_words.txt").read_text("utf-8").splitlines()
-    return frozenset(x for x in lines if not x.startswith("#"))
+    return frozenset(_lines("english_words.txt"))
+
+
+@cache
+def _hebrew_words() -> dict[str, int]:
+    """word -> its place in the list, the most common first."""
+    return {w: i for i, w in enumerate(_lines("hebrew_words.txt"))}
 
 
 def is_everyday_word(word: str) -> bool:
-    """A common English word, or a name that is also one ("May", "Will")."""
-    return word.lower() in _WORD_NAMES or word.lower() in _english_words()
+    """A common word, or a name that is also one ("May", "Will")."""
+    w = word.lower()
+    common = _hebrew_words().get(w, _COMMON_HEBREW) < _COMMON_HEBREW
+    return w in _WORD_NAMES or w in _english_words() or common
 
 
 def _squeeze(word: str) -> str:
     return re.sub(r"(.)\1+", r"\1", word)
 
 
-def _is_slip_of(word: str, name: str) -> bool:
-    """Is ``word`` a likely typing slip of ``name`` (both lower case)? Two letters swapped, a
-    letter doubled (or not), an "s" without its apostrophe; one other wrong, extra or missing
-    letter only in names of five letters or more: "Noa" is one letter from "not" and "now"."""
+def _one_edit(word: str, name: str) -> tuple[str, str] | None:
+    """The one place where the two differ, as (letter in word, letter in name); "" for a
+    missing one. None when they differ in more than that."""
+    if word == name or abs(len(word) - len(name)) > 1:
+        return None
+    i = 0
+    while i < min(len(word), len(name)) and word[i] == name[i]:
+        i += 1
+    for in_word, in_name in ((1, 1), (1, 0), (0, 1)):
+        if word[i + in_word :] == name[i + in_name :]:
+            return word[i : i + in_word], name[i : i + in_name]
+    return None
+
+
+def _is_plain_slip(word: str, name: str) -> bool:
+    """Two letters swapped, a letter doubled (or not), an "s" without its apostrophe."""
     if word == name + "s" or _squeeze(word) == _squeeze(name):
         return True
-    if len(word) == len(name) and sorted(word) == sorted(name):
-        return OSA.distance(word, name) == 1
-    return len(name) >= 5 and word[0] == name[0] and OSA.distance(word, name) == 1
+    same = len(word) == len(name) and sorted(word) == sorted(name)
+    return same and OSA.distance(word, name) == 1
+
+
+def _is_letter_slip(word: str, name: str) -> bool:
+    """One wrong, extra or missing letter: "Nia" for Noa, "Micheal" for Michael."""
+    edit = _one_edit(word, name)
+    return edit is not None and (word[0] == name[0] or word[0] + name[0] in _CLOSE)
+
+
+def _english_slip(word: str, name: str) -> bool:
+    if word in _english_words():
+        return False
+    return _is_plain_slip(word, name) or _is_letter_slip(word, name)
+
+
+def _hebrew_slip(word: str, name: str) -> bool:
+    """The same for Hebrew, also behind a joined word: "לנעוה". Hebrew words are short and
+    close together, so a name of three letters needs a likelier slip: a swap, a vowel letter
+    or a letter that sounds the same."""
+    place = _hebrew_words().get
+    if place(word, _COMMON_HEBREW) < _COMMON_HEBREW:
+        return False
+    for cut in range(3):
+        rest = word[cut:]
+        if len(rest) < 3 or not re.fullmatch(_HEBREW_PREFIX, word[:cut]):
+            break
+        if place(rest, _COMMON_HEBREW) < _COMMON_HEBREW:
+            continue
+        edit = _one_edit(rest, name)
+        likely = edit is not None and (
+            "".join(edit) in _SOUNDS or ("" in edit and "".join(edit) in _VOWEL_LETTERS)
+        )
+        if rest == name or likely or _is_plain_slip(rest, name):
+            return True
+        known = rest in _hebrew_words() or word in _hebrew_words()
+        if len(name) >= 4 and not known and _is_letter_slip(rest, name):
+            return True
+    return False
 
 
 # ---------------- dates ----------------
@@ -224,12 +300,11 @@ class Redactor:
                 self._names[token] = " ".join(name.split())
             for part in known:
                 self._tokens.setdefault(part.lower(), token)  # a shared surname: the baby's
-        # Names to look for with a slip: not everyday words, and English letters only (the chat
-        # answers in English, and Hebrew has no word list here).
+        # Names to look for with a slip: not the ones that are also everyday words.
         self._slips = [
             (n, token)
             for n, token in self._tokens.items()
-            if n.isascii() and n.isalpha() and len(n) >= 3 and n not in _WORD_NAMES
+            if n.isalpha() and len(n) >= 3 and n not in _WORD_NAMES
         ]
         # Longest first, so "Mia Rose" becomes one placeholder, not two.
         ordered = sorted(self._tokens, key=len, reverse=True)
@@ -246,11 +321,17 @@ class Redactor:
         return self._pattern.sub(lambda m: self._order[(m.lastindex or 1) - 1], text)
 
     def _hide_slips(self, text: str) -> str:
+        there = {token for _, token in self._slips if re.search(rf"{token}(?!\d)", text)}
+
         def swap(m: re.Match[str]) -> str:
             word = m.group(0).lower()
-            if word in _english_words():
+            is_slip = _hebrew_slip if _HEBREW.search(word) else _english_slip
+            token = next((t for n, t in self._slips if is_slip(word, n)), None)
+            if token is None:
                 return m.group(0)
-            return next((t for n, t in self._slips if _is_slip_of(word, n)), m.group(0))
+            # "Noa and Nora share a room": next to the real name, it is probably someone else.
+            other = token in there and not any(_is_plain_slip(word, n) for n, _ in self._slips)
+            return SOMEONE if other else token
 
         return _WORD.sub(swap, text) if self._slips else text
 
@@ -273,5 +354,5 @@ class Redactor:
         """The names back in place of the placeholders; an unknown one becomes a plain word."""
         text = _BABY_BACK.sub(lambda _: self._names.get(BABY, "the baby"), text)
         return _PERSON_BACK.sub(
-            lambda m: self._names.get(f"{PERSON}{int(m.group(1))}", "someone"), text
+            lambda m: self._names.get(f"{PERSON}{int(m.group(1))}", SOMEONE), text
         )

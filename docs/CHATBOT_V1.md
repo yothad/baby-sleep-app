@@ -127,10 +127,15 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
   data. What still goes out: sleep numbers, and anything else a parent writes (other people's
   names, places, dates in words, health details). `tests/test_outbound_gate.py` checks 50 made-up
   messages, and fails when a new module calls out without the gate.
-  * **Typing slips** of a known name are caught: swapped letters ("Nao"), a doubled letter
-    ("Noaa"), a missing apostrophe ("Noas"), and in names of 5 letters or more one wrong or
-    missing letter. Common English words (`llm/english_words.txt`) are never taken for a name.
-    Not caught: other slips in short names, and slips in Hebrew names.
+  * **Typing slips** of a known name are caught, in English and Hebrew: swapped letters
+    ("Nao"), a doubled letter, a missing apostrophe ("Noas"), and one wrong, extra or missing
+    letter ("Nia", "נעה"), also behind a joined Hebrew letter ("לנוהע"). Common words are never
+    taken for a name (`llm/english_words.txt`, `llm/hebrew_words.txt`).
+    The price: another child with almost the same name ("Nora" for a baby Noa) is read as the
+    baby, or as "someone" when the real name is in the same message.
+    Not caught: two slips in one name, a slip that is itself a common word ("not"), most wrong
+    letters in Hebrew names of three letters, and a name typed in the other alphabet ("Noa"
+    when the app has "נועה").
   * **Daily leak check** on staging (`chat-privacy-check.yml`): searches what was sent for names
     and dates with its own code, and turns red on a leak.
   * **See it yourself**, in the staging project's SQL Editor on Supabase:

@@ -73,6 +73,12 @@ def _names_by_baby(db: Session) -> dict[Any, set[str]]:
     return names
 
 
+def _behind_a_prefix(word: str, name: str) -> bool:
+    """Hebrew joins "to", "and", "from" to the name: "לנועה"."""
+    extra = len(word) - len(name)
+    return "א" <= name[0] <= "ת" and 0 < extra <= 2 and word.endswith(name)
+
+
 def _search(text: str, names: set[str]) -> tuple[bool, bool]:
     """(a name is in the text, a word close to a name is in the text)."""
     sure = maybe = False
@@ -82,6 +88,8 @@ def _search(text: str, names: set[str]) -> tuple[bool, bool]:
                 maybe = True
             else:
                 sure = True
+        elif any(_behind_a_prefix(word, n) for n in names):
+            sure = True
         elif len(word) > 2 and not is_everyday_word(word):
             maybe = maybe or any(OSA.distance(word, n, score_cutoff=1) <= 1 for n in names)
     return sure, maybe

@@ -21,7 +21,7 @@ def _check(
         baby = db.get(Baby, uuid.UUID(str(world.baby_id)))
         baby.name = "Noa"
         for user in db.query(User).filter(User.email.in_(["mom@x.com", "dad@x.com"])):
-            user.display_name = {"mom@x.com": "Dana Levi", "dad@x.com": "Will"}[user.email]
+            user.display_name = {"mom@x.com": "Dana Levi", "dad@x.com": "Will יואב"}[user.email]
         for text in typed:
             messages = [{"role": "system", "content": system}, {"role": "user", "content": text}]
             db.add(
@@ -46,6 +46,8 @@ def _check(
         ("NOA is up", 1, 0, 0),
         ("ask levi", 1, 0, 0),
         ("Nao is up", 0, 0, 1),
+        ("קשה ליואב", 1, 0, 0),  # behind a joined letter
+        ("יואבב ער", 0, 0, 1),
         ("born 9/5/2026", 0, 1, 0),
         ("born 9th of May 2026", 0, 1, 0),
         ("Noa, born 2026-05-09", 1, 1, 0),
