@@ -62,6 +62,10 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC", "S"]
 ignore = ["B008"] # FastAPI's Depends() in defaults is idiomatic
 
 [tool.ruff.lint.per-file-ignores]
+# Hebrew letters look like Latin ones to the linter; these files match names in both.
+"src/baby_sleep/llm/alphabets.py" = ["RUF001", "RUF002"]
+"src/baby_sleep/llm/redact.py" = ["RUF001", "RUF002"]
+"src/baby_sleep/services/privacy_check.py" = ["RUF001", "RUF002"]
 "tests/**" = ["S101", "S105", "S106", "RUF001"] # RUF001: tests use curly quotes on purpose
 "src/baby_sleep/chateval/*.py" = ["E501"]      # regexes, question templates, report tables
 

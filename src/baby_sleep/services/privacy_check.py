@@ -76,7 +76,39 @@ def _names_by_baby(db: Session) -> dict[Any, set[str]]:
 def _behind_a_prefix(word: str, name: str) -> bool:
     """Hebrew joins "to", "and", "from" to the name: "לנועה"."""
     extra = len(word) - len(name)
-    return "א" <= name[0] <= "ת" and 0 < extra <= 2 and word.endswith(name)
+    return _is_hebrew(name) and 0 < extra <= 2 and word.endswith(name)
+
+
+# English and Hebrew letters that sound the same get one sign; vowels go. Rougher than the
+# gate's own rules on purpose, so it also sees spellings the gate doesn't know.
+_SOUND = [("ch", "k"), ("kh", "k"), ("sh", "s"), ("ph", "p"), ("th", "t"), ("tz", "s"), ("ts", "s")]
+_SIGNS = str.maketrans(
+    {
+        **dict.fromkeys("aeiouyhאעהויw", ""),
+        **{"v": "b", "f": "p", "c": "k", "q": "k", "z": "s", "j": "g"},
+        **dict(zip("בגדזחטכךלמםנןסצץקרשתפף", "bgdsktkklmmnnssskrstpp", strict=True)),
+    }
+)
+
+
+def _sound(word: str) -> str:
+    for pair, one in _SOUND:
+        word = word.replace(pair, one)
+    signs = word.translate(_SIGNS)
+    return "".join(x for i, x in enumerate(signs) if signs[i - 1 : i] != x)
+
+
+def _is_hebrew(word: str) -> bool:
+    return "א" <= word[0] <= "ת"
+
+
+def _other_alphabet(word: str, name: str) -> bool:
+    """Do they sound alike, one in English and one in Hebrew? A few letters must be left, or
+    every short word would be a name."""
+    if _is_hebrew(word) == _is_hebrew(name):
+        return False
+    sound = _sound(name)
+    return _sound(word) == sound and (len(sound) > 1 or abs(len(word) - len(name)) < 2)
 
 
 def _search(text: str, names: set[str]) -> tuple[bool, bool]:
@@ -90,8 +122,11 @@ def _search(text: str, names: set[str]) -> tuple[bool, bool]:
                 sure = True
         elif any(_behind_a_prefix(word, n) for n in names):
             sure = True
-        elif len(word) > 2 and not is_everyday_word(word):
-            maybe = maybe or any(OSA.distance(word, n, score_cutoff=1) <= 1 for n in names)
+        elif len(word) > 2:
+            if not is_everyday_word(word):
+                maybe |= any(OSA.distance(word, n, score_cutoff=1) <= 1 for n in names)
+            if not is_everyday_word(word, top_hebrew=1500):
+                maybe |= any(_other_alphabet(word, n) for n in names)
     return sure, maybe
 
 

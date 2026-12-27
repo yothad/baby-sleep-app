@@ -133,9 +133,11 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
     taken for a name (`llm/english_words.txt`, `llm/hebrew_words.txt`).
     The price: another child with almost the same name ("Nora" for a baby Noa) is read as the
     baby, or as "someone" when the real name is in the same message.
-    Not caught: two slips in one name, a slip that is itself a common word ("not"), most wrong
-    letters in Hebrew names of three letters, and a name typed in the other alphabet ("Noa"
-    when the app has "נועה").
+    Not caught: two slips in one name, a slip that is itself a common word ("not"), and most
+    wrong letters in Hebrew names of three letters.
+  * **The other alphabet** (`llm/alphabets.py`): "Noa" when the app has "נועה", and the other way
+    round. Not caught: Hebrew names that are everyday words (אדם, אור, חיים, אלה, אביב, בן), names
+    with a geresh (ג'וני), and a typing slip and the other alphabet at once.
   * **Daily leak check** on staging (`chat-privacy-check.yml`): searches what was sent for names
     and dates with its own code, and turns red on a leak.
   * **See it yourself**, in the staging project's SQL Editor on Supabase:

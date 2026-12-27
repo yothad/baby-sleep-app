@@ -8,7 +8,8 @@ A ``Redactor`` is made for one family and one moment. It is used only by the out
 * ``restore``: puts the names back in the answer, so parents read "Noa", not "BABY_NAME".
 
 It knows the names the app knows (the baby, the family's other babies, parents,
-consultants), also with a common typing slip ("Nao", "Nia", "Noas"). It makes the data
+consultants), also with a common typing slip ("Nao", "Nia", "Noas") or in the other
+alphabet ("Noa" for נועה). It makes the data
 smaller, not anonymous: other people's names, places,
 dates in words ("the twelfth") and health details in a parent's own words still go out.
 """
@@ -21,6 +22,8 @@ from itertools import pairwise
 from pathlib import Path
 
 from rapidfuzz.distance import OSA
+
+from baby_sleep.llm.alphabets import same_name
 
 BABY = "BABY_NAME"
 PERSON = "PERSON_"
@@ -78,7 +81,7 @@ def _name_and_parts(name: str) -> list[str]:
 
 
 # ---------------- misspelled names ----------------
-_WORD = re.compile(r"(?<!\w)[^\W\d_]{3,}(?!\w)")
+_WORD = re.compile(r"(?<!\w)[^\W\d_]{2,}(?!\w)")
 # Letters next to each other on the keyboard, and Hebrew letters that sound the same. A slip
 # in the first letter of a name counts only between two of these: "Moa", not "Zoa".
 _KEYS = ("qwertyuiop", "asdfghjkl", "zxcvbnm", "קראטוןםפ", "שדגכעיחלךף", "זסבהנמצתץ")
@@ -111,10 +114,11 @@ def _hebrew_words() -> dict[str, int]:
     return {w: i for i, w in enumerate(_lines("hebrew_words.txt"))}
 
 
-def is_everyday_word(word: str) -> bool:
-    """A common word, or a name that is also one ("May", "Will")."""
+def is_everyday_word(word: str, top_hebrew: int = _COMMON_HEBREW) -> bool:
+    """A common word, or a name that is also one ("May", "Will"). ``top_hebrew``: how many of
+    the most common Hebrew words count; many names are among the first 9,000 (דנה)."""
     w = word.lower()
-    common = _hebrew_words().get(w, _COMMON_HEBREW) < _COMMON_HEBREW
+    common = _hebrew_words().get(w, top_hebrew) < top_hebrew
     return w in _WORD_NAMES or w in _english_words() or common
 
 
@@ -151,7 +155,7 @@ def _is_letter_slip(word: str, name: str) -> bool:
 
 
 def _english_slip(word: str, name: str) -> bool:
-    if word in _english_words():
+    if len(word) < 3 or word in _english_words():
         return False
     return _is_plain_slip(word, name) or _is_letter_slip(word, name)
 
@@ -179,6 +183,61 @@ def _hebrew_slip(word: str, name: str) -> bool:
         if len(name) >= 4 and not known and _is_letter_slip(rest, name):
             return True
     return False
+
+
+# ---------------- names in the other alphabet ----------------
+# Hebrew words that could be a name ("אדם" = Adam, "אמא" = Emma) but hardly ever are.
+_NOT_THE_NAME = {
+    *("אבא", "אביב", "אביו", "אדם", "אויב", "אומר", "אור", "אותי", "איטי", "איל", "אימא"),
+    *("אימה", "אישי", "אלא", "אלה", "אלי", "אליי", "אללה", "אמא", "אמר", "אנה", "אתי", "אתן"),
+    *("ברך", "גיל", "הים", "הנה", "העדר", "זרה", "זרע", "חדר", "חיים", "חלל", "ידה", "ידו"),
+    *("ייתן", "ימים", "יעיל", "יתן", "לאו", "לבי", "ליבי", "לים", "מזהה", "מטען", "משא", "נגע"),
+    *("נוגע", "נוח", "נייר", "סערה", "עדה", "עור", "עלה", "עלי", "עליה", "עלייה", "עליי", "עמה"),
+    *("ערי", "קים", "שאי", "שחי", "שים", "שנאה", "שני", "שנייה", "שניה", "שקר", "תאמר"),
+}
+# The most common words are never names, except these; and the names of two letters.
+_TOP_WORDS = 1500
+_TOP_NAMES = {
+    *("אברהם", "אהרון", "אורי", "איתי", "איתן", "אליהו", "אליה", "בנימין", "ברק", "דוד"),
+    *("דניאל", "יהודה", "יוסי", "יוסף", "יעקב", "יצחק", "כהן", "לוי", "מיכאל", "משה", "מתן"),
+    *("נתן", "צבי", "שלמה", "שמואל", "שמעון", "שרה"),
+}
+_TWO_LETTERS = {"בר", "גד", "גל", "דב", "דן", "טל", "פז", "רז", "רן", "שי"}
+# English words that are a name when they have a capital, besides _WORD_NAMES.
+_CAPITAL_NAMES = {"gal", "tom", "ran", "lea", "ester"}
+
+
+def _could_be_a_name(hebrew: str) -> bool:
+    if len(hebrew) < 3:
+        return hebrew in _TWO_LETTERS
+    top = _hebrew_words().get(hebrew, _TOP_WORDS) < _TOP_WORDS
+    return hebrew not in _NOT_THE_NAME and (not top or hebrew in _TOP_NAMES)
+
+
+def _in_hebrew(word: str, name: str) -> bool:
+    """``word`` (Hebrew) is ``name`` (English), also behind a joined word: "לנועה"."""
+    for cut in range(3):
+        rest = word[cut:]
+        if len(rest) < 2 or not re.fullmatch(_HEBREW_PREFIX, word[:cut]):
+            break
+        # "בערב" is one common word, not "ב" and a name.
+        joined = cut and rest not in _TOP_NAMES and word in _hebrew_words()
+        if not joined and _could_be_a_name(rest) and same_name(rest, name, strict=True):
+            return True
+    return False
+
+
+def _in_english(word: str, name: str, *, strict: bool) -> bool:
+    """``word`` (English, as typed) is ``name`` (Hebrew), also "Noas" for "Noa's"."""
+    low = word.lower()
+    plural = len(low) > 3 and low.endswith("s") and low not in _english_words()
+    if plural and _in_english(word[:-1], name, strict=strict):
+        return True
+    if len(low) < 3 or not same_name(name, low, strict=strict):
+        return False
+    if low in _WORD_NAMES or low in _CAPITAL_NAMES:
+        return word[0].isupper()
+    return low not in _english_words()
 
 
 # ---------------- dates ----------------
@@ -306,6 +365,10 @@ class Redactor:
             for n, token in self._tokens.items()
             if n.isalpha() and len(n) >= 3 and n not in _WORD_NAMES
         ]
+        # The same names may be typed in the other alphabet: "Noa" for נועה.
+        names = [(n, token) for n, token in self._tokens.items() if n.isalpha() and len(n) > 1]
+        self._hebrew = [x for x in names if _HEBREW.search(x[0])]
+        self._english = [x for x in names if not _HEBREW.search(x[0])]
         # Longest first, so "Mia Rose" becomes one placeholder, not two.
         ordered = sorted(self._tokens, key=len, reverse=True)
         self._order = [self._tokens[n] for n in ordered]
@@ -324,16 +387,29 @@ class Redactor:
         there = {token for _, token in self._slips if re.search(rf"{token}(?!\d)", text)}
 
         def swap(m: re.Match[str]) -> str:
+            other = self._other_alphabet(m.group(0))
+            if other is not None:
+                return other
             word = m.group(0).lower()
             is_slip = _hebrew_slip if _HEBREW.search(word) else _english_slip
             token = next((t for n, t in self._slips if is_slip(word, n)), None)
             if token is None:
                 return m.group(0)
             # "Noa and Nora share a room": next to the real name, it is probably someone else.
-            other = token in there and not any(_is_plain_slip(word, n) for n, _ in self._slips)
-            return SOMEONE if other else token
+            plain = any(_is_plain_slip(word, n) for n, _ in self._slips)
+            return SOMEONE if token in there and not plain else token
 
-        return _WORD.sub(swap, text) if self._slips else text
+        return _WORD.sub(swap, text) if self._tokens else text
+
+    def _other_alphabet(self, word: str) -> str | None:
+        if _HEBREW.search(word):
+            return next((t for n, t in self._english if _in_hebrew(word, n)), None)
+        # The closest first: "Michael" is מיכאל, even when there is also a מיכל.
+        for strict in (True, False):
+            for name, token in self._hebrew:
+                if _in_english(word, name, strict=strict):
+                    return token
+        return None
 
     def _hide_dates(self, text: str) -> str:
         def swap(m: re.Match[str]) -> str:

@@ -48,6 +48,9 @@ def _check(
         ("Nao is up", 0, 0, 1),
         ("קשה ליואב", 1, 0, 0),  # behind a joined letter
         ("יואבב ער", 0, 0, 1),
+        ("Yoav is up", 0, 0, 1),  # the app has it in Hebrew
+        ("דנה עייפה", 0, 0, 1),  # the app has it in English
+        ("she is up again, her nap was short", 0, 0, 0),
         ("born 9/5/2026", 0, 1, 0),
         ("born 9th of May 2026", 0, 1, 0),
         ("Noa, born 2026-05-09", 1, 1, 0),
