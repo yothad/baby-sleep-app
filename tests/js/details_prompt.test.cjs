@@ -182,7 +182,7 @@ test("a stalled Save sends the form as it was at the tap, not the next baby's", 
   };
   const sent = [];
   const ctx = {
-    $: () => ({ open: true, textContent: "" }),
+    $: () => ({ open: true, textContent: "", close() {} }), // the sheet closes after the save
     busy: () => {},
     toast: () => {},
     t: (k) => k,
@@ -198,7 +198,7 @@ test("a stalled Save sends the form as it was at the tap, not the next baby's", 
     constLine("detailsKnownSaved"),
     "let detailsOpening = 1;",
     "let detailsSheet = { baby: { id: 'lior' }, ask: true, saved: false };",
-    ...["detailsFromForm", "showDetailsError", "answeredMeanwhile", "onSaveDetails"].map(topLevel),
+    ...["detailsFromForm", "showSheetError", "answeredMeanwhile", "onSaveDetails"].map(topLevel),
     "globalThis.onSaveDetails = onSaveDetails;",
   ].join("\n"), ctx);
   await ctx.onSaveDetails({ preventDefault: () => {}, target: form });

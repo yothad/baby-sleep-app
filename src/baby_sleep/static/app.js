@@ -168,6 +168,22 @@ function showTabs(view) {
   for (const link of document.querySelectorAll(".families-open")) link.hidden = !isConsultantAccount();
 }
 function busy(btn, on) { if (btn) btn.disabled = on; }
+/** Shows why a sheet didn't save in its error line (the element ``id``: "when-error",
+ *  "manual-error", "details-error") and scrolls the sheet to it. One helper for the three
+ *  sheets (#463; before: #411 on Add / Edit, #485 on the baby's details). Each sheet's Save row
+ *  is sticky at its bottom (#314) and the line sits just above it: on a sheet taller than the
+ *  screen, or on a short screen (split screen, a phone held sideways, #463), the line would
+ *  otherwise be behind the row or below it, and the tap would look like it did nothing.
+ *  "center" leaves it clear of the row; near the sheet's end the scroll stops at the bottom,
+ *  where the line is just above the row. ``warning`` shows it amber instead of red (Add /
+ *  Edit's "Is this right?" question, #236); any other message is red again. Clearing a line
+ *  (``textContent = ""``) needs no scroll, so it doesn't come here. */
+function showSheetError(id, text, { warning = false } = {}) {
+  const err = $(id);
+  err.textContent = text;
+  err.classList.toggle("is-warning", warning);
+  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
+}
 
 // The newest request started for each kind of answer ("status", "log", a card element).
 const latestRequest = new Map();
@@ -2031,7 +2047,7 @@ function onWhenQuick(minutesAgo) {
   if (minutesAgo === 0) return saveWhen(null); // "now": the server's clock
   const ms = Date.now() - minutesAgo * 6e4;
   const problem = whenProblem(ms);
-  if (problem) { $("when-error").textContent = problem; return; }
+  if (problem) { showSheetError("when-error", problem); return; }
   saveWhen(new Date(ms).toISOString());
 }
 
@@ -2048,7 +2064,7 @@ function onWhenSubmit(ev) {
   // The form has `novalidate`, so these messages (from the locale files) show instead of
   // the browser's own tooltips, which aren't translated and can't explain an overlap.
   // Empty, half-typed or not a real time (a 5-digit year, #113): the same message.
-  if (Number.isNaN(ms)) { $("when-error").textContent = t("when.err.pickTime"); return; }
+  if (Number.isNaN(ms)) { showSheetError("when-error", t("when.err.pickTime")); return; }
   if (when.mode === "review" && Math.floor(ms / 6e4) === Math.floor(Date.parse(when.sleep.end_at) / 6e4)) {
     return answerReview("right"); // the time left as the app stopped it: nothing to change (#30)
   }
@@ -2059,7 +2075,7 @@ function onWhenSubmit(ev) {
     ms = when.pressedAt;
   } else if (Math.floor(ms / 6e4) >= Math.floor(Date.now() / 6e4)) {
     // Otherwise a picked time must be before the current minute (by the real clock).
-    $("when-error").textContent = t("when.err.pickPast"); return;
+    showSheetError("when-error", t("when.err.pickPast")); return;
   }
   // The picker only has whole minutes, the last wake-up has seconds: picking that same
   // minute means "right when the baby woke", so use the exact wake-up time. That goes for an
@@ -2070,7 +2086,7 @@ function onWhenSubmit(ev) {
     ms = when.earliest;
   }
   const problem = whenProblem(ms);
-  if (problem) { $("when-error").textContent = problem; return; }
+  if (problem) { showSheetError("when-error", problem); return; }
   // Untouched and not moved up to the wake-up: the stored text itself, so an edited start
   // keeps its seconds exactly.
   const at = untouched && ms === Date.parse(when.prefill) ? when.prefill : new Date(ms).toISOString();
@@ -2124,7 +2140,7 @@ async function saveWhen(at) {
       $("view-log").hidden ? refreshStatus() : openLog({ keepRange: true });
       return;
     }
-    $("when-error").textContent = startStopRefusalText(e);
+    showSheetError("when-error", startStopRefusalText(e));
     // A start or stop refused by the server (409: "already asleep", "not asleep", an overlap):
     // the other phone changed the state meanwhile. The sheet keeps its message, and Today behind it reloads quietly, so it
     // never says the opposite (#491). Not on a lost connection: the save may still have landed.
@@ -2232,7 +2248,7 @@ async function answerReview(answer, wokeAt = null) {
   catch (e) {
     if (e.code === REVIEW_TOO_OLD) answer = "tooOld";
     else if (e.message === ALREADY_ANSWERED) answer = "answered";
-    else { $("when-error").textContent = e.message; return; }
+    else { showSheetError("when-error", e.message); return; }
   } finally { when.busy = false; }
   $("when-dialog").close();
   toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered", tooOld: "prompt.tooOld" }[answer]));
@@ -3714,18 +3730,6 @@ function openManual(entry = null, prompt = null) {
   fillTagChips($("manual-tags"), entry); // where/how (#21): the sleep's own tags, none for a new one
   $("manual-dialog").showModal();
 }
-/** Shows why the Add / Edit sheet didn't save (or, with ``warning``, its amber "Is this
- *  right?" question) in #manual-error, and scrolls the sheet to it (#411). The sheet is taller
- *  than a phone and its Save row is sticky at the bottom (#314): the line, under the note,
- *  would otherwise sit behind Save, and the tap would look like it did nothing. "center" leaves
- *  it clear of the Save row; near the sheet's end the scroll stops at the bottom, where the
- *  line is just above the row. Every refusal goes through here, so none can be missed again. */
-function showManualError(text, { warning = false } = {}) {
-  const err = $("manual-error");
-  err.textContent = text;
-  err.classList.toggle("is-warning", warning);
-  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
-}
 async function onSaveManual(ev) {
   ev.preventDefault();
   const f = ev.target;
@@ -3739,10 +3743,10 @@ async function onSaveManual(ev) {
   // The fields are on the baby's clock (#12): turn them into real instants before comparing.
   const startMs = fromBabyInput(f.start_at.value), endMs = fromBabyInput(f.end_at.value);
   // Empty, half-typed or not a real time (a 5-digit year, #113): "Pick a time."
-  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { showManualError(t("when.err.pickTime")); return; }
+  if (Number.isNaN(startMs) || Number.isNaN(endMs)) { showSheetError("manual-error", t("when.err.pickTime")); return; }
   // The picker has whole minutes, so the current minute (hh:mm:00) is already in the past.
   // The same words as the server's end_in_future refusal, so the sheet says it one way (#112).
-  if (endMs > Date.now()) { showManualError(t("bulk.err.endFuture")); return; }
+  if (endMs > Date.now()) { showSheetError("manual-error", t("bulk.err.endFuture")); return; }
   // Editing: a field still showing its prefill sends the stored time unchanged. The picker
   // drops seconds, and can't tell the two passes of a repeated DST hour apart, so re-reading
   // it would move an untouched time (a note-only edit could then overlap the sleep before).
@@ -3761,7 +3765,7 @@ async function onSaveManual(ev) {
   };
   // The times as they will be sent (an untouched field keeps its seconds), so a sleep shorter
   // than a minute whose fields both show the same minute can still be edited (#112).
-  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { showManualError(t(wakeBeforeStartKey(f.start_at.value, f.end_at.value))); return; }
+  if (Date.parse(body.end_at) <= Date.parse(body.start_at)) { showSheetError("manual-error", t(wakeBeforeStartKey(f.start_at.value, f.end_at.value))); return; }
   // Over 16 h is most likely a wrong day or year in the picker (#236): ask first, as Add several
   // does, and save on the next Save with the same times. An edit that keeps the sleep's own
   // times (a note, the tags) doesn't ask: that length is already in the log.
@@ -3771,7 +3775,7 @@ async function onSaveManual(ev) {
   if (question && manualLongOk !== timesKey) {
     manualLongOk = timesKey;
     // A question, not an error: amber, like Add several's (#164).
-    showManualError(`${question} ${t("manual.err.checkLong")}`, { warning: true });
+    showSheetError("manual-error", `${question} ${t("manual.err.checkLong")}`, { warning: true });
     return;
   }
   logChanged();
@@ -3784,7 +3788,7 @@ async function onSaveManual(ev) {
     if (state.addingFor && e.message === ALREADY_ANSWERED) { $("manual-dialog").close(); toast(t("prompt.answered")); refreshStatus(); return; }
     // The sleep being edited was deleted meanwhile (#412).
     if (editing && isSleepGone(e)) { closeGoneSleep("comments.sleepGone"); return; }
-    showManualError(sleepRefusalText(e)); return;
+    showSheetError("manual-error", sleepRefusalText(e)); return;
   }
   // "Same as last time" follows the newest finished sleep (this week's log is newest first, and a
   // running sleep may come before it): a fix to an older sleep doesn't change it.
@@ -4451,14 +4455,6 @@ function showDetailsSheet(baby, d, { ask, parent, note = null }) {
   // Already open: the pop-up turning into More's sheet (answeredMeanwhile).
   if (!$("details-dialog").open) $("details-dialog").showModal();
 }
-/** Shows ``text`` in the details sheet's error line. The sheet is taller than a phone and its
- *  Save row is sticky: without the scroll the line sits behind Save (as on the Add sheet,
- *  showManualError, #411; #485). */
-function showDetailsError(text) {
-  const err = $("details-error");
-  err.textContent = text;
-  err.scrollIntoView?.({ block: "center", behavior: "smooth" });
-}
 async function onSaveDetails(ev) {
   ev.preventDefault();
   const f = ev.target, btn = f.querySelector("button[type=submit]"), opening = detailsOpening;
@@ -4482,7 +4478,7 @@ async function onSaveDetails(ev) {
   } catch (e) {
     // The sheet stays open with what was typed; offline, say that a connection is needed.
     // Closed meanwhile: the error comes as a toast, so a lost save isn't silent.
-    if (sameSheet()) showDetailsError(e.status === 0 ? t("details.err.offline") : e.message);
+    if (sameSheet()) showSheetError("details-error", e.status === 0 ? t("details.err.offline") : e.message);
     else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
   } finally { busy(btn, false); }
 }

@@ -190,6 +190,30 @@ def test_send_looks_disabled_when_it_is() -> None:
     assert re.search(r"^\.big-btn\[disabled\] \{ opacity: \.6; \}", CSS, re.M)
 
 
+# The sheets whose refusals go through showSheetError (#463): "Earlier…", Add / Edit, the
+# baby's details.
+SHEET_ERROR_LINES = ["when-error", "manual-error", "details-error"]
+
+
+@pytest.mark.parametrize("line", SHEET_ERROR_LINES)
+def test_sheet_messages_go_through_the_one_helper(line: str) -> None:
+    """#463: every message in these sheets' error lines is shown by showSheetError, which
+    scrolls it into view above the sticky Save row (on a short screen too). A direct write of
+    a message would show it without the scroll, so app.js only ever clears a line directly."""
+    writes = re.findall(rf'\$\("{line}"\)\.textContent\s*=\s*([^;]+);', APP_JS)
+    assert writes, f"{line} is never cleared: the test no longer matches app.js"
+    assert set(writes) == {'""'}, f"a message written straight into #{line}: {writes}"
+    assert f'showSheetError("{line}", ' in APP_JS
+
+
+def test_one_helper_for_the_sheet_messages() -> None:
+    """#463: one helper, no copy per sheet (showManualError #411 and showDetailsError #486
+    were the same two lines)."""
+    assert len(re.findall(r"^function showSheetError\(", APP_JS, re.M)) == 1
+    assert "showManualError" not in APP_JS and "showDetailsError" not in APP_JS
+    assert "scrollIntoView" in _function("showSheetError")
+
+
 def test_the_cache_is_bumped() -> None:
     version = re.search(r'const CACHE = "sleep-log-v(\d+)";', SW_JS)
     assert version and int(version.group(1)) >= 79  # v78 is #313 (slice 6); this is v79
