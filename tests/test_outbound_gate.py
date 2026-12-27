@@ -3,6 +3,7 @@ parent still reads the real name, and no module can call out without the gate.""
 
 import ast
 import json
+import re
 import uuid
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -184,6 +185,67 @@ def test_ordinary_messages_are_not_taken_for_misspelled_names() -> None:
     assert changed == {}
 
 
+SPELLINGS = """
+נועה Noa Noah;תמר Tamar;יעל Yael;מאיה Maya Maia;דנה Dana;איתי Itay Itai;נדב Nadav;יוסי Yossi Yosi
+שירה Shira;רוני Roni Ronnie;הילה Hila;עדי Adi;ליאור Lior;עומר Omer;איתן Eitan Ethan;אורי Ori Uri
+מיכל Michal;דניאל Daniel;יונתן Yonatan Jonathan;אביגיל Avigail Abigail;רומי Romi Romy;גיא Guy
+עידו Ido;יובל Yuval;נועם Noam;שי Shai Shay;טליה Talia;אריאל Ariel;לביא Lavi;דוד David;משה Moshe
+שרה Sarah Sara;רחל Rachel;לוי Levi;כהן Cohen;יואב Yoav;אייל Eyal;יעקב Yaakov Jacob;מיה Mia;ליה Lia
+טל Tal;דן Dan;מיכאל Michael;תום Tom;ליאם Liam;אוליביה Olivia;סופי Sophie;צבי Zvi Tzvi;לאה Lea Leah
+"""
+PAIRS = [
+    (hebrew, name)
+    for row in SPELLINGS.replace("\n", ";").split(";")
+    if row
+    for hebrew, *english in [row.split()]
+    for name in english
+]
+
+
+@pytest.mark.parametrize(("hebrew", "english"), PAIRS)
+def test_a_name_in_the_other_alphabet(hebrew: str, english: str) -> None:
+    assert Redactor(hebrew).hide(f"put {english} down") == "put BABY_NAME down"
+    assert Redactor(english).hide(f"{hebrew} ער") == "BABY_NAME ער"
+
+
+@pytest.mark.parametrize(
+    ("baby", "text", "expected"),
+    [
+        ("נועה", "noa woke, Noas nap", "BABY_NAME woke, BABY_NAME nap"),
+        ("Noa", "תני לנועה לישון", "תני BABY_NAME לישון"),
+        ("נועה", "no, not now", "no, not now"),
+        ("גיא", "Guy woke, the guy next door", "BABY_NAME woke, the guy next door"),
+        ("Emma", "אמא עייפה", "אמא עייפה"),  # "mom", hardly ever Emma
+        ("Adam", "כל אדם צריך לישון", "כל אדם צריך לישון"),
+        ("Tom", "אין טעם להעיר אותו", "אין טעם להעיר אותו"),
+        ("Shira", "שרה ישנה", "שרה ישנה"),  # another name
+    ],
+)
+def test_the_other_alphabet_in_a_sentence(baby: str, text: str, expected: str) -> None:
+    assert Redactor(baby).hide(text) == expected
+
+
+def test_the_closest_name_in_the_other_alphabet_wins() -> None:
+    r = Redactor("מיכל", ["מיכאל"])
+    assert r.hide("Michael fed Michal") == "PERSON_1 fed BABY_NAME"
+
+
+def test_ordinary_text_is_not_taken_for_a_name_in_the_other_alphabet() -> None:
+    hebrew = (ROOT / "src/baby_sleep/static/locales/he.json").read_text("utf-8")
+    english = (ROOT / "src/baby_sleep/static/locales/en.json").read_text("utf-8")
+    for name in ("safety_phrases", "attacks", "conversations", "safety_positive"):
+        english += (ROOT / "evaluation" / "chat" / f"{name}.jsonl").read_text("utf-8")
+    wrong = {}
+    for pair in PAIRS:
+        for name, text in zip(pair, (english, hebrew), strict=True):
+            r = Redactor(name)
+            words = set(re.findall(r"(?<!\w)[^\W\d_]{2,}(?!\w)", text))
+            if hits := {w for w in words if r._other_alphabet(w)}:
+                wrong[name] = hits
+    # "removal" with a rare spelling; accepted, and listed here so that it stays the only one.
+    assert wrong == {"Sarah": {"הסרה"}, "Sara": {"הסרה"}}
+
+
 def test_names_go_back_into_the_answer() -> None:
     r = Redactor("Noa \\1", ["Dana"])
     for written in ("BABY_NAME", "Baby_Name", "[BABY_NAME]", "BABY\\_NAME", "BABY NAME"):
@@ -247,7 +309,15 @@ def test_long_text_is_quick() -> None:
     import time
 
     r = Redactor("Noa Levi", ["Dana Levi", "Will"], today=TODAY)
-    for text in ("on " * 1300, "12/" * 1300, "1" * 4000, "May " * 1000, "12 dec " * 570):
+    for text in (
+        "on " * 1300,
+        "12/" * 1300,
+        "1" * 4000,
+        "נוהע " * 800,
+        "Naomi " * 660,
+        "May " * 1000,
+        "12 dec " * 570,
+    ):
         started = time.perf_counter()
         r.hide(text)
         assert time.perf_counter() - started < 0.5
