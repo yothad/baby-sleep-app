@@ -2125,8 +2125,8 @@ async function saveWhen(at) {
       return;
     }
     $("when-error").textContent = startStopRefusalText(e);
-    // A start or stop refused as "already asleep" / "not asleep": the other phone changed the
-    // state meanwhile. The sheet keeps its message, and Today behind it reloads quietly, so it
+    // A start or stop refused by the server (409: "already asleep", "not asleep", an overlap):
+    // the other phone changed the state meanwhile. The sheet keeps its message, and Today behind it reloads quietly, so it
     // never says the opposite (#491). Not on a lost connection: the save may still have landed.
     if ((when.mode === "start" || when.mode === "stop") && e instanceof ApiError && e.status === 409) {
       refreshStatus({ quiet: true });
