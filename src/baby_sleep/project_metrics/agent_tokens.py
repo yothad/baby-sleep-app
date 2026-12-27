@@ -17,8 +17,9 @@ The numbers come from **usage records**: JSON blocks posted as comments on the r
 
 A record holds, per agent role and model, the messages, token counts and list-price cost.
 This module reads only those numbers, the role and model names, the times and a session
-record's label; anything else in a comment is ignored, such as a period record's ``runs`` (what each
-agent used per task, for #510). The same use is counted once, however often it was posted.
+record's label; a period record's ``runs`` (what each agent used per task, #510) are for
+``task_tokens.py``, and anything else in a comment is ignored. The same use is counted once,
+however often it was posted.
 
 Stored per day, session kind, role and model: counts and sums only.
 """
@@ -200,7 +201,7 @@ def counted_comments(github: GitHubClient, issues: Sequence[int], first_day: dat
     ]
 
 
-def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
+def counted_records[R: UsageRecord](records: Iterable[R]) -> list[R]:
     """What to count, each use once, from all the records that were posted.
 
     - Of period records that overlap in time (the step ran twice), the one that ends last
@@ -208,8 +209,8 @@ def counted_records(records: Iterable[UsageRecord]) -> list[UsageRecord]:
     - Of session records of one session, the same.
     """
     newest_first = sorted(reversed(list(records)), key=lambda r: r.until, reverse=True)
-    periods: list[UsageRecord] = []
-    sessions: dict[str | None, UsageRecord] = {}
+    periods: list[R] = []
+    sessions: dict[str | None, R] = {}
     for record in newest_first:
         if not record.is_period:
             sessions.setdefault(record.session, record)

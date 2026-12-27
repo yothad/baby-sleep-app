@@ -130,6 +130,7 @@ from baby_sleep.project_metrics.render import (
     RenderClient,
     RenderHoursSource,
 )
+from baby_sleep.project_metrics.task_tokens import TaskTokensSource
 from baby_sleep.services.demo import (
     DEMO_AGE_MONTHS,
     DEMO_CONSULTANT_EMAIL,
@@ -705,6 +706,7 @@ def metrics_sources() -> list[MetricsSource]:
         CodeChangesSource(github),
         AgentTokensSource(github),
         PlanLimitsSource(github),
+        TaskTokensSource(github),
         # Staging before production, so production failing never delays staging's rows.
         LlmUsageSource(staging),
         RateLimitSource(staging),

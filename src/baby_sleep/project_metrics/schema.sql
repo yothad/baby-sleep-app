@@ -219,3 +219,31 @@ CREATE TABLE IF NOT EXISTS metrics.plan_limits (
 -- Grafana's login read it is added at the end of the same run (grafana_access.py).
 ALTER TABLE metrics.plan_limits ENABLE ROW LEVEL SECURITY;
 INSERT INTO metrics.schema_version (version) VALUES (6) ON CONFLICT (version) DO NOTHING;
+
+-- Version 7 (#510): tokens per task, on the "1. Agent tokens" dashboard
+-- (docs/PROJECT_METRICS.md, "Tokens per task"). One row per day, session kind, number, role
+-- and model, from the same usage records as `agent_tokens`. About the repository: no
+-- `environment` column. The numbers are those of public GitHub issues and PRs; no title.
+CREATE TABLE IF NOT EXISTS metrics.task_tokens (
+    day date NOT NULL,
+    session_kind varchar(12) NOT NULL CHECK (session_kind IN ('nightly', 'interactive')),
+    -- the issue or PR in the agent's label; 0 when it names none, or several
+    github_number integer NOT NULL CHECK (github_number >= 0),
+    -- the issue that was worked on: the same number, or the issue the PR closes
+    task_number integer CHECK (task_number > 0),
+    -- the kind of task, or why the tokens belong to none
+    task_kind varchar(16) NOT NULL CHECK (task_kind IN (
+        'feature', 'bug', 'chore', 'analysis',
+        'no-single-task', 'not-linked', 'main-session', 'agent-not-known')),
+    role varchar(40) NOT NULL
+        CHECK (role ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND role !~ '[0-9]{8}'),
+    model varchar(40) NOT NULL
+        CHECK (model ~ '^[A-Za-z0-9][A-Za-z0-9._:/+-]*$' AND model !~ '[0-9]{8}'),
+    -- input + cache read + cache write; output isn't known per agent
+    sent_tokens bigint NOT NULL CHECK (sent_tokens > 0),
+    PRIMARY KEY (day, session_kind, github_number, task_kind, role, model),
+    CHECK ((task_number IS NOT NULL) = (task_kind IN ('feature', 'bug', 'chore', 'analysis')))
+);
+-- As for `plan_limits`: the collector owns it, and Grafana's policy is added in the same run.
+ALTER TABLE metrics.task_tokens ENABLE ROW LEVEL SECURITY;
+INSERT INTO metrics.schema_version (version) VALUES (7) ON CONFLICT (version) DO NOTHING;

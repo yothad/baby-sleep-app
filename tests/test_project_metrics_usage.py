@@ -1018,7 +1018,7 @@ def test_command_prints_row_counts_only_and_fails_without_the_production_secret(
     assert result.exit_code == 0, result.output
     # A source that reads an app database prints no number: how many rows production
     # has says on how many days its chatbot was used, and the log is public.
-    assert result.output.splitlines()[3:] == [
+    assert result.output.splitlines()[4:] == [
         "llm use (dev): written",
         "llm rate limits (dev): written",
         "database size (dev): written",

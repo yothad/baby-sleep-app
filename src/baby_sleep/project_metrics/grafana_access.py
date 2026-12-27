@@ -10,7 +10,8 @@ then fails loudly if a table still hides its rows or Grafana has no SELECT right
 - **Not in ``schema.sql``**: a loop there would cover only the tables above it, and a later
   version's tables would be missed. This looks at the tables there are, whatever their version.
 - **Row level security itself is left as it is**, on or off: the policy works either way.
-  (``schema.sql`` switches it on for ``plan_limits``, a new table: #497. The others: #443.)
+  (``schema.sql`` switches it on for the newer tables, ``plan_limits`` (#497) and
+  ``task_tokens`` (#510). The others: #443.)
   Switching it on would protect nothing more, unless someone also grants USAGE and SELECT
   by mistake (the GRANTs keep everyone but the two logins out), and would turn any missing
   policy into an empty dashboard.

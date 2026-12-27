@@ -589,11 +589,15 @@ def dashboard() -> dict[str, Any]:
     return data
 
 
+# These read another table, and have their own tests (test_project_metrics_task_tokens.py).
+TASK_PANELS = {p["title"] for p in dashboard()["panels"] if 30 < p["id"] < 40}
+
+
 def panel_sql() -> dict[str, str]:
     return {p["title"]: t["rawSql"] for p in dashboard_panels(dashboard()) for t in p["targets"]}
 
 
-def test_dashboard_reads_only_its_two_tables_through_the_metrics_data_source() -> None:
+def test_dashboard_reads_only_its_three_tables_through_the_metrics_data_source() -> None:
     board = dashboard()
     assert (board["uid"], board["title"]) == ("bsp-agent-tokens", "1. Agent tokens")
     assert board["time"] == {"from": "now-30d", "to": "now"}
@@ -606,7 +610,9 @@ def test_dashboard_reads_only_its_two_tables_through_the_metrics_data_source() -
     for panel in dashboard_panels(board):
         assert panel["datasource"]["uid"] == "${metrics_db}"
     for title, sql in panel_sql().items():
-        table = "plan_limits" if "limit" in title else "agent_tokens"  # the limits: #497
+        # the limits: #497; what is per task: #510
+        per_task = title in TASK_PANELS
+        table = "plan_limits" if "limit" in title else "task_tokens" if per_task else "agent_tokens"
         assert set(re.findall(r"metrics\.\w+", sql)) == {f"metrics.{table}"}, title
 
 
@@ -616,7 +622,8 @@ COST_ROW = "Value at API prices (not your bill)"
 def test_dashboard_shows_no_money_outside_the_closed_row_at_the_bottom() -> None:
     """Yotam read the cost as his bill (#496): it is in one row, closed when the dashboard
     opens, whose title and every panel say what it is."""
-    *shown, row = dashboard()["panels"]
+    *others, row = dashboard()["panels"]
+    shown = [p for p in others if p["type"] != "row"]
     assert (row["type"], row["title"], row["collapsed"]) == ("row", COST_ROW, True)
     assert all(row["gridPos"]["y"] >= p["gridPos"]["y"] + p["gridPos"]["h"] for p in shown)
     for panel in shown:
@@ -627,7 +634,7 @@ def test_dashboard_shows_no_money_outside_the_closed_row_at_the_bottom() -> None
         assert panel["title"].startswith("At API prices"), panel["title"]
         assert "Not your bill" in panel["description"]
         assert "list_cost_usd" in panel["targets"][0]["rawSql"]
-    ids = [p["id"] for p in [*shown, row, *row["panels"]]]
+    ids = [p["id"] for p in [*others, row, *row["panels"]]]
     assert len(set(ids)) == len(ids)
 
 
@@ -676,6 +683,7 @@ def test_dashboard_queries_give_the_expected_numbers(
         return {
             title: admin.execute(grafana_macros(sql, first, last, kinds)).fetchall()
             for title, sql in panel_sql().items()
+            if title not in TASK_PANELS
         }
 
     both = run(("nightly", "interactive"))
