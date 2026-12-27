@@ -227,9 +227,12 @@ class Page:
 
 def read_page(text: str) -> Page | None:
     """A saved answer of ``list_events``: some words, then one JSON object. None when it
-    can't be read (the session it belongs to is then not known either)."""
+    can't be read (the session it belongs to is then not known either).
+
+    A line separator inside a message is saved as a line break, which JSON doesn't allow in
+    a text: ``strict=False`` reads it all the same."""
     try:
-        found, _ = json.JSONDecoder().raw_decode(text, text.index("{"))
+        found, _ = json.JSONDecoder(strict=False).raw_decode(text, text.index("{"))
         page = _dict(_dict(found).get("ccr"))
         events = [_event(e) for e in page["data"]]
         # Some events name the session in another form ("session_…"): not looked at.
@@ -472,6 +475,44 @@ def running_totals(result: Event) -> dict[str, Counts]:
     return totals
 
 
+def _used_nothing(events: Iterable[Event], result: Event) -> bool:
+    """Whether no API message is among ``events`` and ``result`` says its turn used none."""
+    usage = _dict(result.body.get("usage"))
+    models = [
+        str(_dict(e.body.get("message")).get("model") or "")
+        for e in events
+        if e.kind == "assistant"
+    ]
+    return all(m.startswith("<") for m in models) and not any(
+        _count(usage, key)
+        for key in (
+            "input_tokens",
+            "output_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+        )
+    )
+
+
+def _totals_at(log: SessionLog, position: int) -> dict[str, Counts]:
+    """The session's totals at its result at ``position``.
+
+    A session may open with a result that lists no model, before anything was used: that is
+    zero. Only its very first result can be: a later one without totals hides what was used.
+    """
+    result, before = log.events[position], log.events[:position]
+    if (
+        result.body.get("modelUsage") != {}
+        or any(e.kind == "result" for e in before)
+        or not _used_nothing(before, result)
+    ):
+        return running_totals(result)
+    if not log.from_start:
+        raise NeedMorePages("a session's log was not read back to its start", log.further_back())
+    log.check_whole(-1, position)
+    return {}
+
+
 def _difference(now: Counts, before: Counts) -> Counts:
     return Counts(**{name: getattr(now, name) - getattr(before, name) for name in _ALL_FIELDS})
 
@@ -565,13 +606,13 @@ def session_use(
     log.check_whole(begin, next((i for i, e in enumerate(events) if e.at > until), len(events)))
     if last is None or last == first:
         return []  # nothing finished in the period
-    totals = {} if first is None else running_totals(events[first])
+    totals = {} if first is None else _totals_at(log, first)
     previous, position = totals, begin + 1
     seen: set[str] = set()
     messages: list[Used] = []
     out: list[Used] = []
     for i in (r for r in log.results if begin < r <= last):
-        now = running_totals(events[i])
+        now = _totals_at(log, i)
         for model, before in previous.items():
             if _any_below_zero(_difference(now.get(model, Counts()), before), _ALL_FIELDS):
                 raise NotMeasured("a session's totals fell: they were started again")

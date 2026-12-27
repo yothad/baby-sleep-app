@@ -504,6 +504,70 @@ def test_a_session_that_cannot_be_measured_is_named_as_missing(
         record_of(night, day_session())
 
 
+def opened_empty(since: str = "2027-01-01T09:00:0") -> FakeLog:
+    """A session that opens with a result without totals (nothing was used yet), then works."""
+    log = FakeLog(DAY_SID)
+    log.person(f"{since}0.5Z")
+    log.result(f"{since}1.5Z")
+    log.message("2027-01-01T09:01:00.5Z", read=400, out=40)
+    log.result("2027-01-01T09:02:00.5Z")
+    return log
+
+
+@pytest.mark.parametrize("since", ["2027-01-01T09:00:0", "2026-12-31T09:00:0"])
+def test_a_session_that_opens_with_an_empty_result_is_counted_from_zero(since: str) -> None:
+    """The empty result may be in the period, or be the last one before it."""
+    record = record_of(nightly_thread(), opened_empty(since))
+    assert (record["sessions"], record["sessions_missing"]) == (2, 0)
+    assert record["total"]["total"] == record_of(nightly_thread())["total"]["total"] + 440
+
+
+def used_before(log: FakeLog) -> None:
+    log.message("2027-01-01T09:00:00.7Z", read=400, out=40)
+    log.events[1:] = [*log.events[-2:], *log.events[1:-2]]
+
+
+def later_empty(log: FakeLog) -> None:
+    """The first result has totals, of a call that left no message; the second has none, and
+    is the last before the period: the whole total would be counted in it."""
+    log.events = log.events[:1]
+    log.events[0]["created_at"] = "2026-12-31T09:00:00.5Z"
+    log.result("2026-12-31T09:01:00.5Z")
+    totals, log.totals = log.totals, defaultdict(lambda: defaultdict(int))
+    log.result("2026-12-31T09:02:00.5Z")
+    log.totals = totals
+    log.result("2027-01-01T09:03:00.5Z")
+
+
+def no_totals_field(log: FakeLog) -> None:
+    del log.events[1]["result"]["internal_anthropic_catchall"]["modelUsage"]
+
+
+def says_it_used(log: FakeLog) -> None:
+    log.events[1]["result"]["internal_anthropic_catchall"]["usage"] = {"output_tokens": 3}
+
+
+@pytest.mark.parametrize("spoil", [used_before, later_empty, no_totals_field, says_it_used])
+def test_any_other_result_without_totals_is_still_refused(spoil: Callable[[FakeLog], Any]) -> None:
+    log = opened_empty()
+    spoil(log)
+    record = record_of(nightly_thread(), log)
+    assert (record["sessions"], record["sessions_missing"]) == (1, 1)
+
+
+def test_an_empty_result_is_the_first_only_when_the_log_is_read_to_its_start() -> None:
+    """Here it is the last result before the period, from which the count would begin."""
+    events = opened_empty("2026-12-31T09:00:0").events
+    period = last_period(session_log(nightly_thread()))
+    # older pages exist; or a page between the start and the result is missing
+    newest = pu.read_page(page_text(events[1:], True))
+    oldest = pu.read_page(page_text(events[:1], False))
+    for pages in ([newest], [oldest, newest]):
+        with pytest.raises(pu.NeedMorePages) as e:
+            pu.session_use(pu.SessionLog.from_pages(pages), *period)
+        assert e.value.read_on
+
+
 def test_sessions_and_pages_the_reader_could_not_save_are_missing_too() -> None:
     assert record_of(nightly_thread(), sessions_found=3)["sessions_missing"] == 2
     assert record_of(nightly_thread(), unread_pages=1)["sessions_missing"] == 1
@@ -541,6 +605,23 @@ def test_pages_join_on_an_event_the_tool_leaves_out() -> None:
     assert not pu.SessionLog.from_pages([new, old]).holes
     apart = pu.read_page(page_text(events[9:], True))
     assert pu.SessionLog.from_pages([apart, old]).holes
+
+
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85"])
+def test_a_page_saved_over_several_lines_is_read(separator: str) -> None:
+    """Claude Code breaks the line at a separator inside a message, and indents the rest."""
+    events = nightly_thread().events
+    said = events[1]["assistant"]["internal_anthropic_catchall"]["message"]["content"][0]
+    said["text"] = f"one line{separator}another line"
+    page = {"ccr": {"data": events, "has_more": False}}
+    body = "\n    ".join(json.dumps(page, ensure_ascii=False).splitlines())
+    text = f'<other-session nonce="0">\nwords\n    {body}\n</other-session>'
+    assert "one line\n    another line" in text
+    read = pu.read_page(text)
+    assert read is not None and len(read.events) == len(events)
+    log = pu.SessionLog.from_pages([read])
+    whole = session_log(nightly_thread())
+    assert pu.session_use(log, *last_period(log)) == pu.session_use(whole, *last_period(whole))
 
 
 @pytest.mark.parametrize(
