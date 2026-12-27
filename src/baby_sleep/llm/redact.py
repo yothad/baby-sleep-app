@@ -8,13 +8,18 @@ A ``Redactor`` is made for one family and one moment. It is used only by the out
 * ``restore``: puts the names back in the answer, so parents read "Noa", not "BABY_NAME".
 
 It knows the names the app knows (the baby, the family's other babies, parents,
-consultants). It makes the data smaller, not anonymous: other people's names, places,
+consultants), also with a common typing slip ("Nao", "Noaa", "Noas"). It makes the data
+smaller, not anonymous: other people's names, places,
 dates in words ("the twelfth") and health details in a parent's own words still go out.
 """
 
 import re
 from collections.abc import Iterable
 from datetime import date
+from functools import cache
+from pathlib import Path
+
+from rapidfuzz.distance import OSA
 
 BABY = "BABY_NAME"
 PERSON = "PERSON_"
@@ -68,6 +73,36 @@ def _name_and_parts(name: str) -> list[str]:
     parts = [p for p in re.split(r"[\s\-._@\d]+", full) if len(p) > 1]
     parts = [p for p in parts if p.lower() not in _NOT_NAMES]
     return list(dict.fromkeys([full, *parts])) if parts else []
+
+
+# ---------------- misspelled names ----------------
+_WORD = re.compile(r"(?<!\w)[^\W\d_]{3,}(?!\w)")
+
+
+@cache
+def _english_words() -> frozenset[str]:
+    lines = (Path(__file__).parent / "english_words.txt").read_text("utf-8").splitlines()
+    return frozenset(x for x in lines if not x.startswith("#"))
+
+
+def is_everyday_word(word: str) -> bool:
+    """A common English word, or a name that is also one ("May", "Will")."""
+    return word.lower() in _WORD_NAMES or word.lower() in _english_words()
+
+
+def _squeeze(word: str) -> str:
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
+def _is_slip_of(word: str, name: str) -> bool:
+    """Is ``word`` a likely typing slip of ``name`` (both lower case)? Two letters swapped, a
+    letter doubled (or not), an "s" without its apostrophe; one other wrong, extra or missing
+    letter only in names of five letters or more: "Noa" is one letter from "not" and "now"."""
+    if word == name + "s" or _squeeze(word) == _squeeze(name):
+        return True
+    if len(word) == len(name) and sorted(word) == sorted(name):
+        return OSA.distance(word, name) == 1
+    return len(name) >= 5 and word[0] == name[0] and OSA.distance(word, name) == 1
 
 
 # ---------------- dates ----------------
@@ -189,6 +224,13 @@ class Redactor:
                 self._names[token] = " ".join(name.split())
             for part in known:
                 self._tokens.setdefault(part.lower(), token)  # a shared surname: the baby's
+        # Names to look for with a slip: not everyday words, and English letters only (the chat
+        # answers in English, and Hebrew has no word list here).
+        self._slips = [
+            (n, token)
+            for n, token in self._tokens.items()
+            if n.isascii() and n.isalpha() and len(n) >= 3 and n not in _WORD_NAMES
+        ]
         # Longest first, so "Mia Rose" becomes one placeholder, not two.
         ordered = sorted(self._tokens, key=len, reverse=True)
         self._order = [self._tokens[n] for n in ordered]
@@ -196,12 +238,21 @@ class Redactor:
 
     def hide(self, text: str) -> str:
         """``text`` without the known names and without exact dates."""
-        return self.hide_names(self._hide_dates(text))
+        return self._hide_slips(self.hide_names(self._hide_dates(text)))
 
     def hide_names(self, text: str) -> str:
         if not self._order:
             return text
         return self._pattern.sub(lambda m: self._order[(m.lastindex or 1) - 1], text)
+
+    def _hide_slips(self, text: str) -> str:
+        def swap(m: re.Match[str]) -> str:
+            word = m.group(0).lower()
+            if word in _english_words():
+                return m.group(0)
+            return next((t for n, t in self._slips if _is_slip_of(word, n)), m.group(0))
+
+        return _WORD.sub(swap, text) if self._slips else text
 
     def _hide_dates(self, text: str) -> str:
         def swap(m: re.Match[str]) -> str:

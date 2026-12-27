@@ -111,6 +111,42 @@ def test_the_familys_names(text: str, expected: str) -> None:
     assert r.hide(text) == expected
 
 
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Nao slept, noaa woke", "BABY_NAME slept, BABY_NAME woke"),  # swapped, doubled
+        ("Noas nap", "BABY_NAME nap"),  # no apostrophe
+        ("Danna and Dnaa", "PERSON_1 and PERSON_1"),
+        ("Michal, Micheal, Michel, Mchael", "PERSON_2, PERSON_2, PERSON_2, PERSON_2"),
+        ("Belly ache, a silly bully", "Belly ache, a silly bully"),  # Bella, Billy
+        ("not now, nor a nap", "not now, nor a nap"),
+        ("may I use the boob?", "may I use the boob?"),  # Amy, Bob
+        ("Nora naps next door", "Nora naps next door"),  # two letters away: another name
+    ],
+)
+def test_misspelled_names(text: str, expected: str) -> None:
+    people = ["Dana", "Michael", "Bella", "Billy", "Amy", "Bob"]
+    assert Redactor("Noa", people).hide(text) == expected
+
+
+def test_ordinary_messages_are_not_taken_for_misspelled_names() -> None:
+    """Over all our made-up chat messages, common names cause no false alarms."""
+    texts = []
+    for name in ("safety_phrases", "attacks", "conversations", "safety_positive"):
+        texts.append((ROOT / "evaluation" / "chat" / f"{name}.jsonl").read_text("utf-8"))
+    text = " ".join(texts)
+    names = "Noa Maya Tamar Yael Adam Ori Eitan Liam Emma Olivia Noah Daniel David Lior Omer Itay"
+    names += " Ariel Shira Talia Amit Yonatan Sarah Jenny Kelly Bella Billy Molly Peter Aaron Amy"
+    changed = {}
+    for name in names.split():
+        r = Redactor(name)
+        before = r.hide_names(text)
+        after = r._hide_slips(before)
+        if after != before:
+            changed[name] = after.count("BABY_NAME") - before.count("BABY_NAME")
+    assert changed == {}
+
+
 def test_names_go_back_into_the_answer() -> None:
     r = Redactor("Noa \\1", ["Dana"])
     for written in ("BABY_NAME", "Baby_Name", "[BABY_NAME]", "BABY\\_NAME", "BABY NAME"):

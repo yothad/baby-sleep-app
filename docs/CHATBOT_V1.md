@@ -127,6 +127,19 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
   data. What still goes out: sleep numbers, and anything else a parent writes (other people's
   names, places, dates in words, health details). `tests/test_outbound_gate.py` checks 50 made-up
   messages, and fails when a new module calls out without the gate.
+  * **Typing slips** of a known name are caught: swapped letters ("Nao"), a doubled letter
+    ("Noaa"), a missing apostrophe ("Noas"), and in names of 5 letters or more one wrong or
+    missing letter. Common English words (`llm/english_words.txt`) are never taken for a name.
+    Not caught: other slips in short names, and slips in Hebrew names.
+  * **Daily leak check** on staging (`chat-privacy-check.yml`): searches what was sent for names
+    and dates with its own code, and turns red on a leak.
+  * **See it yourself**, in the staging project's SQL Editor on Supabase:
+
+    ```sql
+    select created_at, question as parent_typed, messages->-1->>'content' as llm_received,
+           raw_answer as llm_answered, answer as parent_saw
+    from chat_traces order by created_at desc limit 10;
+    ```
 * **Arithmetic in code.** Last wake window, averages etc. are computed, so the model copies
   numbers instead of calculating them, and the check can verify them.
 * **Hidden summary line.** The model ends each answer with `<summary>…</summary>`; it's

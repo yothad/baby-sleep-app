@@ -61,4 +61,4 @@ No new screen. If the name is swapped for a placeholder before the call and put 
 ## Change log
 - 23 Dec 2026: draft
 - 26 Dec 2026: "what exists today" updated to the merged work (#453, #457)
-- 27 Dec 2026: slices 1-3 built, two questions decided
+- 27 Dec 2026: slices 1-3 built, two questions decided; typing slips of names and a daily leak check on staging added at Yotam's request

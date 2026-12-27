@@ -26,6 +26,7 @@ QA families for the browser tests and QA agents (#42; synthetic, never in produc
 
 Free-tier usage (#43; read-only, no network):
     uv run baby-sleep usage                          # database size, LLM calls/tokens vs limits
+    uv run baby-sleep check-chat-privacy             # did a name or date reach the LLM?
 
 Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
     uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
@@ -52,7 +53,7 @@ import enum
 import json
 import os
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated
 
@@ -60,7 +61,7 @@ import httpx
 import psycopg
 import typer
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from baby_sleep.config import get_settings
 from baby_sleep.db import get_sessionmaker
@@ -142,6 +143,7 @@ from baby_sleep.services.demo import (
     DemoService,
 )
 from baby_sleep.services.family import active_members
+from baby_sleep.services.privacy_check import check_leaks
 from baby_sleep.services.qa_seed import FULL_LOG_DAYS, PEOPLE, QASeeder, QASeedError
 from baby_sleep.services.usage import UsageService
 from baby_sleep.sleepstats.fake import Profile
@@ -721,6 +723,30 @@ def metrics_sources() -> list[MetricsSource]:
         RenderBandwidthSource(render),
         RenderHoursSource(render),
     ]
+
+
+@app.command("check-chat-privacy")
+def check_chat_privacy(
+    days: Annotated[int, typer.Option(help="How many days back to look")] = 2,
+) -> None:
+    """Search what the chat sent to the LLM for names and exact dates (read-only).
+
+    Prints counts and row ids, never a text: the daily workflow's log is public. Exits with
+    1 when a name or a date went out.
+    """
+    try:
+        with get_sessionmaker()() as db:
+            if db.get_bind().dialect.name == "postgresql":
+                db.execute(text("SET TRANSACTION READ ONLY"))
+            report = check_leaks(db, datetime.now(UTC) - timedelta(days=days))
+    except Exception as e:
+        # The type only: a database message may quote the connection string or a row.
+        typer.echo(f"The check could not run ({type(e).__name__}).", err=True)
+        raise typer.Exit(1) from None
+    for line in report.lines():
+        typer.echo(line)
+    if report.leaked:
+        raise typer.Exit(1)
 
 
 @app.command("collect-metrics")
