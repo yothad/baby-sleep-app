@@ -34,7 +34,7 @@ const CODE = [
   // "Tell us about {baby}" (#455) comes after the questions and has its own test.
   "function checkDetailsPrompt() {}",
   ...["mainScreenBusy", "checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
-    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "showManualError", "longSleepQuestion", "logChanged"].map(topLevel),
+    "whenProblem", "onWhenSubmit", "openManual", "onSaveManual", "showSheetError", "longSleepQuestion", "logChanged"].map(topLevel),
   // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
   "let manualLongOk = null;",
   constLine("BULK_LONG_MIN"),
@@ -66,6 +66,8 @@ function sandbox({ role = "parent", prompt = null, post = async () => null, hold
     if (forms[id]) return forms[id];
     return (els[id] ||= { id, hidden: false, disabled: false, textContent: "", innerHTML: "", open: false, buttons: [], classList: fakeClassList(),
       showModal() { this.open = true; }, close() { this.open = false; },
+      // How often a sheet was scrolled to this element (showSheetError, #463).
+      scrolled: 0, scrollIntoView() { this.scrolled += 1; },
       // The quick buttons openReview() writes as HTML: parsed back into clickable fakes.
       querySelectorAll() {
         return [...this.innerHTML.matchAll(/data-answer="(\w+)">([^<]*)</g)].map(([, answer, label]) => {
@@ -213,6 +215,7 @@ test("'Still asleep' sends its answer; 'already answered' on the other phone jus
   await s.$("when-options").buttons[0].click();
   assert.equal(s.$("when-dialog").open, true);
   assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
+  assert.equal(s.$("when-error").scrolled, 1, "brought into view, also on a short screen (#463)");
 });
 
 test("#245: an answer about a stop older than the lookback closes with its own toast", async () => {
