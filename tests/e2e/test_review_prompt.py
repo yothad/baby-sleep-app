@@ -7,19 +7,34 @@ sleep-day rules) is tested in ``test_prompts.py``; the wording in
 
 #245: an answer about a stop older than the lookback (the sheet left open) closes the sheet
 with its own toast, not "Already answered on another phone".
+
+#527: "Still asleep" refused because the other parent tapped SLEEP meanwhile says so in the
+app's words (``main.tapAlreadyAsleep``), in English and in Hebrew, not the server's English.
 """
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from baby_sleep.models import SleepSession
+from baby_sleep.models import EndReason, SleepSession
 from baby_sleep.tuning import REVIEW_AUTO_STOP_LOOKBACK_DAYS
-from tests.e2e.harness import TZ, App, assert_fits, days_ago_at, en, he
+from tests.e2e.harness import (
+    TZ,
+    Api,
+    App,
+    Family,
+    assert_fits,
+    assert_message_on_screen,
+    days_ago_at,
+    en,
+    he,
+    new_person,
+)
 from tests.live_server import LiveServer
 
 
@@ -88,3 +103,85 @@ def test_an_answer_too_long_after_the_stop_says_so(app: App, server: LiveServer,
         next(s for s in family.api.sleeps(family.baby_id) if s["id"] == stopped["id"])["end_reason"]
         == "auto_limit"
     )  # nothing saved
+
+
+def _mark_stopped_by_the_app(server: LiveServer, sleep_id: str) -> None:
+    """Make a finished sleep an unanswered automatic stop in the live server's database, so
+    "Was this right?" asks about it and offers "Still asleep" (it ended minutes ago; the
+    server's clock can't be moved to a real nap's limit)."""
+    engine = create_engine(server.database_url)
+    try:
+        with Session(engine) as db:
+            row = db.get(SleepSession, uuid.UUID(sleep_id))
+            assert row is not None
+            row.end_reason = EndReason.AUTO_LIMIT
+            db.commit()
+    finally:
+        engine.dispose()
+
+
+def _tap_still_asleep_after(
+    app: App,
+    server: LiveServer,
+    family: Family,
+    other_does: Callable[[Api], object],
+    *,
+    lang: str,
+    height: int = 780,
+) -> Page:
+    """Open "Was this right?" about a nap the app stopped 20 minutes ago, let the second
+    parent act on their phone meanwhile (``other_does``), tap "Still asleep" (refused, 409)
+    and return the first parent's page."""
+    other = app.join(family, app.auth.add(new_person("parentb")), "parent")
+    now = datetime.now(UTC)
+    nap = family.api.add_sleep(
+        family.baby_id, now - timedelta(minutes=80), now - timedelta(minutes=20)
+    )
+    _mark_stopped_by_the_app(server, nap["id"])
+    page = app.open(family.parent, lang=lang, height=height)
+    expect(page.locator("#when-dialog")).to_be_visible()
+    still = page.locator("#when-options button[data-answer=still_asleep]")
+    expect(still).to_be_visible()
+    other_does(other)
+    with page.expect_response(lambda r: "/sleep/prompt/review" in r.url) as r:
+        still.click()
+    assert r.value.status == 409
+    return page
+
+
+@pytest.mark.parametrize(("lang", "height"), [("en", 780), ("he", 780), ("en", 480), ("he", 480)])
+def test_still_asleep_refused_as_already_asleep_says_so_in_the_app_language(
+    app: App, server: LiveServer, lang: str, height: int
+) -> None:
+    family = app.new_family()
+    start = (datetime.now(UTC) - timedelta(minutes=5)).isoformat()
+
+    def other_taps_sleep(other: Api) -> object:
+        return other.post(f"/api/babies/{family.baby_id}/sleep/start", json={"at": start})
+
+    page = _tap_still_asleep_after(app, server, family, other_taps_sleep, lang=lang, height=height)
+    expect(page.locator("#when-error")).to_have_text(
+        (he if lang == "he" else en)("main.tapAlreadyAsleep")
+    )
+    expect(page.locator("#when-dialog")).to_be_visible()  # the sheet stays open
+    assert_message_on_screen(page, "when-error", "when-form")  # above Save, also at 480 px high
+    sleeps = family.api.sleeps(family.baby_id)
+    assert len([s for s in sleeps if s["end_at"] is None]) == 1  # only the other parent's sleep
+    assert [s["end_reason"] for s in sleeps if s["end_at"]] == ["auto_limit"]  # nap not reopened
+
+
+def test_still_asleep_refused_for_another_reason_shows_what_it_did_before(
+    app: App, server: LiveServer
+) -> None:
+    """A refusal the app has no words for keeps the server's text (out of scope in #527)."""
+    family = app.new_family()
+    now = datetime.now(UTC)
+
+    def other_adds_a_later_sleep(other: Api) -> object:
+        return other.add_sleep(
+            family.baby_id, now - timedelta(minutes=10), now - timedelta(minutes=5)
+        )
+
+    page = _tap_still_asleep_after(app, server, family, other_adds_a_later_sleep, lang="he")
+    expect(page.locator("#when-error")).to_have_text("Only the most recent sleep can be reopened")
+    expect(page.locator("#when-dialog")).to_be_visible()
