@@ -3496,13 +3496,27 @@ function openNotes() {
 // one more: when it comes, the thread is longer, so the oldest one is left out and a line says
 // older comments aren't shown (#232; loading them is not built).
 const THREAD_SHOWN = 200;
+/** Which thread a sheet shows: the baby and the sleep (or the general notes). */
+const threadKey = (params) => `${state.baby?.id}:${params.sleep_session_id ?? "general"}`;
+/** True while ``el``'s sheet is open on the thread ``key``. The sheets' thread boxes are
+ *  reused for every sleep and baby, so an answer that comes back after the sheet was closed,
+ *  or opened on another thread, must not touch them (#441). */
+const threadOpen = (el, key) => el.closest("dialog").open && el.dataset.thread === key;
 /** Load a thread (``params``: { sleep_session_id } or { general: true }) into ``el``, newest at
- *  the bottom, and mark it read up to the newest comment shown. */
+ *  the bottom, and mark it read up to the newest comment shown. An answer (or an error) is used
+ *  only while that thread is still the open one: the same baby and thread, its sheet still
+ *  open, and no newer load into the sheet (startRequest). Otherwise it is dropped: nothing
+ *  drawn, nothing marked read (#441, like #88/#89 and #401). */
 async function loadThread(el, params) {
+  const key = threadKey(params);
+  el.dataset.thread = key;
+  const stale = startRequest(el);
+  const dropped = () => stale() || !threadOpen(el, key);
   el.innerHTML = `<p class="empty-thread">${t("common.loading")}</p>`;
   let rows;
   try { rows = await api(babyPath(`/comments?${new URLSearchParams({ ...params, limit: THREAD_SHOWN + 1 })}`)); }
-  catch (e) { el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
+  catch (e) { if (!dropped()) el.innerHTML = `<p class="empty-thread">${escapeHtml(e.message)}</p>`; return; }
+  if (dropped()) return;
   if (!rows.length) { el.innerHTML = `<p class="empty-thread">${t("comments.empty")}</p>`; return; }
   const cut = rows.length > THREAD_SHOWN;
   if (cut) rows = rows.slice(-THREAD_SHOWN);
@@ -3513,7 +3527,8 @@ async function loadThread(el, params) {
   markThreadSeen(params, rows[rows.length - 1].created_at); // on screen now: read (#20)
   el.querySelectorAll(".del").forEach((b) => b.addEventListener("click", async () => {
     const id = b.closest(".bubble").dataset.id;
-    try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); await loadThread(el, params); }
+    // Reload only if this thread is still the open one when the Delete comes back (#441).
+    try { await api(babyPath(`/comments/${id}`), { method: "DELETE" }); if (threadOpen(el, key)) await loadThread(el, params); }
     catch (e) { toast(e.message); }
   }));
 }
@@ -3522,10 +3537,13 @@ async function postComment(form, el, params, errEl) {
   if (!body) return;
   const btn = form.querySelector("button[type=submit]");
   busy(btn, true); errEl.textContent = "";
+  const key = threadKey(params);
   try {
     await api(babyPath("/comments"), { method: "POST", body: { body, ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}) } });
     form.reset();
-    await loadThread(el, params);
+    // The reload goes only into this thread's own sheet: not if it was closed, or opened on
+    // another sleep or baby, while the comment was on its way (#441).
+    if (threadOpen(el, key)) await loadThread(el, params);
   } catch (e) {
     // A comment on a sleep's thread gets a 404 when the sleep was deleted meanwhile (the other
     // parent, another tab), and also when this user lost access to the baby (a consultant past
