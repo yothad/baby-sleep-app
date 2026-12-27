@@ -13,8 +13,8 @@ Until #457 (24 Dec, live with v0.6.0) the chat sent the baby's name, exact birth
 - `src/baby_sleep/llm/provider.py`: the `LLMProvider` protocol with `complete()`, an OpenAI-compatible provider, a fallback provider and `FakeProvider`. Settings are `LLM_BASE_URL`, `LLM_API_KEY` and model names; the plan's `llm/client.py` and `LLM_PROVIDER` do not exist (review R14).
 - `llm_calls` table (`LLMCall` in `models.py`), written in `chat/pipeline.py`. It holds model, tokens, cost, latency and user id, with no question text and no column for cached tokens, which the plan lists.
 - `chat_traces` stores the full question and the exact messages sent to the LLM.
-- `chat/sources.py` sends only the age in months, and `chat/redact.py` replaces the baby's own name with "the baby" in the parent's messages. Other names and dates in free text still go out.
-- Not built: `llm/redact.py` (new file, one gate for every outside call), any `complete_json` with validation and retries, and the `Intake` test.
+- Slices 1-3 are built: `llm/gate.py` is the only code that calls a provider, and `llm/redact.py` swaps known names for placeholders (and back in the answer) and exact dates for "about 3 weeks ago". `evaluation/chat/redaction.jsonl` holds the 50 messages, `tests/test_outbound_gate.py` checks them and names any module that skips the gate, and `chat_traces` stores the messages as sent.
+- Not built: `complete_json` with validation and retries, and the `Intake` test (slice 4).
 
 ## User stories
 - As a parent, I want my baby's name and birth date to stay inside the app, so that no outside company holds them.
@@ -51,8 +51,8 @@ No new screen. If the name is swapped for a placeholder before the call and put 
 ## Open questions
 - **D2, decided 26 Dec 2026:** other families may use the chat before the gate, consent and such a provider exist (decision 0025).
 - **D8:** what happens to `llm/ladder.py` (built, not wired in), and are the libraries required? Recommended: mark the ladder as replaced; libraries are for learning only.
-- Does the parent still see the baby's name in answers? Recommended: yes, through a placeholder that the app swaps back after the reply.
-- Which names are removed: names the app knows, or any name in free text? And do dates typed by the parent count? Recommended: known names plus date patterns first, with the limit stated in `DATA_FLOW.md`.
+- **Decided 27 Dec 2026:** the parent sees the baby's name in answers, through a placeholder that the app swaps back.
+- **Decided 27 Dec 2026:** the gate removes the names the app knows and exact dates. Other people's names still go out; `DATA_FLOW.md` must say so (module 14).
 
 ## How we'll know it worked
 - A scan of new `chat_traces` rows on staging finds no synthetic baby's name or birth date.
@@ -61,3 +61,4 @@ No new screen. If the name is swapped for a placeholder before the call and put 
 ## Change log
 - 23 Dec 2026: draft
 - 26 Dec 2026: "what exists today" updated to the merged work (#453, #457)
+- 27 Dec 2026: slices 1-3 built, two questions decided; typing slips of names and a daily leak check on staging added at Yotam's request

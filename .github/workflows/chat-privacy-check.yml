@@ -1,0 +1,51 @@
+# Daily leak check of the chatbot, on STAGING: did a name or an exact date reach the LLM?
+#
+# Reads what the chat sent in the last two days (chat_traces.messages) and searches it for
+# the family's names and for dates (services/privacy_check.py). It only reads: the command
+# opens a read-only transaction. A leak turns the run red, and GitHub emails Yotam.
+#
+# The repository is public, so this log is too: the command prints counts and row ids only,
+# never a message or a name. Production is not checked here.
+#
+# Uses the same repository secret as "Daily demo refresh": STAGING_DB_URL.
+name: Chat privacy check (daily, staging)
+
+on:
+  schedule:
+    # 05:47 UTC, after the demo refresh. Off the full hour, when GitHub is busiest.
+    - cron: "47 5 * * *"
+  workflow_dispatch: # "Run workflow" by hand, e.g. right after testing the chat
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chat-privacy-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: dev
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install the app (no dev tools)
+        run: uv sync --frozen --no-dev
+
+      - name: Search what the chat sent
+        env:
+          DATABASE_URL: ${{ secrets.STAGING_DB_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::Add the STAGING_DB_URL secret (docs/SETUP.md, Demo account)"
+            exit 1
+          fi
+          uv run --no-sync baby-sleep check-chat-privacy

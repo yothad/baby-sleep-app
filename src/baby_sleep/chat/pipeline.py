@@ -5,10 +5,10 @@
 2. gather context blocks (rules by age, profile, age band, sleep windows, now)
 3. fit to the token budget, render the template (system message)
 4. history (current conversation, older answers as summaries) + the parent's message,
-   with the baby's name replaced by "the baby"
-5. one LLM call (main provider, fallback on error)
+5. one LLM call through the outbound gate (llm/gate.py), which takes names and exact dates
+   out (main provider, fallback on error)
 6. split off the hidden <summary>, numbers check; on failure one retry, then a
-   safe fallback reply
+   safe fallback reply; the names go back into the answer
 7. save: chat_messages (both turns), chat_traces (everything), llm_calls (cost)
 """
 
@@ -26,10 +26,10 @@ from baby_sleep.chat.checks import check_numbers
 from baby_sleep.chat.contracts import CheckResult, ContextBlock, SafetyConfig
 from baby_sleep.chat.history import build_history, split_summary
 from baby_sleep.chat.llm import NamedProvider, complete
-from baby_sleep.chat.redact import hide_name
 from baby_sleep.chat.safety import check_emergency, load_safety, reply_for, rules_for
 from baby_sleep.chat.templates import load_template, render
 from baby_sleep.config import Settings
+from baby_sleep.llm.gate import clean
 from baby_sleep.llm.provider import LLMError, LLMResult, Message, cost_usd
 from baby_sleep.models import Baby, ChatMessage, ChatTrace, LLMCall, User
 
@@ -93,7 +93,8 @@ def answer(
 
     # 2-3. context -> prompt
     rules = rules_for(months, deps.safety)
-    blocks = sources.gather(db, baby, rules, months, now)
+    redactor = sources.redactor_for(db, baby, user, now)
+    blocks = sources.gather(db, baby, rules, months, now, has_name=redactor.knows_baby)
     kept, dropped = fit_to_budget(blocks, s.chat_context_budget_tokens)
     template = load_template(TEMPLATE)
     system = render(template, to_slots(kept))
@@ -106,10 +107,9 @@ def answer(
         s.chat_full_answers,
         timedelta(hours=s.chat_session_gap_hours),
     )
-    # The baby's name never goes to the provider: not in this question, not in earlier turns.
-    turns = [*history, Message(role="user", content=question)]
-    turns = [Message(role=m.role, content=hide_name(m.content, baby.name)) for m in turns]
-    messages = [Message(role="system", content=system), *turns]
+    # Cleaned here too, so the trace and the numbers check see exactly what the gate sends.
+    turns = clean([*history, Message(role="user", content=question)], redactor)
+    messages = clean([Message(role="system", content=system), *turns], redactor)
 
     trace.prompt_version = template.version
     trace.rule_ids = [r.id for r in rules]
@@ -119,7 +119,9 @@ def answer(
 
     # 5. LLM call
     try:
-        result, used, errors = complete(deps.chain, messages, s.llm_max_output_tokens, TEMPERATURE)
+        result, used, errors = complete(
+            deps.chain, messages, s.llm_max_output_tokens, TEMPERATURE, redactor=redactor
+        )
     except LLMError as e:
         trace.messages = [m.model_dump() for m in messages]
         trace.error = str(e)[:2000]
@@ -139,7 +141,9 @@ def answer(
             Message(role="user", content=RETRY_NOTE.format(unknown=", ".join(check.unknown))),
         ]
         try:
-            retry, used, _ = complete(deps.chain, retry_msgs, s.llm_max_output_tokens, TEMPERATURE)
+            retry, used, _ = complete(
+                deps.chain, retry_msgs, s.llm_max_output_tokens, TEMPERATURE, redactor=redactor
+            )
             usage.append(retry)
             trace.retry_raw_answer = retry.text
             text, summary, check = _split_and_check(retry.text, allowed)
@@ -151,6 +155,7 @@ def answer(
 
     if not check.passed:
         return _no_answer(db, trace, baby, user, now, alarm, FALLBACK_UNVERIFIED)
+    text, summary = redactor.restore(text), redactor.restore(summary)
     if match is not None:  # weak emergency match: answer, with the notice on top
         text = f"{deps.safety.emergency_notice}\n\n{text}"
     return _finish(db, trace, baby, user, now, text, summary, "answer")

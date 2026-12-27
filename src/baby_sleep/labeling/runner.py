@@ -16,6 +16,7 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, Field
 
 from baby_sleep.labeling.rubric import RUBRIC_VERSION, ParseError, build_messages, parse_labels
+from baby_sleep.llm.gate import NoFamilyData, send
 from baby_sleep.llm.provider import LLMError, LLMProvider, Message, OpenAICompatibleProvider
 
 # ---------- configuration ----------
@@ -132,8 +133,13 @@ def label_one(provider: LLMProvider, cfg: RaterConfig, row: BankRow) -> dict[str
     last_error = ""
     for attempt in range(cfg.max_retries + 1):
         try:
-            result = provider.complete(
-                messages, cfg.model, max_tokens=cfg.max_tokens, temperature=cfg.temperature
+            result = send(
+                provider,
+                messages,
+                cfg.model,
+                cfg.max_tokens,
+                cfg.temperature,
+                redactor=NoFamilyData(),  # our own question bank
             )
         except LLMError as e:
             last_error = str(e)

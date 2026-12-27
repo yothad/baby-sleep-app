@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from baby_sleep.config import Settings
+from baby_sleep.llm.gate import send
 from baby_sleep.llm.provider import (
     LLMError,
     LLMProvider,
@@ -11,6 +12,7 @@ from baby_sleep.llm.provider import (
     Message,
     OpenAICompatibleProvider,
 )
+from baby_sleep.llm.redact import Redactor
 
 
 @dataclass(frozen=True)
@@ -58,13 +60,15 @@ def complete(
     messages: Sequence[Message],
     max_tokens: int,
     temperature: float = 0.2,
+    *,
+    redactor: Redactor,
 ) -> tuple[LLMResult, NamedProvider, list[str]]:
     """Try each provider in order. An error or an empty answer moves to the next one.
     Returns (result, the provider that answered, errors from the ones before it)."""
     errors: list[str] = []
     for p in chain:
         try:
-            result = p.provider.complete(messages, p.model, max_tokens, temperature)
+            result = send(p.provider, messages, p.model, max_tokens, temperature, redactor=redactor)
         except LLMError as e:
             errors.append(f"{p.name}: {e}")
             continue

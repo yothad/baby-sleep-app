@@ -29,7 +29,7 @@ parent message
   ▼
 4. history                         current conversation (6 h gap = new), last 6 turns,
   │                                newest 4 answers in full, older ones as their summary;
-  │                                the baby's name replaced by "the baby"
+  │                                names and exact dates taken out by the gate
   ▼
 5. one LLM call                    main provider (Groq) → fallback (Gemini) on an error
   │                                or an empty answer; temperature 0.2, 30 s timeout each
@@ -85,11 +85,12 @@ parent message
 | `chat/templates.py` | Loads templates, version = name + content hash, fails on missing/extra slots |
 | `chat/sources.py` | One function per context block (later: RAG, cards, FAQ go here) |
 | `chat/blocks.py` | Token budget (priority 0 never dropped) and block → slot mapping |
-| `chat/redact.py` | Replaces the baby's name with "the baby" in every message sent to the provider |
 | `chat/history.py` | Which earlier turns go in, summaries for older answers, `<summary>` split |
 | `chat/checks.py` | Numbers check (clock times, durations, decimals) with tolerances |
 | `chat/llm.py` | Provider chain (main + fallback) from settings |
 | `chat/pipeline.py` | The whole turn, and saving traces |
+| `llm/gate.py` | The outbound gate: the only code that may call a provider; needs a `Redactor` |
+| `llm/redact.py` | Known names → placeholders and back, exact dates → "about 3 weeks ago" |
 | `llm/provider.py` | One client for any OpenAI-compatible API (30 s timeout); `FakeProvider` for tests; cost from prices |
 | `routers/chat.py` | `GET/POST /api/babies/{id}/chat`: parents only, 503 when off, daily limit, request ids |
 | `services/chat_requests.py` | Request ids: answer each question once (#71) |
@@ -118,12 +119,32 @@ chat-screen tests `test_chat_request_id_js.py`, `test_chat_invisible_question_js
   characters per token. Rules, profile, sleep data and "right now" are priority 0 and are
   never dropped, even over budget; only the age band (priority 1) can be dropped. Dropped
   blocks are saved in the trace.
-* **No name or birth date to the provider** (Yotam, 23 Dec 2026). The prompt says the age in
-  months and "the baby". The name is also taken out of the parent's question and the earlier
-  turns, so answers say "the baby" too. The timezone name isn't sent either; the times already
-  are the baby's local times. The parent's own message is stored and shown as typed. What
-  still goes out: sleep numbers, and anything else a parent writes (other names, places,
-  health details, a birth date typed in a question).
+* **No known name or exact date to the provider** (Yotam, 23 and 27 Dec 2026). Every call goes
+  through one gate (`llm/gate.py`). The model reads `BABY_NAME` and `PERSON_1`, and the app puts
+  the real names back in the answer. The gate knows the baby, the family's other babies, the
+  parents and the consultants. Exact dates become "about 3 weeks ago". The prompt holds the age
+  in months and no timezone name; its times are already local. This is less data, not anonymous
+  data. What still goes out: sleep numbers, and anything else a parent writes (other people's
+  names, places, dates in words, health details). `tests/test_outbound_gate.py` checks 50 made-up
+  messages, and fails when a new module calls out without the gate.
+  * **Typing slips** of a known name are caught, in English and Hebrew: swapped letters
+    ("Nao"), a doubled letter, a missing apostrophe ("Noas"), and one wrong, extra or missing
+    letter ("Nia", "נעה"), also behind a joined Hebrew letter ("לנוהע"). Common words are never
+    taken for a name (`llm/english_words.txt`, `llm/hebrew_words.txt`).
+    The price: another child with almost the same name ("Nora" for a baby Noa) is read as the
+    baby, or as "someone" when the real name is in the same message.
+    Not caught: two slips in one name, a slip that is itself a common word ("not"), most wrong
+    letters in Hebrew names of three letters, and a name typed in the other alphabet ("Noa"
+    when the app has "נועה").
+  * **Daily leak check** on staging (`chat-privacy-check.yml`): searches what was sent for names
+    and dates with its own code, and turns red on a leak.
+  * **See it yourself**, in the staging project's SQL Editor on Supabase:
+
+    ```sql
+    select created_at, question as parent_typed, messages->-1->>'content' as llm_received,
+           raw_answer as llm_answered, answer as parent_saw
+    from chat_traces order by created_at desc limit 10;
+    ```
 * **Arithmetic in code.** Last wake window, averages etc. are computed, so the model copies
   numbers instead of calculating them, and the check can verify them.
 * **Hidden summary line.** The model ends each answer with `<summary>…</summary>`; it's
