@@ -87,7 +87,7 @@ const CODE = [
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged",
     "saveTap", "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "hideTapRetrying", "isTemporary", "selectBaby", "holdCardSpace", "forgetCard", "hideUndo", "apiFetch", "withTimeLimit", "beforeDeadline",
     "askOverdue", "answerOverdue", "fmtDur", "refusedTap", "autoStoppedSleep", "fixAutoStop", "whenProblem",
-    "onWhenSubmit", "saveWhen", "endedMeanwhile", "isSleepGone", "closeGoneSleep",
+    "onWhenSubmit", "saveWhen", "endedMeanwhile", "isSleepGone", "closeGoneSleep", "showSheetError",
     // A refusal in the app's words (#253): the Add / Edit sheet's words for its code.
     "startStopRefusalText", "sleepRefusalText",
     // The offline queue (#26).
@@ -118,6 +118,8 @@ function element(tag = "div", id = "") {
   return {
     tag, id, hidden: false, disabled: false, innerHTML: "", attrs: {}, children: [], className: "", type: "",
     style: {}, offsetHeight: 0, // holdCardSpace measures the card on a baby switch (#108)
+    // How often a sheet was scrolled to this element (showSheetError, #463).
+    scrolled: 0, scrollIntoView() { this.scrolled += 1; },
     get textContent() { return text + this.children.map((c) => c.textContent).join(""); },
     set textContent(v) { text = String(v); this.children = []; },
     append(...nodes) { this.children.push(...nodes); },
@@ -1140,6 +1142,7 @@ test("the sheet's Save refused by the server: its message shows, the sheet stays
   s.ctx.onWhenSubmit({ preventDefault() {} });
   await s.tick();
   assert.equal(s.$("when-error").textContent, "bulk.err.overlapsLog", "in the app's words (#253)");
+  assert.equal(s.$("when-error").scrolled, 1, "brought into view, also on a short screen (#463)");
   assert.equal(s.$("when-dialog").open, true);
   assert.deepEqual([nap.end_at, nap.end_reason], [iso(LIMIT), "auto_limit"]);
 });
@@ -1149,9 +1152,11 @@ test("the sheet's checks before sending: before the start, or in the future", as
   s.$("when-form").at.value = iso(NAP_START - 6e4).slice(0, 16);
   s.ctx.onWhenSubmit({ preventDefault() {} });
   assert.match(s.$("when-error").textContent, /^when\.err\.beforeStart /);
+  assert.equal(s.$("when-error").scrolled, 1, "each refusal is brought into view (#463)");
   s.$("when-form").at.value = iso(s.clock.phone + 3600e3).slice(0, 16);
   s.ctx.onWhenSubmit({ preventDefault() {} });
   assert.equal(s.$("when-error").textContent, "when.err.pickPast");
+  assert.equal(s.$("when-error").scrolled, 2);
   await s.tick();
   assert.equal(s.requests.filter((r) => r.method === "PATCH").length, 0);
 });
@@ -1280,6 +1285,7 @@ test("an edit of the start refused for another reason: the message stays in the 
   // Still running on the server (the status read says so): a real refusal of this time.
   assert.equal(s.$("when-dialog").open, true);
   assert.equal(s.$("when-error").textContent, "Some other conflict");
+  assert.equal(s.$("when-error").scrolled, 1, "brought into view (#463)");
 });
 
 test("a WAKE UP within the limit, or \"End it now\", never sends the popup's at_limit (#189)", async () => {
