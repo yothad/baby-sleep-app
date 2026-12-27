@@ -11,7 +11,9 @@
 //   - loadThread(): opening a thread with comments marks it read (POST /comments/seen, {} for
 //     the general notes) and then refreshes the badges; an empty thread or a failed load
 //     marks nothing; it asks for THREAD_SHOWN + 1 of the newest comments, shows THREAD_SHOWN
-//     and says "older comments aren't shown" only when the thread was cut (#232);
+//     and says "older comments aren't shown" only when the thread was cut (#232); an answer
+//     that comes back after its sheet was closed, or after another sleep or baby was opened
+//     in it, is dropped: nothing drawn, nothing marked read (#441);
 //   - the Notes number (#310) on Today's top line and on More: the general notes' unread
 //     comments only (generalUnread), hidden at 0, cleared by a baby switch (hideUnread), with
 //     the number in words in the button's label;
@@ -42,6 +44,8 @@ const CODE = [
   constLine("NOTES_COUNTS"),
   constLine("COMMENT_ICON"), // the unread head's line icon (#320)
   constLine("THREAD_SHOWN"), // a long thread's newest comments (#232)
+  constLine("threadKey"), // which thread a sheet shows, and whether it still does (#441)
+  constLine("threadOpen"),
   ...["escapeHtml", "unreadHtml", "refreshUnread", "hideUnread", "generalUnread", "drawNotesCount", "markThreadSeen", "loadThread",
     "onUnreadClick", "openUnreadThread", "findSleep"].map(topLevel),
   "globalThis.app = { unreadHtml, refreshUnread, hideUnread, generalUnread, loadThread, onUnreadClick, openUnreadThread };",
@@ -58,8 +62,10 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 function sandbox({ unread = { count: 0, threads: [] }, thread = [], logRows = null, found = [] } = {}) {
   const els = {};
   // The Notes buttons (#310) hold their number in a .notes-count child, and take an aria-label.
+  // Every element sits in an open sheet (a thread box looks up its <dialog>, #441).
   const el = (id) => (els[id] ||= {
-    id, innerHTML: "", hidden: true, scrollTop: 0, scrollHeight: 0, attrs: {}, querySelectorAll: () => [],
+    id, innerHTML: "", hidden: true, scrollTop: 0, scrollHeight: 0, attrs: {}, dataset: {}, dialog: { open: true },
+    closest(sel) { return sel === "dialog" ? this.dialog : null; }, querySelectorAll: () => [],
     querySelector(sel) { return sel === ".notes-count" ? (this.count ||= { textContent: "", hidden: true }) : null; },
     setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; },
   });
@@ -81,7 +87,7 @@ function sandbox({ unread = { count: 0, threads: [] }, thread = [], logRows = nu
       calls.push([opts.method || "GET", p, opts.body ?? null]);
       if (ctx.failNext) { ctx.failNext = false; throw new Error("offline"); }
       if (p.endsWith("/comments/unread")) return typeof unread === "function" ? unread() : unread;
-      if (p.includes("/comments?")) return thread;
+      if (p.includes("/comments?")) return typeof thread === "function" ? thread() : thread;
       if (p.includes("/sleep?")) return found;
       return null;
     },
@@ -238,6 +244,24 @@ test("an empty thread, or one that failed to load, marks nothing", async () => {
   await app.loadThread(el("sleep-comments"), { sleep_session_id: SLEEP });
   await new Promise((r) => setImmediate(r));
   assert.equal(calls.filter((c) => c[0] === "POST").length, 0);
+});
+
+test("a late answer for a sheet closed or opened on another thread is dropped (#441)", async () => {
+  const comment = [{ id: "c1", is_mine: false, author_name: "Dana", author_role: "consultant", created_at: "2026-12-04T18:00:00Z", body: "Fed?" }];
+  const cases = {
+    "sheet closed": (el) => { el("sleep-comments").dialog.open = false; },
+    "another baby": (el, state) => { state.baby = { id: "baby-2" }; },
+    "another sleep": (el) => { el("sleep-comments").dataset.thread = "baby-1:other-sleep"; },
+  };
+  for (const [name, meanwhile] of Object.entries(cases)) {
+    const { app, el, calls, state } = sandbox({ thread: () => { meanwhile(el, state); return comment; } });
+    const box = el("sleep-comments");
+    box.innerHTML = "what the sheet shows now";
+    await app.loadThread(box, { sleep_session_id: SLEEP });
+    await new Promise((r) => setImmediate(r));
+    assert.ok(!box.innerHTML.includes("Fed?"), `${name}: not drawn`);
+    assert.equal(calls.filter((c) => c[0] === "POST").length, 0, `${name}: nothing marked read`);
+  }
 });
 
 /** ``n`` comments "n0" … "n{n-1}", oldest first, one minute apart (the server's order). */
