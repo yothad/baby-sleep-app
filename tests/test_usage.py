@@ -18,6 +18,7 @@ from typer.testing import Result
 from baby_sleep.chat.llm import NamedProvider, complete
 from baby_sleep.config import Settings
 from baby_sleep.llm.provider import LLMError, Message, OpenAICompatibleProvider
+from baby_sleep.llm.redact import Redactor
 from baby_sleep.models import Baby, ChatTrace, LLMCall
 from baby_sleep.services.usage import (
     Status,
@@ -353,7 +354,7 @@ def test_the_chatbot_error_text_when_every_provider_is_rate_limited() -> None:
         NamedProvider("gemini", _provider_answering(429), "m"),
     ]
     with pytest.raises(LLMError) as e:
-        complete(chain, HI, 10)
+        complete(chain, HI, 10, redactor=Redactor())
     assert rate_limits_in(str(e.value)) == {"groq": 1, "gemini": 1}
 
 
@@ -363,7 +364,7 @@ def test_the_chatbot_error_text_when_the_fallback_answered() -> None:
         NamedProvider("Groq Cloud", _provider_answering(429), "m"),
         NamedProvider("gemini", _provider_answering(200), "m"),
     ]
-    result, used, errors = complete(chain, HI, 10)
+    result, used, errors = complete(chain, HI, 10, redactor=Redactor())
     assert used.name == "gemini" and result.text == "An answer."
     assert rate_limits_in("; ".join(errors)) == {"groq cloud": 1}
 
@@ -371,7 +372,7 @@ def test_the_chatbot_error_text_when_the_fallback_answered() -> None:
 def test_other_chatbot_errors_are_not_rate_limits() -> None:
     chain = [NamedProvider("groq", _provider_answering(500), "m")]
     with pytest.raises(LLMError) as e:
-        complete(chain, HI, 10)
+        complete(chain, HI, 10, redactor=Redactor())
     assert rate_limits_in(str(e.value)) == {}
 
 

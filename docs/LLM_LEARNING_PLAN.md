@@ -982,7 +982,7 @@ Launching means every safety and quality target is met, not just that the code r
 
 Module 1 is done; no other module meets its "done when" yet. Chatbot v1 is live and covers parts of modules 2, 3, 6, 8 and 13, and nothing in RAG, FAQ, cache, Hebrew or plans is wired into the chat. Checked against the `dev` branch at commit `52dda90`.
 
-**Your next step:** Module 2, one gate for every outside call that removes names and dates ([PRD 02](chatbot/prd/02-llm-client-redaction.md)).
+**Your next step:** Module 2, step 4: turn a parent's message into a valid `Intake` form, with a retry when the LLM gets it wrong ([PRD 02](chatbot/prd/02-llm-client-redaction.md)). The gate, its 50-message test and the stored traces are done.
 
 **Changed since 23 Dec** (on `dev` and staging; on the live app with release v0.6.0, and tested only with a fake LLM so far):
 
@@ -997,7 +997,7 @@ On the roadmap the chatbot is Milestone 2 ("Next"); Milestone 1, family and frie
 | Module | Status | What exists | What is missing for "done when" |
 | --- | --- | --- | --- |
 | M1 RAG assets | **Done, 26 Dec 2026** | Contracts, rules, age bands, 11 method cards, corpus design, `docs/PLAN_FLOW.md`; 3 knowledge cards signed by Yotam, with a test that rejects an incomplete card; [10 questions sorted into layers](chatbot/exercises/01-layers.md), 8 right the first time | Nothing. Not a professional review: cards keep the label "not professionally reviewed" |
-| M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log; the chat sends no name or birth date (`chat/redact.py`) | One gate for every outside call (today only the chat has it); other names and dates in free text; the `Intake` test |
+| M2 LLM client, log, redaction | Partly | `llm/provider.py` with a fallback provider; `llm_calls` cost log; the outbound gate (`llm/gate.py`): every LLM call goes out without known names and exact dates, checked on 50 messages; `chat_traces` stores what was sent | `complete_json` with retries and the `Intake` test |
 | M3 Evaluation harness | Partly | `chat_eval.py` and `chateval/` with 6 suites, tested in CI without API calls; 590 safety messages checked on every CI run | `tests/eval` in CI for the other suites; a new set as one YAML file; LangSmith on synthetic runs |
 | M4 Embeddings, vector store | Baseline only | Hashing and Hugging Face embedders, in-memory store (`rag/`) | BGE-M3 local and Cloudflare same-model test; `kb.corpus_chunks` migration |
 | M5 Corpus, retrieval | Not started | Harvester that can resume, loader that keeps citations, chunker, retrieval metrics, 30-line question set | A loaded corpus; hit rate at 5 of at least 80% (no result in the repo; `data/` is not committed) |

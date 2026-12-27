@@ -10,7 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baby_sleep.chat.contracts import ContextBlock, Rule
-from baby_sleep.models import Baby, SleepSession
+from baby_sleep.llm.redact import BABY, PERSON, Redactor
+from baby_sleep.models import Baby, BabyMember, SleepSession, User
 from baby_sleep.planning.rules import band_for
 from baby_sleep.sleepstats.render import clock, dur, render_windows
 from baby_sleep.sleepstats.store import window_summaries
@@ -30,15 +31,45 @@ def rule_blocks(rules: list[Rule]) -> list[ContextBlock]:
     ]
 
 
-def profile_block(baby: Baby, months: float | None) -> ContextBlock:
+def redactor_for(db: Session, baby: Baby, user: User, now: datetime) -> Redactor:
+    """What the outbound gate must take out for this chat: the baby, the people who follow
+    the baby (also a consultant whose access ended) and the parent's other babies."""
+    people = db.scalars(
+        select(User.display_name)
+        .join(BabyMember, BabyMember.user_id == User.id)
+        .where(BabyMember.baby_id == baby.id)
+        .order_by(BabyMember.created_at, BabyMember.id)
+    ).all()
+    siblings = db.scalars(
+        select(Baby.name)
+        .join(BabyMember, BabyMember.baby_id == Baby.id)
+        .where(BabyMember.user_id == user.id, Baby.id != baby.id)
+        .order_by(BabyMember.created_at, BabyMember.id)
+    ).all()
+    tz = ZoneInfo(baby.timezone)
+    return Redactor(
+        baby.name,
+        [*people, *siblings],
+        today=now.astimezone(tz).date(),
+        birth=baby.birth_date.astimezone(tz).date() if baby.birth_date else None,
+    )
+
+
+def profile_block(baby: Baby, months: float | None, has_name: bool = True) -> ContextBlock:
     """The baby's age in months. Never the name, birth date or timezone name: this text
     goes to the LLM provider."""
     age = "unknown (birth date not set in the app)" if months is None else f"{months:g} months"
+    called = (
+        f'Call them {BABY}, written exactly like that, or "the baby": the app puts the real '
+        f"name in. {PERSON}1, {PERSON}2 and so on are people in the family."
+        if has_name
+        else 'Call them "the baby".'
+    )
     return ContextBlock(
         kind="profile",
         source_id=f"baby:{baby.id}",
         priority=0,
-        text=f'Age: {age}. Call them "the baby". All times are the baby\'s local time.',
+        text=f"Age: {age}. {called} All times are the baby's local time.",
     )
 
 
@@ -97,10 +128,16 @@ def now_block(db: Session, baby: Baby, now: datetime) -> ContextBlock:
 
 
 def gather(
-    db: Session, baby: Baby, rules: list[Rule], months: float | None, now: datetime | None = None
+    db: Session,
+    baby: Baby,
+    rules: list[Rule],
+    months: float | None,
+    now: datetime | None = None,
+    *,
+    has_name: bool = True,
 ) -> list[ContextBlock]:
     now = now or datetime.now(UTC)
-    blocks = [*rule_blocks(rules), profile_block(baby, months)]
+    blocks = [*rule_blocks(rules), profile_block(baby, months, has_name)]
     band = age_band_block(months)
     if band is not None:
         blocks.append(band)

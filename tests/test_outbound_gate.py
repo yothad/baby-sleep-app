@@ -1,0 +1,255 @@
+"""The outbound gate (llm/gate.py): no known name and no exact date leaves the app, the
+parent still reads the real name, and no module can call out without the gate."""
+
+import ast
+import json
+import uuid
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from baby_sleep.chat.llm import NamedProvider
+from baby_sleep.chat.pipeline import ChatDeps, answer
+from baby_sleep.config import get_settings
+from baby_sleep.llm.gate import NoFamilyData, clean
+from baby_sleep.llm.provider import FakeProvider, Message
+from baby_sleep.llm.redact import Redactor
+from baby_sleep.models import Baby, BabyMember, ChatTrace, Role, User
+
+ROOT = Path(__file__).parents[1]
+TODAY = date(2026, 12, 27)
+NOW = datetime(2026, 12, 27, 10, tzinfo=UTC)
+BORN = datetime(2026, 5, 9, 9, tzinfo=UTC)
+SET = [
+    json.loads(line)
+    for line in (ROOT / "evaluation" / "chat" / "redaction.jsonl")
+    .read_text(encoding="utf-8")
+    .splitlines()
+]
+
+
+# ---------------- through the chat ----------------
+def _family(db, world, baby_name: str, people: list[str]) -> tuple[Baby, User]:
+    baby = db.get(Baby, uuid.UUID(str(world.baby_id)))
+    baby.name, baby.birth_date = baby_name, BORN
+    parents = db.scalars(
+        select(User)
+        .join(BabyMember, BabyMember.user_id == User.id)
+        .where(BabyMember.baby_id == baby.id, BabyMember.role == Role.PARENT)
+        .order_by(BabyMember.created_at, BabyMember.id)
+    ).all()
+    for user, name in zip(parents, people, strict=True):
+        user.display_name = name
+    db.flush()
+    return baby, parents[0]
+
+
+def test_no_name_or_date_of_the_50_messages_leaves_the_app(world, db_session_factory) -> None:
+    assert len(SET) == 50
+    leaks = []
+    for row in SET:
+        fake = FakeProvider("BABY_NAME is fine.\n<summary>BABY_NAME is fine.</summary>")
+        deps = ChatDeps(get_settings(), [NamedProvider("fake", fake, "fake")], now=NOW)
+        with db_session_factory() as db:
+            baby, parent = _family(db, world, row["baby"], row["people"])
+            reply = answer(db, baby, parent, row["text"], deps)
+            assert reply.content == f"{row['baby']} is fine."  # the parent reads the name
+            trace = db.scalar(select(ChatTrace).where(ChatTrace.message_id == reply.id))
+            assert trace is not None
+            sent = [m.model_dump() for m in fake.calls[0][0]]
+            assert trace.messages == sent  # stored as sent
+        # The last message is this one; the ones before are the history of earlier rows.
+        text = sent[-1]["content"].lower()
+        leaks += [(row["text"], g, text) for g in row["gone"] if g in text]
+        system = sent[0]["content"]
+        assert "months" in system and "BABY_NAME" in system
+        assert "2026-05-09" not in system and row["baby"] not in system
+    assert leaks == []
+
+
+def test_cleaning_twice_changes_nothing() -> None:
+    for row in SET:
+        r = Redactor(row["baby"], row["people"], today=TODAY, birth=BORN.date())
+        once = clean([Message(role="user", content=row["text"])], r)
+        assert clean(once, r) == once
+
+
+# ---------------- names ----------------
+@pytest.mark.parametrize(
+    ("baby", "text", "expected"),
+    [
+        ("Noa", "noa woke, NOA's nap was short", "BABY_NAME woke, BABY_NAME's nap was short"),
+        ("Noa", "Noah next door sleeps", "Noah next door sleeps"),  # another name
+        ("Mia Rose", "Mia Rose is up, Rose naps", "BABY_NAME is up, BABY_NAME naps"),
+        ("May", "may I wake her? May is asleep", "may I wake her? BABY_NAME is asleep"),
+        ("Baby Levi", "is the baby tired? Levi yawns", "is the baby tired? BABY_NAME yawns"),
+        ("Baby", "is the baby tired?", "is the baby tired?"),
+        ("Anne-Marie", "Anne-Marie naps", "BABY_NAME naps"),
+        ("\u05e0\u05d5\u05e2\u05d4", "\u05dc\u05e0\u05d5\u05e2\u05d4 5", "BABY_NAME 5"),
+        ("(x", "(x is up", "BABY_NAME is up"),  # odd characters are not a pattern
+        ("", "she is up", "she is up"),
+    ],
+)
+def test_the_babys_name(baby: str, text: str, expected: str) -> None:
+    assert Redactor(baby).hide(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Dana Levi and Noa Levi", "PERSON_1 and BABY_NAME"),
+        ("the Levi family", "the BABY_NAME family"),  # a shared surname: the baby's
+        ("Will she nap? Will is out", "Will she nap? PERSON_2 is out"),
+        ("will it get better, mom asks", "will it get better, mom asks"),  # "mom" stays
+        ("al slept, Al slept", "al slept, PERSON_4 slept"),
+    ],
+)
+def test_the_familys_names(text: str, expected: str) -> None:
+    r = Redactor("Noa Levi", ["Dana Levi", "Will", "mom", "Al"])
+    assert r.hide(text) == expected
+
+
+def test_names_go_back_into_the_answer() -> None:
+    r = Redactor("Noa \\1", ["Dana"])
+    for written in ("BABY_NAME", "Baby_Name", "[BABY_NAME]", "BABY\\_NAME", "BABY NAME"):
+        assert r.restore(f"{written}'s nap") == "Noa \\1's nap"
+    assert r.restore("Ask PERSON_1 or PERSON_7, choose a baby name") == (
+        "Ask Dana or someone, choose a baby name"
+    )
+    assert Redactor("Baby").restore("BABY_NAME naps") == "the baby naps"
+
+
+# ---------------- dates ----------------
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("bad night on 12/12", "bad night about 2 weeks ago"),
+        ("bad night on 20 December", "bad night 7 days ago"),
+        ("bad night 26.12.2026", "bad night yesterday"),
+        ("27/12: no nap", "today: no nap"),
+        ("born 9 May 2026", "born about 8 months ago"),
+        ("we fly on 3 January", "we fly in 7 days"),
+        ("since 12/25 she is up", "since 2 days ago she is up"),  # month first
+        ("in 2024-01-05", "in about 3 years ago"),
+    ],
+)
+def test_dates_become_how_long_ago(text: str, expected: str) -> None:
+    assert Redactor(today=TODAY).hide(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "woke at 5:10, 5.10 and 05.10",
+        "naps of 1.5 hours, 1/2 hour, 3/4 of a bottle",
+        "temperature 38.4, weight 7.5 kg",
+        "she cries 24/7, a 10/10 sleeper before",
+        "7/12 nights were bad, 2/3 naps",
+        "in December she slept well",
+        "she may 2 or 3 times a night",
+        "awake 5-6 times, 2-3 naps, 19:00-06:30",
+        "on 7.5 hours of sleep",
+        "2 to 3 months ago",
+        "45/13/2026",
+        "she slept 12/12:30, may 12:30",
+    ],
+)
+def test_other_numbers_are_left_alone(text: str) -> None:
+    assert Redactor(today=TODAY).hide(text) == text
+
+
+def test_a_newborns_birth_day_is_not_given_away() -> None:
+    r = Redactor("Noa", today=TODAY, birth=date(2026, 12, 20))
+    assert r.hide("born on 20/12/2026") == "born in the last two weeks"
+
+
+def test_system_messages_keep_the_dates_of_the_sleep_table() -> None:
+    sent = clean([Message(role="system", content="Sat 26 Dec | Noa")], Redactor("Noa", today=TODAY))
+    assert sent[0].content == "Sat 26 Dec | BABY_NAME"
+
+
+def test_long_text_is_quick() -> None:
+    import time
+
+    r = Redactor("Noa Levi", ["Dana Levi", "Will"], today=TODAY)
+    for text in ("on " * 1300, "12/" * 1300, "1" * 4000, "May " * 1000, "12 dec " * 570):
+        started = time.perf_counter()
+        r.hide(text)
+        assert time.perf_counter() - started < 0.5
+
+
+# ---------------- nobody goes around the gate ----------------
+NETWORK = {
+    *("httpx", "requests", "aiohttp", "urllib3", "websockets", "smtplib", "socket", "ftplib"),
+    *("http", "urllib.request", "openai", "anthropic", "groq", "google", "cohere", "mistralai"),
+    *("litellm", "instructor", "langchain", "langgraph", "langsmith", "langchain_openai"),
+    *("langchain_core", "langchain_community", "langchain_groq", "langchain_google_genai"),
+    *("huggingface_hub", "supabase", "boto3"),
+}
+# Modules that may use a network library, and why their calls need no redaction.
+ALLOWED = {
+    "src/baby_sleep/llm/provider.py": "the LLM client itself, called only by llm/gate.py",
+    "src/baby_sleep/services/invite_delivery.py": "invitation emails through Supabase Auth",
+    "src/baby_sleep/cli.py": "connections for the metrics commands and the local tools",
+    "src/baby_sleep/devtools.py": "local development tools, never in the app",
+    "src/baby_sleep/ops_mcp.py": "monitoring tools, never in the app",
+    "src/baby_sleep/project_metrics/render.py": "hosting numbers, no family data",
+    "src/baby_sleep/project_metrics/grafana.py": "dashboards, no family data",
+    "src/baby_sleep/project_metrics/github.py": "numbers about the code, no family data",
+    "scripts/harvest_europepmc.py": "downloads papers, sends nothing of ours",
+}
+
+
+def _goes_around(path: str, code: str) -> list[str]:
+    """Why this module may not call out like this; empty when it is fine."""
+    found = []
+    for node in ast.walk(ast.parse(code)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names = [node.module or "", *(f"{node.module}.{a.name}" for a in node.names)]
+        if path not in ALLOWED and any(n in NETWORK or n.split(".")[0] in NETWORK for n in names):
+            found.append(f"{path} uses {names[0]}: call out through llm/gate.py")
+        call = isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+        if call and node.func.attr == "complete" and path != "src/baby_sleep/llm/gate.py":
+            found.append(f"{path}:{node.lineno} calls a provider: use llm.gate.send")
+    return found
+
+
+def test_every_outside_call_goes_through_the_gate() -> None:
+    found = []
+    for folder in ("src", "scripts"):
+        for file in sorted((ROOT / folder).rglob("*.py")):
+            path = file.relative_to(ROOT).as_posix()
+            found += _goes_around(path, file.read_text(encoding="utf-8"))
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "import requests",
+        "from langsmith import Client",
+        "from urllib.request import urlopen",
+        "from urllib import request",
+        "def f(p, m):\n    return p.complete(m, 'model')",
+    ],
+)
+def test_a_module_that_goes_around_the_gate_is_named(code: str) -> None:
+    found = _goes_around("src/baby_sleep/new_module.py", code)
+    assert found and "src/baby_sleep/new_module.py" in found[0]
+
+
+def test_only_the_question_bank_is_sent_as_it_is() -> None:
+    """``NoFamilyData`` switches the gate off, so every use of it is listed here."""
+    used = [
+        f.relative_to(ROOT).as_posix()
+        for folder in ("src", "scripts")
+        for f in (ROOT / folder).rglob("*.py")
+        if "NoFamilyData" in f.read_text(encoding="utf-8")
+    ]
+    assert sorted(used) == ["src/baby_sleep/labeling/runner.py", "src/baby_sleep/llm/gate.py"]
+    assert NoFamilyData().hide("on 12/12/2026") == "on 12/12/2026"

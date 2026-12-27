@@ -16,10 +16,12 @@ from pathlib import Path
 from typing import Literal, Protocol
 
 import numpy as np
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from baby_sleep.llm.gate import send
 from baby_sleep.llm.prompts import GROUNDED_ANSWER_VERSION, GROUNDED_SYSTEM_PROMPT, format_sources
 from baby_sleep.llm.provider import LLMProvider, LLMResult, Message
+from baby_sleep.llm.redact import Redactor
 from baby_sleep.rag.documents import Language
 from baby_sleep.rag.embedding import Embedder, Vector
 from baby_sleep.rag.retrieval import Retriever
@@ -28,7 +30,10 @@ Step = Literal["data", "faq", "cache", "rag", "no_sources"]
 
 
 class Question(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     text: str
+    redactor: Redactor | None = Field(default=None, exclude=True)  # the family's, for the gate
     language: Language
     age_months: float | None = None
 
@@ -170,7 +175,9 @@ class RagAnswerer:
                 role="user", content=f"Sources:\n\n{format_sources(hits)}\n\nQuestion: {q.text}"
             ),
         ]
-        result = self.provider.complete(messages, model=self.model, max_tokens=self.max_tokens)
+        result = send(
+            self.provider, messages, self.model, self.max_tokens, redactor=q.redactor or Redactor()
+        )
         return Answer(
             text=result.text,
             step="rag",
