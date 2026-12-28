@@ -17,7 +17,7 @@ Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a rel
 - One gate for every LLM call: the names the app knows (the family's babies, parents, consultants), also slightly misspelled, become placeholders and are put back in the answer; exact dates become "about 2 weeks ago"; a daily leak check runs on staging (#528)
 - A name typed in the other alphabet ("Noa" for "נועה") is recognised too (#530)
 
-**Behind the scenes:** tasks per agent and tokens per task on the Agent tokens dashboard (#520), and log pages read more robustly (#529); docs drift fixed (#542).
+**Behind the scenes:** tasks per agent and tokens per task on the Agent tokens dashboard (#520), and log pages read more robustly, also where the nightly thread saves them (#529, #552); docs drift fixed (#542).
 
 **Database:** unchanged. **Dependencies:** unchanged.
 
