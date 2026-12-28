@@ -12,12 +12,28 @@ router = APIRouter(prefix="/api/invitations", tags=["invitations"])
 
 
 class InvitationRefused(HTTPException):
-    """A refused accept that has a fixed ``code`` (#478: another email). ``main.refused_with_code``
-    answers it with a ``RefusalOut``, so the app shows its own translated words."""
+    """A refused invitation that has a fixed ``code``: accepting with another email (#478), or
+    sending one (#360). ``main.refused_with_code`` answers it with a ``RefusalOut``, so the app
+    shows its own translated words. ``retry_after_minutes`` only on the rate limit."""
 
-    def __init__(self, status_code: int, detail: str, code: InviteRefusalCode) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        detail: str,
+        code: InviteRefusalCode,
+        retry_after_minutes: int | None = None,
+    ) -> None:
         super().__init__(status_code=status_code, detail=detail)
         self.code = code
+        self.retry_after_minutes = retry_after_minutes
+
+
+def family_refusal(e: family.FamilyError) -> HTTPException:
+    """The HTTP answer for a broken family rule: with its ``code`` when it has one, else
+    ``{"detail": ...}`` as before."""
+    if e.code is not None:
+        return InvitationRefused(e.status, str(e), e.code)
+    return HTTPException(status_code=e.status, detail=str(e))
 
 
 def _get(db: DB, token: str) -> Invitation:
@@ -48,9 +64,7 @@ def accept(db: DB, user: CurrentUser, email: TokenEmail, token: str) -> BabyOut:
     try:
         member = family.accept_invitation(db, inv, user, email)
     except family.FamilyError as e:
-        if e.code is not None:
-            raise InvitationRefused(e.status, str(e), e.code) from e
-        raise HTTPException(status_code=e.status, detail=str(e)) from e
+        raise family_refusal(e) from e
     baby = db.get(Baby, member.baby_id)
     if baby is None:  # deleted at the same moment
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Baby not found")

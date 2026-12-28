@@ -11,6 +11,7 @@ from sqlalchemy import select
 from baby_sleep.config import get_settings
 from baby_sleep.deps import DB, CurrentUser, MemberAccess, ReadAccess, WriteAccess
 from baby_sleep.models import BabyMember, Invitation, Role, User
+from baby_sleep.routers.invitations import InvitationRefused, family_refusal
 from baby_sleep.routers.me import baby_out
 from baby_sleep.schemas import (
     BabyCreate,
@@ -37,10 +38,6 @@ def get_invite_limiter() -> RateLimiter:
 
 
 InviteLimiter = Annotated[RateLimiter, Depends(get_invite_limiter)]
-
-
-def _http(e: family.FamilyError) -> HTTPException:
-    return HTTPException(status_code=e.status, detail=str(e))
 
 
 def invite_link(raw_token: str) -> str:
@@ -76,7 +73,7 @@ def create_baby(db: DB, user: CurrentUser, body: BabyCreate) -> BabyOut:
             body.details,
         )
     except family.FamilyError as e:
-        raise _http(e) from e
+        raise family_refusal(e) from e
     return baby_out(baby, member)
 
 
@@ -142,7 +139,7 @@ def update_member(
             db, access.member, target, body.access_until, body.end_now
         )
     except family.FamilyError as e:
-        raise _http(e) from e
+        raise family_refusal(e) from e
     u = db.get(User, target.user_id)
     if u is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
@@ -165,7 +162,7 @@ def remove_member(db: DB, access: MemberAccess, member_id: uuid.UUID) -> None:
     try:
         family.remove_member(db, access.member, target)
     except family.FamilyError as e:
-        raise _http(e) from e
+        raise family_refusal(e) from e
 
 
 @router.post("/{baby_id}/invitations", status_code=status.HTTP_201_CREATED)
@@ -178,16 +175,20 @@ def invite(
 ) -> InvitationOut:
     key = f"invites:{access.user.id}"
     if wait := limiter.retry_after(key):
-        raise HTTPException(
+        # The minutes go out as a number too (#360): the app words them in its own language.
+        minutes = max(1, wait // 60)
+        raise InvitationRefused(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            f"Too many invitations. Try again in {max(1, wait // 60)} min.",
+            f"Too many invitations. Try again in {minutes} min.",
+            code="invite_rate_limited",
+            retry_after_minutes=minutes,
         )
     try:
         created = family.create_invitation(
             db, access.member, access.user, str(body.email), body.role, body.access_until
         )
     except family.FamilyError as e:
-        raise _http(e) from e
+        raise family_refusal(e) from e
     limiter.record_failure(key)
 
     link = invite_link(created.raw_token)
@@ -212,4 +213,4 @@ def revoke(db: DB, access: ReadAccess, invitation_id: uuid.UUID) -> None:
     try:
         family.revoke_invitation(db, access.member, inv)
     except family.FamilyError as e:
-        raise _http(e) from e
+        raise family_refusal(e) from e

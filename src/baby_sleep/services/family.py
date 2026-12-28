@@ -180,26 +180,41 @@ def create_invitation(
     role: Role,
     access_until: datetime | None,
 ) -> CreatedInvite:
+    """Invite ``email`` to the acting member's baby as ``role``, and return the new invitation.
+
+    Refused with ``FamilyError``: 403 when a consultant invites a consultant (no code: the
+    form doesn't offer it); and, each with the fixed ``code`` the app translates (#360),
+    422 ``invite_own_email``, 409 ``invite_already_member``, 409 ``invite_parents_full`` or
+    ``invite_consultant_full`` (no seat left, pending invitations counted).
+    """
     email = email.strip().lower()
     if acting.role == Role.CONSULTANT and role != Role.PARENT:
         raise FamilyError("Consultants can invite parents only", 403)
     if email == inviter.email:
-        raise FamilyError("That's your own email", 422)
+        raise FamilyError("That's your own email", 422, code="invite_own_email")
     existing = db.scalar(
         select(BabyMember)
         .join(User, User.id == BabyMember.user_id)
         .where(BabyMember.baby_id == acting.baby_id, User.email == email)
     )
     if existing is not None and existing.has_access():
-        raise FamilyError("This person is already part of this family")
+        raise FamilyError(
+            "This person is already part of this family", code="invite_already_member"
+        )
     # A new invite to the same address replaces the old pending one.
     for old in pending_invitations(db, acting.baby_id):
         if old.email == email:
             old.revoked_at = utcnow()
     db.flush()
     if _seats_left(db, acting.baby_id, role) <= 0:
-        what = "two parents" if role == Role.PARENT else "an active consultant"
-        raise FamilyError(f"This family already has {what} (or a pending invite for one)")
+        code: InviteRefusalCode
+        if role == Role.PARENT:
+            what, code = "two parents", "invite_parents_full"
+        else:
+            what, code = "an active consultant", "invite_consultant_full"
+        raise FamilyError(
+            f"This family already has {what} (or a pending invite for one)", code=code
+        )
 
     raw, token_hash = new_invite_token()
     inv = Invitation(

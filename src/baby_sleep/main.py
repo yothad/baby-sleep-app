@@ -159,15 +159,17 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
 async def refused_with_code(
     request: Request, exc: SleepConflict | AccountConflict | InvitationRefused
 ) -> JSONResponse:
-    """A refused sleep change or sign-in (409), or invitation accept (403):
-    ``{"detail": <English text>, "code": <code>}``.
+    """A refused sleep change or sign-in (409), or invitation (403 accept; 409, 422 or 429
+    invite): ``{"detail": <English text>, "code": <code>}``, plus ``retry_after_minutes`` on
+    the invite rate limit.
 
     FastAPI's own handler would send only ``detail``. The ``code`` lets the app show its own
     translated words (the Add / Edit sheet, #112; the log-in screen, #289; the invitation
-    screen, #478) instead of the English text. A refusal with no code yet answers exactly as
-    before, ``{"detail": ...}``.
+    screen, #478; the invite form and "Add a family", #360) instead of the English text. A
+    refusal with no code yet answers exactly as before, ``{"detail": ...}``.
     """
-    body = RefusalOut(detail=str(exc.detail), code=exc.code)
+    minutes = exc.retry_after_minutes if isinstance(exc, InvitationRefused) else None
+    body = RefusalOut(detail=str(exc.detail), code=exc.code, retry_after_minutes=minutes)
     return JSONResponse(
         body.model_dump(exclude_none=True), status_code=exc.status_code, headers=exc.headers
     )
