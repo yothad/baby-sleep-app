@@ -105,7 +105,11 @@ _TOTAL_FIELDS = {
 }
 _PROMPT_FIELDS = ("input", "cache_read", "cache_write_5m", "cache_write_1h")
 _ALL_FIELDS = (*_PROMPT_FIELDS, "output", "thinking")
-# Claude Code names the file of a saved answer after the tool, or "toolu_…" after the call.
+# Where Claude Code saves long answers: in the session's folder under ~/.claude/projects, or,
+# in the nightly thread, in a folder per session under this one.
+_PROJECTS = Path.home() / ".claude" / "projects"
+_RESULTS = Path("/tmp/claude-tool-results")  # noqa: S108 (Claude Code chose it)
+# It names the file of a saved answer after the tool, or "toolu_…" after the call.
 # The second kind is known by how it starts: the tool's own frame, then a page of events (a
 # list of sessions or scheduled tasks, or one session, has an id first).
 _PAGE_FILE = "mcp-claude-code-remote-list_events-"
@@ -249,12 +253,26 @@ def read_page(text: str) -> Page | None:
         return None
 
 
-def saved_answers(projects_dir: Path) -> tuple[dict[Path, str], list[Path]]:
+def _saved_files(projects_dir: Path, results_dir: Path) -> list[Path]:
+    """Every answer Claude Code saved, of any tool. Links are not followed: anyone on the
+    machine can write in /tmp."""
+    found = [(projects_dir, path) for path in projects_dir.glob("*/*/tool-results/*")]
+    if not results_dir.is_symlink():
+        found += [(results_dir, path) for path in results_dir.glob("*/*")]
+    return sorted(
+        path
+        for root, path in found
+        if path.is_file()
+        and not any(p.is_symlink() for p in (path, *path.parents) if root in p.parents)
+    )
+
+
+def saved_answers(projects_dir: Path, results_dir: Path) -> tuple[dict[Path, str], list[Path]]:
     """What Claude Code saved of the reader's calls on this machine, whichever run left it:
     the pages of logs with their text, and the lists of sessions and scheduled tasks. A file
     of any other tool is neither, whatever is in it."""
     pages, lists = {}, []
-    for path in sorted(projects_dir.glob("*/*/tool-results/*")):
+    for path in _saved_files(projects_dir, results_dir):
         by_call = path.name.startswith("toolu_")
         if _LIST_FILE.match(path.name):
             lists.append(path)
@@ -1010,6 +1028,20 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
     return dict(sorted(logs.items(), key=lambda item: order.index(item[0])))
 
 
+def _check_found(logs: dict[str, SessionLog], args: argparse.Namespace, unreadable: bool) -> str:
+    """The reader says it read a session, but no page of it is on disk: it was saved in
+    another place, and reading on can't help. Without the nightly thread there is no record;
+    any other session is then missing from it: a line that says so, or ""."""
+    lost = {name for name, *ids in args.session if ids} - set(logs)
+    if not lost:
+        return ""
+    page = "saved page that can be read" if unreadable else "saved page"
+    where = f"in {args.projects_dir} or {args.results_dir}"
+    if args.session[0][0] in lost:
+        raise NotMeasured(f"no {page} of the nightly thread was found {where}")
+    return f"no {page} of {len(lost)} session(s) was found {where}.\n"
+
+
 def _wanted(
     logs: list[SessionLog], thread: SessionLog, since: datetime, cycle: Cycle
 ) -> list[ReadOn]:
@@ -1033,7 +1065,9 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
     pages = [read_page(text) for text in texts]
     by_name = _listed_logs(filter(None, pages), args.session)
     recorded = recorded_until(earlier, now)
+    lost = ""
     try:
+        lost = _check_found(by_name, args, unreadable=None in pages)
         comments = _comments_to_post(
             list(by_name.values()),
             earlier,
@@ -1050,6 +1084,7 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
             for want in e.read_on:
                 name = next(name for name, log in by_name.items() if log.session == want.session)
                 print(f"{name} before {want.before}, {want.pages} pages")
+            print(lost, end="")  # last: the first words say what to do next
             return 3
         # The plan's limits don't depend on the token count: they are kept all the same.
         since = max(recorded or now - LONGEST_PERIOD, now - LONGEST_PERIOD)
@@ -1063,6 +1098,7 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
         path = args.out / f"period-{n}.md"
         path.write_text(comment, encoding="utf-8")
         print(f"{text}\nwritten: {path}\n")
+    print(lost, end="")
     return 0
 
 
@@ -1158,7 +1194,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     ap.add_argument(
         "--clean", action="store_true", help="only delete what the reader's calls saved"
     )
-    ap.add_argument("--projects-dir", type=Path, default=Path.home() / ".claude" / "projects")
+    ap.add_argument("--projects-dir", type=Path, default=_PROJECTS)
+    ap.add_argument("--results-dir", type=Path, default=_RESULTS)
     args = ap.parse_args(argv)
     now = now or datetime.now(UTC)
     if not args.clean and (args.previous is None or not (args.read_from or args.out)):
@@ -1166,7 +1203,7 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     # The pages hold the conversations' text, and the lists the titles and prompts of other
     # projects: they are deleted on every ending. Only the pages stay when the reader is asked
     # to read on.
-    pages, lists = saved_answers(args.projects_dir)
+    pages, lists = saved_answers(args.projects_dir, args.results_dir)
     delete(lists)
     if args.clean or args.read_from:
         delete(pages)  # what an earlier run or agent left

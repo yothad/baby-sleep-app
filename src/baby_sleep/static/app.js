@@ -448,6 +448,8 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
     // it (the Add / Edit sheet, sleepRefusalText, #112). The message stays the server's text:
     // the big button still tells its refusals apart by it (#16, #163).
     if (typeof answer.code === "string") e.code = answer.code;
+    // The invite rate limit's wait as a number (#360), for words in the page's language.
+    if (Number.isInteger(answer.retry_after_minutes)) e.retryAfterMinutes = answer.retry_after_minutes;
     throw e;
   }
   return res;
@@ -1161,7 +1163,9 @@ async function onAddFamily(ev) {
       api(`/api/babies/${baby.id}/invitations`, { method: "POST", body: { email, role: "parent" } })));
     const failed = [], notSent = [];
     results.forEach((r, i) => {
-      if (r.status === "rejected") failed.push(`${emails[i]}: ${r.reason.message}`);
+      // The refusal in the page's language, as the invite form shows it (#360). The address is
+      // isolated left-to-right, so in Hebrew it stays before its colon and reason.
+      if (r.status === "rejected") failed.push(`\u2066${emails[i]}\u2069: ${inviteRefusalText(r.reason)}`);
       else if (!r.value.email_sent) notSent.push(r.value);
     });
     state.me = await api("/api/me");
@@ -2251,7 +2255,10 @@ async function answerReview(answer, wokeAt = null) {
   catch (e) {
     if (e.code === REVIEW_TOO_OLD) answer = "tooOld";
     else if (e.message === ALREADY_ANSWERED) answer = "answered";
-    else { showSheetError("when-error", e.message); return; }
+    // Any other refusal in the app's words when it has them ("already asleep": the other
+    // parent tapped SLEEP meanwhile; a coded refusal of the wake-up time), as on the rest of
+    // this sheet (#253, #527); else the server's text, as before.
+    else { showSheetError("when-error", startStopRefusalText(e)); return; }
   } finally { when.busy = false; }
   $("when-dialog").close();
   toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered", tooOld: "prompt.tooOld" }[answer]));
@@ -3866,8 +3873,8 @@ function sleepRefusalText(e) {
   return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
 }
 
-/** What the big button's toast and the "Earlier…" sheet say when the server refused a start, a
- *  stop or an edit (#253): the Add / Edit sheet's words for a refusal code (sleepRefusalText),
+/** What the big button's toast and the "Earlier…" sheet (also "Was this right?", #527) say
+ *  when the server refused a start, a stop or an edit (#253): the Add / Edit sheet's words for a refusal code (sleepRefusalText),
  *  the app's words for "already sleeping" / "not sleeping" (TAP_REFUSAL_KEYS), else the
  *  error's message as before (another refusal, no connection, a 5xx). Only the text shown
  *  changes: e.message stays the server's, which the retry, "did my tap land?" and the offline
@@ -4622,11 +4629,25 @@ function inviteFormProblem(f) {
   if (f.role.value === "consultant" && !f.access_until.validity.valid) return "family.err.pickUntil";
   return null;
 }
-/** A refused invitation in the app's words where the server refused a field (#326): its 422
- *  text is the checker's English ("value is not a valid email address: The part after the
- *  @-sign is a special-use or reserved name…"), so the field it points at picks the words.
- *  Other refusals (your own email, a full family) keep the server's text. */
+/** A refused invitation's fixed `code` (#360) and the app's words for it. */
+const INVITE_REFUSAL_KEYS = {
+  invite_own_email: "family.err.ownEmail",
+  invite_already_member: "family.err.alreadyMember",
+  invite_parents_full: "family.err.parentsFull",
+  invite_consultant_full: "family.err.consultantFull",
+};
+/** A refused invitation in the app's words, for the invite form and "Add a family".
+ *  A refusal with a code the app knows (#360: your own email, already a member, a full family,
+ *  the hourly limit with its minutes) gets its own words. Where the server refused a field
+ *  (#326), its 422 text is the checker's English ("value is not a valid email address: The
+ *  part after the @-sign is a special-use or reserved name…"), so the field it points at picks
+ *  the words. Anything else (no code, or a code this app doesn't know yet) keeps the server's
+ *  text, so the error is never blank. */
 function inviteRefusalText(e) {
+  if (e.code === "invite_rate_limited" && e.retryAfterMinutes) {
+    return tn("family.err.rateLimited", e.retryAfterMinutes, { n: e.retryAfterMinutes });
+  }
+  if (INVITE_REFUSAL_KEYS[e.code]) return t(INVITE_REFUSAL_KEYS[e.code]);
   const fields = e.status === 422 && Array.isArray(e.detail) ? e.detail.map((p) => p.loc?.at(-1)) : [];
   if (fields.includes("email")) return t("family.err.checkEmail");
   if (fields.includes("access_until")) return t("family.err.pickUntil");

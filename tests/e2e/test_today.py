@@ -384,6 +384,24 @@ def test_a_long_hebrew_timer_stays_on_one_line(
         assert bar_top and box and box["y"] + box["height"] <= bar_top["y"] + 0.5, (el, box)
 
 
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_the_big_button_keeps_its_size_margins_and_gap(app: App, lang: str) -> None:
+    """At normal text size on a 360 px phone the big button is 312 x 112 px, 24 px from the
+    screen's left edge (the view's 16 px and .big-wrap's 8 px), with a 6 px gap above the
+    links under it. QA on #539: a CSS comment closed early and dropped the whole .big-wrap
+    rule, so the button grew to 328 px and touched the links; #479 changed the button's
+    height to a minimum, which must still be 112 px here."""
+    family = app.new_family("Margins Baby")
+    page = app.open(family.parent, lang=lang)
+    button, link = page.locator("#big-btn"), page.locator("#earlier-btn")
+    expect(button).to_be_visible()
+    expect(link).to_be_visible()
+    b, a = button.bounding_box(), link.bounding_box()
+    assert b and a
+    assert (b["x"], b["width"], b["height"]) == (24, 312, 112), b
+    assert a["y"] - (b["y"] + b["height"]) == pytest.approx(6, abs=0.5), (a, b)
+
+
 def test_the_bars_reload_when_the_sleep_day_turns_at_seven(app: App) -> None:
     """Review on #335: at 07:00 on the baby's clock the bars move on a day, and the new
     yesterday's numbers come from a fresh GET /stats. Here yesterday's night is logged while

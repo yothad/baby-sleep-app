@@ -5,7 +5,8 @@
 //   - "Was this right?": the picker holds the automatic end, so Save without a change is
 //     "That's right"; another time is "woke_at"; "Still asleep" only when the server allows it;
 //     "already answered" (the other parent) closes the sheet; so does "too long ago" (#245),
-//     with its own toast;
+//     with its own toast; another refusal stays in the sheet, in the app's words when it has
+//     them ("already asleep", a coded refusal, #527), else the server's text;
 //   - "No night sleep logged" / "Did you forget…?": "No" sends answer "no"; "Add it" opens the
 //     Add sheet with the server's suggested times and saves through the question's endpoint.
 //   - #194: an answer that arrives after a sleep was added on this phone is dropped.
@@ -16,7 +17,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { topLevel, constLine, sharedJs, fakeClassList } = require("./helpers.cjs");
+const { APP_JS, topLevel, constLine, constDecl, sharedJs, fakeClassList } = require("./helpers.cjs");
 
 const CODE = [
   sharedJs(),
@@ -31,6 +32,13 @@ const CODE = [
   constLine("REVIEW_TOO_OLD"),
   constLine("promptKey"),
   constLine("promptPath"),
+  // A refusal in the app's words (#253, #527): "already asleep" and the coded refusals.
+  /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
+  constLine("ALREADY_SLEEPING"),
+  constLine("TAP_REFUSAL_KEYS"),
+  constDecl("BULK_PROBLEM_KEYS"),
+  topLevel("startStopRefusalText"),
+  topLevel("sleepRefusalText"),
   // "Tell us about {baby}" (#455) comes after the questions and has its own test.
   "function checkDetailsPrompt() {}",
   ...["mainScreenBusy", "checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
@@ -38,7 +46,7 @@ const CODE = [
   // The sheet's over-16 h question (#236): onSaveManual asks it before saving.
   "let manualLongOk = null;",
   constLine("BULK_LONG_MIN"),
-  "globalThis.app = { checkPrompt, onWhenSubmit, onPromptNo, onPromptAdd, onSaveManual };",
+  "globalThis.app = { ApiError, checkPrompt, onWhenSubmit, onPromptNo, onPromptAdd, onSaveManual };",
 ].join("\n");
 
 const NOW = Date.UTC(2026, 11, 7, 12, 43); // a fixed, synthetic moment (14:43 in Israel), whole minutes like the server's suggestions
@@ -216,6 +224,30 @@ test("'Still asleep' sends its answer; 'already answered' on the other phone jus
   assert.equal(s.$("when-dialog").open, true);
   assert.equal(s.$("when-error").textContent, "Overlaps an existing sleep entry");
   assert.equal(s.$("when-error").scrolled, 1, "brought into view, also on a short screen (#463)");
+});
+
+test("#527: a refused answer shows the app's words when it has them, else the server's text", async () => {
+  const cases = [
+    // The other parent tapped SLEEP meanwhile: no code, recognised by its text (TAP_REFUSAL_KEYS).
+    ["still_asleep", { message: "Baby is already sleeping", status: 409 }, "main.tapAlreadyAsleep"],
+    // A coded refusal: the Add / Edit sheet's words for it (sleepRefusalText).
+    ["right", { message: "Overlaps an existing sleep entry", status: 409, code: "overlaps_existing" }, "bulk.err.overlapsLog"],
+    // No words for it: the server's text, as before (out of scope in #527).
+    ["still_asleep", { message: "Only the most recent sleep can be reopened", status: 409 }, "Only the most recent sleep can be reopened"],
+    // A lost connection and a server error: what api() put in the message, as before.
+    ["right", { message: "common.err.network", status: 0 }, "common.err.network"],
+    ["right", { message: "common.err.server", status: 503 }, "common.err.server"],
+  ];
+  for (const [answer, { message, status, code }, shown] of cases) {
+    let ApiError;
+    const s = sandbox({ prompt: STOPPED, post: async () => { throw Object.assign(new ApiError(message, status), code ? { code } : {}); } });
+    ({ ApiError } = s.app);
+    await s.app.checkPrompt();
+    await s.$("when-options").buttons.find((b) => b.dataset.answer === answer).click();
+    assert.equal(s.$("when-dialog").open, true, message); // the sheet stays open
+    assert.equal(s.$("when-error").textContent, shown, message);
+    assert.deepEqual(plain(s.toasts), [], message); // nothing saved, so no toast
+  }
 });
 
 test("#245: an answer about a stop older than the lookback closes with its own toast", async () => {

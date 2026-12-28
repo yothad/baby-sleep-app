@@ -22,37 +22,19 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, Family, assert_fits, days_ago_at, local_input, show_log_sleep
+from tests.e2e.harness import (
+    App,
+    Family,
+    assert_fits,
+    assert_message_on_screen,
+    days_ago_at,
+    local_input,
+    show_log_sleep,
+)
 
 SAVE = "#manual-form button[type=submit]"
 LANGS = pytest.mark.parametrize("lang", ["en", "he"])
 HEIGHTS = pytest.mark.parametrize("height", [780, 640])
-
-# True once the message is the topmost element at its own centre (not under the Save row, not
-# scrolled out of the sheet), lies wholly above the Save row, and Save is still topmost at its
-# own centre (on screen too). Polled: the sheet scrolls to the message smoothly. Its argument
-# names the sheet: [the error line's id, the form's id].
-ON_SCREEN_JS = """([errorId, formId]) => {
-  const topmost = (el) => {
-    const r = el.getBoundingClientRect();
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-    return !!hit && el.contains(hit);
-  };
-  const err = document.getElementById(errorId);
-  const row = document.querySelector(`#${formId} .sheet-actions`);
-  const save = document.querySelector(`#${formId} button[type=submit]`);
-  return err.textContent !== "" && topmost(err) && topmost(save)
-    && err.getBoundingClientRect().bottom <= row.getBoundingClientRect().top;
-}"""
-
-
-def _assert_message_on_screen(
-    page: Page, error_id: str = "manual-error", form_id: str = "manual-form"
-) -> None:
-    """The refusal (or question) is readable without scrolling, and Save is still there.
-    Defaults to the Add / Edit sheet; ``error_id`` and ``form_id`` name another sheet."""
-    expect(page.locator(f"#{error_id}")).not_to_be_empty()
-    page.wait_for_function(ON_SCREEN_JS, arg=[error_id, form_id], timeout=3000)
 
 
 def _fill(page: Page, start: datetime, end: datetime) -> None:
@@ -89,7 +71,7 @@ def test_add_wake_up_before_start_is_on_screen(app: App, lang: str, height: int)
     now = datetime.now(UTC)
     _fill(page, now - timedelta(hours=1), now - timedelta(hours=2))
     page.click(SAVE)
-    _assert_message_on_screen(page)
+    assert_message_on_screen(page)
     assert family.api.sleeps(family.baby_id) == []
 
 
@@ -103,7 +85,7 @@ def test_add_overlap_refused_by_the_server_is_on_screen(app: App, lang: str, hei
     _fill(page, start + timedelta(minutes=30), start + timedelta(hours=2))
     with page.expect_response(lambda r: r.url.endswith("/sleep") and r.status == 409):
         page.click(SAVE)
-    _assert_message_on_screen(page)
+    assert_message_on_screen(page)
     assert len(family.api.sleeps(family.baby_id)) == 1
 
 
@@ -118,7 +100,7 @@ def test_edit_refusals_are_on_screen(app: App, lang: str, height: int) -> None:
     _open_edit(page, sid)
     page.fill("#manual-form input[name=start_at]", local_input(start + timedelta(hours=2)))
     page.click(SAVE)
-    _assert_message_on_screen(page)
+    assert_message_on_screen(page)
 
     # Back to the top, then a refusal from the server: shown the same way.
     page.evaluate('document.getElementById("manual-dialog").scrollTop = 0')
@@ -126,7 +108,7 @@ def test_edit_refusals_are_on_screen(app: App, lang: str, height: int) -> None:
     page.fill("#manual-form input[name=end_at]", local_input(other + timedelta(minutes=30)))
     with page.expect_response(lambda r: "/sleep/" in r.url and r.status == 409):
         page.click(SAVE)
-    _assert_message_on_screen(page)
+    assert_message_on_screen(page)
     assert len(family.api.sleeps(family.baby_id)) == 2
 
 
@@ -140,7 +122,7 @@ def test_long_sleep_question_is_on_screen_at_640_and_wraps(app: App, lang: str) 
     page.fill("#manual-form input[name=end_at]", local_input(start + timedelta(hours=34)))
     page.click(SAVE)
     expect(page.locator("#manual-error")).to_have_class("error is-warning")
-    _assert_message_on_screen(page)
+    assert_message_on_screen(page)
     for target in ("#manual-error", SAVE, "#manual-delete"):
         assert_fits(page, target, f"{lang} 360 x 640")
 
@@ -153,7 +135,7 @@ def test_message_is_cleared_when_the_sheet_opens_again(app: App) -> None:
     now = datetime.now(UTC)
     _fill(page, now - timedelta(hours=1), now - timedelta(hours=2))
     page.click(SAVE)
-    _assert_message_on_screen(page)
+    assert_message_on_screen(page)
     page.click("#manual-cancel")
     expect(page.locator("#manual-dialog")).to_be_hidden()
     page.click("#manual-btn")
@@ -194,7 +176,7 @@ def test_earlier_before_last_wake_up_is_on_screen(
     page = _open_earlier(app, family, lang, size)
     page.fill("#when-dialog input[name=at]", local_input(now - timedelta(hours=2)))
     page.click("#when-form button[type=submit]")
-    _assert_message_on_screen(page, "when-error", "when-form")
+    assert_message_on_screen(page, "when-error", "when-form")
     assert len(family.api.sleeps(family.baby_id)) == 1
 
 
@@ -212,4 +194,4 @@ def test_earlier_refused_by_the_server_is_on_screen(
     page.fill("#when-dialog input[name=at]", local_input(datetime.now(UTC) - timedelta(minutes=5)))
     with page.expect_response(lambda r: r.url.endswith("/sleep/stop") and r.status == 409):
         page.click("#when-form button[type=submit]")
-    _assert_message_on_screen(page, "when-error", "when-form")
+    assert_message_on_screen(page, "when-error", "when-form")

@@ -72,12 +72,11 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   Yotam's PC ◀
 
 - **Sign-in by Supabase Auth:** passwords, email confirmation, password resets and login rate limits are handled by Supabase. The backend verifies every request's Supabase token (signature, expiry, audience, issuer).
 - **Invites:** single-use links, stored only as hashes, expiring after 14 days. Each user can send 10 per hour.
-- **CI** (`.github/workflows/ci.yml`) runs on every pull request and every push to `main` and `dev`:
-  - lint, type-check, and the tests on both SQLite and Postgres;
+- **CI** (`.github/workflows/ci.yml`) runs on pull requests once they are marked ready (not on drafts, and not on docs-only changes; [DEVELOPMENT.md §4 "When the tests run"](docs/DEVELOPMENT.md#when-the-tests-run)):
+  - the service worker cache check, lint, type-check, and the tests on Postgres (plus SQLite on a push to `main`), and the browser (e2e) tests;
   - checks that migrations run up and down and match the models;
-  - checks that `requirements.txt` matches `uv.lock`;
-  - builds the Docker image.
-  Render deploys only after CI passes.
+  - checks that `requirements.txt` matches `uv.lock`.
+  A push to `dev` runs the smoke tests only; a push to `main` runs everything. The Docker image is built by `.github/workflows/docker.yml` (pushes to `main`, and PRs that change the files the image is built from, listed in that workflow). Render deploys only after CI passes.
 - **Backups:** a `pg_dump` of production run by hand on Yotam's PC **before every release, from January 2027** (`docs/SETUP.md` §4); encrypted with `gpg` and kept on his PC (newest 5); the release PR reminds him. Supabase's free plan has no backups of its own, and there is no automatic backup: this repo is public, and anyone can download a public repo's Actions artifacts.
 - **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS (the other security headers are sent everywhere), and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.
@@ -169,7 +168,7 @@ users ──< baby_members (role, access_until) >── babies ──< sleep_ses
 - A DB check keeps `end_at > start_at`, and the service layer rejects overlapping entries.
 - Several finished sleeps can be added at once (`POST /api/babies/{id}/sleep/bulk`, the "Add several" screen, #38): all or nothing, up to 200 rows, every problem listed by row; a row with the same start and end as a logged sleep (to the minute) is skipped as a duplicate.
 - Parents can also **upload a CSV or Excel file** of sleeps from that screen (`POST /api/babies/{id}/sleep/import`, `?dry_run=true` for the preview, #38): the columns of the export's "Sleep log" sheet (only "Fell asleep" and "Woke up" are needed), times on the baby's clock, the same checks as "Add several". A file may have up to 2,000 sleeps but add at most 200 new ones: sleeps already in the log don't count, so a whole export can be uploaded back. An empty file to fill in: `GET …/sleep/import-template.csv` / `.xlsx`. An exported file can be edited and uploaded back: what is already in the log is skipped (to the minute; a time in the hour the clocks repeat in autumn also matches its second reading).
-- `sleep_sessions.end_reason` says how a sleep ended: `button` (WAKE UP), `manual` (typed in) or `auto_limit` (#29: a sleep left open past its age limit, or a night past 09:00, is stopped there the next time a parent reads the status or the log; values in `src/baby_sleep/tuning.py`, rule in `docs/SLEEP_METRICS.md` §2). It is set exactly when `end_at` is; a DB check for that comes in a later PR, so old code keeps working during the deploy and after a rollback.
+- `sleep_sessions.end_reason` says how a sleep ended: `button` (WAKE UP), `manual` (typed in) or `auto_limit` (#29: a sleep left open past its age limit, or a night past 09:00, is stopped there the next time a parent reads the status or the log; values in `src/baby_sleep/tuning.py`, rule in `docs/SLEEP_METRICS.md` §2). It is set exactly when `end_at` is, and a DB check enforces that (#158).
 - All times are stored in UTC. The API rejects datetimes without a timezone offset, and the UI shows times in the baby's timezone (`babies.timezone`).
 
 ## Roadmap: where future features plug in
