@@ -884,7 +884,10 @@ def test_pages_that_are_nowhere_on_disk_are_said_to_be(
         said = capsys.readouterr().out
         assert said == f"not measured: no saved page of the nightly thread {where}"
     assert machine(*args, logs=both[:1], listed=both)[0] == 0
-    assert capsys.readouterr().out.startswith(f"no saved page of 1 session(s) {where}")
+    said = capsys.readouterr().out
+    assert said.startswith(pu.MARKER[:5]) and said.endswith(
+        f"no saved page of 1 session(s) {where}"
+    )
     assert saved_record(tmp_path / "out")["sessions_missing"] == 1
     folder = save_as_nightly(tmp_path, nightly_thread())
     for file in folder.iterdir():

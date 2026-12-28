@@ -1028,18 +1028,18 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
     return dict(sorted(logs.items(), key=lambda item: order.index(item[0])))
 
 
-def _check_found(logs: dict[str, SessionLog], args: argparse.Namespace, unreadable: bool) -> None:
+def _check_found(logs: dict[str, SessionLog], args: argparse.Namespace, unreadable: bool) -> str:
     """The reader says it read a session, but no page of it is on disk: it was saved in
     another place, and reading on can't help. Without the nightly thread there is no record;
-    any other session is then missing from it."""
+    any other session is then missing from it: a line that says so, or ""."""
     lost = {name for name, *ids in args.session if ids} - set(logs)
     if not lost:
-        return
+        return ""
     page = "saved page that can be read" if unreadable else "saved page"
     where = f"in {args.projects_dir} or {args.results_dir}"
     if args.session[0][0] in lost:
         raise NotMeasured(f"no {page} of the nightly thread was found {where}")
-    print(f"no {page} of {len(lost)} session(s) was found {where}.")
+    return f"no {page} of {len(lost)} session(s) was found {where}.\n"
 
 
 def _wanted(
@@ -1065,8 +1065,9 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
     pages = [read_page(text) for text in texts]
     by_name = _listed_logs(filter(None, pages), args.session)
     recorded = recorded_until(earlier, now)
+    lost = ""
     try:
-        _check_found(by_name, args, unreadable=None in pages)
+        lost = _check_found(by_name, args, unreadable=None in pages)
         comments = _comments_to_post(
             list(by_name.values()),
             earlier,
@@ -1083,6 +1084,7 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
             for want in e.read_on:
                 name = next(name for name, log in by_name.items() if log.session == want.session)
                 print(f"{name} before {want.before}, {want.pages} pages")
+            print(lost, end="")  # last: the first words say what to do next
             return 3
         # The plan's limits don't depend on the token count: they are kept all the same.
         since = max(recorded or now - LONGEST_PERIOD, now - LONGEST_PERIOD)
@@ -1096,6 +1098,7 @@ def _record(args: argparse.Namespace, now: datetime, texts: Iterable[str]) -> in
         path = args.out / f"period-{n}.md"
         path.write_text(comment, encoding="utf-8")
         print(f"{text}\nwritten: {path}\n")
+    print(lost, end="")
     return 0
 
 
