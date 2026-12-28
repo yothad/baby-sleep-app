@@ -94,7 +94,8 @@ def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str
 
     It also drops the request body and frame variables of an event from a request that may
     carry a baby's details note (#455, ``services.private_events``); a failure there gets
-    the same stripped-down event."""
+    the same stripped-down event. Since #465 no event has a body or frame variables in the
+    first place (``sentry_options``); this stays as a second layer."""
     try:
         return drop_private_text(scrub_invite_tokens(event))
     except Exception:
@@ -114,7 +115,16 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "dsn": settings.sentry_dsn,
         "environment": settings.environment,
         "release": __version__,
-        "send_default_pii": False,  # don't ship emails / IPs / request bodies to Sentry
+        # What a family typed never goes to Sentry (#465). ``send_default_pii`` keeps out
+        # only cookies, the sign-in header, the user and their IP; the next two keep out
+        # the rest:
+        "send_default_pii": False,
+        # No request body in any event: notes, comments, chat questions, emails, names.
+        "max_request_body_size": "never",
+        # No stack frame's local variables in any event: they hold the body too (FastAPI's
+        # ``body_bytes`` / ``json_body``, the route's ``body``) and the rows it reads. The
+        # error type, message, code locations (file, function, line) and URL stay.
+        "include_local_variables": False,
         "traces_sample_rate": 0.0,  # errors only
         "before_breadcrumb": drop_invite_breadcrumbs,
         "before_send": scrub_invite_events,
