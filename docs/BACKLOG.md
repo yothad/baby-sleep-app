@@ -14,14 +14,10 @@ The label `do-first` on an issue does the same without a PR: Yotam sets it with 
 ### Current: Milestone 1, our family and a few friends
 Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
 
-- **P1:** #284 review the agent rules as merged in #268 and #278 · #270 Yotam's setup steps and exit checks · #291 analysis: rebuild the full token-usage report and commit it (#190, the first token analysis, stays open, linked to #291 and done through it)
-- **P2, bugs:** #13 three inputs crash the server (items 1–2 fixed in #115; item 3, the email-change clash at sign-in, in PR #289) · #155 two saves of the same sleep at the same moment *(#179 fixed "Add it" only; the other paths in PR #300)* · #118 flaky chat test around 04:08
-- **P2, follow-ups:** #158 the `end_reason` database check *(in PR #357)* · #266 server default for `comments_seen_at` *(in PR #329)*
-- **P2, docs and settings** (one PR): #131 · #138
-- **P2, features:** #19 change a baby's timezone · #259 free-tier watch with real Supabase numbers · #425 active families and sleeps per family · #426 families still logging after two weeks (after #425; both [PRD 0004](prd/0004-376-project-dashboards.md))
-- **P3:** #183 CLI `add-member --until` ends access on UTC, not the baby's clock *(in PR #464; moved here from Milestone 7 on 23 Dec 2026)* · #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #261 Log out with taps waiting *(in PR #361)* · #164 Send button and Add several warning *(in PR #362)* · #146 odd input gives 500 instead of 422 · #165 where/how follow-ups · #163 clock-skew allowance / error codes · #132 drop `password_hash` *(in PR #372)* · #121 comment on a sleep being deleted gives 500 · #120 fall-back night edits · #78 *(in PR #369)* · #92
-- **P3, tidy-up (the release agent, or the loop's chore turn, whichever gets there first):** #129 *(slice b merged in #365; slice a in PR #367)* · #130 *(in PR #364)* · #152 *(slice A in PR #371; slice B in PR #469; the CLAUDE.md row is left for Yotam)*
-- **To triage:** #269 privacy research · #271 note can't be cleared *(in PR #474)* · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #194 · #220 *(in PR #489)* · #222 · #232 · #234 · #236 · #237 · #244 · #245 *(in PR #487)* · #246 · #247 *(in PR #488)* · #253 · #257 · #263 · #242 · #243 · #248 · #249 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md)) · #286 tap targets under 44 px (no milestone yet)
+- **P1:** #270 Yotam's setup steps and exit checks
+- **P2, features:** #19 change a baby's timezone · #425 active families and sleeps per family ([PRD 0004](prd/0004-376-project-dashboards.md))
+- **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #163 clock-skew allowance / error codes
+- **To triage:** #269 privacy research · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #242 · #243 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md)) · #286 tap targets under 44 px (no milestone yet)
 
 ### Later milestones (not worked on until the one before is closed)
 - **Milestone 2, chatbot (Track B, Yotam):** #276 emergency reply for harmless questions (S2, to triage) · #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
