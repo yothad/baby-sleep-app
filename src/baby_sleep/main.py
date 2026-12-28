@@ -115,9 +115,13 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "dsn": settings.sentry_dsn,
         "environment": settings.environment,
         "release": __version__,
-        # What a family typed never goes to Sentry (#465). ``send_default_pii`` keeps out
-        # only cookies, the sign-in header, the user and their IP; the next two keep out
-        # the rest:
+        # No request body and no frame variables go to Sentry (#465). The error's message
+        # still does, and a validation or database error's message can quote the values
+        # involved (#540). ``send_default_pii`` keeps out only cookies, the sign-in header,
+        # the user and their IP; the next two options keep out the body and the variables.
+        # Warning: moving to sentry-sdk's ``data_collection`` makes Sentry ignore our
+        # ``event_scrubber``, and its defaults send bodies (set ``http_bodies: []`` and
+        # ``stack_frame_variables: False``, at least).
         "send_default_pii": False,
         # No request body in any event: notes, comments, chat questions, emails, names.
         "max_request_body_size": "never",
