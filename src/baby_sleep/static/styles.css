@@ -242,9 +242,9 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
    then takes the whole width:  Today ... no naps / 07 13 19 01 07 / [bar] / Yesterday / [bar].
    The rule the tests pin: no two hour marks overlap (tests/e2e/test_today_large_text.py). */
 @container today-bars (width < 16em) {
-  /* The name ("Yesterday") takes its whole width and the note gets the rest, wrapping at its
-     spaces: with the note's column sized to fit the note, a long note ("4 naps 2h 45m") or a
-     wider font than ours cut the name (#536's CI run, 240 px at 150%). */
+  /* The name ("Yesterday") takes its whole width and the note ("no naps") gets the rest,
+     wrapping at its spaces: with the note's column sized to fit the note, a wider font than
+     ours (the CI runner's) cut the name at 240 px with a 150% root font (#553). */
   .today-bars-grid { grid-template-columns: max-content minmax(0, 1fr); }
   .bar-ticks-row > span:not(.bar-ticks) { display: none; }
   .bar-name, .bar-note { min-height: 0; padding-top: 4px; }
