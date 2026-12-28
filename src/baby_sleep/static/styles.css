@@ -198,9 +198,12 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 /* "Asleep": between the text and the secondary grey (the reference's #bcb8c8). */
 .asleep .status-label { color: color-mix(in srgb, var(--text), var(--muted)); }
 /* Light, large numbers (84 px on a wide phone), smaller on narrow phones. Always one line: a
-   wrapped "ד׳" alone on a second line pushed the links under the tab bar (QA on #335). */
+   wrapped "ד׳" alone on a second line pushed the links under the tab bar (QA on #335).
+   At most 20% of the width it has (cqi): "120h 05m" is about 4.8 times the font size, so any
+   number of hours fits. At normal text size this cap is never reached (17vw is smaller); with
+   a large root font the 2.6rem floor grew past the screen's edge (#479). */
 .status-timer {
-  font-size: clamp(2.6rem, 17vw, 84px); font-weight: 300; line-height: 1.05; letter-spacing: -.02em;
+  font-size: min(clamp(2.6rem, 17vw, 84px), 20cqi); font-weight: 300; line-height: 1.05; letter-spacing: -.02em;
   font-variant-numeric: tabular-nums; margin: 0; white-space: nowrap;
 }
 /* Hebrew's units are longer ("120 ש׳ 05 ד׳" is about 5.9 times the font size, "120h 05m" 4.8),
@@ -252,21 +255,25 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
   .yesterday-line { grid-row: 6; }
 }
 
-/* The big button (#311): full width, 112 px, 28 px corners. Filled violet "Start sleep" while
+/* The big button (#311): full width, 112 px, 28 px corners. At least 112 px rather than
+   exactly: with large text a label on two lines ("התחלת שינה" in Hebrew) grows the button
+   instead of spilling out of it (#479); at normal size the label is one line, so it stays 112. */ Filled violet "Start sleep" while
    awake; outlined violet "Wake up" while asleep. */
 /* minmax(0, 1fr): the column is the screen's width, never the links' (with large text their
    one-line width pushed the button past the screen's edge, #356). */
 .big-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 0 8px; }
 .big-btn {
-  width: 100%; height: 112px; border-radius: 28px; border: 2px solid var(--accent);
-  display: flex; align-items: center; justify-content: center; gap: 14px;
+  width: 100%; min-height: 112px; padding: 8px 16px; border-radius: 28px; border: 2px solid var(--accent);
+  display: flex; align-items: center; justify-content: center; gap: 14px; text-align: center;
   background: var(--accent); color: var(--on-accent);
   transition: transform .12s ease; touch-action: manipulation;
 }
 .big-btn:active { transform: scale(.98); }
 .big-btn[disabled] { opacity: .6; }
 .big-btn.sleeping { background: transparent; color: var(--accent); }
-.big-text { font-size: 1.6rem; font-weight: 500; }
+/* min-width 0 and overflow-wrap: a one-word label wider than the button ("התעורר/ה" at 240 px
+   with a 150% root font) breaks inside the button instead of running out of it (#479). */
+.big-text { font-size: 1.6rem; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .big-icon { display: inline-flex; line-height: 0; }
 /* The two links under it: one at each end of the line. When both don't fit on one line (large
    text, #356), the second goes on its own line under the first; at normal size they always fit
@@ -320,9 +327,12 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 
 .bottom-actions { display: flex; gap: 12px; justify-content: center; padding-bottom: 8px; }
 
-/* invite nudge on the main screen */
+/* The cards on Today: the invite card (text, Invite, ✕) and the not-saved taps (text, ✕).
+   They may wrap (#479): with large text the invite card's one row was wider than the screen
+   and pushed ✕ past its edge. A size container, so the invite card can rearrange itself by
+   the width it has (below). */
 .nudge {
-  display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; container: nudge / inline-size; background: var(--surface); border: 1px solid var(--line);
   border-radius: 14px; padding: 10px 8px 10px 14px; margin: 0 auto 12px; width: 100%; max-width: 420px;
 }
 .nudge-text { flex: 1; display: grid; font-size: .85rem; color: var(--muted); }
@@ -331,6 +341,15 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 /* The cards' and the install bar's ✕ (#320): the sheets' thin cross, 20 px, in a 44 x 44 px target. */
 .nudge-close { flex: none; display: inline-flex; align-items: center; justify-content: center;
   min-width: 44px; min-height: 44px; padding: 0; background: none; border: 0; color: var(--muted); }
+/* Large text (#479): when the invite card is narrower than 13 times its font (a 240 px wide
+   screen with a larger root font, or a 200% root font; a 240 px screen at normal size is 14),
+   the text and ✕ share the first line and Invite goes on its own line under them, at the end:
+   ✕ always stays in the screen, and the text keeps a readable width. */
+@container nudge (width < 13em) {
+  #invite-card > .nudge-text { flex-basis: calc(100% - 54px); }
+  #invite-card-close { order: 1; }
+  #invite-card-btn { order: 2; margin-inline-start: auto; }
+}
 /* not-saved taps (#231): the card's own list, aligned with its title, start-to-start in Hebrew */
 .dropped-taps { align-items: flex-start; }
 .dropped-list { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; }

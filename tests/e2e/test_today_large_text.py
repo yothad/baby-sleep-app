@@ -10,8 +10,15 @@ found the bug:
 - ``font150``: 360 px wide with ``html { font-size: 150% }``, what the rem-based text does
   with a larger default font size.
 
+- ``font200`` / ``font200w320``: a 200% root font on a 360 px and a 320 px phone (#479);
+- ``w240font150``: both at once, 240 px wide with a 150% root font (#479; probably rare).
+
 ``normal320`` runs the same checks at the normal size on the narrowest phone, so the rules
 hold at every size (the normal layout itself is pinned by test_today.py and test_tabs.py).
+
+The status timer (#479) is checked with "12h 05m" (a long, two-digit-hours duration), fully
+inside the screen and on one line; the big button's label inside the button; and the parent's
+invite card's Invite and ✕ inside the screen, with ✕ closing the card.
 
 The day bars' rule (spec, 24 Dec): no two hour marks' boxes overlap (and the marks stay in
 the screen). Checked awake, asleep (the button says Wake up) and for a consultant, in English
@@ -24,7 +31,7 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import App, Family, days_ago_at
+from tests.e2e.harness import App, Family, days_ago_at, fmt_dur
 from tests.e2e.test_tabs import _check_tabs_fit
 
 # name: (viewport width, viewport height, root font size or None)
@@ -32,7 +39,12 @@ MODES = {
     "w240": (240, 520, None),
     "font150": (360, 780, "150%"),
     "normal320": (320, 640, None),
+    "font200": (360, 780, "200%"),
+    "font200w320": (320, 640, "200%"),
+    "w240font150": (240, 520, "150%"),
 }
+# The consultant's Today keeps the modes of #356; the #479 ones are for the parent's Today.
+CONSULTANT_MODES = ["w240", "font150", "normal320"]
 
 # The hour marks above the bars: each one's left and right edge, in the order they're drawn.
 TICK_BOXES_JS = """() => [...document.querySelectorAll("#bar-ticks span")].map((s) => {
@@ -42,6 +54,30 @@ TICK_BOXES_JS = """() => [...document.querySelectorAll("#bar-ticks span")].map((
 CUT_BAR_LABELS_JS = """() => [...document.querySelectorAll(".bar-name, .bar-note")]
   .filter((e) => e.checkVisibility() && e.scrollWidth > e.clientWidth + 0.5)
   .map((e) => e.textContent)"""
+
+
+# The status timer showing ``text`` (set here and measured in the same step, so the app's
+# once-a-minute tick can't change it in between): the text's own box (a Range: the element
+# itself is as wide as its column, whatever its text) and its font size.
+TIMER_BOX_JS = """(text) => {
+  const el = document.getElementById("status-timer");
+  el.textContent = text;
+  const range = document.createRange(); range.selectNodeContents(el);
+  const r = range.getBoundingClientRect();
+  return {left: r.left, right: r.right, height: r.height,
+          font: parseFloat(getComputedStyle(el).fontSize)};
+}"""
+
+
+def _inside(box: dict[str, float] | None, outer: dict[str, float]) -> bool:
+    """Whether ``box`` (a Playwright bounding box) lies fully inside ``outer``, to half a pixel."""
+    return bool(
+        box
+        and box["x"] >= outer["x"] - 0.5
+        and box["y"] >= outer["y"] - 0.5
+        and box["x"] + box["width"] <= outer["x"] + outer["width"] + 0.5
+        and box["y"] + box["height"] <= outer["y"] + outer["height"] + 0.5
+    )
 
 
 def _open(app: App, family: Family, mode: str, lang: str, who: str = "parent") -> Page:
@@ -81,6 +117,25 @@ def _check_today_fits(page: Page, where: str) -> None:
     _check_tabs_fit(page, where)
 
 
+def _check_parent_today_fits(page: Page, where: str, lang: str) -> None:
+    """``_check_today_fits``, and what only a parent has: the timer with a long duration fully
+    inside the screen on one line, the big button's label inside the button, and the invite
+    card's Invite and ✕ inside the screen (#479)."""
+    _check_today_fits(page, where)
+    width = page.evaluate("document.documentElement.clientWidth")
+    timer = page.evaluate(TIMER_BOX_JS, fmt_dur(12 * 60 + 5, lang))
+    assert timer["left"] >= -0.5 and timer["right"] <= width + 0.5, (where, "timer", timer)
+    assert timer["height"] < 1.6 * timer["font"], (where, "timer on one line", timer)
+    assert page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    ), (where, "with the long timer")
+    button = page.locator("#big-btn").bounding_box()
+    assert button and _inside(page.locator("#big-text").bounding_box(), button), (where, "label")
+    screen = {"x": 0, "y": -1e6, "width": width, "height": 2e6}  # sideways only
+    for sel in ("#invite-card-btn", "#invite-card-close"):
+        assert _inside(page.locator(sel).bounding_box(), screen), (where, sel)
+
+
 def _family(app: App) -> Family:
     """A family with yesterday's naps and night on the bars, and no question over Today."""
     family = app.new_family("Large Text Baby")
@@ -98,16 +153,21 @@ def test_parent_today_fits_with_large_text(app: App, mode: str, lang: str) -> No
     up", "Woke up earlier", "Fix start time") with the running sleep on Today's bar."""
     page = _open(app, _family(app), mode, lang)
     expect(page.locator("#earlier-btn")).not_to_have_class(re.compile(r"\bpending\b"))
-    _check_today_fits(page, f"awake {mode} {lang}")
+    expect(page.locator("#invite-card")).to_be_visible()  # a parent alone: a free seat
+    expect(page.locator("#invite-card")).not_to_have_class(re.compile(r"\bpending\b"))
+    _check_parent_today_fits(page, f"awake {mode} {lang}", lang)
     page.click("#big-btn")
     expect(page.locator("#big-btn")).to_have_class(re.compile(r"\bsleeping\b"))
     expect(page.locator("#fix-start-btn")).to_be_visible()
     expect(page.locator("#bar-today .bar-seg.running")).to_have_count(1)
-    _check_today_fits(page, f"asleep {mode} {lang}")
+    _check_parent_today_fits(page, f"asleep {mode} {lang}", lang)
+    # The invite card's ✕ is reachable, and closes it.
+    page.click("#invite-card-close")
+    expect(page.locator("#invite-card")).to_be_hidden()
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])
-@pytest.mark.parametrize("mode", list(MODES))
+@pytest.mark.parametrize("mode", CONSULTANT_MODES)
 def test_consultant_today_fits_with_large_text(app: App, mode: str, lang: str) -> None:
     """A consultant's Today: no big button, the day bars and the tabs only."""
     page = _open(app, _family(app), mode, lang, who="consultant")
