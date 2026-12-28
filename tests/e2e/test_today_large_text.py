@@ -198,3 +198,21 @@ def test_consultant_today_fits_with_large_text(app: App, mode: str, lang: str) -
     page = _open(app, _family(app), mode, lang, who="consultant")
     expect(page.locator("#big-btn")).to_be_hidden()
     _check_today_fits(page, f"consultant {mode} {lang}")
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("mode", list(MODES))
+def test_bar_names_whole_with_a_wide_font_and_long_notes(app: App, mode: str, lang: str) -> None:
+    """The day bars' names stay whole with a wider font than this machine's (the CI runner
+    falls back to a wider sans-serif) and the longest note of a busy day (#536's CI run cut
+    "Yesterday" at 240 px with a 150% root font): a long note wraps instead."""
+    page = _open(app, _family(app), mode, lang, who="consultant")
+    page.add_style_tag(content='body { font-family: "DejaVu Sans", sans-serif; }')
+    page.evaluate(
+        """() => document.querySelectorAll('.bar-note').forEach(
+             (e) => { e.textContent = '4 naps 2h 45m'; })"""
+    )
+    assert page.evaluate(CUT_BAR_LABELS_JS) == [], f"{mode} {lang}"
+    assert page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    ), f"{mode} {lang}"
