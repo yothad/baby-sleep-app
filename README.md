@@ -73,10 +73,10 @@ GitHub: push ─▶ CI (tests) ─▶ deploy ─────┘   Yotam's PC ◀
 - **Sign-in by Supabase Auth:** passwords, email confirmation, password resets and login rate limits are handled by Supabase. The backend verifies every request's Supabase token (signature, expiry, audience, issuer).
 - **Invites:** single-use links, stored only as hashes, expiring after 14 days. Each user can send 10 per hour.
 - **CI** (`.github/workflows/ci.yml`) runs on pull requests once they are marked ready (not on drafts, and not on docs-only changes; [DEVELOPMENT.md §4 "When the tests run"](docs/DEVELOPMENT.md#when-the-tests-run)):
-  - lint, type-check, and the tests on Postgres (plus SQLite on a push to `main`);
+  - the service worker cache check, lint, type-check, and the tests on Postgres (plus SQLite on a push to `main`), and the browser (e2e) tests;
   - checks that migrations run up and down and match the models;
   - checks that `requirements.txt` matches `uv.lock`.
-  A push to `dev` runs the smoke tests only; a push to `main` runs everything. The Docker image is built by `.github/workflows/docker.yml` (pushes to `main`, and PRs that change the Dockerfile or the lock files). Render deploys only after CI passes.
+  A push to `dev` runs the smoke tests only; a push to `main` runs everything. The Docker image is built by `.github/workflows/docker.yml` (pushes to `main`, and PRs that change the files the image is built from, listed in that workflow). Render deploys only after CI passes.
 - **Backups:** a `pg_dump` of production run by hand on Yotam's PC **before every release, from January 2027** (`docs/SETUP.md` §4); encrypted with `gpg` and kept on his PC (newest 5); the release PR reminds him. Supabase's free plan has no backups of its own, and there is no automatic backup: this repo is public, and anyone can download a public repo's Actions artifacts.
 - **`ENVIRONMENT=prod`:** hides `/docs`, adds HSTS (the other security headers are sent everywhere), and refuses to start with SQLite, missing Supabase settings, or an `APP_BASE_URL` that isn't `https://`.
 - **`/api/health`:** checks the database too. Point an uptime monitor at it. That also keeps Supabase from pausing the project.

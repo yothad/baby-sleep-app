@@ -79,7 +79,7 @@ Message body (Source / HTML):
 - **Authentication → Rate Limits → Rate limit for sending emails**: invitations now count towards the **same project-wide hourly limit** as sign-up confirmations and password resets. When it's reached, sign-ups, password resets *and* invitations all stop until the hour passes (invitations then show the copy link). With custom SMTP (the app Gmail) you can raise it there; keep it below Gmail's own daily sending limit. A low number like 30 an hour is plenty for now.
 
 ### 4. Try it (on staging first)
-1. On the staging app: **More → Family and consultant → Invite → Partner** → an email address of yours that has **no** staging login yet.
+1. On the staging app: **More → Family and consultant → Invite someone → Partner → Send invitation** → an email address of yours that has **no** staging login yet.
 2. You should see **"Invitation sent to …"**, and get an email titled "*Your name* invited you to *baby*'s sleep log" (check spam the first time).
 3. Open it on the phone and tap **Accept invitation**: the app asks you to **Choose a password** and your name, then shows **Join *baby*'s sleep log** → **Accept**.
 4. Invite an address that **already has** a staging login: the app also says **"Invitation sent to …"**, and that address gets "Your sign-in link for Baby Sleep Log". Tapping **Sign in** opens the invitation.

@@ -15,14 +15,14 @@ The label `do-first` on an issue does the same without a PR: Yotam sets it with 
 Exit criteria: [ROADMAP.md](product/ROADMAP.md). Yotam's setup steps and exit checks: #270 (picked by the agents like any P1 chore; the steps only Yotam can do are listed for him in the PR and the cycle report).
 
 - **P1:** #270 Yotam's setup steps and exit checks
-- **P2, features:** #19 change a baby's timezone · #425 active families and sleeps per family ([PRD 0004](prd/0004-376-project-dashboards.md))
-- **P3:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #163 clock-skew allowance / error codes
-- **To triage:** #269 privacy research · #272 blank comment · #273 export "Logged by" · #274 seat recheck · #242 · #243 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md)) · #286 tap targets under 44 px (no milestone yet)
+- **P2, features:** #19 change a baby's timezone · #425 active families, sleeps per family and families still logging after two weeks (took over #426; [PRD 0004](prd/0004-376-project-dashboards.md))
+- **P3:** #163 clock-skew allowance / error codes
+- **To triage:** #272 blank comment · #273 export "Logged by" · #274 seat recheck · #242 · #243 · #277 every baby endpoint checks access · #279–#282 account deletion slices 1–4 (#39, [PRD 0001](prd/0001-39-account-deletion.md)) · #286 tap targets under 44 px
 
 ### Later milestones (not worked on until the one before is closed)
 - **Milestone 2, chatbot (Track B, Yotam):** #276 emergency reply for harmless questions (S2, to triage) · #149 chat: a waiting question asked twice · #215 validate the typical ranges for age
 - **Milestone 3, prediction and reminders (Yotam):** #493 the next sleep and its reminder ([PRD 0005](prd/0005-493-next-sleep.md)): #498–#504 · #37 analysis: "stable" thresholds from real data (when there's enough data)
-- **Milestone 4, Google Play, free:** #283 account deletion web link (slice 5) · #41 own domain ([decision 0013](decisions/0013-own-domain.md))
+- **Milestone 4, Google Play, free:** #39 account deletion (the parent issue; built as #279–#283) · #40 privacy policy (after #269) · #269 privacy research · #283 account deletion web link (slice 5) · #41 own domain ([decision 0013](decisions/0013-own-domain.md))
 - **Milestone 5, sleep plans** and **Milestone 6, charging money:** no issues yet
 - **Milestone 7, consultant:** #8 consultant undoes "End access now" (S1; fix chosen in [decision 0014](decisions/0014-parent-end-access-is-final.md)) · #15 consultants invite only the first parent ([decision 0012](decisions/0012-consultants-invite-first-parent-only.md)) · #22 reminder before access ends · #35 consultant overview · #27 automatic weekly email · #225 consultant's log edges · #256 previous family's card · #262 unread comments per family · #275 consultant can't cancel an invitation
 
