@@ -2248,7 +2248,10 @@ async function answerReview(answer, wokeAt = null) {
   catch (e) {
     if (e.code === REVIEW_TOO_OLD) answer = "tooOld";
     else if (e.message === ALREADY_ANSWERED) answer = "answered";
-    else { showSheetError("when-error", e.message); return; }
+    // Any other refusal in the app's words when it has them ("already asleep": the other
+    // parent tapped SLEEP meanwhile; a coded refusal of the wake-up time), as on the rest of
+    // this sheet (#253, #527); else the server's text, as before.
+    else { showSheetError("when-error", startStopRefusalText(e)); return; }
   } finally { when.busy = false; }
   $("when-dialog").close();
   toast(t({ right: "prompt.review.kept", woke_at: "when.endUpdated", still_asleep: "sleep.reopened", answered: "prompt.answered", tooOld: "prompt.tooOld" }[answer]));
@@ -3863,8 +3866,8 @@ function sleepRefusalText(e) {
   return [...new Set(keys)].map((k) => t(k)).join(" "); // a start and an end refused alike: once
 }
 
-/** What the big button's toast and the "Earlier…" sheet say when the server refused a start, a
- *  stop or an edit (#253): the Add / Edit sheet's words for a refusal code (sleepRefusalText),
+/** What the big button's toast and the "Earlier…" sheet (also "Was this right?", #527) say
+ *  when the server refused a start, a stop or an edit (#253): the Add / Edit sheet's words for a refusal code (sleepRefusalText),
  *  the app's words for "already sleeping" / "not sleeping" (TAP_REFUSAL_KEYS), else the
  *  error's message as before (another refusal, no connection, a 5xx). Only the text shown
  *  changes: e.message stays the server's, which the retry, "did my tap land?" and the offline

@@ -28,7 +28,7 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route
+from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route, expect
 
 from tests.conftest import make_token
 
@@ -137,6 +137,35 @@ FITS_JS = """(el) => {
     cut: el.scrollWidth > el.clientWidth + 1,
   };
 }"""
+
+
+# True once the message is the topmost element at its own centre (not under the Save row, not
+# scrolled out of the sheet), lies wholly above the Save row, and Save is still topmost at its
+# own centre (on screen too). Polled: the sheet scrolls to the message smoothly. Its argument
+# names the sheet: [the error line's id, the form's id].
+ON_SCREEN_JS = """([errorId, formId]) => {
+  const topmost = (el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!hit && el.contains(hit);
+  };
+  const err = document.getElementById(errorId);
+  const row = document.querySelector(`#${formId} .sheet-actions`);
+  const save = document.querySelector(`#${formId} button[type=submit]`);
+  return err.textContent !== "" && topmost(err) && topmost(save)
+    && err.getBoundingClientRect().bottom <= row.getBoundingClientRect().top;
+}"""
+
+
+def assert_message_on_screen(
+    page: Page, error_id: str = "manual-error", form_id: str = "manual-form"
+) -> None:
+    """The refusal (or question) is readable without scrolling, and Save is still there.
+    Defaults to the Add / Edit sheet; ``error_id`` and ``form_id`` name another sheet
+    (``"when-error", "when-form"`` for "Earlier…" and "Was this right?"). Shared by
+    ``test_sheet_error_visible.py`` (#411, #463) and ``test_review_prompt.py`` (#527)."""
+    expect(page.locator(f"#{error_id}")).not_to_be_empty()
+    page.wait_for_function(ON_SCREEN_JS, arg=[error_id, form_id], timeout=3000)
 
 
 def assert_fits(page: Page, target: str | Locator, where: str) -> None:
