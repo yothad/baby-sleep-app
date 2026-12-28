@@ -2,6 +2,21 @@
 
 The release agent collects the reviewer's and QA's suggestions that weren't applied when it tidies `dev` before a release (`.claude/agents/release.md`, Phase 1). Each release PR lists them under "Not applied"; this file keeps them so they can be looked at again later. Newest release first. `#n` at the start of a line is the PR the suggestion came from; `→ #n` is the issue that tracks it now.
 
+## v0.7.0 (release PR #RELEASE, 28 Dec 2026)
+
+### Tracked in an issue
+- #541 two invite refusals in one toast read ".;", and the toast closes too fast → #548
+- #539 QA: Hebrew "התחלת שינה" breaks inside a word at 240 px + 150% → #549
+- #523, #524 negative checks that wait (`to_be_hidden()` on a toast, fixed `wait_for_timeout`) → #544
+
+### Left as they are
+- #523 the fixed 1 s wait in the lost-connection test: it checks that nothing happens; the reviewer called it acceptable
+- #535 rewrap one long comment line in `app.js`: many lines there are over 100 characters; not worth a change of its own
+- #539 a shared `assert_fits` helper for the large-text tests; the invite card's focus order (✕ shown first, still second for the keyboard): both "fine to leave" in the review
+- #541 the Add-family toast's `family.err.ownEmail` second sentence points at a form already closed: "fine as it is"
+- #520 the dashboard texts could say the main session's tokens aren't in "tokens per task": a wording choice for Yotam
+- Branch names with `claude/` / `agent/` (#524, #526, #535, #539, #541): a rules question, in the retrospective PR #545
+
 ## v0.2.0 (release PR #136, 7 Dec 2026)
 
 ### Tracked in an issue

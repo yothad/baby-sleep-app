@@ -4,6 +4,23 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
+## 0.7.0 — 28 Dec 2026 (#RELEASE)
+
+**Fixes**
+- Invitations: the refusals (your own email, already in the family, a full seat, too many invitations) are shown in the app's language, under the invite form and in "Add a family"'s toast (#541)
+- Today with a 200% font, or 150% on a 240 px wide screen: the timer, the big button and the invite card stay inside the screen, in English and Hebrew (#539)
+- "Was this right?": a refused answer is shown in the app's words, e.g. "Not saved: the baby is already asleep" (#535)
+- The "Earlier…" sheet: a refusal is scrolled into view on a short screen (#526), and after a refused start or stop Today behind it shows what the server has (#523)
+- Comments: a late answer meant for another sleep's or baby's sheet is dropped (#524)
+
+**Chatbot**
+- One gate for every LLM call: the names the app knows (the family's babies, parents, consultants), also slightly misspelled, become placeholders and are put back in the answer; exact dates become "about 2 weeks ago"; a daily leak check runs on staging (#528)
+- A name typed in the other alphabet ("Noa" for "נועה") is recognised too (#530)
+
+**Behind the scenes:** tasks per agent and tokens per task on the Agent tokens dashboard (#520), and log pages read more robustly (#529); docs drift fixed (#542).
+
+**Database:** unchanged. **Dependencies:** unchanged.
+
 ## 0.6.0 — 26 Dec 2026 (#471)
 
 0.5.0 was never released: its release PR (#471) grew into 0.6.0, so this section holds both. Changes added after 0.5.0 are marked "since 0.5.0".
