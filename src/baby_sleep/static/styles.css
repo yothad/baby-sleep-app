@@ -200,8 +200,9 @@ html[dir="rtl"] .topbar-baby, html[dir="rtl"] .more-label { text-align: right; }
 /* Light, large numbers (84 px on a wide phone), smaller on narrow phones. Always one line: a
    wrapped "ד׳" alone on a second line pushed the links under the tab bar (QA on #335).
    At most 20% of the width it has (cqi): "120h 05m" is about 4.8 times the font size, so any
-   number of hours fits. At normal text size this cap is never reached (17vw is smaller); with
-   a large root font the 2.6rem floor grew past the screen's edge (#479). */
+   number of hours fits. At normal text size from 320 px up this cap is never reached (17vw is
+   smaller); it is reached on narrower screens (240 px: 38.4 px instead of 41.6), and with a
+   large root font, where the 2.6rem floor grew past the screen's edge (#479). */
 .status-timer {
   font-size: min(clamp(2.6rem, 17vw, 84px), 20cqi); font-weight: 300; line-height: 1.05; letter-spacing: -.02em;
   font-variant-numeric: tabular-nums; margin: 0; white-space: nowrap;
@@ -344,10 +345,12 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 /* The cards' and the install bar's ✕ (#320): the sheets' thin cross, 20 px, in a 44 x 44 px target. */
 .nudge-close { flex: none; display: inline-flex; align-items: center; justify-content: center;
   min-width: 44px; min-height: 44px; padding: 0; background: none; border: 0; color: var(--muted); }
-/* Large text (#479): when the invite card is narrower than 13 times its font (a 240 px wide
-   screen with a larger root font, or a 200% root font; a 240 px screen at normal size is 14),
-   the text and ✕ share the first line and Invite goes on its own line under them, at the end:
-   ✕ always stays in the screen, and the text keeps a readable width. */
+/* Large text (#479): when the invite card's inside width (its content box, without its
+   border and padding) is under 13 times its font, the text and ✕ share the first line and
+   Invite goes on its own line under them, at the end: ✕ always stays in the screen, and the
+   text keeps a readable width. That is any large text: the phone's 150% (240 px wide: 11.5em;
+   or a 150% root font at 360 px: 12.7em), a 200% root font (8-10em), both at once (7.7em);
+   never normal text size from 280 px up (280 px: 14em; 320 px: 16.5em). */
 @container nudge (width < 13em) {
   #invite-card > .nudge-text { flex-basis: calc(100% - 54px); }
   #invite-card-close { order: 1; }

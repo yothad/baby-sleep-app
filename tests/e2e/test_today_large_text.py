@@ -43,8 +43,6 @@ MODES = {
     "font200w320": (320, 640, "200%"),
     "w240font150": (240, 520, "150%"),
 }
-# The consultant's Today keeps the modes of #356; the #479 ones are for the parent's Today.
-CONSULTANT_MODES = ["w240", "font150", "normal320"]
 
 # The hour marks above the bars: each one's left and right edge, in the order they're drawn.
 TICK_BOXES_JS = """() => [...document.querySelectorAll("#bar-ticks span")].map((s) => {
@@ -172,6 +170,14 @@ def test_parent_today_fits_with_large_text(app: App, mode: str, lang: str) -> No
     expect(page.locator("#invite-card")).to_be_visible()  # a parent alone: a free seat
     expect(page.locator("#invite-card")).not_to_have_class(re.compile(r"\bpending\b"))
     _check_parent_today_fits(page, f"awake {mode} {lang}", lang)
+    if mode == "normal320":
+        # At normal text size the invite card keeps its one row: Invite and ✕ side by side,
+        # centred on the same line (with large text Invite moves under ✕, #479).
+        invite = page.locator("#invite-card-btn").bounding_box()
+        close = page.locator("#invite-card-close").bounding_box()
+        assert invite and close
+        middle = [box["y"] + box["height"] / 2 for box in (invite, close)]
+        assert middle[0] == pytest.approx(middle[1], abs=1), (invite, close)
     # "Start sleep" / "התחלת שינה" breaks only between its words (QA on #539); a one-word
     # label wider than the button ("התעורר/ה") may break inside it.
     assert page.evaluate(SPLIT_LABEL_WORDS_JS) == [], f"awake {mode} {lang}"
@@ -186,7 +192,7 @@ def test_parent_today_fits_with_large_text(app: App, mode: str, lang: str) -> No
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])
-@pytest.mark.parametrize("mode", CONSULTANT_MODES)
+@pytest.mark.parametrize("mode", list(MODES))
 def test_consultant_today_fits_with_large_text(app: App, mode: str, lang: str) -> None:
     """A consultant's Today: no big button, the day bars and the tabs only."""
     page = _open(app, _family(app), mode, lang, who="consultant")
