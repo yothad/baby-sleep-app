@@ -7,9 +7,10 @@ The release agent collects the reviewer's and QA's suggestions that weren't appl
 ### Tracked in an issue
 - #541 two invite refusals in one toast read ".;", and the toast closes too fast → #548
 - #539 QA: Hebrew "התחלת שינה" breaks inside a word at 240 px + 150% → #549
-- #523, #524 negative checks that wait (`to_be_hidden()` on a toast, fixed `wait_for_timeout`) → #544
+- #523 "no toast" checks that wait (`to_be_hidden()` on a toast) → #544
 
 ### Left as they are
+- #524 the fixed `wait_for_timeout(1000)` before the late-answer checks in `tests/e2e/test_late_comments.py`: matches QA's test and other files, "fine as it is" in the review; the rule is proposed in #545
 - #523 the fixed 1 s wait in the lost-connection test: it checks that nothing happens; the reviewer called it acceptable
 - #535 rewrap one long comment line in `app.js`: many lines there are over 100 characters; not worth a change of its own
 - #539 a shared `assert_fits` helper for the large-text tests; the invite card's focus order (✕ shown first, still second for the keyboard): both "fine to leave" in the review
