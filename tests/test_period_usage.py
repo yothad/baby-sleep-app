@@ -783,7 +783,7 @@ def machine(tmp_path: Path) -> Callable[..., tuple[int, Path]]:
         (tmp_path / "prev.json").write_text(previous, encoding="utf-8")
         code = pu.main(
             ["--previous", str(tmp_path / "prev.json"), "--projects-dir",
-             str(tmp_path / "projects"), *extra],
+             str(tmp_path / "projects"), "--results-dir", str(tmp_path / "results"), *extra],
             now=now,
         )  # fmt: skip
         return code, tmp_path
@@ -794,8 +794,106 @@ def machine(tmp_path: Path) -> Callable[..., tuple[int, Path]]:
 Machine = Callable[..., tuple[int, Path]]
 
 
-def left(root: Path) -> list[str]:
-    return sorted(f.name for f in (root / "projects").rglob("*") if f.is_file())
+def left(root: Path, folder: str = "projects") -> list[str]:
+    return sorted(f.name for f in (root / folder).rglob("*") if f.is_file())
+
+
+def save_as_nightly(root: Path, log: FakeLog, **pages: int) -> Path:
+    """The log's pages as Claude Code saves them in the nightly thread: in another folder,
+    with eight more signs in the name, and each on one line."""
+    folder = root / "results" / SID
+    folder.mkdir(parents=True, exist_ok=True)
+    for n, text in enumerate(log.pages(**pages)):
+        body = text.splitlines()[2].strip()
+        name = f"{PAGE_FILE}abcdefghijkl-{log.session[:4]}{n:04x}.txt"
+        (folder / name).write_text(body, encoding="utf-8")
+    return folder
+
+
+def test_pages_saved_in_the_nightly_threads_folder_are_read_and_deleted(
+    machine: Machine, tmp_path: Path
+) -> None:
+    """Alone, and together with pages in the usual folder."""
+    out = tmp_path / "out"
+    args, logs = ("--out", str(out)), (nightly_thread(), day_session())
+    for saved in (logs, logs[:1]):
+        for log in saved:
+            save_as_nightly(tmp_path, log)
+        code, _ = machine(*args, logs=logs[len(saved) :], listed=logs)
+        assert code == 0 and left(tmp_path) == left(tmp_path, "results") == []
+        assert saved_record(out)["total"]["total"] == 14_215
+        assert saved_record(out)["sessions_missing"] == 0
+
+
+@pytest.mark.parametrize("extra", [("--clean",), ("--read-from",), ("--out",)])
+def test_only_these_tools_files_go_from_the_nightly_threads_folder(
+    machine: Machine, tmp_path: Path, extra: tuple[str, ...]
+) -> None:
+    folder = save_as_nightly(tmp_path, nightly_thread())
+    page = nightly_thread().pages()[0]
+    listed = '{"ccr":{"data":[{"id":"session_01","title":"another project"}]}}'
+    ours = {
+        "mcp-claude-code-remote-list_sessions-abcdefghijkl-0123abcd.txt": listed,
+        "toolu_01abc.txt": listed,
+    }
+    others = {
+        "mcp-github-get_issue-abcdefghijkl-0123abcd.txt": page,
+        "b1x2y3z4w.txt": page,
+        "toolu_02abc.txt": f"A comment: {page}",
+    }
+    for name, text in (ours | others).items():
+        (folder / name).write_text(text, encoding="utf-8")
+    loose = folder.parent / f"{PAGE_FILE}abcdefghijkl-0123abcd.txt"  # not in a session's folder
+    loose.write_text(page, encoding="utf-8")
+    if extra == ("--out",):
+        extra = (*extra, str(tmp_path / "out"))
+    machine(*extra, listed=(nightly_thread(),))
+    assert left(tmp_path, "results") == sorted([*others, loose.name])
+
+
+@pytest.mark.parametrize("link", ["file", "folder", "root"])
+def test_a_link_in_the_nightly_threads_folder_is_not_followed(
+    machine: Machine, tmp_path: Path, link: str
+) -> None:
+    real = save_as_nightly(tmp_path, nightly_thread()).parent.rename(tmp_path / "elsewhere")
+    root = tmp_path / "results"
+    if link == "root":
+        root.symlink_to(real)
+    elif link == "folder":
+        root.mkdir()
+        (root / SID).symlink_to(real / SID)
+    else:
+        (root / SID).mkdir(parents=True)
+        for file in (real / SID).iterdir():
+            (root / SID / file.name).symlink_to(file)
+    before = left(tmp_path, "elsewhere")
+    assert machine("--out", str(tmp_path / "out"), listed=(nightly_thread(),))[0] == 1
+    machine("--clean")
+    assert left(tmp_path, "elsewhere") == before
+
+
+def test_pages_that_are_nowhere_on_disk_are_said_to_be(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reading further back can't help then. A session by day is only missing."""
+    args = ("--out", str(tmp_path / "out"))
+    where = f"was found in {tmp_path / 'projects'} or {tmp_path / 'results'}.\n"
+    both = (nightly_thread(), day_session())
+    for logs in ((), both[1:]):
+        assert machine(*args, logs=logs, listed=both)[0] == 1
+        said = capsys.readouterr().out
+        assert said == f"not measured: no saved page of the nightly thread {where}"
+    assert machine(*args, logs=both[:1], listed=both)[0] == 0
+    said = capsys.readouterr().out
+    assert said.startswith(pu.MARKER[:5]) and said.endswith(
+        f"no saved page of 1 session(s) {where}"
+    )
+    assert saved_record(tmp_path / "out")["sessions_missing"] == 1
+    folder = save_as_nightly(tmp_path, nightly_thread())
+    for file in folder.iterdir():
+        file.write_text("cut off", encoding="utf-8")
+    assert machine(*args, listed=both[:1])[0] == 1
+    assert "no saved page that can be read of the nightly thread" in capsys.readouterr().out
 
 
 def test_the_comment_is_written_and_the_saved_pages_are_deleted(
