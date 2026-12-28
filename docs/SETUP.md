@@ -79,7 +79,7 @@ Message body (Source / HTML):
 - **Authentication → Rate Limits → Rate limit for sending emails**: invitations now count towards the **same project-wide hourly limit** as sign-up confirmations and password resets. When it's reached, sign-ups, password resets *and* invitations all stop until the hour passes (invitations then show the copy link). With custom SMTP (the app Gmail) you can raise it there; keep it below Gmail's own daily sending limit. A low number like 30 an hour is plenty for now.
 
 ### 4. Try it (on staging first)
-1. On the staging app: **👪 Family → Invite → Partner** → an email address of yours that has **no** staging login yet.
+1. On the staging app: **More → Family and consultant → Invite someone → Partner → Send invitation** → an email address of yours that has **no** staging login yet.
 2. You should see **"Invitation sent to …"**, and get an email titled "*Your name* invited you to *baby*'s sleep log" (check spam the first time).
 3. Open it on the phone and tap **Accept invitation**: the app asks you to **Choose a password** and your name, then shows **Join *baby*'s sleep log** → **Accept**.
 4. Invite an address that **already has** a staging login: the app also says **"Invitation sent to …"**, and that address gets "Your sign-in link for Baby Sleep Log". Tapping **Sign in** opens the invitation.
@@ -458,7 +458,7 @@ git switch main && git pull && uv sync && (
 - `--baby-id <id>` (added to the `recompute-stats` line) rebuilds one baby only (ids from `uv run baby-sleep list`).
 
 ### People
-Most of this happens in the app. **View log → 👪 Family** is where parents:
+Most of this happens in the app. **More → Family and consultant** is where parents:
 - invite a partner or consultant;
 - change or end the consultant's access;
 - remove the consultant.
@@ -532,7 +532,7 @@ Every task (GitHub issue) in one table: name, type, milestone, priority, "This d
 **Triage from the table.** Giving a task a milestone and a priority is the triage: when a task has both after your choice, the page also removes its `needs-triage` label in the same change, so the agents may start it. A row that waits for triage says what is still missing ("choose a priority"); one that already has both shows **Mark as triaged**, one click that removes only that label. Choosing "— none —" never puts the label back. A task that someone else opened says "by <their name>" under its title: anyone can open an issue in a public repository, so look at it on GitHub before you triage it.
 
 **Start with this** (#385). A row that says "This dev cycle: Yes" has a "Start with this" switch. On, it puts the label `do-first` on the issue and the row says "Starts the next cycle"; off, it removes the label. Nothing else on the issue changes. An untriaged S1 bug ("Yes, S1: fixed immediately") has no switch: the agents fix it immediately anyway.
-- Several tasks may be marked: the next cycle builds them first, highest priority first, then goes on in its usual order. The agents take the label off when the task's PR is merged (or when they have to park the task). This counts for the agents only once the rules change of #385 is merged ([DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order)); before that the label does nothing.
+- Several tasks may be marked: the next cycle builds them first, highest priority first, then goes on in its usual order. The agents take the label off when the task's PR is merged (or when they have to park the task). The rule is in [DEVELOPMENT.md §4](DEVELOPMENT.md#what-gets-worked-on-in-order).
 - The marked rows are on top of the table, and the "This dev cycle" filter has "Yes, start with this". A marked task that is "No" (for example, moved to a later milestone) says the agents skip it and offers "Remove the mark".
 - The label `do-first` should be created on GitHub the first time you switch a task on (not confirmed). If GitHub refuses, the page says so: create the label once (Issues → Labels → New label, name `do-first`) and switch again.
 
