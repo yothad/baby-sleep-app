@@ -116,6 +116,7 @@ dev  ──●────────●───────●─────
 - **Track A (agents):** always with the issue number, e.g. `feat/42-stats-api`, `fix/57-invite-utc-time`.
 - **Track B (chatbot):** the module instead of an issue, e.g. `feat/chat-m05-embeddings`, `exp/chat-m06-rerank-try` (an experiment that may never merge).
 - From the latest `dev`; PRs go into `dev`; deleted after merge (in a cloud session agents can't delete branches, see "GitHub from a cloud session" below).
+- **A branch name a cloud session sets for itself** (`claude/…`, `agent/…`) is kept as it is: the squash commit takes the PR title, which follows the rules below. Reviewers don't flag it.
 
 | Type | For | Example |
 |---|---|---|
@@ -256,7 +257,7 @@ Accepted values are in Claude Code's [subagent documentation](https://code.claud
 
 Never anything labelled `needs-triage` (except an S1, item 2), `needs-decision` or `needs-spec`, and nothing outside the current milestone.
 
-**Bug, feature, chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)).** Three kinds of task: a **bug** (label `bug`), a **feature** (label `feature`), and a **chore**: everything else (docs, refactors, tests, CI, dependencies, analysis, usually titled `docs:`, `refactor:`, `test:`, `chore:`, `ci:`). Priority comes first: take the highest priority that has a buildable task. Inside that priority, rotate bug → feature → chore → bug…, starting with a bug, taking the top task of the kind whose turn it is; a kind with nothing left is skipped. Each cycle starts with a bug; when a priority runs out, the turn carries on in the next one. An S1 without a priority label is still built immediately. The release agent's tidy-up issues in the queue (now #129, #130, #152) are chores too: the chore turn may build them, and the release agent skips one that already has a PR ([decision 0018](decisions/0018-agent-rules-review-answers.md)).
+**Bug, feature, chore in turn ([decision 0017](decisions/0017-bug-feature-chore-in-turn.md)).** Three kinds of task: a **bug** (label `bug`), a **feature** (label `feature`), and a **chore**: everything else (docs, refactors, tests, CI, dependencies, analysis, usually titled `docs:`, `refactor:`, `test:`, `chore:`, `ci:`). Priority comes first: take the highest priority that has a buildable task. Inside that priority, rotate bug → feature → chore → bug…, starting with a bug, taking the top task of the kind whose turn it is; a kind with nothing left is skipped. Each cycle starts with a bug; when a priority runs out, the turn carries on in the next one. An S1 without a priority label is still built immediately. The release agent's tidy-up issues in the queue are chores too: the chore turn may build them, and the release agent skips one that already has a PR ([decision 0018](decisions/0018-agent-rules-review-answers.md)).
 
 **Chores that aren't code.** The spec agent sorts them out at the spec check (`.claude/commands/agent-cycle.md` step 5.2) and reports one of two outcomes for them (besides ready and parked):
 - **analysis:** the result is numbers or text, not a change to the app. The **analyst** agent (`.claude/agents/analyst.md`) runs it on synthetic or local data (never production; if it needs production data, spec parks it as a question instead) and writes **the full analysis**, not only a summary, in `docs/analysis/<YYYY-MM-DD>-<topic>.md`: the question, the data, the method, the tables and figures, the results, what they don't show, and how to rerun it (its script and figures next to it in `docs/analysis/<YYYY-MM-DD>-<topic>/`; no family data). It opens a draft PR (`Closes #<issue>`, labels `agent` and `ready-for-yotam`) that waits for Yotam to read and merge: the loop never merges it, and the cycle report links it. It counts as the chore's turn, not toward the 2-PR limit ([decision 0018](decisions/0018-agent-rules-review-answers.md)).
@@ -346,8 +347,10 @@ A separate **question issue** (label `needs-decision`, template `.github/ISSUE_T
 
 **No duplicated code.**
 - Before writing a helper, search for an existing one.
-- Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or `src/baby_sleep/utils/` for generic helpers (dates and timezones, formatting). Front-end helpers go in one shared JS module, not copied between screens. Test helpers too: `tests/helpers.py` (`static_text`, `run_node_test`) and `tests/js/helpers.cjs` (`topLevel`, `constLine`) for the node tests, and more: see the list at the top of each file.
+- Logic used in two or more places moves to one shared place: the matching service (`services/`), `sleepstats/` for sleep numbers, or a small module of its own for generic helpers (like `src/baby_sleep/timezones.py` for timezones). Front-end helpers go in one shared JS module, not copied between screens. Test helpers too: `tests/helpers.py` (`static_text`, `run_node_test`) and `tests/js/helpers.cjs` (`topLevel`, `constLine`) for the node tests, and more: see the list at the top of each file.
 - Tests share setup through `conftest.py` fixtures and factories, not copy-paste.
+
+**A check that something does *not* happen must be able to fail.** A toast hides by itself after 3.2 s, so `expect(page.locator("#toast")).to_be_hidden()` (which waits up to 5 s) passes even when a toast showed: check once (`is_hidden()`) or record whether it was ever shown (#544). Before checking that a late answer changed nothing, wait for that answer itself (`HeldRequests` in `tests/e2e/harness.py`, or `page.expect_response`), not a fixed `wait_for_timeout`.
 - Removing duplication in existing code is its own `refactor/` issue, not done on the side.
 
 **Classes, the Python way.** Use classes for things that have state, dependencies or a clear identity:
