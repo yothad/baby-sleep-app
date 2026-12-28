@@ -69,6 +69,22 @@ TIMER_BOX_JS = """(text) => {
 }"""
 
 
+# The words of the big button's label that are split over two lines (a word whose text
+# boxes are on more than one line), e.g. "התח" / "לת".
+SPLIT_LABEL_WORDS_JS = """() => {
+  const node = document.getElementById("big-text").firstChild;
+  const split = []; let at = 0;
+  for (const word of node.textContent.split(" ")) {
+    const range = document.createRange();
+    range.setStart(node, at); range.setEnd(node, at + word.length);
+    const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)));
+    if (tops.size > 1) split.push(word);
+    at += word.length + 1;
+  }
+  return split;
+}"""
+
+
 def _inside(box: dict[str, float] | None, outer: dict[str, float]) -> bool:
     """Whether ``box`` (a Playwright bounding box) lies fully inside ``outer``, to half a pixel."""
     return bool(
@@ -156,6 +172,9 @@ def test_parent_today_fits_with_large_text(app: App, mode: str, lang: str) -> No
     expect(page.locator("#invite-card")).to_be_visible()  # a parent alone: a free seat
     expect(page.locator("#invite-card")).not_to_have_class(re.compile(r"\bpending\b"))
     _check_parent_today_fits(page, f"awake {mode} {lang}", lang)
+    # "Start sleep" / "התחלת שינה" breaks only between its words (QA on #539); a one-word
+    # label wider than the button ("התעורר/ה") may break inside it.
+    assert page.evaluate(SPLIT_LABEL_WORDS_JS) == [], f"awake {mode} {lang}"
     page.click("#big-btn")
     expect(page.locator("#big-btn")).to_have_class(re.compile(r"\bsleeping\b"))
     expect(page.locator("#fix-start-btn")).to_be_visible()
