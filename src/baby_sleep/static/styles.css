@@ -257,8 +257,9 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 
 /* The big button (#311): full width, 112 px, 28 px corners. At least 112 px rather than
    exactly: with large text a label on two lines ("התחלת שינה" in Hebrew) grows the button
-   instead of spilling out of it (#479); at normal size the label is one line, so it stays 112. */ Filled violet "Start sleep" while
-   awake; outlined violet "Wake up" while asleep. */
+   instead of spilling out of it (#479); at normal size the label is one line, so it stays
+   112 (tests/e2e/test_today.py). Filled violet "Start sleep" while awake; outlined violet
+   "Wake up" while asleep. */
 /* minmax(0, 1fr): the column is the screen's width, never the links' (with large text their
    one-line width pushed the button past the screen's edge, #356). */
 .big-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 0 8px; }
