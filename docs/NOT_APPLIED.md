@@ -2,7 +2,7 @@
 
 The release agent collects the reviewer's and QA's suggestions that weren't applied when it tidies `dev` before a release (`.claude/agents/release.md`, Phase 1). Each release PR lists them under "Not applied"; this file keeps them so they can be looked at again later. Newest release first. `#n` at the start of a line is the PR the suggestion came from; `→ #n` is the issue that tracks it now.
 
-## v0.7.0 (release PR #RELEASE, 28 Dec 2026)
+## v0.7.0 (release PR #550, 28 Dec 2026)
 
 ### Tracked in an issue
 - #541 two invite refusals in one toast read ".;", and the toast closes too fast → #548

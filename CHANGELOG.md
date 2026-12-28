@@ -4,7 +4,7 @@ What changed in each release of the live app, newest first. The release agent ad
 
 Versions follow `MAJOR.MINOR.PATCH`: a release with features raises MINOR, a release with only fixes raises PATCH. The version is in `pyproject.toml` and `/api/health`.
 
-## 0.7.0 — 28 Dec 2026 (#RELEASE)
+## 0.7.0 — 28 Dec 2026 (#550)
 
 **Fixes**
 - Invitations: the refusals (your own email, already in the family, a full seat, too many invitations) are shown in the app's language, under the invite form and in "Add a family"'s toast (#541)
