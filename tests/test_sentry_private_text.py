@@ -1,10 +1,13 @@
-"""No free text a family typed reaches Sentry, whatever the request (#465).
+"""No request body and no frame variables reach Sentry, so a request's free text and the
+sign-in token don't go out that way (#465; error messages that quote values: #540).
 
 Sentry's Starlette integration sends a JSON request body with an error event even with
 ``send_default_pii=False``, and the stack frames' local variables hold it too (FastAPI's
 ``body_bytes`` and ``json_body``, the route's ``body``). #455 kept the baby details note out
 for its own two requests; here every request that carries free text is checked: sleep notes,
-comments, general notes, chat questions, the invitee's email and the parent's name.
+comments, general notes, chat questions, the invitee's email and the parent's name. Before
+#465 the frame variables ``scope`` and ``request`` also held the request headers, so the
+sign-in token was in every error event; each case checks it too.
 
 Each case forces a 500 by making the database commit fail, with Sentry started with the
 app's own options and a transport that keeps the events locally (the ``sentry`` fixture).
@@ -47,10 +50,13 @@ def _add_sleep(client: TestClient, world: World) -> str:
     return str(r.json()["id"])
 
 
-def _start_with_note(client: TestClient, world: World) -> None:
-    """A running sleep whose note the WAKE UP request's frames may come across."""
+def _stop_case(client: TestClient, world: World) -> dict[str, Any]:
+    """A WAKE UP of a running sleep that has a note. The stop request itself sends no text
+    (it has no notes field), and the note didn't reach the event even before #465: this case
+    guards the frame variables and the sign-in token, which it caught going out."""
     r = client.post(f"{_sleep(world)}/start", headers=world.mom, json={"notes": SECRET})
     assert r.status_code == 201, r.text
+    return {"method": "POST", "url": f"{_sleep(world)}/stop", "headers": world.mom, "json": {}}
 
 
 # Each case: (name, prepare before the failure -> request kwargs). The request is the one
@@ -82,10 +88,7 @@ CASES: dict[str, Case] = {
         "headers": w.mom,
         "json": {"notes": SECRET},
     },
-    "sleep stop of a sleep with a note": lambda c, w: (
-        _start_with_note(c, w),
-        {"method": "POST", "url": f"{_sleep(w)}/stop", "headers": w.mom, "json": {}},
-    )[1],
+    "sleep stop: no frame variables or sign-in token": _stop_case,
     "sleep comment": lambda c, w: {
         "method": "POST",
         "url": f"/api/babies/{w.baby_id}/comments",
@@ -160,7 +163,9 @@ def test_a_500_sends_no_free_text_to_sentry(
     assert "PRIVATE-TEXT-465" not in text
     assert "private-invitee-465" not in text
     token = request["headers"]["Authorization"].split()[-1]
-    assert token not in text  # the sign-in header stays out too (send_default_pii=False)
+    assert (
+        token not in text
+    )  # the sign-in token stays out (it was in the frames' "scope" before #465)
     # What finds and fixes the error is still there.
     [exc] = [v for v in event["exception"]["values"] if v["type"] == "RuntimeError"]
     assert exc["value"] == HICCUP

@@ -117,8 +117,11 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "release": __version__,
         # No request body and no frame variables go to Sentry (#465). The error's message
         # still does, and a validation or database error's message can quote the values
-        # involved (#540). ``send_default_pii`` keeps out only cookies, the sign-in header,
-        # the user and their IP; the next two options keep out the body and the variables.
+        # involved (#540). ``send_default_pii`` keeps cookies, the sign-in header, the user
+        # and their IP out of the event's request data only; the frame variables (``scope``,
+        # ``request``) carried the headers too, sign-in token included, until
+        # ``include_local_variables=False`` below. The next two options keep out the body
+        # and the variables.
         # Warning: moving to sentry-sdk's ``data_collection`` makes Sentry ignore our
         # ``event_scrubber``, and its defaults send bodies (set ``http_bodies: []`` and
         # ``stack_frame_variables: False``, at least).
