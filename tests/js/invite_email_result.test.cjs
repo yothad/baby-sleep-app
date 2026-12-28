@@ -8,6 +8,9 @@
 //     never the server's English text: no email, a malformed one (both caught before sending),
 //     an email the server's checker refuses (a reserved domain like x@family.test: its 422
 //     points at the email field), a consultant's end date missing, past or refused;
+//   - a refusal with a fixed code (#360: own email, already a member, no parent / consultant
+//     seat, the hourly limit with its minutes) shows the app's words in the invite sheet and in
+//     "Add family"'s toast; no code or an unknown one keeps the server's text;
 //   - Family sheet: email_sent=true shows "Invitation sent to …"; email_sent=false (an error or
 //     nothing set up) shows "The email couldn't be sent: copy this link…", never "sent"; the
 //     copy-link button is there in both cases and copies the link from the answer;
@@ -32,9 +35,10 @@ const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
 const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 const HE = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "he.json"), "utf8"));
 
-const { topLevel } = require("./helpers.cjs");
+const { topLevel, constDecl } = require("./helpers.cjs");
 
 const CODE = [
+  constDecl("INVITE_REFUSAL_KEYS"),
   ...["onInvite", "inviteFormProblem", "inviteRefusalText", "inviteResultHtml", "wireCopyButtons", "copyInviteLink", "onAddFamily",
     "showAddFamilyResult", "emailHtml", "openedFromInviteEmail", "askForFirstPassword", "setResetMode", "onReset"].map(topLevel),
   "globalThis.app = { onInvite, onAddFamily, openedFromInviteEmail, askForFirstPassword, onReset };",
@@ -82,6 +86,8 @@ function sandbox(strings, answers = {}) {
     toasts, copied, posts, updates, calls,
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k, vars = {}) => (strings[k] ?? k).replace(/\{(\w+)\}/g, (_, v) => String(vars[v])),
+    // i18n.js tn() for whole counts: "<key>.one" for 1 when the language has it, else the key.
+    tn: (k, n, vars = {}) => ctx.t(n === 1 && `${k}.one` in strings ? `${k}.one` : k, vars),
     escapeHtml: (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;"),
     babyPath: (p) => `/api/babies/baby-1${p}`,
     endOfDayIso: (d) => d,
@@ -156,6 +162,71 @@ test("a refused invitation shows its reason in the invite sheet, not the Family 
   assert.equal(sb.$("invite-send-error").textContent, "You can't invite your own email");
   assert.equal(sb.$("family-error").textContent, "");
   assert.equal(sb.$("invite-result").hidden, true);
+});
+
+/** A refusal as apiFetch throws it: the server's English text, its status and fixed code (#360). */
+function coded(status, code, msg, minutes) {
+  const e = new Error(msg);
+  e.status = status;
+  e.code = code;
+  if (minutes !== undefined) e.retryAfterMinutes = minutes;
+  return e;
+}
+
+const CODED = [
+  [422, "invite_own_email", "family.err.ownEmail"],
+  [409, "invite_already_member", "family.err.alreadyMember"],
+  [409, "invite_parents_full", "family.err.parentsFull"],
+  [409, "invite_consultant_full", "family.err.consultantFull"],
+];
+
+for (const [lang, strings] of [["en", EN], ["he", HE]]) {
+  for (const [status, code, key] of CODED) {
+    test(`${lang}: ${code} shows the app's words in the invite sheet (#360)`, async () => {
+      const sb = sandbox(strings, { "dad@example.com": coded(status, code, "Server English") });
+      await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+      assert.equal(sb.$("invite-send-error").textContent, strings[key]);
+    });
+  }
+
+  for (const [minutes, want] of [[1, strings["family.err.rateLimited.one"]], [7, strings["family.err.rateLimited"].replace("{n}", "7")]]) {
+    test(`${lang}: the hourly limit says ${minutes} min in the app's words (#360)`, async () => {
+      const e = coded(429, "invite_rate_limited", `Too many invitations. Try again in ${minutes} min.`, minutes);
+      const sb = sandbox(strings, { "dad@example.com": e });
+      await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+      assert.equal(sb.$("invite-send-error").textContent, want);
+    });
+  }
+
+  test(`${lang}: Add family's toast gives the refusal in the app's words (#360)`, async () => {
+    const { app, ctx } = sandbox(strings, {
+      "dad@example.com": coded(422, "invite_own_email", "That's your own email"),
+      "mum@example.com": { email_sent: true },
+    });
+    await app.onAddFamily({ preventDefault() {}, target: addFamilyForm() });
+    const errors = `\u2066dad@example.com\u2069: ${strings["family.err.ownEmail"]}`;
+    assert.deepEqual(ctx.toasts, [strings["addFamily.addedBut"].replace("{errors}", errors)]);
+  });
+}
+
+test("no code, an unknown code, or a rate limit without minutes: the server's text (#360)", async () => {
+  for (const e of [
+    coded(409, undefined, "Server says no"),
+    coded(409, "invite_brand_new", "Something new"),
+    coded(429, "invite_rate_limited", "Too many"),
+  ]) {
+    const sb = sandbox(HE, { "dad@example.com": e });
+    await sb.app.onInvite({ preventDefault() {}, target: sb.form });
+    assert.equal(sb.$("invite-send-error").textContent, e.message);
+  }
+});
+
+test("the #360 refusals are real Hebrew, each different from the English", () => {
+  for (const key of [...CODED.map((c) => c[2]), "family.err.rateLimited", "family.err.rateLimited.one"]) {
+    assert.ok(HE[key] && EN[key], key);
+    assert.notEqual(HE[key], EN[key], key);
+    assert.match(HE[key], /[\u0590-\u05FF]/, key);
+  }
 });
 
 /** The server's 422 for a body field it refused (FastAPI's list of problems, #145). */
@@ -296,7 +367,7 @@ test("Add family: a refused invitation still says why, and lists the unsent one"
   const { app, $, ctx } = sandbox(EN, { "dad@example.com": new Error("Too many invitations"), "mum@example.com": { email_sent: false } });
   await app.onAddFamily({ preventDefault() {}, target: addFamilyForm() });
   assert.equal(ctx.toasts.length, 1);
-  assert.match(ctx.toasts[0], /dad@example.com: Too many invitations/);
+  assert.match(ctx.toasts[0], /dad@example.com\u2069: Too many invitations/);
   assert.equal($("add-family-result").hidden, false);
 });
 

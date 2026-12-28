@@ -9,12 +9,12 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | | Branch | App | Version |
 |---|---|---|---|
 | **Production** (families) | `main` | the live app | **v0.6.0** (26 Dec 2026) |
-| **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 6 PRs |
+| **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 7 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
 - On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
-- Since v0.6.0, `dev` has 6 behaviour-changing PRs (#524, #523, #526, #520, #535, #539); their rules are marked dev only below.
+- Since v0.6.0, `dev` has 7 behaviour-changing PRs (#524, #523, #526, #520, #535, #539, #PRNUM); their rules are marked dev only below.
 
 ## Contents
 
@@ -57,8 +57,8 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 ## 3. Invitations
 
 - **Who invites whom:** parents invite parents or consultants; consultants invite parents only (**403** otherwise); an ended consultant can't invite.
-- **Creating one:** a valid email (not your own; not someone already in the family with access, **409**). A consultant invitation needs a future end date; a parent invitation has none. A new invitation to the same address replaces the pending one. A full seat, counting pending invitations, gives **409**.
-- **Limit:** **10 invitations per person per hour** (`config.invites_per_hour`); then **429** "Too many invitations. Try again in N min." Kept in server memory: it resets on restart.
+- **Creating one:** a valid email (not your own, **422**; not someone already in the family with access, **409**). A consultant invitation needs a future end date; a parent invitation has none. A new invitation to the same address replaces the pending one. A full seat, counting pending invitations, gives **409**. 🟡 dev only (#PRNUM): each of these refusals also carries a fixed code, `invite_own_email`, `invite_already_member`, `invite_parents_full` or `invite_consultant_full` (status and English text unchanged), and the app shows its own words for it in the chosen language: under the invite form (Family → Invite, parent or consultant), and after the email in "Add a family"'s "Family added, but: …" toast. A refusal with no code, or one the app doesn't know, shows the server's text. On production until the next release: these refusals show the server's English text, in Hebrew too.
+- **Limit:** **10 invitations per person per hour** (`config.invites_per_hour`); then **429** "Too many invitations. Try again in N min." Kept in server memory: it resets on restart. 🟡 dev only (#PRNUM): the 429 also carries the code `invite_rate_limited` and the minutes as a number (`retry_after_minutes`, the same N, at least 1); the app says "Too many invitations. Try again in N minutes." ("in 1 minute" for 1) in the chosen language. On production until the next release: the server's English text.
 - **Expiry:** **14 days** (`config.invitation_days`, setting `INVITATION_DAYS`, 1–90).
 - **The link** `{APP_BASE_URL}/?invite=<token>` carries a random 43-character token. Only its SHA-256 hash is stored; the token is returned once, to the inviter.
 - **The email goes through Supabase only** ([decision 0010](decisions/0010-invitations-through-supabase.md)): a new address gets "Invite user", an existing one gets a sign-in link to the same invitation; both answer "sent", so the inviter can't tell whether the address has an account. Timeouts 5 s to connect, 20 s in all (`tuning.SUPABASE_INVITE_*`). If the email can't go (Supabase down, its hourly limit, not set up), the invitation still exists and the inviter sees "The email couldn't be sent" with **Copy invite link**.
@@ -68,7 +68,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 - **Cancelling:** parents, or the inviter. The app shows Cancel to parents only. Pending invitations are listed to everyone with read access.
 - **Tokens never reach logs or Sentry:** masked in the access log, Supabase-call log lines and Sentry breadcrumbs dropped, Sentry events scrubbed. Invited emails are logged masked (`d***@example.com`).
 
-**Code:** `routers/invitations.py`, `routers/babies.py`, `services/family.py`, `services/invite_delivery.py`, `services/invite_redaction.py`, `services/rate_limit.py`, `main.py`, `static/app.js` (`showInvite`, `onAcceptInvite`, `openInvite`, `onInvite`) · **Tests:** `test_family.py`, `test_invite_races.py`, `test_invite_delivery.py`, `test_invite_email_js.py`, `test_invite_email_only.py`, `test_invite_token_logs.py`, `test_sentry_invite_token.py`, `e2e/test_family.py`, `e2e/test_invite_other_email.py` · **More:** [SETUP.md](SETUP.md) "Invitation emails through Supabase"
+**Code:** `routers/invitations.py`, `routers/babies.py`, `services/family.py`, `services/invite_delivery.py`, `services/invite_redaction.py`, `services/rate_limit.py`, `main.py`, `static/app.js` (`showInvite`, `onAcceptInvite`, `openInvite`, `onInvite`, `inviteRefusalText`) · **Tests:** `test_family.py`, `test_invite_races.py`, `test_invite_refusal_codes.py`, `test_invite_delivery.py`, `test_invite_email_js.py`, `test_invite_email_only.py`, `test_invite_token_logs.py`, `test_sentry_invite_token.py`, `e2e/test_family.py`, `e2e/test_invite_other_email.py`, `e2e/test_invite_refusals.py` · **More:** [SETUP.md](SETUP.md) "Invitation emails through Supabase"
 
 ## 4. Logging sleep
 
