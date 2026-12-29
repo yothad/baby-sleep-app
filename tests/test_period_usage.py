@@ -1173,6 +1173,90 @@ def test_read_from_says_how_far_back_and_whether_a_cycle_is_missing(
     assert "behind: the last cycle is not recorded yet" in capsys.readouterr().out
 
 
+def linked(ident: str) -> str:
+    return f"{MARKER_TEXT}\n\nClaude-Session: https://claude.ai/code/{ident}"
+
+
+FIRST, SECOND, THIRD = (f"session_01{c * 22}" for c in "ABC")
+
+
+def test_sessions_are_found_by_their_link_in_commits_and_pull_requests(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The last record ends at 02:00Z on 2 Jan. A stranger's pull request adds nothing, and no
+    word of a text is printed."""
+    commits, pulls = tmp_path / "commits.txt", tmp_path / "pulls.jsonl"
+    commits.write_text(
+        "\0".join(
+            [
+                f"2027-01-02T05:00:00+02:00 {linked(SECOND)}\n",
+                f"2027-01-02T04:00:01+02:00 {linked(FIRST)}\n{linked(FIRST)}\n",
+                f"2027-01-02T03:59:59+02:00 {linked(THIRD)}\n",  # before the record's end
+                "2027-01-02T06:00:00Z no link",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    late, early = "2027-01-02T09:00:00Z", "2027-01-01T09:00:00Z"
+    other = f"session_01{'D' * 22}"
+    rows = [(late, "OWNER", linked(THIRD)), (late, "OWNER", None), (early, "OWNER", linked(other))]
+    rows += [(late, "NONE", linked(other)), (late, "CONTRIBUTOR", linked(other))]
+    keys = ("created_at", "author_association", "body")
+    pulls.write_text(
+        "".join(json.dumps(dict(zip(keys, row, strict=True))) + "\n" for row in rows),
+        encoding="utf-8",
+    )
+    args = ("--read-from", "--commits", str(commits), "--pulls", str(pulls))
+    listed = json.dumps([comment(posted())])
+    assert machine(*args, previous=listed)[0] == 0
+    assert capsys.readouterr().out == "read back to: 2027-01-02T02:00:00Z\n" + "".join(
+        f"look up: {ident}\n" for ident in (FIRST, SECOND, THIRD)
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        FIRST,
+        f"https://claude.ai/code/{FIRST}_more",
+        f"https://claude.ai/code/{FIRST}-more",
+        f"https://claude.ai/code/{FIRST}{'x' * 40}",
+        f"https://example.com/code/{FIRST}",
+        "https://claude.ai/code/session_01'; rm -rf",
+    ],
+)
+def test_only_the_link_of_a_session_gives_an_id(text: str) -> None:
+    since = pu.parse_time("2027-01-01T00:00:00Z")
+    assert pu.linked_sessions(f"2027-01-02T00:00:00Z {text}", "", since) == []
+
+
+@pytest.mark.parametrize(
+    ("commits", "pulls"),
+    [
+        ("no time in this line", ""),
+        ("", "{not json"),
+        ("", "[]"),
+        ("", '{"created_at": null, "author_association": "OWNER", "body": ""}'),
+        (None, ""),
+        ("", None),
+    ],
+)
+def test_without_the_commits_or_pull_requests_nothing_is_measured(
+    commits: str | None,
+    pulls: str | None,
+    machine: Machine,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A session would be missing without a word."""
+    for name, text in (("commits", commits), ("pulls", pulls)):
+        if text is not None:
+            (tmp_path / name).write_text(text, encoding="utf-8")
+    args = ("--commits", str(tmp_path / "commits"), "--pulls", str(tmp_path / "pulls"))
+    assert machine("--read-from", *args)[0] == 1
+    assert capsys.readouterr().out.startswith("not measured: ")
+
+
 def test_clean_deletes_the_pages(machine: Machine) -> None:
     assert left(machine("--clean", logs=(nightly_thread(),))[1]) == []
 

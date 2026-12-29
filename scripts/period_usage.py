@@ -12,8 +12,13 @@ the pages; Claude Code saves each long answer to a file; this script finds those
 counts, and deletes them. In the follow-up turn after a cycle:
 
     gh api --paginate --slurp 'repos/<repo>/issues/344/comments?per_page=100' > prev.json
-    python3 scripts/period_usage.py --previous prev.json --read-from
-    (the agents usage-reader read the logs back to the time printed)
+    git log -z --remotes=origin --since='8 days ago' --format='%cI %B' > commits.txt
+    gh api --paginate 'repos/<repo>/pulls?state=all&per_page=100' \\
+        --jq '.[] | {created_at, author_association, body}' > pulls.jsonl
+    python3 scripts/period_usage.py --previous prev.json --read-from \\
+        --commits commits.txt --pulls pulls.jsonl
+    (the agents usage-reader look up the sessions printed, find the others, and read the logs
+    back to the time printed)
     python3 scripts/period_usage.py --previous prev.json --out usage \\
         --session session_01… <first event id> <last event id> --session session_02… (…)
 
@@ -119,6 +124,10 @@ _PAGE_START = re.compile(_FRAME + r'\{"ccr":\{"data":\[(?!\{"id":)')
 _LIST_START = re.compile(_FRAME + r'\{(?:"ccr":\{)?(?:"data":\[\{)?"id":"(?:session|trig)_')
 _EVENT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _SESSION_ID = re.compile(r"session_[0-9A-Za-z]{10,40}")
+# The link Claude Code puts under its commits and pull requests.
+_SESSION_LINK = re.compile(
+    r"https://claude\.ai/code/(session_[0-9A-Za-z]{10,40})(?![0-9A-Za-z_-])", re.ASCII
+)
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _TASK_NUMBER = re.compile(r"#([1-9][0-9]{0,5})\b")
 _SAYS_PR = re.compile(r"\bPRs?\b|\bpull request", re.IGNORECASE)
@@ -1146,15 +1155,46 @@ def _comments_to_post(
     return comments
 
 
+def linked_sessions(commits: str, pulls: str, since: datetime) -> list[str]:
+    """The sessions whose link is in a commit or a pull request made since then.
+
+    The tools that list sessions don't show the nightly thread every scheduled run (the weekly
+    release isn't in its lists); what such a run commits names it. Only the id is taken, by its
+    form. The repository is public, so a pull request counts only if its author has a role in
+    it; a commit on one of its branches was pushed by someone who has.
+    """
+    texts = []
+    try:
+        for commit in filter(None, commits.split("\0")):
+            made, _, message = commit.strip().partition(" ")
+            texts.append((parse_time(made), message))
+        for line in filter(str.strip, pulls.split("\n")):
+            pull = json.loads(line)
+            if pull["author_association"] in COUNTED_AUTHORS:
+                texts.append((parse_time(pull["created_at"]), pull["body"] or ""))
+        return sorted({i for at, text in texts if at >= since for i in _SESSION_LINK.findall(text)})
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise NotMeasured("the list of commits or pull requests could not be read") from None
+
+
 def _read_from(args: argparse.Namespace, now: datetime) -> int:
-    """Print how far back the logs must be read, and whether a cycle isn't recorded yet."""
+    """Print how far back the logs must be read, the sessions to look up there, and whether a
+    cycle isn't recorded yet."""
     try:
         text = args.previous.read_text(encoding="utf-8")
         until = recorded_until(earlier_periods(text, now), now)
-    except NotMeasured as e:
-        print(f"not measured: {e}.")
+        since = until or now - FIRST_LOOK_BACK
+        linked: list[str] = []
+        if args.commits:
+            commits = args.commits.read_text(encoding="utf-8")
+            linked = linked_sessions(commits, args.pulls.read_text(encoding="utf-8"), since)
+    except (NotMeasured, OSError, UnicodeDecodeError) as e:
+        reason = e if isinstance(e, NotMeasured) else "a file could not be read"
+        print(f"not measured: {reason}.")
         return 1
-    print(f"read back to: {iso(until or now - FIRST_LOOK_BACK)}")
+    print(f"read back to: {iso(since)}")
+    for name in linked:
+        print(f"look up: {name}")
     if until and now - until > BEHIND_AFTER:
         print("behind: the last cycle is not recorded yet")
     return 0
@@ -1178,6 +1218,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--previous", type=Path, help="the records issue's comments (JSON)")
     ap.add_argument("--read-from", action="store_true", help="print how far back to read the logs")
+    ap.add_argument("--commits", type=Path, help="with --read-from: the commits (git log -z)")
+    ap.add_argument("--pulls", type=Path, help="with --commits: the pull requests (JSON lines)")
     ap.add_argument(
         "--session",
         type=_reported_id,
@@ -1200,6 +1242,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     now = now or datetime.now(UTC)
     if not args.clean and (args.previous is None or not (args.read_from or args.out)):
         ap.error("give --clean, or --previous with --read-from or --out")
+    if (args.commits is None) != (args.pulls is None) or (args.commits and not args.read_from):
+        ap.error("give --commits and --pulls together, with --read-from")
     # The pages hold the conversations' text, and the lists the titles and prompts of other
     # projects: they are deleted on every ending. Only the pages stay when the reader is asked
     # to read on.
