@@ -1268,6 +1268,10 @@ def test_a_commit_message_in_another_encoding_does_not_stop_the_record(look_up: 
         (OLD_COMMIT, ""),
         ("\n", OLD_PULL),
         (OLD_COMMIT, "\n"),
+        # Cut off inside the date of the last entry.
+        ("2027-01-02T03:00:00Z a commit\0002027-01-01", OLD_PULL),
+        ("2027-01-02T03:00:00Z a commit\0002027-01-01T01", OLD_PULL),
+        ("2027-01-02T03:00:00Z a commit\0002027-01-01T01:00:00", OLD_PULL),
         # Cut off between two entries: nothing from before the time looked for.
         ("2027-01-01T02:00:01Z a commit\0", OLD_PULL),
         (OLD_COMMIT, pull("2027-01-01T02:00:01Z")),

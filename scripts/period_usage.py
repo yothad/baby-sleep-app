@@ -128,6 +128,8 @@ _EVENT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _SESSION_ID = re.compile(r"session_[0-9A-Za-z]{10,40}")
 # The link Claude Code puts under its commits and pull requests.
 _SESSION_LINK = re.compile(r"https://claude\.ai/code/(session_[0-9A-Za-z]{10,40})(?![0-9A-Za-z_-])")
+# How each entry of the commits begins; a list cut off inside a date has less.
+_FULL_TIME = re.compile(r"[0-9-]{10}T[0-9:]{8}(?:Z|[+-][0-9]{2}:[0-9]{2})")
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _TASK_NUMBER = re.compile(r"#([1-9][0-9]{0,5})\b")
 _SAYS_PR = re.compile(r"\bPRs?\b|\bpull request", re.IGNORECASE)
@@ -1171,6 +1173,8 @@ def linked_sessions(commits: str, pulls: str, since: datetime) -> list[str]:
     try:
         for commit in filter(None, commits.split("\0")):
             made, _, message = commit.strip().partition(" ")
+            if not _FULL_TIME.fullmatch(made):
+                raise ValueError
             commit_times.append(parse_time(made))
             texts.append((commit_times[-1], message))
         for line in filter(str.strip, pulls.split("\n")):
