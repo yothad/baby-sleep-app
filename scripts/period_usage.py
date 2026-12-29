@@ -12,7 +12,7 @@ the pages; Claude Code saves each long answer to a file; this script finds those
 counts, and deletes them. In the follow-up turn after a cycle:
 
     gh api --paginate --slurp 'repos/<repo>/issues/344/comments?per_page=100' > prev.json
-    git log -z --remotes=origin --since='8 days ago' --format='%cI %B' > commits.txt
+    git log -z --remotes=origin --format='%cI %B' > commits.txt
     gh api --paginate 'repos/<repo>/pulls?state=all&per_page=100' \\
         --jq '.[] | {created_at, author_association, body}' > pulls.jsonl
     python3 scripts/period_usage.py --previous prev.json --read-from \\
@@ -97,6 +97,8 @@ LONGEST_PERIOD = timedelta(hours=36)
 # How far back the logs are read when there is no earlier record, or only a very old one.
 FIRST_LOOK_BACK = timedelta(hours=36)
 OLDEST_RECORD_USED = timedelta(days=7)
+# A session that made its last commit shortly before a period may still work in it.
+LINKS_BEFORE = timedelta(days=1)
 BEHIND_AFTER = timedelta(hours=30)  # last night's record should be there by the next cycle
 CHANGE_FLAG_PCT = 25.0  # a role whose cost moved more than this is named
 
@@ -125,9 +127,7 @@ _LIST_START = re.compile(_FRAME + r'\{(?:"ccr":\{)?(?:"data":\[\{)?"id":"(?:sess
 _EVENT_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _SESSION_ID = re.compile(r"session_[0-9A-Za-z]{10,40}")
 # The link Claude Code puts under its commits and pull requests.
-_SESSION_LINK = re.compile(
-    r"https://claude\.ai/code/(session_[0-9A-Za-z]{10,40})(?![0-9A-Za-z_-])", re.ASCII
-)
+_SESSION_LINK = re.compile(r"https://claude\.ai/code/(session_[0-9A-Za-z]{10,40})(?![0-9A-Za-z_-])")
 _FENCED_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
 _TASK_NUMBER = re.compile(r"#([1-9][0-9]{0,5})\b")
 _SAYS_PR = re.compile(r"\bPRs?\b|\bpull request", re.IGNORECASE)
@@ -1156,25 +1156,35 @@ def _comments_to_post(
 
 
 def linked_sessions(commits: str, pulls: str, since: datetime) -> list[str]:
-    """The sessions whose link is in a commit or a pull request made since then.
+    """The sessions whose link is in a commit or a pull request made since a day before then.
 
     The tools that list sessions don't show the nightly thread every scheduled run (the weekly
     release isn't in its lists); what such a run commits names it. Only the id is taken, by its
     form. The repository is public, so a pull request counts only if its author has a role in
     it; a commit on one of its branches was pushed by someone who has.
+
+    Both lists are of all there is, the newest first. So one that doesn't reach back that far
+    is empty or cut off: a command failed.
     """
-    texts = []
+    since -= LINKS_BEFORE
+    texts, commit_times, pull_times = [], [], []
     try:
         for commit in filter(None, commits.split("\0")):
             made, _, message = commit.strip().partition(" ")
-            texts.append((parse_time(made), message))
+            commit_times.append(parse_time(made))
+            texts.append((commit_times[-1], message))
         for line in filter(str.strip, pulls.split("\n")):
             pull = json.loads(line)
+            pull_times.append(parse_time(pull["created_at"]))
             if pull["author_association"] in COUNTED_AUTHORS:
-                texts.append((parse_time(pull["created_at"]), pull["body"] or ""))
-        return sorted({i for at, text in texts if at >= since for i in _SESSION_LINK.findall(text)})
+                texts.append((pull_times[-1], pull["body"] or ""))
+        found = {i for at, text in texts if at >= since for i in _SESSION_LINK.findall(text)}
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise NotMeasured("the list of commits or pull requests could not be read") from None
+    for name, times in (("commits", commit_times), ("pull requests", pull_times)):
+        if min(times, default=since) >= since:
+            raise NotMeasured(f"the list of {name} is empty or cut off")
+    return sorted(found)
 
 
 def _read_from(args: argparse.Namespace, now: datetime) -> int:
@@ -1186,8 +1196,10 @@ def _read_from(args: argparse.Namespace, now: datetime) -> int:
         since = until or now - FIRST_LOOK_BACK
         linked: list[str] = []
         if args.commits:
-            commits = args.commits.read_text(encoding="utf-8")
-            linked = linked_sessions(commits, args.pulls.read_text(encoding="utf-8"), since)
+            # An odd character in one message is harmless: an id has none.
+            commits = args.commits.read_text(encoding="utf-8", errors="replace")
+            pulls = args.pulls.read_text(encoding="utf-8", errors="replace")
+            linked = linked_sessions(commits, pulls, since)
     except (NotMeasured, OSError, UnicodeDecodeError) as e:
         reason = e if isinstance(e, NotMeasured) else "a file could not be read"
         print(f"not measured: {reason}.")

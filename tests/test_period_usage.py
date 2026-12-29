@@ -1177,41 +1177,58 @@ def linked(ident: str) -> str:
     return f"{MARKER_TEXT}\n\nClaude-Session: https://claude.ai/code/{ident}"
 
 
-FIRST, SECOND, THIRD = (f"session_01{c * 22}" for c in "ABC")
+def pull(at: str, author: str = "OWNER", body: str | None = None) -> str:
+    return json.dumps({"created_at": at, "author_association": author, "body": body}) + "\n"
 
 
-def test_sessions_are_found_by_their_link_in_commits_and_pull_requests(
+FIRST, SECOND, THIRD, OTHER = (f"session_01{c * 22}" for c in "ABCD")
+# From long before: both lists go back to the start of the repository.
+OLD_COMMIT, OLD_PULL = "2026-12-01T00:00:00Z the first commit\n", pull("2026-12-01T00:00:00Z")
+
+
+@pytest.fixture
+def look_up(
     machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The last record ends at 02:00Z on 2 Jan. A stranger's pull request adds nothing, and no
-    word of a text is printed."""
-    commits, pulls = tmp_path / "commits.txt", tmp_path / "pulls.jsonl"
-    commits.write_text(
-        "\0".join(
-            [
-                f"2027-01-02T05:00:00+02:00 {linked(SECOND)}\n",
-                f"2027-01-02T04:00:01+02:00 {linked(FIRST)}\n{linked(FIRST)}\n",
-                f"2027-01-02T03:59:59+02:00 {linked(THIRD)}\n",  # before the record's end
-                "2027-01-02T06:00:00Z no link",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    late, early = "2027-01-02T09:00:00Z", "2027-01-01T09:00:00Z"
-    other = f"session_01{'D' * 22}"
-    rows = [(late, "OWNER", linked(THIRD)), (late, "OWNER", None), (early, "OWNER", linked(other))]
-    rows += [(late, "NONE", linked(other)), (late, "CONTRIBUTOR", linked(other))]
-    keys = ("created_at", "author_association", "body")
-    pulls.write_text(
-        "".join(json.dumps(dict(zip(keys, row, strict=True))) + "\n" for row in rows),
-        encoding="utf-8",
-    )
-    args = ("--read-from", "--commits", str(commits), "--pulls", str(pulls))
-    listed = json.dumps([comment(posted())])
-    assert machine(*args, previous=listed)[0] == 0
-    assert capsys.readouterr().out == "read back to: 2027-01-02T02:00:00Z\n" + "".join(
-        f"look up: {ident}\n" for ident in (FIRST, SECOND, THIRD)
-    )
+) -> Callable[..., tuple[int, str]]:
+    """Step 9.1 with these two files, None for one that isn't there. The last record ends at
+    02:00Z on 2 Jan."""
+
+    def run(commits: str | bytes | None, pulls: str | None) -> tuple[int, str]:
+        for name, text in (("commits", commits), ("pulls", pulls)):
+            if text is not None:
+                data = text if isinstance(text, bytes) else text.encode()
+                (tmp_path / name).write_bytes(data)
+        args = ("--commits", str(tmp_path / "commits"), "--pulls", str(tmp_path / "pulls"))
+        code, _ = machine("--read-from", *args, previous=json.dumps([comment(posted())]))
+        return code, capsys.readouterr().out
+
+    return run
+
+
+LookUp = Callable[..., tuple[int, str]]
+
+
+def test_sessions_are_found_by_their_link_in_commits_and_pull_requests(look_up: LookUp) -> None:
+    """Made since a day before the record's end. A stranger's pull request adds nothing, and
+    no word of a text is printed."""
+    commits = [
+        f"2027-01-02T05:00:00+02:00 {linked(SECOND)}\n",
+        "2027-01-02T02:30:00Z no link",
+        f"2027-01-01T04:00:01+02:00 {linked(FIRST)}\n{linked(FIRST)}\n",
+        f"2027-01-01T03:59:59+02:00 {linked(OTHER)}\n",  # more than a day before
+        OLD_COMMIT,
+    ]
+    pulls = [
+        pull("2027-01-02T09:00:00Z", body=linked(THIRD)),
+        pull("2027-01-02T09:00:00Z"),
+        pull("2027-01-02T09:00:00Z", "NONE", linked(OTHER)),
+        pull("2027-01-02T09:00:00Z", "CONTRIBUTOR", linked(OTHER)),
+        pull("2027-01-01T01:59:59Z", body=linked(OTHER)),
+        OLD_PULL,
+    ]
+    code, said = look_up("\0".join(commits), "".join(pulls))
+    ids = "".join(f"look up: {ident}\n" for ident in (FIRST, SECOND, THIRD))
+    assert (code, said) == (0, f"read back to: 2027-01-02T02:00:00Z\n{ids}")
 
 
 @pytest.mark.parametrize(
@@ -1223,38 +1240,62 @@ def test_sessions_are_found_by_their_link_in_commits_and_pull_requests(
         f"https://claude.ai/code/{FIRST}{'x' * 40}",
         f"https://example.com/code/{FIRST}",
         "https://claude.ai/code/session_01'; rm -rf",
+        f"https://claude.ai/code/session_01{chr(0xE9) * 22}",
+        f"https://claude.ai/code/session_01{chr(0x663) * 22}",  # digits of another script
     ],
 )
-def test_only_the_link_of_a_session_gives_an_id(text: str) -> None:
-    since = pu.parse_time("2027-01-01T00:00:00Z")
-    assert pu.linked_sessions(f"2027-01-02T00:00:00Z {text}", "", since) == []
+def test_only_the_link_of_a_session_gives_an_id(look_up: LookUp, text: str) -> None:
+    code, said = look_up(f"2027-01-02T03:00:00Z {text}\0{OLD_COMMIT}", OLD_PULL)
+    assert (code, said) == (0, "read back to: 2027-01-02T02:00:00Z\n")
+
+
+def test_a_commit_message_in_another_encoding_does_not_stop_the_record(look_up: LookUp) -> None:
+    odd = b"2027-01-02T03:00:00Z caf\xe9 " + linked(FIRST).encode()
+    code, said = look_up(odd + b"\0" + OLD_COMMIT.encode(), OLD_PULL)
+    assert code == 0 and said.endswith(f"look up: {FIRST}\n")
 
 
 @pytest.mark.parametrize(
     ("commits", "pulls"),
     [
-        ("no time in this line", ""),
-        ("", "{not json"),
-        ("", "[]"),
-        ("", '{"created_at": null, "author_association": "OWNER", "body": ""}'),
-        (None, ""),
-        ("", None),
+        ("no time in this line", OLD_PULL),
+        (OLD_COMMIT, "{not json"),
+        (OLD_COMMIT, "[]"),
+        (OLD_COMMIT, OLD_PULL + '{"created_at": null, "author_association": "OWNER"}'),
+        (None, OLD_PULL),
+        (OLD_COMMIT, None),
+        ("", OLD_PULL),
+        (OLD_COMMIT, ""),
+        ("\n", OLD_PULL),
+        (OLD_COMMIT, "\n"),
+        # Cut off between two entries: nothing from before the time looked for.
+        ("2027-01-01T02:00:01Z a commit\0", OLD_PULL),
+        (OLD_COMMIT, pull("2027-01-01T02:00:01Z")),
     ],
 )
-def test_without_the_commits_or_pull_requests_nothing_is_measured(
-    commits: str | None,
-    pulls: str | None,
-    machine: Machine,
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
+def test_without_all_commits_and_pull_requests_nothing_is_measured(
+    look_up: LookUp, commits: str | None, pulls: str | None
 ) -> None:
     """A session would be missing without a word."""
-    for name, text in (("commits", commits), ("pulls", pulls)):
-        if text is not None:
-            (tmp_path / name).write_text(text, encoding="utf-8")
-    args = ("--commits", str(tmp_path / "commits"), "--pulls", str(tmp_path / "pulls"))
-    assert machine("--read-from", *args)[0] == 1
-    assert capsys.readouterr().out.startswith("not measured: ")
+    code, said = look_up(commits, pulls)
+    assert code == 1 and said.startswith("not measured: ")
+    assert "look up" not in said and "read back" not in said
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ("--read-from", "--commits", "x"),
+        ("--read-from", "--pulls", "x"),
+        ("--out", "x", "--commits", "x", "--pulls", "x"),
+    ],
+)
+def test_the_two_lists_are_only_taken_together_and_with_read_from(
+    machine: Machine, extra: tuple[str, ...]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        machine(*extra)
+    assert stopped.value.code == 2
 
 
 def test_clean_deletes_the_pages(machine: Machine) -> None:

@@ -22,7 +22,9 @@ You page through event logs for the Baby Sleep Log project. You never need what 
 
 Ask for no more rows at a time: a longer answer is saved to a file, which you can't open. If one is saved all the same, count that call as failed.
 
-Report: the ids of the sessions that belong, your own thread first, and how many calls failed. A session you couldn't look up counts as found: list it as "not checked". For an id from your request, "not found" or "no access" is such an answer, not a failed call: list it and go on.
+Report: the ids of the sessions that belong, your own thread first, and how many calls failed. A session you couldn't look up counts as found: list it as "not checked".
+
+If your request gave ids, also answer for **every** one of them, one line each: "belongs", "doesn't belong" (another project, or not used since FROM) or "not checked". "Not found" or "no access" for such an id is "not checked", not a failed call: go on with the next.
 
 ## Job "read": one session, back to FROM
 Your request gives the session's id. If part of it was read already, it also gives an event id to begin before and a number of pages: then read that many pages from there, whatever their times (rule 4 below doesn't apply), and stop earlier only at `has_more: false`.
