@@ -94,7 +94,8 @@ def scrub_invite_events(event: dict[str, Any], hint: dict[str, Any]) -> dict[str
 
     It also drops the request body and frame variables of an event from a request that may
     carry a baby's details note (#455, ``services.private_events``); a failure there gets
-    the same stripped-down event."""
+    the same stripped-down event. Since #465 no event has a body or frame variables in the
+    first place (``sentry_options``); this stays as a second layer."""
     try:
         return drop_private_text(scrub_invite_tokens(event))
     except Exception:
@@ -114,7 +115,23 @@ def sentry_options(settings: Settings) -> dict[str, Any]:
         "dsn": settings.sentry_dsn,
         "environment": settings.environment,
         "release": __version__,
-        "send_default_pii": False,  # don't ship emails / IPs / request bodies to Sentry
+        # No request body and no frame variables go to Sentry (#465). The error's message
+        # still does, and a validation or database error's message can quote the values
+        # involved (#540). ``send_default_pii`` keeps cookies, the sign-in header, the user
+        # and their IP out of the event's request data only; the frame variables (``scope``,
+        # ``request``) carried the headers too, sign-in token included, until
+        # ``include_local_variables=False`` below. The next two options keep out the body
+        # and the variables.
+        # Warning: moving to sentry-sdk's ``data_collection`` makes Sentry ignore our
+        # ``event_scrubber``, and its defaults send bodies (set ``http_bodies: []`` and
+        # ``stack_frame_variables: False``, at least).
+        "send_default_pii": False,
+        # No request body in any event: notes, comments, chat questions, emails, names.
+        "max_request_body_size": "never",
+        # No stack frame's local variables in any event: they hold the body too (FastAPI's
+        # ``body_bytes`` / ``json_body``, the route's ``body``) and the rows it reads. The
+        # error type, message, code locations (file, function, line) and URL stay.
+        "include_local_variables": False,
         "traces_sample_rate": 0.0,  # errors only
         "before_breadcrumb": drop_invite_breadcrumbs,
         "before_send": scrub_invite_events,
