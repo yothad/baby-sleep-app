@@ -9,6 +9,10 @@ details would carry the note.
 ``drop_private_text`` removes, from an event of a request that may carry the note, the
 request body and every frame's local variables. The error type, message, code locations
 and the URL stay, so the error can still be found and fixed.
+
+Since #465 Sentry collects neither for any request (``max_request_body_size="never"`` and
+``include_local_variables=False`` in ``main.sentry_options``), so this is a second layer for
+the note: it still holds if one of those options is ever turned back on.
 """
 
 import re
