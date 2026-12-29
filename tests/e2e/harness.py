@@ -476,19 +476,21 @@ class App:
         clock: bool = False,
         phone: bool = False,
         baby_id: str | None = None,
+        locale: str = "en-GB",
     ) -> Page:
         """A phone-sized page of the app, signed in as ``person`` (or signed out), loaded
         and past the loading screen. ``clock=True`` installs Playwright's fake clock (it
         runs on time until the test pauses it with ``page.clock.pause_at``). ``phone=True``
         emulates a touch phone (a finger as the main pointer), for what differs on a phone.
         ``baby_id``: the baby this phone remembers as the last one chosen, so a person with
-        two or more babies opens it at once instead of the "Which baby?" screen (#363)."""
+        two or more babies opens it at once instead of the "Which baby?" screen (#363).
+        ``locale``: the phone's own language and region (English uses its clock format)."""
         ctx = self.browser.new_context(
             viewport={"width": width, "height": height},
             has_touch=phone,
             is_mobile=phone,
             timezone_id=str(TZ),
-            locale="en-GB",
+            locale=locale,
             # The service worker caches the app shell; a test must always get the current files.
             service_workers="block",
         )
