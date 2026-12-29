@@ -185,8 +185,11 @@ jobs:
       - name: Install Chromium
         run: uv run --no-sync playwright install --with-deps --only-shell chromium
 
+      # In parallel, one browser per CPU (-n auto; each worker has its own live server and
+      # database): run one after another, the suite outgrew the 10-minute limit on 28 Dec
+      # (about 9.5 min of tests plus set-up), and every PR's e2e run was cancelled.
       - name: Browser tests (e2e)
-        run: uv run --no-sync pytest -m e2e
+        run: uv run --no-sync pytest -m e2e -n auto
 
       # Only when a test failed: each failed test's Playwright traces and screenshots
       # (open a trace with `uv run playwright show-trace trace0.zip`).
