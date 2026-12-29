@@ -198,3 +198,26 @@ def test_consultant_today_fits_with_large_text(app: App, mode: str, lang: str) -
     page = _open(app, _family(app), mode, lang, who="consultant")
     expect(page.locator("#big-btn")).to_be_hidden()
     _check_today_fits(page, f"consultant {mode} {lang}")
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("mode", list(MODES))
+def test_bar_names_whole_with_a_wide_font_and_long_notes(app: App, mode: str, lang: str) -> None:
+    """The day bars' names stay whole with a wider font than this machine's: the CI runner
+    falls back to one, and it cut "Yesterday" at 240 px with a 150% root font (#553). A long
+    note on every bar is a guard for later notes (today the only note is "no naps"): it wraps
+    instead of cutting the name."""
+    page = _open(app, _family(app), mode, lang, who="consultant")
+    page.add_style_tag(content='body { font-family: "DejaVu Sans", sans-serif; }')
+    note = "4 naps 2h 45m" if lang == "en" else "4 תנומות 2 ש׳ 45 ד׳"
+    # Set and measure in one step, so the app's once-a-minute tick can't reset a note between.
+    cut = page.evaluate(
+        "(note) => { document.querySelectorAll('.bar-note')"
+        ".forEach((e) => { e.textContent = note; });"
+        " return (" + CUT_BAR_LABELS_JS + ")(); }",
+        note,
+    )
+    assert cut == [], f"{mode} {lang}"
+    assert page.evaluate(
+        "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+    ), f"{mode} {lang}"
