@@ -33,9 +33,21 @@ def test_shared_helpers_in_node(tz: str) -> None:
 def test_app_and_trends_use_the_shared_helpers(name: str, imported: str) -> None:
     """Both import noonUtc and typicalLine, and neither writes them out again."""
     js = static_text(name)
-    assert f"import {{ noonUtc, typicalLine }} {imported}" in js
+    found = re.search(r"import \{ ([\w, ]+) \} " + re.escape(imported), js)
+    assert found, f"{name} doesn't import from shared.js"
+    assert {"noonUtc", "typicalLine"} <= set(found.group(1).split(", "))
     assert not WRITTEN_OUT_NOON.search(js), WRITTEN_OUT_NOON.findall(js)
     assert '"card.typicalMean"' not in js
+
+
+def test_app_writes_clock_times_through_clock_text() -> None:
+    """Every hour app.js shows goes through clockText, so it has a colon (Yotam, 29 Dec):
+    no toLocaleTimeString, and fmtTime / fmtHm / fmtStamp call clockText."""
+    js = static_text("app.js")
+    assert "toLocaleTimeString" not in js
+    for name in ("fmtTime", "fmtHm", "fmtStamp"):
+        line = re.search(rf"^const {name} = .*$", js, re.M)
+        assert line and "clockText(" in line.group(0), name
 
 
 def test_shared_js_is_saved_for_offline() -> None:
