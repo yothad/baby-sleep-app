@@ -33,6 +33,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - `docs/APP_LOGIC.md` is updated, or the PR says "no logic change";
    - each point of the issue's **Done when** is met;
    - the obvious neighbours QA tries: the other role, an empty log, a small screen.
+   - the same pattern elsewhere: when the bug is in one path of a kind (a refusal shown in English, a late answer landing on another sheet), search the other paths of that kind (`grep` the same call or message) and fix them in this PR when they're the same few lines, or file one issue listing them.
    In the PR, write one line under "How it was tested": `Self-check: done` and any point marked n/a with the reason. After a review round, repeat the self-check for the points your fix touched. The reviewer still reviews everything; the self-check only catches the easy misses first.
 9. **Open a draft PR into `dev`** using the template (`.github/pull_request_template.md`), with `Closes #<issue>`, a Conventional Commits title, and the label `agent`. Fill in "Shared files touched" and "How to try it after merging" (a few steps on the staging app, and what Yotam should see).
 
