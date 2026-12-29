@@ -16,3 +16,14 @@ export function noonUtc(date) {
 export function typicalLine(t, center, days, value) {
   return t(center === "mean" ? "card.typicalMean" : "card.typicalMedian", { days, value });
 }
+
+/** `date` formatted by Intl with `locale` and `opts`, with a colon between the hour and the
+ *  minutes: "21:47", never "21.47". Some locale data writes a dot there (Yotam saw one in
+ *  Hebrew, 29 Dec); only that one separator changes, the rest (AM/PM, a date) stays the
+ *  locale's own. */
+export function clockText(date, locale, opts) {
+  const parts = new Intl.DateTimeFormat(locale, opts).formatToParts(date);
+  return parts.map((p, i) =>
+    p.type === "literal" && parts[i - 1]?.type === "hour" && parts[i + 1]?.type === "minute" ? ":" : p.value,
+  ).join("");
+}

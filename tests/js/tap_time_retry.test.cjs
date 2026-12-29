@@ -96,11 +96,13 @@ const CODE = [
     // A question that arrives after a tap on this phone is dropped (#194).
     "mainScreenBusy", "checkPrompt", "openGapPrompt", "openReview", "answerReview",
     // Log out with taps waiting (#261), and the rest of the person it deletes (#363).
-    "onLogOutButton", "onLogOutAnyway", "forgetPhoneTaps", "forgetPerson", "forgetBabyOnPhone", "logOut"].map((n) => topLevel(n)),
+    "onLogOutButton", "onSwitchAccount", "onLogOutAnyway", "forgetPhoneTaps", "forgetPerson", "forgetBabyOnPhone", "logOut"].map((n) => topLevel(n)),
   // "Tell us about {baby}" (#455): its own test.
   "function checkDetailsPrompt() {}",
+  // Which Log out the question is for (#522).
+  constLine("logOutChoice"),
   // Log out and its question's buttons, wired as at the bottom of app.js (#261).
-  ...APP_JS.split("\n").filter((line) => line.startsWith('$("logout-')),
+  ...APP_JS.split("\n").filter((line) => line.startsWith('$("logout-') || line.startsWith('$("invite-switch")')),
   // The "not saved" notice's Dismiss button, wired as at the bottom of app.js (#231).
   ...APP_JS.split("\n").filter((line) => line.startsWith('$("dropped-')),
   // The overdue sheet's buttons, wired as at the bottom of app.js (#29).
@@ -1984,6 +1986,47 @@ test("Log out anyway while a sync is running: the sync adds nothing back", async
   assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), []);
   assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "the refused SLEEP isn't listed after Log out");
   assert.deepEqual(s.u2(), s.u2Before);
+});
+
+// ---------------- Log out and switch account (#522) ----------------
+// The invitation refusal screen's button: a deliberate Log out that keeps the opened invitation.
+
+test("Log out and switch account with taps waiting: the question, then everything but the invitation goes", async () => {
+  const s = await logOutWorld();
+  s.$("invite-switch").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, true, "the same question as Account → Log out");
+  assert.equal(s.$("logout-waiting").textContent, "logout.waiting 2");
+  s.$("logout-anyway").click(); await s.tick();
+  assert.equal(s.signOuts, 1);
+  assert.deepEqual(s.app.tapQueue.all().filter((i) => i.userId === "u1"), [], "u1's waiting taps");
+  assert.deepEqual(s.app.droppedTaps.all().filter((x) => x.userId === "u1"), [], "u1's not-saved list");
+  assert.equal(s.store.data.pendingInvite, "tok-u1", "the opened invitation stays");
+  assert.deepEqual(s.u1Keys.filter((k) => k !== "pendingInvite" && k in s.store.data), [], "the rest of #363's items go");
+  assert.deepEqual(s.u2(), s.u2Before);
+  assert.deepEqual(s.others(), s.othersBefore);
+});
+
+test("Log out and switch account with nothing waiting: no question, signed out, the invitation kept", async () => {
+  const s = await logOutWorld();
+  s.app.tapQueue.forgetUser("u1");
+  s.$("invite-switch").click(); await s.tick();
+  assert.equal(s.$("logout-dialog").open, false, "no question");
+  assert.equal(s.signOuts, 1);
+  assert.equal(s.store.data.pendingInvite, "tok-u1");
+  assert.equal(s.store.data.babyId, undefined);
+});
+
+test("Log out and switch account, Cancel, then Account → Log out anyway: the invitation goes (#363)", async () => {
+  const s = await logOutWorld();
+  const before = { ...s.store.data };
+  s.$("invite-switch").click(); await s.tick();
+  s.$("logout-cancel").click(); await s.tick();
+  assert.equal(s.signOuts, 0, "still signed in");
+  assert.deepEqual(s.store.data, before, "nothing deleted");
+  s.$("logout-btn").click(); await s.tick();
+  s.$("logout-anyway").click(); await s.tick();
+  assert.equal(s.signOuts, 1);
+  assert.equal(s.store.data.pendingInvite, undefined, "Account's Log out still deletes it");
 });
 
 test("a tap that fails while Log out is running isn't kept under the person logging out", async () => {
