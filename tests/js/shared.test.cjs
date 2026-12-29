@@ -63,3 +63,31 @@ test("typicalLine passes the key and the values to the translate function it is 
   assert.equal(typicalLine(spy, "anything else", 7, "2"), "out"); // not "mean": the median, the default
   assert.deepEqual(calls, [["card.typicalMean", { days: 30, value: "1" }], ["card.typicalMedian", { days: 7, value: "2" }]]);
 });
+
+// clockText (Yotam, 29 Dec): an hour is always "21:47", with a colon, whatever the phone's own
+// locale data writes between the hour and the minutes. Some locales (and some phones' Hebrew)
+// write "21.47"; Finnish and Danish do it in every engine, so they stand in for such a phone.
+test("clockText puts a colon between hour and minutes, even where the locale writes a dot", async () => {
+  const { clockText } = await load();
+  const at = new Date("2026-12-29T19:47:00Z");
+  const opts = { hour: "2-digit", minute: "2-digit", timeZone: "UTC" };
+  assert.equal(new Intl.DateTimeFormat("fi", opts).format(at), "19.47"); // the problem
+  assert.equal(clockText(at, "fi", opts), "19:47");
+  assert.equal(clockText(at, "da", opts), "19:47");
+  assert.equal(clockText(at, "he-IL", opts), "19:47");
+  assert.equal(clockText(at, "he-IL", { ...opts, timeZone: "Asia/Jerusalem" }), "21:47");
+});
+
+test("clockText keeps the rest of the locale's own form (AM/PM, the date around it)", async () => {
+  const { clockText } = await load();
+  const at = new Date("2026-12-29T19:47:00Z");
+  const opts = { hour: "2-digit", minute: "2-digit", timeZone: "UTC" };
+  // (Spaces compared loosely: node may write the one before "PM" as a narrow no-break space.)
+  const spaces = (s) => s.replace(/\s/g, " ");
+  assert.equal(spaces(clockText(at, "en-US", opts)), spaces(new Intl.DateTimeFormat("en-US", opts).format(at)));
+  const stamp = { ...opts, day: "numeric", month: "short" };
+  assert.equal(spaces(clockText(at, "he-IL", stamp)), spaces(new Intl.DateTimeFormat("he-IL", stamp).format(at)));
+  // A date's own dots stay ("29.12."); only the one between hour and minutes changes.
+  const fiStamp = clockText(at, "fi", { ...opts, day: "numeric", month: "numeric" });
+  assert.ok(fiStamp.endsWith("19:47") && fiStamp.includes("29.12"), fiStamp);
+});

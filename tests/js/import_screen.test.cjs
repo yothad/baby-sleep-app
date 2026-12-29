@@ -21,9 +21,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 
-const { APP_JS, topLevel, constDecl, helpers } = require("./helpers.cjs");
+const { APP_JS, topLevel, constDecl, helpers, sharedJs } = require("./helpers.cjs");
 
 const CODE = [
+  sharedJs(), // fmtTime uses clockText
   helpers(),
   "toast = () => {};",
   "let upload = null;",

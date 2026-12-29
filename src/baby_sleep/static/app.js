@@ -6,7 +6,7 @@ import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, statusAfterSync, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings, earlierDay } from "/todaybars.js";
-import { noonUtc, typicalLine } from "/shared.js";
+import { clockText, noonUtc, typicalLine } from "/shared.js";
 // The waits, timeouts and small limits Yotam may tune live in tuning.js, each with its unit and
 // safe range (#152).
 import { UNDO_MS, LOADING_SLOW_MS, LOADING_STUCK_MS, SIGN_IN_WAIT_MS, STATUS_RETRY_MS, MISTAP_MINUTES, TAP_RETRY_MS, TAP_TIMEOUT_MS, TAP_CHECK_WAIT_MS, TAP_CHECK_TIMEOUT_MS, TAP_RECHECK_MS, TAP_MAX_AGE_MS, SYNC_RETRY_MS, SYNC_RETRY_MAX_MS, DASH_DAYS, DASH_MIN_COMPLETE, TAGS_SAVE_TIMEOUT_MS, UNREAD_SHOWN, CHAT_RETRY_DELAY_MS, CHAT_ANSWERING_POLL_MS, CHAT_ANSWERING_MAX_WAIT_MS } from "/tuning.js";
@@ -200,16 +200,16 @@ function startRequest(kind) {
 }
 
 const tz = () => state.baby?.timezone || undefined;
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: tz() });
+const fmtTime = (iso) => clockText(new Date(iso), locale(), { hour: "2-digit", minute: "2-digit", timeZone: tz() });
 const dayKey = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz() });
 const fmtDay = (iso) => new Date(iso).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: tz() });
 const fmtDate = (iso) => new Date(iso).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
-const fmtStamp = (iso) => new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const fmtStamp = (iso) => clockText(new Date(iso), locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 // fmtHm / fmtSleepDay format values the API already gives in the baby's local time (a
 // clock time or a sleep date, no zone), so they use UTC to print them unchanged; fmtTime
 // and fmtDay convert UTC instants into the baby's zone with tz().
 /** "19:42:00" (the baby's local clock time, from the API) -> "19:42" in the app's locale. */
-const fmtHm = (hms) => new Date(`1970-01-01T${hms}Z`).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+const fmtHm = (hms) => clockText(new Date(`1970-01-01T${hms}Z`), locale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
 /** "2026-12-04" (a sleep day) -> "Fri 4 Dec". */
 const fmtSleepDay = (d) => noonUtc(d).toLocaleDateString(locale(), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 /** "2026-12-21" (a date on the baby's clock) -> "Monday 21/12/2026" / "יום שני 21/12/2026":
