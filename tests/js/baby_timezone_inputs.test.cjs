@@ -23,9 +23,10 @@ const vm = require("node:vm");
 
 const PHONE_TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const { topLevel, constLine, helpers, fakeClassList } = require("./helpers.cjs");
+const { topLevel, constLine, helpers, fakeClassList, sharedJs } = require("./helpers.cjs");
 
 const CODE = [
+  sharedJs(), // fmtTime uses clockText
   helpers(),
   // The helpers block holds the real toast(), which builds DOM nodes (Undo button, #76); it
   // isn't under test here (see undo_toast.test.cjs), so a no-op stands in for it.
