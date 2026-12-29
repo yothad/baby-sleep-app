@@ -230,8 +230,7 @@ test("#527: a refused answer shows the app's words when it has them, else the se
   const cases = [
     // The other parent tapped SLEEP meanwhile: no code, recognised by its text (TAP_REFUSAL_KEYS).
     ["still_asleep", { message: "Baby is already sleeping", status: 409 }, "main.tapAlreadyAsleep"],
-    // A coded refusal: the Add / Edit sheet's words for it (sleepRefusalText).
-    ["right", { message: "Overlaps an existing sleep entry", status: 409, code: "overlaps_existing" }, "bulk.err.overlapsLog"],
+    // A coded refusal ("overlaps_existing") only comes with a changed time: its own test below.
     // No words for it: the server's text, as before (out of scope in #527).
     ["still_asleep", { message: "Only the most recent sleep can be reopened", status: 409 }, "Only the most recent sleep can be reopened"],
     // A lost connection and a server error: what api() put in the message, as before.
@@ -248,6 +247,24 @@ test("#527: a refused answer shows the app's words when it has them, else the se
     assert.equal(s.$("when-error").textContent, shown, message);
     assert.deepEqual(plain(s.toasts), [], message); // nothing saved, so no toast
   }
+});
+
+test("#527: a coded refusal of a changed time shows the Add / Edit sheet's words for it", async () => {
+  // Only "woke_at" changes the sleep (answer_review -> update_session), so only a Save with
+  // another time can be refused as overlapping; "That's right" only marks it reviewed.
+  let ApiError;
+  const s = sandbox({ prompt: STOPPED, post: async () => {
+    throw Object.assign(new ApiError("Overlaps an existing sleep entry", 409), { code: "overlaps_existing" });
+  } });
+  ({ ApiError } = s.app);
+  await s.app.checkPrompt();
+  s.forms["when-form"].at.value = s.local(NOW - 3 * 60 * MIN);
+  s.app.onWhenSubmit({ preventDefault() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.posts()[0].body.answer, "woke_at");
+  assert.equal(s.$("when-dialog").open, true); // the sheet stays open
+  assert.equal(s.$("when-error").textContent, "bulk.err.overlapsLog");
+  assert.deepEqual(plain(s.toasts), []); // nothing saved, so no toast
 });
 
 test("#245: an answer about a stop older than the lookback closes with its own toast", async () => {
