@@ -137,6 +137,8 @@
       <p class="start-text" id="invite-text"></p>
       <div class="stack">
         <button class="btn-primary" id="invite-accept" data-i18n="invite.join">Join</button>
+        <!-- Only on the "sent to another email" refusal (#522): Log out, keeping the invitation. -->
+        <button class="btn-primary" id="invite-switch" data-i18n="invite.switchAccount" hidden>Log out and switch account</button>
         <button class="btn-ghost" id="invite-decline" data-i18n="invite.notNow">Not now</button>
       </div>
       <p class="error" id="invite-error" role="alert"></p>
