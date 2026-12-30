@@ -479,6 +479,18 @@ html[dir="rtl"] .week-step svg { transform: scaleX(-1); } /* previous points to 
 html[dir="rtl"] .lw-name { width: 3.2em; } /* "ד׳ 16", "היום" */
 html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than "14h 13m" */
 .log-ticks-row .bar-ticks { flex: 1; min-width: 0; }
+/* Large text (#556): the day's name and total keep their width in em, so the bar under the hour
+   marks shrinks to about 2 marks' width at 360 px with a 200% root font and the five marks ran
+   together. Five marks a quarter of the bar apart need the bar to be 4 marks wide; a mark ("07")
+   is about 1.2 times its font (1.3 in a wider font such as the CI runner's), so under 5.5 times
+   the marks' font none of them show (they are aria-hidden: nothing is lost to a screen reader).
+   That hides them at 200% and at 320 px with 150%; at 360 px with 150% (6.4) and below, all five
+   show. `em` in the query is the marks' own font (the container's). The rule the tests pin:
+   all five apart, or none (tests/e2e/test_log_large_text.py). */
+#log-ticks { container: log-ticks / inline-size; }
+@container log-ticks (width < 5.5em) {
+  #log-ticks span { display: none; }
+}
 .log-week { display: grid; }
 .log-day { width: 100%; min-height: 44px; padding: 0; background: none; border: 0; color: var(--muted); font: inherit; }
 .log-day .bar-track { flex: 1; min-width: 0; }
