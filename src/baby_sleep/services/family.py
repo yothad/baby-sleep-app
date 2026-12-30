@@ -247,6 +247,14 @@ def invitation_status(inv: Invitation) -> InviteStatus:
     return "pending"
 
 
+# The 410 code for each status that can no longer be accepted (#555).
+_NOT_PENDING_CODES: dict[InviteStatus, InviteRefusalCode] = {
+    "accepted": "invite_accepted",
+    "revoked": "invite_revoked",
+    "expired": "invite_expired",
+}
+
+
 def accept_invitation(db: Session, inv: Invitation, user: User, signed_in_email: str) -> BabyMember:
     """Make ``user`` a member as the invitation says, and use the invitation up.
 
@@ -254,13 +262,15 @@ def accept_invitation(db: Session, inv: Invitation, user: User, signed_in_email:
     not ``user.email``: Supabase has verified the token's, while our copy can be an old one
     after an email change that clashed (#289).
 
-    Refused with ``FamilyError``: 410 when the invitation is used, revoked or expired; 403
-    (code ``invite_other_email``) when it was sent to another email (#478); 409 when the
-    family is already complete, or another accept was saved at the same moment.
+    Refused with ``FamilyError``, each with a fixed code the app translates (#555): 410 when
+    the invitation is used, revoked or expired (``invite_accepted`` / ``invite_revoked`` /
+    ``invite_expired``); 403 (``invite_other_email``) when it was sent to another email
+    (#478); 409 when the family is already complete (``invite_family_full``), or another
+    accept was saved at the same moment (``invite_accept_retry``).
     """
     status = invitation_status(inv)
     if status != "pending":
-        raise FamilyError(f"This invitation is {status}", 410)
+        raise FamilyError(f"This invitation is {status}", 410, code=_NOT_PENDING_CODES[status])
     # Only the invited inbox may accept (#478, Yotam's option (b)): a link forwarded, or left
     # on a shared phone, can't give someone else the baby. Both sides are lowercased already
     # (the token's in ``verify_access_token``, the invite's in ``create_invitation``); lowering
@@ -295,7 +305,7 @@ def accept_invitation(db: Session, inv: Invitation, user: User, signed_in_email:
             else get_settings().max_consultants_per_baby
         )
         if taken >= cap:
-            raise FamilyError("This family is already complete")
+            raise FamilyError("This family is already complete", code="invite_family_full")
         member = BabyMember(
             baby_id=inv.baby_id,
             user_id=user.id,
@@ -312,7 +322,9 @@ def accept_invitation(db: Session, inv: Invitation, user: User, signed_in_email:
         db.commit()
     except IntegrityError as e:
         db.rollback()
-        raise FamilyError("Could not accept this invitation, please try again") from e
+        raise FamilyError(
+            "Could not accept this invitation, please try again", code="invite_accept_retry"
+        ) from e
     return member
 
 

@@ -520,11 +520,18 @@ class SleepUpdate(SleepTags):
 # The 409 for a new Supabase account whose email is on a row linked to another one (#289).
 AccountRefusalCode = Literal["email_linked_elsewhere"]
 
-# Refused invitations. Accepting: signed in with another email than the invited one (403, #478).
+# Refused invitations. Accepting: signed in with another email than the invited one (403, #478);
+# already used, cancelled ("revoked") or expired (410), the family filled up meanwhile, or
+# another accept saved at the same moment, so try again (409) (#555).
 # Inviting (#360): your own email (422), already a member (409), no parent / consultant seat
 # left (409), over the hourly limit (429).
 InviteRefusalCode = Literal[
     "invite_other_email",
+    "invite_accepted",
+    "invite_revoked",
+    "invite_expired",
+    "invite_family_full",
+    "invite_accept_retry",
     "invite_own_email",
     "invite_already_member",
     "invite_parents_full",
@@ -535,8 +542,8 @@ InviteRefusalCode = Literal[
 
 class RefusalOut(BaseModel):
     """Body of a refused request: the English ``detail`` as before, and the fixed ``code`` the
-    app translates: a sleep change (#112), a sign-in (#289), accepting an invitation (#478) or
-    sending one (#360). A refusal with no code yet leaves ``code`` out.
+    app translates: a sleep change (#112), a sign-in (#289), accepting an invitation (#478,
+    #555) or sending one (#360). A refusal with no code yet leaves ``code`` out.
 
     ``retry_after_minutes`` is only on the invite rate limit (``invite_rate_limited``): the
     same number as in its English text, so the app never reads it out of the sentence."""

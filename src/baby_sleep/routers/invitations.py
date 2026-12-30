@@ -12,9 +12,10 @@ router = APIRouter(prefix="/api/invitations", tags=["invitations"])
 
 
 class InvitationRefused(HTTPException):
-    """A refused invitation that has a fixed ``code``: accepting with another email (#478), or
-    sending one (#360). ``main.refused_with_code`` answers it with a ``RefusalOut``, so the app
-    shows its own translated words. ``retry_after_minutes`` only on the rate limit."""
+    """A refused invitation that has a fixed ``code``: accepting it (another email #478; used,
+    cancelled, expired, family full or try again #555), or sending one (#360).
+    ``main.refused_with_code`` answers it with a ``RefusalOut``, so the app shows its own
+    translated words. ``retry_after_minutes`` only on the rate limit."""
 
     def __init__(
         self,
