@@ -22,9 +22,9 @@ from tests.e2e.test_today_large_text import MODES, SPLIT_LABEL_WORDS_JS, _family
 SHOTS = os.environ.get("SEX_WORDING_SHOTS")
 # What Today says, per sex: (awake status, "Fell asleep earlier", asleep status, Wake up).
 TODAY = {
-    "girl": ("ערה", "נרדמה קודם", "ישנה", "התעוררה"),
-    "boy": ("ער", "נרדם קודם", "ישן", "התעורר"),
-    None: ("ער/ה", "נרדם/ה קודם", "ישן/ה", "התעורר/ה"),
+    "girl": ("ערה", "נרדמה מוקדם יותר", "ישנה", "התעוררה"),
+    "boy": ("ער", "נרדם מוקדם יותר", "ישן", "התעורר"),
+    None: ("ער/ה", "נרדם/ה מוקדם יותר", "ישן/ה", "התעורר/ה"),
 }
 
 
@@ -58,7 +58,7 @@ def test_today_words_the_baby_by_its_sex(app: App, sex: str | None) -> None:
     _asleep(page)
     expect(page.locator("#status-label")).to_have_text(asleep)
     expect(page.locator("#big-text")).to_have_text(wake_up)
-    expect(page.locator("#earlier-btn")).to_have_text(wake_up + " קודם")
+    expect(page.locator("#earlier-btn")).to_have_text(wake_up + " מוקדם יותר")
     _shot(page, f"he-360-{sex or 'unanswered'}-asleep")
     # The "Woke up earlier" sheet asks about the baby by name, in the same wording.
     page.click("#earlier-btn")
