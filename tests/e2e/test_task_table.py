@@ -1886,9 +1886,10 @@ def test_focus_after_a_link_that_disappears_by_keyboard(board: Board) -> None:
 def overview(board: Board, title: str) -> list[list[str]]:
     """One table of the Overview tab as text: the column names, then the rows."""
     table = board.page.get_by_role("table", name=title, exact=True)
-    return table.locator("tr").evaluate_all(
+    rows: list[list[str]] = table.locator("tr").evaluate_all(
         "rows => rows.map(r => [...r.cells].map(c => c.innerText.trim()))"
     )
+    return rows
 
 
 NAME_1 = "1: our family and a few friends"

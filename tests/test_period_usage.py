@@ -703,8 +703,15 @@ def test_roles_are_compared_without_output() -> None:
 
     def night(reviewer: bool) -> dict[str, Any]:
         log = nightly_thread(stop="follow-up")
-        work = {"read": 12_000_000, "write_5m": 300_000, "out": 100_000}
-        log.message("2027-01-02T02:01:00.5Z", FABLE, "developer", "d2", **work)
+        log.message(
+            "2027-01-02T02:01:00.5Z",
+            FABLE,
+            "developer",
+            "d2",
+            read=12_000_000,
+            write_5m=300_000,
+            out=100_000,
+        )
         if reviewer:
             log.message("2027-01-02T02:01:30.5Z", FABLE, "reviewer", "r1", read=10, out=10)
         log.result("2027-01-02T02:02:00.5Z")
@@ -968,7 +975,7 @@ def test_a_session_at_work_when_the_period_began_is_read_further_back(
         said == f"read on: part of a log is missing.\n{name_of(late)} before {before}, 40 pages\n"
     )
     events = day_session().events[:-3]
-    late.pages = lambda: [page_text(events, False)]  # type: ignore[method-assign, misc]
+    late.pages = lambda: [page_text(events, False)]  # type: ignore[method-assign, assignment, misc]
     code, root = machine(*args, listed=(nightly_thread(), late))
     assert code == 3  # nothing new was read
     folder = next((root / "projects").rglob("tool-results"))

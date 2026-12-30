@@ -101,9 +101,10 @@ def test_the_scripts_label_rule_agrees_with_the_tables() -> None:
 
 
 def test_a_record_too_long_for_one_comment_is_refused() -> None:
-    record = {"kind": "period_usage", "rows": [{"role": "developer", "total": 1}] * 1000}
+    rows: list[dict[str, object]] = [{"role": "developer", "total": 1}] * 1000
+    record = {"kind": "period_usage", "rows": rows}
     body = str(su.comment_body("words", record))
     assert json.loads(body.split("```json\n")[1].split("\n```")[0]) == record
     assert len(body) < su.MAX_COMMENT
     with pytest.raises(SystemExit, match="too long"):
-        su.comment_body("words", {**record, "rows": record["rows"] * 3})
+        su.comment_body("words", {**record, "rows": rows * 3})

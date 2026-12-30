@@ -29,7 +29,7 @@ import itertools
 import re
 
 import pytest
-from playwright.sync_api import Page, expect
+from playwright.sync_api import FloatRect, Page, expect
 
 from tests.e2e.harness import App, Family, days_ago_at, fmt_dur
 from tests.e2e.test_tabs import _check_tabs_fit
@@ -83,7 +83,7 @@ SPLIT_LABEL_WORDS_JS = """() => {
 }"""
 
 
-def _inside(box: dict[str, float] | None, outer: dict[str, float]) -> bool:
+def _inside(box: FloatRect | None, outer: FloatRect) -> bool:
     """Whether ``box`` (a Playwright bounding box) lies fully inside ``outer``, to half a pixel."""
     return bool(
         box
@@ -145,7 +145,7 @@ def _check_parent_today_fits(page: Page, where: str, lang: str) -> None:
     ), (where, "with the long timer")
     button = page.locator("#big-btn").bounding_box()
     assert button and _inside(page.locator("#big-text").bounding_box(), button), (where, "label")
-    screen = {"x": 0, "y": -1e6, "width": width, "height": 2e6}  # sideways only
+    screen: FloatRect = {"x": 0, "y": -1e6, "width": width, "height": 2e6}  # sideways only
     for sel in ("#invite-card-btn", "#invite-card-close"):
         assert _inside(page.locator(sel).bounding_box(), screen), (where, sel)
 

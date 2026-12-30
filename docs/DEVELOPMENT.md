@@ -388,7 +388,7 @@ Bug fixes always start with a failing test at the lowest level that shows the bu
 - [ ] Checks (during the rounds: the tests of the change; once before ready: everything, §4 "When the tests run"; then CI):
   - `uv run ruff check .`
   - `uv run ruff format --check .`
-  - `uv run mypy src`
+  - `uv run mypy src tests`
   - the tests of the change during the rounds; the whole suite on local Postgres (`scripts/local-postgres.sh`) before ready
 - [ ] Migrations:
   - `alembic upgrade head` → `alembic check` → `downgrade` → `upgrade` all pass;

@@ -10,7 +10,7 @@ untouched. Synthetic users only.
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import get_args
+from typing import Any, get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +22,7 @@ from baby_sleep.services import family
 from tests.test_family import accept, add_baby, invite, token_from
 
 
-def _invited(client: TestClient, signup) -> tuple[dict, str, dict]:
+def _invited(client: TestClient, signup) -> tuple[dict[str, str], str, dict[str, Any]]:
     """Mom's baby, a pending parent invitation link for dad, and dad's sign-in headers."""
     mom = signup("mom@x.com")
     baby = add_baby(client, mom)
@@ -30,7 +30,7 @@ def _invited(client: TestClient, signup) -> tuple[dict, str, dict]:
     return mom, link, {"baby": baby, "dad": signup("dad@x.com")}
 
 
-def _cancel(client: TestClient, mom: dict, baby_id: str) -> None:
+def _cancel(client: TestClient, mom: dict[str, str], baby_id: str) -> None:
     """Mom cancels the family's one pending invitation (Family, Cancel)."""
     [inv] = client.get(f"/api/babies/{baby_id}/members", headers=mom).json()["invitations"]
     r = client.delete(f"/api/babies/{baby_id}/invitations/{inv['id']}", headers=mom)
