@@ -29,6 +29,19 @@ from datetime import time
 # always refused at once.
 TOKEN_CLOCK_LEEWAY_SECONDS = 30
 
+# ---------- database connection (#484) ----------
+
+# How long the app waits to open a connection to Postgres before giving up with an error
+# (psycopg's ``connect_timeout``, used in ``db.make_engine``). It covers the start of a
+# deploy too: the container runs ``alembic upgrade head`` before the app, and a connection
+# that hangs there used to wait with no limit and no log line until Render stopped the
+# deploy 15 minutes later. With the limit, the start fails with an error in the log and
+# Render tries again. It applies only to opening a connection, never to a running query.
+# SQLite (local and tests) doesn't use it. Unit: seconds.
+# Safe range: about 5 to 30. Lower may fail a normal connect while the free database wakes
+# up or the network is slow; higher means a longer wait before a hung start shows an error.
+DB_CONNECT_TIMEOUT_SECONDS = 10
+
 # ---------- sleep times ----------
 
 # The earliest year a sleep time may have (#156). The app's pickers never send an older date,
