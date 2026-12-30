@@ -182,3 +182,44 @@ def test_add_a_family_toast_translates_the_refusal(app: App, lang: str) -> None:
     expect(page.locator("#toast")).to_have_text(word("addFamily.addedBut", errors=refusal))
     if lang == "he":  # no English sentence left in Hebrew
         assert "That's your own email" not in (page.locator("#toast").text_content() or "")
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_add_a_family_toast_with_two_refusals_reads_cleanly(app: App, lang: str) -> None:
+    """Two refusals at once (#548): parent 1 is the consultant's own email (the real server
+    refuses it), parent 2 is rate-limited (played). The toast joins them with one space, never
+    ".;", each address isolated left-to-right, and the whole toast lies inside a 360 px screen."""
+    consultant = app.auth.add(new_person("adder2", "consultant"))
+    page = app.open(consultant, width=360, lang=lang)
+
+    def limited(route: Route) -> None:
+        body = route.request.post_data_json or {}
+        if route.request.method == "POST" and body.get("email") == SOMEONE:
+            route.fulfill(
+                status=429,
+                json={
+                    "detail": "Too many invitations. Try again in 7 min.",
+                    "code": "invite_rate_limited",
+                    "retry_after_minutes": 7,
+                },
+            )
+        else:
+            route.continue_()
+
+    page.route("**/api/babies/*/invitations", limited)
+    page.click("#add-family-btn")
+    expect(page.locator("#view-add-family")).to_be_visible()
+    page.fill("#add-family-form input[name=name]", "Two Refusals Baby")
+    page.fill("#add-family-form input[name=parent1]", consultant.email)
+    page.fill("#add-family-form input[name=parent2]", SOMEONE)
+    page.click("#add-family-form button[type=submit]")
+
+    word = _text(lang)
+    refusals = (
+        f"\u2066{consultant.email}\u2069: {word('family.err.ownEmail')}"
+        f" \u2066{SOMEONE}\u2069: {_rate_text(lang, 7)}"
+    )
+    toast = page.locator("#toast")
+    expect(toast).to_have_text(word("addFamily.addedBut", errors=refusals))
+    assert ";" not in (toast.text_content() or "")
+    assert_fits(page, toast, f"{lang}, two refusals")
