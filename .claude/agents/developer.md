@@ -19,7 +19,7 @@ You are the developer for the Baby Sleep Log app. Read `CLAUDE.md` and `docs/DEV
    - access goes through `read_access` / `write_access`;
    - UI strings go in both `en.json` and `he.json` (DEVELOPMENT.md §1 rule 6).
 6. **Check the change**, not the whole suite (DEVELOPMENT.md §4 "When the tests run"):
-   - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src` (seconds);
+   - `uv run ruff check .`, `uv run ruff format .`, `uv run mypy src tests` (seconds);
    - the tests of this change: the new and changed test files, and the existing test files for the code you touched (`uv run pytest tests/test_sleep.py tests/test_stats_api.py`, or `-k <keyword>`); the e2e files for a changed screen or flow (`uv run pytest -m e2e tests/e2e/test_sleep_log.py`);
    - on Postgres too if you touched queries or migrations (`export TEST_DATABASE_URL=$(bash scripts/local-postgres.sh)`), the same files only;
    - migrations: upgrade → check → downgrade → upgrade;

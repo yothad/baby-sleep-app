@@ -7,6 +7,7 @@ from pathlib import Path
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
+from baby_sleep import tuning
 from baby_sleep.config import get_settings
 
 
@@ -17,6 +18,12 @@ def make_engine(url: str) -> Engine:
     values into the error message ("[parameters: ...]"), and that message reaches Sentry
     and the server log. The values can be a parent's free text (the baby details note,
     sleep notes, comments, chat), so they are left out; the error type and SQL stay (#455).
+
+    Postgres also gets a connect timeout (``tuning.DB_CONNECT_TIMEOUT_SECONDS``, #484): a
+    connection that can't be opened raises ``OperationalError`` after that many seconds per
+    address the host name resolves to, instead of psycopg's default of 130 s per address.
+    The container runs ``alembic upgrade head`` (through this function, ``migrations/env.py``)
+    before uvicorn, so a connect that hangs at start fails sooner, with the error in the log.
     """
     if url.startswith("sqlite"):
         # Make sure the folder for a file-based SQLite DB exists.
@@ -40,7 +47,11 @@ def make_engine(url: str) -> Engine:
         pool_size=3,
         max_overflow=2,  # 3 users don't need more; keeps us well under free-tier limits
         # Supabase's poolers don't support server-side prepared statements.
-        connect_args={"prepare_threshold": None},
+        # connect_timeout: give up opening a connection after this many seconds (#484).
+        connect_args={
+            "prepare_threshold": None,
+            "connect_timeout": tuning.DB_CONNECT_TIMEOUT_SECONDS,
+        },
     )
 
 
