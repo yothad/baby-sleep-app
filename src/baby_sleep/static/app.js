@@ -2260,9 +2260,16 @@ async function answerReview(answer, wokeAt = null) {
   if (when.busy) return; // a double tap must not answer twice
   when.busy = true;
   $("when-error").textContent = "";
-  const body = { sleep_id: when.sleep.id, answer, ...(answer === "woke_at" ? { woke_at: wokeAt } : {}) };
+  const sleep = when.sleep;
+  const body = { sleep_id: sleep.id, answer, ...(answer === "woke_at" ? { woke_at: wokeAt } : {}) };
   try { await api(babyPath("/sleep/prompt/review"), { method: "POST", body }); }
   catch (e) {
+    if (isSleepGone(e)) {
+      // The other parent deleted the sleep meanwhile (#537, as on the other sheets, #412). A
+      // late answer after the sheet closed or moved to another sleep changes nothing.
+      if (!$("when-dialog").open || when.sleep?.id !== sleep.id) return;
+      closeGoneSleep("comments.sleepGone"); return;
+    }
     if (e.code === REVIEW_TOO_OLD) answer = "tooOld";
     else if (e.message === ALREADY_ANSWERED) answer = "answered";
     // Any other refusal in the app's words when it has them ("already asleep": the other
@@ -3894,8 +3901,8 @@ function startStopRefusalText(e) {
   return key ? t(key) : sleepRefusalText(e);
 }
 
-/** Whether a request about one sleep (Edit save, Delete, Fix start / wake-up time, Reopen)
- *  was refused because that sleep is gone (#412): the other parent deleted it while a sheet
+/** Whether a request about one sleep (Edit save, Delete, Fix start / wake-up time, Reopen,
+ *  an answer to "Was this right?") was refused because that sleep is gone (#412): the other parent deleted it while a sheet
  *  about it was open. Told by the status alone, not the server's English ("Sleep entry not
  *  found"). The same 404 comes when this person lost access to the baby meanwhile ("Baby not
  *  found"): as for comments (#253), the same words and the same reload serve both. */
@@ -3903,7 +3910,7 @@ function isSleepGone(e) {
   return e instanceof ApiError && e.status === 404;
 }
 /** After isSleepGone (#412): close every sheet about that sleep (the delete question, the
- *  Edit sheet, "Earlier…", the sleep's sheet), say so in the app's words (``key``), and reload
+ *  Edit sheet, "Earlier…" / "Was this right?", the sleep's sheet), say so in the app's words (``key``), and reload
  *  the screen behind as after a save, so the deleted sleep leaves it. Every retry would be
  *  refused the same way, so keeping a sheet open would only trap the parent. */
 function closeGoneSleep(key) {
