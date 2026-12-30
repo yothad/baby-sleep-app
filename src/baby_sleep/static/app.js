@@ -2,7 +2,7 @@
 // Sign-in: Supabase Auth (bundled supabase-js). Data: our FastAPI backend at /api,
 // called with the Supabase access token. All text goes through t() (see i18n.js).
 
-import { t, tn, lang, locale, applyStatic, setLang, isolate } from "/i18n.js";
+import { t, tn, lang, locale, applyStatic, setLang, setBabySex, isolate } from "/i18n.js";
 import { TapQueue, DroppedTaps, projectStatus, statusAfterSync, syncQueue } from "/tapqueue.js";
 import { NIGHT_START_H, NIGHT_END_H, hourIn, normalMode, themeFor } from "/nightmode.js";
 import { todayBars, yesterdayLine, logWeek, weekBars, weekEnd, sleepDayOf, addDays, nightWakings, earlierDay } from "/todaybars.js";
@@ -667,7 +667,7 @@ function onAuthChange(event) {
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
   // So does the "Log out?" question (#261): it was for the person no longer signed in.
   // And the baby details typed or shown (review on #466), for the next person on the phone.
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; setBabySex(null); forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
 }
 /** On sign-out, the baby details (#455) typed or shown go: the "About {baby}" sheet closes
  *  (show() doesn't close dialogs, so it would stay over the log-in screen) and "Add a baby"
@@ -735,6 +735,7 @@ function openBaby(baby) {
  *  marked current. A tap opens that baby and remembers it, so the next opening skips this. */
 function openPickBaby(babies) {
   state.baby = null;
+  setBabySex(null); // no baby yet: the slash form (#549)
   applyTheme(); // no baby yet: the phone's own night, not a previous baby's
   $("pick-baby-list").innerHTML = babyRows(babies, null);
   show("pick-baby");
@@ -753,6 +754,7 @@ function onPickBabyClick(ev) {
  *  dir="auto" on each name: a long name is cut with "…" at its own end, also a Latin name in
  *  Hebrew (#73). Replaces the two baby pickers. */
 function fillBabyList() {
+  setBabySex(state.baby?.sex); // Hebrew texts about the baby say girl or boy (#549)
   for (const id of ["today-baby", "log-baby", "more-baby-name"]) $(id).textContent = state.baby?.name ?? "";
   $("baby-list").innerHTML = babyRows(state.me.babies.filter((b) => b.has_access), state.baby?.id);
 }
@@ -4515,6 +4517,7 @@ async function onSaveDetails(ev) {
     await api(`/api/babies/${sheet.baby.id}/details`, { method: "PUT", body });
     detailsKnownSaved.add(sheet.baby.id);
     sheet.saved = true;
+    babySexSaved(sheet.baby.id, body.sex);
     if (sameSheet()) $("details-dialog").close();
     toast(t("details.saved"));
   } catch (e) {
@@ -4523,6 +4526,14 @@ async function onSaveDetails(ev) {
     if (sameSheet()) showSheetError("details-error", e.status === 0 ? t("details.err.offline") : e.message);
     else toast(e.status === 0 ? t("details.err.notSaved") : `${t("details.err.notSaved")} ${e.message}`);
   } finally { busy(btn, false); }
+}
+
+/** A parent saved ``babyId``'s sex (#549): it goes on the baby's /api/me entry, and when it is
+ *  the baby on screen, Hebrew texts about the baby switch to its girl or boy wording at once,
+ *  Today's button and status included (renderStatus), without waiting for the next /api/me. */
+function babySexSaved(babyId, sex) {
+  for (const b of state.me?.babies ?? []) if (b.id === babyId) b.sex = sex;
+  if (state.baby?.id === babyId && setBabySex(sex) && state.status) renderStatus();
 }
 
 // ---------------- "Tell us about {baby}" (#455 slice 2) ----------------
@@ -4774,6 +4785,7 @@ async function onSaveUntil(ev) {
     toast(t("until.updated"));
     state.me = await api("/api/me");
     state.baby = state.me.babies.find((b) => b.id === state.baby.id) || state.baby;
+    setBabySex(state.baby.sex);
     if (isConsultantAccount() && !$("view-clients").hidden) { $("family-dialog").close(); openClients(); }
     else await renderFamily();
   } catch (e) { $("until-error").textContent = e.message; }

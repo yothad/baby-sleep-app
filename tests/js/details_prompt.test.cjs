@@ -180,9 +180,10 @@ test("a stalled Save sends the form as it was at the tap, not the next baby's", 
     elements: Object.fromEntries(Object.keys(fields).map((k) => [k, { value: fields[k] }])),
     querySelector: () => ({ disabled: false }),
   };
-  const sent = [];
+  const sent = [], sexSaved = [];
   const ctx = {
     $: () => ({ open: true, textContent: "", close() {} }), // the sheet closes after the save
+    babySexSaved: (id, sex) => sexSaved.push([id, sex]), // rewords Hebrew texts (#549)
     busy: () => {},
     toast: () => {},
     t: (k) => k,
@@ -205,4 +206,5 @@ test("a stalled Save sends the form as it was at the tap, not the next baby's", 
   assert.equal(sent.length, 1);
   assert.equal(sent[0].path, "/api/babies/lior/details");
   assert.deepEqual({ ...sent[0].body }, { sex: "girl", milk: null, feeding: null, solids: null, note: "Lior's note" });
+  assert.deepEqual(sexSaved, [["lior", "girl"]], "the sheet's baby and the sex that was sent");
 });

@@ -21,6 +21,7 @@ def baby_out(baby: Baby, member: BabyMember) -> BabyOut:
         member_id=member.id,
         access_until=member.access_until,
         has_access=member.has_access(),
+        sex=baby.sex if member.has_access() else None,
     )
 
 

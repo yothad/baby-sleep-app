@@ -176,6 +176,7 @@ function sandbox() {
     // What onAuthChange's SIGNED_OUT calls besides the toast; their own effects are tested elsewhere
     // (session_refresh.test.cjs). cancelTap is the real one: it reads the "when" sheet's mode.
     when: { mode: null }, hideTapRetrying() {}, stopSync() {}, forgetCard() {}, applyTheme() {},
+    setBabySex() {}, // the Hebrew wording by sex (#549) has its own test
     forgetBabyDetailsForms() {}, // the baby details forms (#455): e2e/test_baby_details.py
     showAuth: (msg) => { ctx.authShown = msg; }, show() {}, retryOffline() {},
     navigator: {},

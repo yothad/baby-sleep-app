@@ -196,6 +196,10 @@ class BabyOut(BaseModel):
     member_id: uuid.UUID  # the current user's membership (to change/leave it)
     access_until: datetime | None  # consultants: when their access ends
     has_access: bool  # False once a consultant's access has ended
+    # The baby's sex as a parent answered it, so the app words Hebrew texts about the baby
+    # as a girl or a boy (#549). None when unanswered, and for an ended consultant, who
+    # gets none of the baby's details (#455).
+    sex: BabySex | None = None
 
 
 class MeOut(BaseModel):

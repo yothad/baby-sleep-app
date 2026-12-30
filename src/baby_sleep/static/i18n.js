@@ -4,6 +4,7 @@
 // In HTML:  data-i18n="key" (text), data-i18n-placeholder, data-i18n-aria, data-i18n-title.
 // In JS:    t("key", { name: "value" }) fills {name} placeholders. Escape HTML in values first.
 //           tn("key", count, vars) for a sentence about a count: "key.one" etc. (see tn).
+//           A text about the baby: "key@girl" / "key@boy" in he.json (see setBabySex, #549).
 // Typed text: isolate(name) inside a sentence; dir="auto" on a block or a box of typed text
 //           (chat messages, comments, text boxes), so it keeps its own direction (#44).
 
@@ -36,9 +37,23 @@ export const lang = () => current;
 /** Locale for dates and times; undefined lets the browser pick for English. */
 export const locale = () => (current === "he" ? "he-IL" : undefined);
 
-/** Translate a key and fill {placeholders}. Unknown keys return the key itself. */
+// The current baby's sex, "girl" or "boy", or null when not answered (#549). Hebrew words
+// the baby as a girl or a boy ("התעוררה" / "התעורר"); a text about the baby has those forms as
+// "<key>@girl" and "<key>@boy" in he.json, and the key itself keeps the slash form
+// ("התעורר/ה") for a baby whose sex isn't answered. English needs no such forms.
+let babySex = null;
+
+/** The key to read for the current baby: "<key>@girl" or "<key>@boy" when this language has
+ *  that form, the key itself otherwise. Only this language's strings: never mix languages. */
+function sexKey(key, sex = babySex) {
+  const form = sex ? `${key}@${sex}` : null;
+  return form && form in strings ? form : key;
+}
+
+/** Translate a key and fill {placeholders}. Unknown keys return the key itself.
+ *  A text about the baby takes the current baby's girl or boy form (see setBabySex). */
 export function t(key, vars = {}) {
-  const s = strings[key] ?? fallback[key] ?? key;
+  const s = strings[sexKey(key)] ?? fallback[key] ?? key;
   return s.replace(/\{(\w+)\}/g, (_, k) => (k in vars ? String(vars[k]) : `{${k}}`));
 }
 
@@ -79,6 +94,24 @@ export function tn(key, count, vars = {}) {
   // Never mix languages: the English form only when this language lacks the whole key.
   const has = formKey in strings || (!(key in strings) && formKey in fallback);
   return t(has ? formKey : key, vars);
+}
+
+/** Word texts about the baby for this baby (#549): ``sex`` is "girl", "boy", or null/anything
+ *  else for not answered. Called whenever the current baby changes, or its sex is saved.
+ *  Static marked texts (data-i18n) that still show the previous wording are re-translated;
+ *  one the app has since set to another text (Today's "Fell asleep earlier" button, set from
+ *  the status) is left to the app's next render. Returns true when the wording changed. */
+export function setBabySex(sex, root = globalThis.document) {
+  const next = sex === "girl" || sex === "boy" ? sex : null;
+  if (next === babySex) return false;
+  const before = babySex;
+  babySex = next;
+  root?.querySelectorAll?.("[data-i18n]").forEach((el) => {
+    const key = el.dataset.i18n;
+    const old = strings[sexKey(key, before)] ?? fallback[key] ?? key;
+    if (el.textContent === old) el.textContent = t(key);
+  });
+  return true;
 }
 
 /** Translate every marked element under root and set the page direction. */
