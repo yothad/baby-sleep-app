@@ -356,8 +356,9 @@ def _goes_around(path: str, code: str) -> list[str]:
             names = [node.module or "", *(f"{node.module}.{a.name}" for a in node.names)]
         if path not in ALLOWED and any(n in NETWORK or n.split(".")[0] in NETWORK for n in names):
             found.append(f"{path} uses {names[0]}: call out through llm/gate.py")
-        call = isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        if call and node.func.attr == "complete" and path != "src/baby_sleep/llm/gate.py":
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        if node.func.attr == "complete" and path != "src/baby_sleep/llm/gate.py":
             found.append(f"{path}:{node.lineno} calls a provider: use llm.gate.send")
     return found
 
