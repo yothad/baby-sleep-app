@@ -91,7 +91,7 @@ uv run pytest -m smoke       # smoke tests only (seconds)
 uv run playwright install chromium   # once, for the browser tests
 uv run pytest -m e2e         # browser tests: the real screens in Chromium, fake sign-in (tests/e2e)
 uv run ruff check . ; uv run ruff format .
-uv run mypy src
+uv run mypy src tests
 uv run pre-commit install    # run ruff etc. on every git commit
 ```
 

@@ -119,7 +119,7 @@ jobs:
           uv run ruff format --check .
 
       - name: Type check (mypy)
-        run: uv run mypy src
+        run: uv run mypy src tests
 
       # -n auto: one worker per CPU core (pytest-xdist). Each worker gets its own SQLite
       # files, and on Postgres its own database (tests/conftest.py, pytest_configure).

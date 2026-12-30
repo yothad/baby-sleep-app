@@ -17,7 +17,7 @@ Read this first in every session. Full guidelines: [docs/DEVELOPMENT.md](docs/DE
 ```
 uv sync                                   # install (add --group rag / labeling for Track B)
 uv run uvicorn baby_sleep.main:app --reload --port 8000
-uv run ruff check . ; uv run ruff format --check . ; uv run mypy src
+uv run ruff check . ; uv run ruff format --check . ; uv run mypy src tests
 uv run pytest                             # SQLite (leaves out the browser tests); add -n auto to run in parallel
 uv run pytest -m smoke                    # smoke: app starts, health, main pages, migrations (seconds)
 uv run pytest -m e2e                      # browser tests in tests/e2e (Chromium, fake sign-in, ~20 s)

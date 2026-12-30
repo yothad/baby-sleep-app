@@ -147,7 +147,11 @@ class FakeGitHub:
     def _issue(self, number: int) -> dict[str, Any]:
         """An issue, or a PR: GitHub answers for both, and says when it is a PR."""
         labels = [{"id": 1, "name": n} for n in self.issue_labels.get(number, [])]
-        found = {"number": number, "body": self.issues.get(number), "labels": labels}
+        found: dict[str, Any] = {
+            "number": number,
+            "body": self.issues.get(number),
+            "labels": labels,
+        }
         for pr in self.prs:
             if pr.number == number:
                 found |= {"body": pr.body, "pull_request": {"url": "https://api.github.com/x"}}

@@ -157,7 +157,7 @@ def test_saved_at_the_same_moment_then_try_again_joins(app: App, lang: str) -> N
         {"detail": "Some new refusal", "code": "invite_something_new"},
     ],
 )
-def test_no_code_or_an_unknown_one_shows_the_servers_text(app: App, body: dict) -> None:
+def test_no_code_or_an_unknown_one_shows_the_servers_text(app: App, body: dict[str, Any]) -> None:
     family = app.new_family("Lior")
     page = _on_join_screen(app, family)
     _answer(page, 409, body)
