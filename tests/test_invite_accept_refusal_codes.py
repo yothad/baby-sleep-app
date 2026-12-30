@@ -10,6 +10,7 @@ untouched. Synthetic users only.
 
 import uuid
 from datetime import UTC, datetime, timedelta
+from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +18,8 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from baby_sleep.models import BabyMember, Invitation, Role, User
-from tests.test_family import accept, add_baby, invite
+from baby_sleep.services import family
+from tests.test_family import accept, add_baby, invite, token_from
 
 
 def _invited(client: TestClient, signup) -> tuple[dict, str, dict]:
@@ -71,17 +73,46 @@ def test_used(client, signup):
     assert r.json() == {"detail": "This invitation is accepted", "code": "invite_accepted"}
 
 
-def test_family_already_complete(client, signup, db_session_factory):
-    """The seat the invitation held was taken meanwhile (straight in the database, as in
-    test_invite_races.py): 409 with its code, and the invitation stays pending."""
-    _, link, ctx = _invited(client, signup)
+def test_every_status_that_cannot_be_accepted_has_a_code():
+    """A new invitation status added without a code would be a KeyError (a 500) on accept."""
+    codes = getattr(family, "_NOT_PENDING_CODES", {})  # getattr: the file still runs on dev
+    assert set(codes) == set(get_args(family.InviteStatus)) - {"pending"}
+
+
+def test_cancelled_signed_out_answers_401_with_no_code(client, signup):
+    """Signing in comes before anything about the invitation: no code, nothing revealed."""
+    mom, link, ctx = _invited(client, signup)
+    _cancel(client, mom, ctx["baby"]["id"])
+    r = client.post(f"/api/invitations/{token_from(link)}/accept")
+    assert r.status_code == 401
+    assert "code" not in r.json()
+
+
+def _take_the_parent_seat(db_session_factory, baby_id: str) -> None:
+    """Grandma becomes the second parent straight in the database (as test_invite_races.py),
+    so the seat the invitation held is taken."""
     with db_session_factory() as db:
         grandma = User(auth_id=uuid.uuid4(), email="grandma@x.com", display_name="grandma")
         db.add(grandma)
         db.flush()
-        baby_id = uuid.UUID(ctx["baby"]["id"])
-        db.add(BabyMember(baby_id=baby_id, user_id=grandma.id, role=Role.PARENT))
+        db.add(BabyMember(baby_id=uuid.UUID(baby_id), user_id=grandma.id, role=Role.PARENT))
         db.commit()
+
+
+def test_family_full_asked_by_another_email_answers_403(client, signup, db_session_factory):
+    """The email check comes before the seat check: another email learns nothing about the
+    family's seats."""
+    _, link, ctx = _invited(client, signup)
+    _take_the_parent_seat(db_session_factory, ctx["baby"]["id"])
+    r = accept(client, signup("someone@x.com"), link)
+    assert (r.status_code, r.json()["code"]) == (403, "invite_other_email")
+
+
+def test_family_already_complete(client, signup, db_session_factory):
+    """The seat the invitation held was taken meanwhile (straight in the database, as in
+    test_invite_races.py): 409 with its code, and the invitation stays pending."""
+    _, link, ctx = _invited(client, signup)
+    _take_the_parent_seat(db_session_factory, ctx["baby"]["id"])
     r = accept(client, ctx["dad"], link)
     assert r.status_code == 409
     assert r.json() == {
