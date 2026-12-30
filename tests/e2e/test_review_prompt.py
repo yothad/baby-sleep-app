@@ -10,6 +10,10 @@ with its own toast, not "Already answered on another phone".
 
 #527: "Still asleep" refused because the other parent tapped SLEEP meanwhile says so in the
 app's words (``main.tapAlreadyAsleep``), in English and in Hebrew, not the server's English.
+
+#537: any of the three answers about a sleep the other parent deleted meanwhile (404) closes
+the sheet with the app's words (``comments.sleepGone``) and reloads Today, as on the other
+sheets about one sleep (#412).
 """
 
 import uuid
@@ -128,10 +132,13 @@ def _tap_still_asleep_after(
     *,
     lang: str,
     height: int = 780,
+    answer: str = "still_asleep",
+    status: int = 409,
 ) -> Page:
     """Open "Was this right?" about a nap the app stopped 20 minutes ago, let the second
-    parent act on their phone meanwhile (``other_does``), tap "Still asleep" (refused, 409)
-    and return the first parent's page."""
+    parent act on their phone meanwhile (``other_does``), give ``answer`` ("still_asleep",
+    "right", or "woke_at": Save with a wake-up time 10 minutes before the stop), check the
+    server refused it with ``status`` and return the first parent's page."""
     other = app.join(family, app.auth.add(new_person("parentb")), "parent")
     now = datetime.now(UTC)
     nap = family.api.add_sleep(
@@ -144,8 +151,13 @@ def _tap_still_asleep_after(
     expect(still).to_be_visible()
     other_does(other)
     with page.expect_response(lambda r: "/sleep/prompt/review" in r.url) as r:
-        still.click()
-    assert r.value.status == 409
+        if answer == "woke_at":
+            woke = (now - timedelta(minutes=30)).astimezone(TZ).strftime("%Y-%m-%dT%H:%M")
+            page.fill("#when-form input[name=at]", woke)
+            page.click("#when-form button[type=submit]")
+        else:
+            page.locator(f"#when-options button[data-answer={answer}]").click()
+    assert r.value.status == status
     return page
 
 
@@ -185,3 +197,35 @@ def test_still_asleep_refused_for_another_reason_shows_what_it_did_before(
     page = _tap_still_asleep_after(app, server, family, other_adds_a_later_sleep, lang="he")
     expect(page.locator("#when-error")).to_have_text("Only the most recent sleep can be reopened")
     expect(page.locator("#when-dialog")).to_be_visible()
+
+
+# The server's 404 text for a sleep that isn't there (routers/prompts.py, on PromptNotFound).
+SLEEP_NOT_FOUND = "Sleep entry not found"
+
+
+@pytest.mark.parametrize("answer", ["still_asleep", "right", "woke_at"])
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_an_answer_about_a_deleted_sleep_closes_the_sheet(
+    app: App, server: LiveServer, lang: str, answer: str
+) -> None:
+    """#537: the other parent deletes the nap while "Was this right?" is open; any answer
+    (404) closes the sheet, says so in the app's words inside 360 px, and Today reloads
+    without the nap."""
+    family = app.new_family()
+
+    def other_deletes_the_nap(other: Api) -> object:
+        nap = other.sleeps(family.baby_id)[0]
+        return other.client.delete(
+            f"/api/babies/{family.baby_id}/sleep/{nap['id']}"
+        ).raise_for_status()
+
+    page = _tap_still_asleep_after(
+        app, server, family, other_deletes_the_nap, lang=lang, answer=answer, status=404
+    )
+    expect(page.locator("#when-dialog")).to_be_hidden()
+    expect(page.locator("#toast")).to_have_text((he if lang == "he" else en)("comments.sleepGone"))
+    assert_fits(page, "#toast", f"the deleted-sleep toast ({lang})")
+    expect(page.locator("body")).not_to_contain_text(SLEEP_NOT_FOUND)
+    # Today reloaded: the deleted nap left the bars (it was the family's only sleep).
+    expect(page.locator("#today-bars .bar-seg")).to_have_count(0)
+    assert family.api.sleeps(family.baby_id) == []

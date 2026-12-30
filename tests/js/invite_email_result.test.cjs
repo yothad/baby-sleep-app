@@ -18,6 +18,9 @@
 //     when every email went, the toast says "Invitations sent"; when one didn't, no "sent"
 //     toast, and "My families" lists that invitation with its own copy-link button; the same
 //     email typed twice (any case) gets one invitation and a message saying so (#177);
+//   - two refusals in "Add family"'s toast (#548): joined by one space (no ".;"), a reason
+//     without its own full stop gets one only when another follows, and the toast stays
+//     REFUSALS_TOAST_MS (tuning.js); one refusal keeps the plain toast's time;
 //   - a page opened from the invite email (session in the URL hash with type=invite) asks for a
 //     first password and a name before the invitation, saves the name with the password and
 //     gets a fresh token before routing, then puts the normal "Set a new password" back; other
@@ -35,12 +38,13 @@ const STATIC = path.join(__dirname, "..", "..", "src", "baby_sleep", "static");
 const EN = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "en.json"), "utf8"));
 const HE = JSON.parse(fs.readFileSync(path.join(STATIC, "locales", "he.json"), "utf8"));
 
-const { topLevel, constDecl } = require("./helpers.cjs");
+const { topLevel, constDecl, constLine } = require("./helpers.cjs");
 
 const CODE = [
   constDecl("INVITE_REFUSAL_KEYS"),
+  constLine("REFUSALS_TOAST_MS"),
   ...["onInvite", "inviteFormProblem", "inviteRefusalText", "inviteResultHtml", "wireCopyButtons", "copyInviteLink", "onAddFamily",
-    "showAddFamilyResult", "emailHtml", "openedFromInviteEmail", "askForFirstPassword", "setResetMode", "onReset"].map(topLevel),
+    "showAddFamilyResult", "refusalsText", "emailHtml", "openedFromInviteEmail", "askForFirstPassword", "setResetMode", "onReset"].map(topLevel),
   "globalThis.app = { onInvite, onAddFamily, openedFromInviteEmail, askForFirstPassword, onReset };",
 ].join("\n");
 
@@ -72,7 +76,7 @@ function element(id) {
 function sandbox(strings, answers = {}) {
   const els = {};
   const $ = (id) => (els[id] ??= element(id));
-  const copied = [], toasts = [], posts = [], updates = [], calls = [];
+  const copied = [], toasts = [], toastMs = [], posts = [], updates = [], calls = [];
   let open = 0, maxOpen = 0;
   const form = {
     // `validity` as the browser works it out for a type=email input (the form is novalidate,
@@ -83,7 +87,7 @@ function sandbox(strings, answers = {}) {
   };
   const ctx = {
     $, state: { baby: { id: "baby-1" }, recovering: false, firstPassword: false, me: null },
-    toasts, copied, posts, updates, calls,
+    toasts, toastMs, copied, posts, updates, calls,
     isolate: (s) => (s == null ? "" : String(s)), // i18n.js isolate() without its invisible marks (#44)
     t: (k, vars = {}) => (strings[k] ?? k).replace(/\{(\w+)\}/g, (_, v) => String(vars[v])),
     // i18n.js tn() for whole counts: "<key>.one" for 1 when the language has it, else the key.
@@ -111,7 +115,8 @@ function sandbox(strings, answers = {}) {
     route: async () => { calls.push("route"); },
     authErrorText: (e) => e.message,
     store: { set: () => {} },
-    toast: (m) => toasts.push(m),
+    // toast(msg, action, ms): ms null = the plain toast's own time (3.2 s in app.js).
+    toast: (m, action = null, ms = null) => { toasts.push(m); toastMs.push(ms); },
     prompt: () => {},
     navigator: { clipboard: { writeText: async (s) => { copied.push(s); } } },
     Intl,
@@ -206,8 +211,40 @@ for (const [lang, strings] of [["en", EN], ["he", HE]]) {
     await app.onAddFamily({ preventDefault() {}, target: addFamilyForm() });
     const errors = `\u2066dad@example.com\u2069: ${strings["family.err.ownEmail"]}`;
     assert.deepEqual(ctx.toasts, [strings["addFamily.addedBut"].replace("{errors}", errors)]);
+    assert.deepEqual(ctx.toastMs, [null], "one refusal: the plain toast's time, as before #548");
+  });
+
+  test(`${lang}: two refusals in Add family's toast: one space between, no ";", and longer (#548)`, async () => {
+    const { app, ctx } = sandbox(strings, {
+      "dad@example.com": coded(422, "invite_own_email", "That's your own email"),
+      "mum@example.com": coded(429, "invite_rate_limited", "Too many invitations. Try again in 7 min.", 7),
+    });
+    await app.onAddFamily({ preventDefault() {}, target: addFamilyForm() });
+    const errors = `\u2066dad@example.com\u2069: ${strings["family.err.ownEmail"]}`
+      + ` \u2066mum@example.com\u2069: ${strings["family.err.rateLimited"].replace("{n}", "7")}`;
+    assert.deepEqual(ctx.toasts, [strings["addFamily.addedBut"].replace("{errors}", errors)]);
+    assert.ok(!ctx.toasts[0].includes(";"), ctx.toasts[0]);
+    assert.deepEqual(ctx.toastMs, [8000]);
   });
 }
+
+test("two uncoded refusals get a full stop between them, none after the last (#548)", async () => {
+  const { app, ctx } = sandbox(EN, {
+    "dad@example.com": coded(409, undefined, "Server says no"),
+    "mum@example.com": coded(409, undefined, "Server says no"),
+  });
+  await app.onAddFamily({ preventDefault() {}, target: addFamilyForm() });
+  const errors = "\u2066dad@example.com\u2069: Server says no. \u2066mum@example.com\u2069: Server says no";
+  assert.deepEqual(ctx.toasts, [EN["addFamily.addedBut"].replace("{errors}", errors)]);
+  assert.deepEqual(ctx.toastMs, [8000]);
+});
+
+test("one uncoded refusal reads exactly as before: no full stop added (#548)", async () => {
+  const { app, ctx } = sandbox(EN, { "dad@example.com": coded(409, undefined, "Server says no"), "mum@example.com": { email_sent: true } });
+  await app.onAddFamily({ preventDefault() {}, target: addFamilyForm() });
+  assert.deepEqual(ctx.toasts, [EN["addFamily.addedBut"].replace("{errors}", "\u2066dad@example.com\u2069: Server says no")]);
+  assert.deepEqual(ctx.toastMs, [null]);
+});
 
 test("no code, an unknown code, or a rate limit without minutes: the server's text (#360)", async () => {
   for (const e of [

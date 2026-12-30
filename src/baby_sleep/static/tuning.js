@@ -22,6 +22,11 @@
 // (3.2 s, in toast() in app.js). Unit: milliseconds. Safe range: about 5000 to 15000. Shorter
 // gives too little time to tap Undo; longer leaves it covering the screen.
 export const UNDO_MS = 8000;
+// How long "Add a family"'s "Family added, but: …" toast stays when it lists two or more
+// refused invitations (#548): two addresses with their reasons take longer to read than 3.2 s.
+// One refusal keeps the plain toast's time. Unit: milliseconds. Safe range: about 5000 to 15000.
+// Shorter cuts the second reason off; longer leaves it covering the screen.
+export const REFUSALS_TOAST_MS = 8000;
 
 // ---------- the loading screen while the server wakes up (#137) ----------
 
