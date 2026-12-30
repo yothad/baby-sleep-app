@@ -414,6 +414,15 @@ git add -A ; git commit -m "feat(log): describe the change" ; git push
 ```
 If CI fails, nothing is deployed anywhere.
 
+### A deploy shows Failed or Timed Out (#484)
+Now and then a deploy fails although its build succeeded: Render's **Events** shows **Failed** or **Timed Out** (3 staging deploys in late Dec 2026; the next deploy went live each time with no change). Nothing breaks: Render keeps the **old version live**, so families see the app as it was. But the new version isn't live yet.
+
+1. Render → the service (`baby-sleep` for production, `baby-sleep-staging` for staging) → **Manual Deploy → Deploy latest commit**.
+2. Wait for **Live** (3–5 minutes), then open `/api/health` on that app: `"database":"ok"` and the new version number.
+3. If it fails again, open the failed deploy's **Logs** and look at the last lines. `connection timeout expired` means the app couldn't open a connection to the database within 10 seconds (for each address the database's host name resolves to) while starting (`DB_CONNECT_TIMEOUT_SECONDS` in `src/baby_sleep/tuning.py`): check Supabase's status page and the project in Supabase, then deploy again. Anything else: open an issue with those lines (no family data in them).
+
+Before #484 the wait for a connection was psycopg's default, 130 seconds per address; now it is 10 seconds per address. This only covers *opening* the connection: a deploy that hangs after it (like the one on 25 Dec, whose log stops after alembic's "Will assume transactional DDL.") still ends as Timed Out after about 15 minutes, and the fix is the same redeploy.
+
 ### Changing the database schema
 ```powershell
 # 1. edit src/baby_sleep/models.py
