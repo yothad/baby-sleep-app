@@ -25,6 +25,7 @@ from tests.helpers import ROOT, STATIC, static_text
 # The values moved from app.js into tuning.js (issue #152, slice B).
 MOVED = (
     "UNDO_MS",
+    "REFUSALS_TOAST_MS",
     "LOADING_SLOW_MS",
     "LOADING_STUCK_MS",
     "SIGN_IN_WAIT_MS",
