@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import STATIC, TZ, App, Family, new_person
+from tests.e2e.harness import STATIC, TZ, App, Family, ToastRecorder, new_person
 
 # The class itself, whatever other classes the button has and in whatever order.
 SLEEPING = re.compile(r"\bsleeping\b")
@@ -36,11 +36,14 @@ def _refused_pick(
     *,
     asleep: bool,
     before_pick: Callable[[Page], None] | None = None,
-) -> Page:
+) -> tuple[Page, ToastRecorder]:
     """Open the sheet as parent A, let parent B tap the big button, pick "5 min ago" (refused)
-    and return A's page with the sheet still open. ``asleep``: a sleep is running at the
-    start (so the sheet is "Woke up earlier" and B stops the sleep); else the mirror.
-    ``before_pick`` runs on A's page right before the pick (e.g. to cut the reload off)."""
+    and return A's page with the sheet still open, once the quiet reload that follows the
+    refusal has its answer (or has failed). ``asleep``: a sleep is running at the start (so
+    the sheet is "Woke up earlier" and B stops the sleep); else the mirror. ``before_pick``
+    runs on A's page right before the pick (e.g. to cut the reload off). Also returns a
+    ``ToastRecorder`` started right before the pick, for "no toast came on top of the
+    refusal" (#544)."""
     other = app.join(family, app.auth.add(new_person("parentb")), "parent")
     if asleep:
         family.api.add_sleep(family.baby_id, datetime.now(UTC) - timedelta(minutes=30))
@@ -58,10 +61,19 @@ def _refused_pick(
         other.post(f"/api/babies/{family.baby_id}/sleep/start", json={"at": at})
     if before_pick is not None:
         before_pick(page)
-    with page.expect_response(lambda r: "/sleep/st" in r.url and r.request.method == "POST") as r:
-        page.click('#when-options button[data-min="5"]')
-    assert r.value.status == 409
-    return page
+    toasts = ToastRecorder(page)
+    with page.expect_request(lambda r: "/sleep/status" in r.url) as reload:
+        with page.expect_response(
+            lambda r: "/sleep/st" in r.url and r.request.method == "POST"
+        ) as r:
+            page.click('#when-options button[data-min="5"]')
+        assert r.value.status == 409
+    # The reload's answer in full (None: no answer, the request failed), so what the page does
+    # with it is what a "no toast" check sees; never a fixed wait.
+    answer = reload.value.response()
+    if answer is not None:
+        answer.body()
+    return page, toasts
 
 
 @pytest.mark.parametrize("lang", ["en", "he"])
@@ -71,14 +83,14 @@ def test_cancel_after_a_refused_woke_up_earlier_shows_the_server_state(app: App,
     toast comes on top of it."""
     text = _text(lang)
     family = app.new_family()
-    page = _refused_pick(app, family, lang, asleep=True)
+    page, toasts = _refused_pick(app, family, lang, asleep=True)
     expect(page.locator("#when-error")).to_have_text(text["main.tapNotAsleep"])
     # Already right behind the open sheet, and the sheet's message still there after the reload.
     expect(page.locator("#big-text")).to_have_text(text["main.sleep"])
     expect(page.locator("#status-label")).to_have_text(text["main.awake"])
     expect(page.locator("#when-dialog")).to_be_visible()
     expect(page.locator("#when-error")).to_have_text(text["main.tapNotAsleep"])
-    expect(page.locator("#toast")).to_be_hidden()
+    toasts.assert_none()
     page.click("#when-cancel")
     expect(page.locator("#big-text")).to_have_text(text["main.sleep"])
     expect(page.locator("#big-btn")).not_to_have_class(SLEEPING)
@@ -95,10 +107,10 @@ def test_cancel_after_a_refused_fell_asleep_earlier_shows_the_server_state(
     After the refusal, Today shows "Wake up", asleep, since the other parent's start time."""
     text = _text(lang)
     family = app.new_family()
-    page = _refused_pick(app, family, lang, asleep=False)
+    page, toasts = _refused_pick(app, family, lang, asleep=False)
     expect(page.locator("#when-error")).to_have_text(text["main.tapAlreadyAsleep"])
     expect(page.locator("#big-text")).to_have_text(text["main.wakeUp"])
-    expect(page.locator("#toast")).to_be_hidden()
+    toasts.assert_none()
     page.click("#when-cancel")
     expect(page.locator("#big-text")).to_have_text(text["main.wakeUp"])
     expect(page.locator("#status-label")).to_have_text(text["main.asleep"])
@@ -112,7 +124,7 @@ def test_escape_after_a_refusal_keeps_the_reloaded_state(app: App) -> None:
     """Closing the sheet with Esc instead of Cancel: the same screen behind it."""
     text = _text("en")
     family = app.new_family()
-    page = _refused_pick(app, family, "en", asleep=True)
+    page, _ = _refused_pick(app, family, "en", asleep=True)
     expect(page.locator("#big-text")).to_have_text(text["main.sleep"])
     page.keyboard.press("Escape")
     expect(page.locator("#when-dialog")).to_be_hidden()
@@ -133,18 +145,12 @@ def test_a_failed_reload_after_a_refusal_shows_nothing_new(app: App) -> None:
 
         page.route("**/sleep/status*", abort)
 
-    page = _refused_pick(app, family, "en", asleep=True, before_pick=cut_status)
-    expect(page.locator("#when-error")).to_have_text(text["main.tapNotAsleep"])
-    for _ in range(50):  # the quiet reload starts right after the refusal
-        if statuses:
-            break
-        page.wait_for_timeout(100)
+    # Returns once the reload has failed (the route aborted it).
+    page, toasts = _refused_pick(app, family, "en", asleep=True, before_pick=cut_status)
     assert statuses, "the refusal started a reload"
-    page.wait_for_timeout(300)  # time for a toast to show, if the failed reload made one
     expect(page.locator("#when-dialog")).to_be_visible()
     expect(page.locator("#when-error")).to_have_text(text["main.tapNotAsleep"])
-    # Checked once, not waited for: a toast hides by itself after a few seconds.
-    assert page.locator("#toast").is_hidden()
+    toasts.assert_none()
 
 
 def test_a_lost_connection_on_the_save_reloads_nothing(app: App) -> None:
