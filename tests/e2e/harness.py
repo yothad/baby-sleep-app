@@ -236,6 +236,53 @@ class HeldRequests:
         self.page.unroute(self.url)
 
 
+# Starts recording every toast the page shows from now on, into ``window[key]``. It observes
+# the #toast element itself, which is always the same element: toast() moves it into the open
+# sheet (a <dialog>) and back, and an observer on the element follows it there. A toast counts
+# when it becomes visible (``hidden`` removed) or when a new one replaces a visible one (the
+# text changes while ``hidden`` stays false). A toast already showing at the start, hiding by
+# itself later, is not counted.
+_RECORD_TOASTS_JS = """(key) => {
+  const box = document.getElementById("toast");
+  const shown = (window[key] = []);
+  new MutationObserver(() => { if (!box.hidden) shown.push(box.textContent); }).observe(box, {
+    attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true,
+    characterData: true,
+  });
+}"""
+# The toasts recorded under ``key``, read one task later: what the page is doing right now (an
+# answer it is handling, the promises after it) finishes first, so a toast it makes is in.
+_READ_TOASTS_JS = """(key) => new Promise((done) => setTimeout(() => done(window[key] ?? null)))"""
+
+
+class ToastRecorder:
+    """Whether the page showed a toast since this recorder was made, and which (#544).
+
+    Waiting for ``#toast`` to be hidden (``to_be_hidden()``) can't say "no toast appeared": it
+    waits up to 5 s, and a toast hides by itself after 3.2 s, so it passes on a toast that
+    showed and went. Make a recorder before the step that must not show one (e.g. before the
+    click), wait for that step's own end (the answer it waits for, or the screen it draws),
+    then call ``assert_none()``. Within one page load: a full page reload ends the recording."""
+
+    def __init__(self, page: Page) -> None:
+        self.page = page
+        # Its own key, so two recorders on one page don't share a list.
+        self.key = f"__e2eToasts{next(_counter)}"
+        page.evaluate(_RECORD_TOASTS_JS, self.key)
+
+    def shown(self) -> list[str]:
+        """The text of each toast shown since the start, oldest first (a toast's text can
+        appear more than once: one toast can be recorded by more than one change)."""
+        texts: list[str] | None = self.page.evaluate(_READ_TOASTS_JS, self.key)
+        assert texts is not None, "the page was reloaded: the toast recording is gone"
+        return texts
+
+    def assert_none(self) -> None:
+        """Fail, naming the toasts, if any toast was shown since the start."""
+        texts = self.shown()
+        assert texts == [], f"a toast was shown: {list(dict.fromkeys(texts))}"
+
+
 @dataclass
 class Person:
     """A synthetic account. ``auth_id`` is the Supabase id in their tokens."""
