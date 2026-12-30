@@ -1,9 +1,9 @@
 """The database engine's connection settings (``db.make_engine``).
 
-#484: a Postgres connection that can't be opened must fail after a limit, with an error,
-instead of waiting forever. The container runs ``alembic upgrade head`` (which goes through
-``make_engine`` in ``migrations/env.py``) before uvicorn, so a hung connection there used to
-leave a deploy silent for 15 minutes until Render gave up.
+#484: a Postgres connection that can't be opened must fail after a short limit
+(``tuning.DB_CONNECT_TIMEOUT_SECONDS`` per address), not psycopg's default of 130 s per
+address. The container runs ``alembic upgrade head`` (which goes through ``make_engine`` in
+``migrations/env.py``) before uvicorn, so the same limit applies at the start of a deploy.
 """
 
 import socket
@@ -58,15 +58,15 @@ def test_sqlite_engine_is_unchanged(tmp_path) -> None:
 
 def test_hung_postgres_server_fails_after_the_timeout(monkeypatch) -> None:
     """A server that accepts the TCP connection but never answers (what a stuck database or
-    pooler looks like) makes ``connect()`` raise, instead of waiting without limit.
+    pooler looks like) makes ``connect()`` raise after the short timeout, not after psycopg's 130 s.
 
     The socket listens but nobody reads from it: the kernel completes the handshake, and
-    the driver then waits for a reply that never comes. The timeout is lowered to 1 s for
-    the test; the connect runs in a thread so a missing timeout fails the test instead of
-    hanging it.
+    the driver then waits for a reply that never comes. The timeout is lowered to 2 s for
+    the test (psycopg raises anything lower to 2 s); the connect runs in a thread, so
+    without a short timeout the test fails after 8 s instead of waiting 130 s.
     """
-    # raising=False: without the setting at all, the test shows the hang, not a missing name.
-    monkeypatch.setattr(tuning, "DB_CONNECT_TIMEOUT_SECONDS", 1, raising=False)
+    # raising=False: without the setting, the test shows the long wait, not a missing name.
+    monkeypatch.setattr(tuning, "DB_CONNECT_TIMEOUT_SECONDS", 2, raising=False)
     silent = socket.socket()
     silent.bind(("127.0.0.1", 0))
     silent.listen(1)
@@ -87,6 +87,9 @@ def test_hung_postgres_server_fails_after_the_timeout(monkeypatch) -> None:
         worker.join(timeout=8)
     finally:
         silent.close()
-    assert not worker.is_alive(), "connect() was still waiting after 8 s: no timeout"
+    assert not worker.is_alive(), (
+        "connect() was still waiting after 8 s: no short connect timeout "
+        "(psycopg's default is 130 s)"
+    )
     assert len(outcome) == 1
     assert isinstance(outcome[0], OperationalError)

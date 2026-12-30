@@ -20,10 +20,10 @@ def make_engine(url: str) -> Engine:
     sleep notes, comments, chat), so they are left out; the error type and SQL stay (#455).
 
     Postgres also gets a connect timeout (``tuning.DB_CONNECT_TIMEOUT_SECONDS``, #484): a
-    connection that can't be opened raises ``OperationalError`` after that many seconds
-    instead of waiting forever. The container runs ``alembic upgrade head`` (through this
-    function, ``migrations/env.py``) before uvicorn, so without it a hung connection at
-    start left the deploy silent until Render gave up 15 minutes later.
+    connection that can't be opened raises ``OperationalError`` after that many seconds per
+    address the host name resolves to, instead of psycopg's default of 130 s per address.
+    The container runs ``alembic upgrade head`` (through this function, ``migrations/env.py``)
+    before uvicorn, so a connect that hangs at start fails sooner, with the error in the log.
     """
     if url.startswith("sqlite"):
         # Make sure the folder for a file-based SQLite DB exists.
