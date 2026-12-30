@@ -1020,9 +1020,24 @@ async function onAcceptInvite() {
   } catch (e) {
     // The server's check is the one that counts (#478): our copy of the email can be out of date.
     if (e.code === "invite_other_email" && state.invite) return showInviteOtherEmail(state.invite);
-    $("invite-error").textContent = e.message;
+    // Cancelled, expired or used meanwhile (410, #555): the same screen as opening the link
+    // now would show, built by showInvite itself, with no Join that can only fail again.
+    if (INVITE_GONE_STATUS[e.code]) return showInvite({ ...state.invite, status: INVITE_GONE_STATUS[e.code] });
+    $("invite-error").textContent = inviteAcceptRefusalText(e);
   }
   finally { busy($("invite-accept"), false); }
+}
+/** A refused Join's code (410, #555) and the invitation status it means, for showInvite. */
+const INVITE_GONE_STATUS = { invite_accepted: "accepted", invite_revoked: "revoked", invite_expired: "expired" };
+/** A refused Join that leaves the invitation pending (409, #555), in the app's words; Join
+ *  stays, since asking for a new invitation or trying again is the way on. Anything else (no
+ *  code, or one this app doesn't know yet) keeps the server's text, so it's never blank. */
+function inviteAcceptRefusalText(e) {
+  if (e.code === "invite_family_full") {
+    return t("invite.familyFull", { who: isolate(state.invite?.invited_by || t("common.someone")) });
+  }
+  if (e.code === "invite_accept_retry") return t("invite.acceptRetry");
+  return e.message;
 }
 function onDeclineInvite() { store.del("pendingInvite"); route(); }
 
