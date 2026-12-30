@@ -93,6 +93,7 @@ function openLog() { screens.push("log"); }
 const store = { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v), del: (k) => localStorage.removeItem(k) };
 function fillBabyList() {}
 function applyTheme() {} // night mode: not part of these tests
+function setBabySex() {} // the Hebrew wording by sex (#549): not part of these tests
 function forgetCard() {} // the "Last night" card on Trends (#315): not part of these tests
 function openMain() { screens.push("main"); }
 function openPickBaby() { screens.push("pick baby"); } // "Which baby?" (#363): its own e2e test

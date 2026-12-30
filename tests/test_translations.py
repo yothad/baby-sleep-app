@@ -32,10 +32,39 @@ def test_hebrew_and_english_have_the_same_keys() -> None:
     The message names the keys to add, in each direction, so a failure says what to do.
     """
     en, he = _load("en"), _load("he")
+    en, he = _without_sex_forms(en), _without_sex_forms(he)
     assert not set(en) - set(he), f"Add to he.json: {sorted(set(en) - set(he))}"
     assert not set(he) - set(en), (
         f"Add to en.json (or remove from he.json): {sorted(set(he) - set(en))}"
     )
+
+
+SEX_FORM = re.compile(r"^(?P<key>.+)@(?P<sex>girl|boy)$")
+
+
+def _without_sex_forms(strings: dict[str, str]) -> dict[str, str]:
+    """The strings without their "<key>@girl" / "<key>@boy" forms (#549, see i18n.js)."""
+    return {k: v for k, v in strings.items() if not SEX_FORM.match(k)}
+
+
+def test_sex_forms_belong_to_a_text_in_both_languages() -> None:
+    """A girl or boy form of a text about the baby (#549) is an extra form of a key both
+    files have: the key itself is the wording for a baby whose sex isn't answered, and what
+    English shows. It keeps the key's {placeholders} and HTML tags, and it says the baby
+    without a slash ("התעוררה", not "התעורר/ה")."""
+    en, he = _load("en"), _load("he")
+    forms = {k: SEX_FORM.match(k) for k in {**en, **he}}
+    for form, m in forms.items():
+        if not m:
+            continue
+        base = m["key"]
+        assert base in en and base in he, f"{form}: add {base} to both files, or drop the form"
+        text = he.get(form) or en[form]
+        assert re.findall(r"\{(\w+)\}", text) == re.findall(r"\{(\w+)\}", he[base]), form
+        assert re.findall(r"</?\w+", text) == re.findall(r"</?\w+", he[base]), form
+        assert not re.search("[א-ת]/[א-ת]", text), f"{form} still has a slash form: {text}"
+    # English words a girl and a boy alike, so its forms would only be copies.
+    assert not [k for k in en if SEX_FORM.match(k)], "English needs no @girl / @boy forms"
 
 
 def test_no_translation_is_empty() -> None:

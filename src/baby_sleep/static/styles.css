@@ -272,16 +272,19 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .big-btn {
   width: 100%; min-height: 112px; padding: 8px 6px; border-radius: 28px; border: 2px solid var(--accent);
   display: flex; align-items: center; justify-content: center; gap: 14px; text-align: center;
+  /* A one-word label too wide to fit beside the icon ("התעוררה" at 240 px with a 150% root
+     font) puts the icon on its own line above it, rather than splitting the word (#549). */
+  flex-wrap: wrap; column-gap: 14px; row-gap: 4px;
   background: var(--accent); color: var(--on-accent);
   transition: transform .12s ease; touch-action: manipulation;
 }
 .big-btn:active { transform: scale(.98); }
 .big-btn[disabled] { opacity: .6; }
 .big-btn.sleeping { background: transparent; color: var(--accent); }
-/* min-width 0 and overflow-wrap: a one-word label wider than the button ("התעורר/ה" at 240 px
-   with a 125% or 150% root font, or at 320 px with 200%) breaks inside the button instead of
-   running out of it (#479). */
-.big-text { font-size: 1.6rem; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
+/* min-width 0 and overflow-wrap: a word wider than the whole button still breaks inside the
+   button instead of running out of it (#479). break-word, not anywhere: it leaves the word's
+   own width as the label's smallest width, so the button wraps the icon first (#549). */
+.big-text { font-size: 1.6rem; font-weight: 500; min-width: 0; overflow-wrap: break-word; }
 .big-icon { display: inline-flex; line-height: 0; }
 /* The two links under it: one at each end of the line. When both don't fit on one line (large
    text, #356), the second goes on its own line under the first; at normal size they always fit

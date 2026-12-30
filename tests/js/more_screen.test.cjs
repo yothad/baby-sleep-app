@@ -40,6 +40,7 @@ function sandbox() {
     show: (view) => calls.push(`show ${view}`),
     selectBaby: (id) => { calls.push(`select ${id}`); state.baby = BABIES.find((b) => b.id === id); },
     openMain: () => calls.push("openMain"),
+    setBabySex: (sex) => calls.push(`sex ${sex}`), // the Hebrew wording (#549)
     Date, Math, String,
   };
   vm.createContext(ctx);

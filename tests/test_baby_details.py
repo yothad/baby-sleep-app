@@ -144,8 +144,22 @@ def test_an_ended_consultants_me_entry_has_no_answers(
     assert me.status_code == 200
     (entry,) = me.json()["babies"]
     assert entry["has_access"] is False
-    assert not {"sex", "milk", "feeding", "solids", "note", "details"} & entry.keys()
+    # ``sex`` is on every /api/me entry, for the Hebrew wording (#549); here it is null.
+    assert entry["sex"] is None
+    assert not {"milk", "feeding", "solids", "note", "details"} & entry.keys()
     assert PRIVATE not in me.text and "girl" not in me.text
+
+
+def test_me_carries_the_sex_for_the_hebrew_wording(client: TestClient, world: World) -> None:
+    """Each /api/me entry says the baby's sex, so the app words Hebrew texts about the baby
+    as a girl or a boy (#549): parents and an active consultant see it, null when unanswered.
+    """
+    (entry,) = client.get("/api/me", headers=world.mom).json()["babies"]
+    assert entry["sex"] is None
+    client.put(_url(world), headers=world.mom, json={**ANSWERS, "sex": "boy"})
+    for who in (world.mom, world.dad, world.consultant):
+        (entry,) = client.get("/api/me", headers=who).json()["babies"]
+        assert entry["sex"] == "boy"
 
 
 def test_an_outsider_gets_404(client: TestClient, world: World) -> None:
@@ -252,7 +266,9 @@ def test_a_parent_adds_a_baby_with_the_answers(client: TestClient, signup: Any) 
     r = client.post("/api/babies", headers=mom, json={"name": "Noa", "details": ANSWERS})
     assert r.status_code == 201, r.text
     baby_id = r.json()["id"]
-    assert not {"sex", "milk", "feeding", "solids", "note", "details"} & r.json().keys()
+    # Only the sex comes back with the baby, so Today is worded right at once (#549).
+    assert r.json()["sex"] == "girl"
+    assert not {"milk", "feeding", "solids", "note", "details"} & r.json().keys()
     details = client.get(f"/api/babies/{baby_id}/details", headers=mom).json()
     assert {k: details[k] for k in ANSWERS} == ANSWERS
     assert details["saved_at"] is not None
