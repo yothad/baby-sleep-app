@@ -27,7 +27,7 @@ def _connect_params(engine: Engine) -> dict[str, Any]:
     seen: dict[str, Any] = {}
 
     @event.listens_for(engine, "do_connect")
-    def _capture(_dialect, _rec, _cargs, cparams):  # type: ignore[no-untyped-def]
+    def _capture(_dialect: object, _rec: object, _cargs: object, cparams: dict[str, Any]) -> None:
         seen.update(cparams)
         raise _Captured
 
