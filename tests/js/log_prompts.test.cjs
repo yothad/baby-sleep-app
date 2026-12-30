@@ -6,7 +6,8 @@
 //     "That's right"; another time is "woke_at"; "Still asleep" only when the server allows it;
 //     "already answered" (the other parent) closes the sheet; so does "too long ago" (#245),
 //     with its own toast; another refusal stays in the sheet, in the app's words when it has
-//     them ("already asleep", a coded refusal, #527), else the server's text;
+//     them ("already asleep", a coded refusal, #527), else the server's text; a sleep the
+//     other parent deleted meanwhile (404) closes the sheet with "no longer available" (#537);
 //   - "No night sleep logged" / "Did you forget…?": "No" sends answer "no"; "Add it" opens the
 //     Add sheet with the server's suggested times and saves through the question's endpoint.
 //   - #194: an answer that arrives after a sleep was added on this phone is dropped.
@@ -39,6 +40,10 @@ const CODE = [
   constDecl("BULK_PROBLEM_KEYS"),
   topLevel("startStopRefusalText"),
   topLevel("sleepRefusalText"),
+  // A sleep deleted meanwhile (#412, #537): closes every sheet about it and reloads.
+  "let deleting = null;",
+  topLevel("isSleepGone"),
+  topLevel("closeGoneSleep"),
   // "Tell us about {baby}" (#455) comes after the questions and has its own test.
   "function checkDetailsPrompt() {}",
   ...["mainScreenBusy", "checkPrompt", "openReview", "answerReview", "openGapPrompt", "onPromptNo", "onPromptAdd",
@@ -287,6 +292,44 @@ test("#245: an answer about a stop older than the lookback closes with its own t
   assert.equal(s.posts()[0].body.answer, "woke_at");
   assert.equal(s.$("when-dialog").open, false);
   assert.deepEqual(plain(s.toasts), ["prompt.tooOld"]);
+});
+
+test("#537: an answer about a sleep deleted meanwhile closes the sheet and reloads Today", async () => {
+  for (const answer of ["right", "still_asleep", "woke_at"]) {
+    let ApiError;
+    const s = sandbox({ prompt: STOPPED, post: async () => { throw new ApiError("Sleep entry not found", 404); } });
+    ({ ApiError } = s.app);
+    await s.app.checkPrompt();
+    if (answer === "woke_at") {
+      s.forms["when-form"].at.value = s.local(NOW - 3 * 60 * MIN);
+      s.app.onWhenSubmit({ preventDefault() {} });
+      await new Promise((r) => setImmediate(r));
+    } else {
+      await s.$("when-options").buttons.find((b) => b.dataset.answer === answer).click();
+    }
+    assert.equal(s.posts()[0].body.answer, answer);
+    assert.equal(s.$("when-dialog").open, false, answer);
+    assert.equal(s.$("when-error").textContent, "", answer); // not the server's English
+    assert.deepEqual(plain(s.toasts), ["comments.sleepGone"], answer);
+    assert.equal(s.calls.filter((c) => c.url === "refreshStatus").length, 1, answer);
+  }
+});
+
+test("#537: a late 404 after the sheet closed or moved to another sleep changes nothing", async () => {
+  for (const meanwhile of ["closed", "another sleep"]) {
+    let ApiError, refuse;
+    const s = sandbox({ prompt: STOPPED, post: () => new Promise((_, reject) => { refuse = reject; }) });
+    ({ ApiError } = s.app);
+    await s.app.checkPrompt();
+    const sent = s.$("when-options").buttons.find((b) => b.dataset.answer === "right").click();
+    if (meanwhile === "closed") s.$("when-dialog").close();
+    else vm.runInContext('when.sleep = { ...when.sleep, id: "s2" }', s.ctx);
+    refuse(new ApiError("Sleep entry not found", 404));
+    await sent;
+    assert.deepEqual(plain(s.toasts), [], meanwhile);
+    assert.equal(s.calls.filter((c) => c.url === "refreshStatus").length, 0, meanwhile);
+    assert.equal(s.$("when-error").textContent, "", meanwhile);
+  }
 });
 
 const NIGHT = { kind: "missing_night", gap_key: "2026-12-06", night_date: "2026-12-06",
