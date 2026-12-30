@@ -12,7 +12,7 @@ The rules the app follows **as built**: what it does, with the exact numbers, an
 | **Staging** (Yotam) | `dev` | the staging app | v0.6.0 + 16 PRs |
 
 - **This file on `main` describes production; on `dev`, staging.** Open it on the branch you care about.
-- On `dev`, a rule that isn't released yet is marked **dev only (#567)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
+- On `dev`, a rule that isn't released yet is marked **dev only (#PR)** after a yellow circle (the mark is spelled out in `.claude/agents/developer.md`), with the production behaviour next to it ("On production until the next release: …"). The release agent's version-bump PR removes these marks and updates the table above, so the copy on `main` never has them.
 - **Each PR that changes behaviour** raises N in the table by one, in the same PR (N counts behaviour-changing PRs since the release), and replaces the line below if it still says they're the same. Two open PRs will clash on this line; the clash is fixed when a branch is updated right before it's marked ready.
 - Since v0.6.0, `dev` has 16 behaviour-changing PRs (#524, #523, #526, #520, #535, #539, #541, #553, #536, #558, #538, #561, #562, #563, #566, #567); their rules are marked dev only below.
 
