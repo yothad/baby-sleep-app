@@ -1,9 +1,12 @@
 # Runs on pull requests that are ready for review and on every push to main and dev.
 # Render deploys main (production) and dev (staging) only when this passes.
 #
-# Kept cheap on purpose: the repo is private, so every minute counts against the free
-# GitHub Actions allowance (2,000 minutes a month), and the nightly agent cycle opens
-# many PRs. What runs when (DEVELOPMENT.md §4, "When the tests run"):
+# Kept short on purpose: the nightly agent cycle opens many PRs, and the minutes would count
+# against the free allowance (2,000 a month) when the repo is private again (planned for
+# January 2027, decision 0007). The repo is public for now, so anyone can read these runs'
+# logs and the e2e-failures artifact (kept 7 days): they must hold synthetic data only
+# (CLAUDE.md rule 4).
+# What runs when (DEVELOPMENT.md §4, "When the tests run"):
 #
 #   | event                     | jobs                                                   |
 #   |---------------------------|--------------------------------------------------------|
@@ -213,9 +216,12 @@ jobs:
         run: uv run --no-sync pytest -m e2e -n auto --lf --lfnf none
 
       # Only when a test failed: each failed test's screenshots, and the Playwright traces from
-      # the second run (open one with `uv run playwright show-trace trace0.zip`).
+      # the second run (open one with `uv run playwright show-trace trace0.zip`). A test that
+      # failed again overwrites its first-run screenshots (same names). cancelled() too: if the
+      # job hits its 10 minutes during the second run, GitHub cancels it, and failure() alone
+      # would skip this step and lose even the screenshots.
       - name: Upload traces of failed tests
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
           name: e2e-failures

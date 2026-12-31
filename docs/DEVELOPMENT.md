@@ -370,7 +370,7 @@ Keep as plain functions what Python and FastAPI expect as functions: route handl
 
 **A failed browser test's trace (#559).** The e2e tests record no Playwright trace by default (it made the suite about a quarter slower); a failed test still leaves its screenshots in `test-results/e2e/<test>/` and the server log in its report.
 - Locally: `E2E_TRACE=1 uv run pytest -m e2e --lf` runs the failed tests again with a trace; open it with `uv run playwright show-trace test-results/e2e/<test>/trace0.zip`.
-- In CI: the `e2e` job runs without traces, and when it fails, runs the failed tests again with `E2E_TRACE=1` (the job stays failed); download the job's `e2e-failures` artifact and open `trace0.zip` the same way. A test that passed on the second run is flaky and has screenshots but no trace.
+- In CI: the `e2e` job runs without traces, and when it fails, runs the failed tests again with `E2E_TRACE=1` (the job stays failed); download the job's `e2e-failures` artifact and open `trace0.zip` the same way. A test that passed on the second run is flaky and has screenshots but no trace; a test that failed again has the second run's screenshots (they replace the first run's). The repo is public, so the CI logs and this artifact can be read by anyone for 7 days: synthetic data only.
 
 Bug fixes always start with a failing test at the lowest level that shows the bug.
 
