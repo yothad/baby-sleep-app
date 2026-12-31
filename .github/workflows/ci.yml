@@ -9,12 +9,14 @@
 #   |---------------------------|--------------------------------------------------------|
 #   | draft PR                  | nothing (the agents run every check locally)           |
 #   | PR ready for review       | test (CACHE bump check, lint, mypy, Postgres,          |
-#   |                           | migrations) + e2e                                      |
+#   |                           | migrations) + e2e (no traces; on a failure, the failed |
+#   |                           | tests run again with a trace, for the artifact)        |
 #   | push to dev (a merge)     | smoke only (~1 min): the PR's own run already tested    |
 #   |                           | this exact code, since a PR merges only when up to     |
 #   |                           | date with dev; the run exists so Render's checksPass   |
 #   |                           | deploy has a check to wait for                         |
-#   | push to main (a release)  | everything: SQLite and Postgres, e2e (docker.yml too)  |
+#   | push to main (a release)  | everything: SQLite and Postgres, e2e as above          |
+#   |                           | (docker.yml too)                                       |
 #   | docs-only change          | nothing (paths-ignore below)                           |
 #
 # The SQLite suite isn't repeated on PRs: the agents run it locally before a PR is ready,
@@ -188,11 +190,30 @@ jobs:
       # In parallel, one browser per CPU (-n auto; each worker has its own live server and
       # database): run one after another, the suite outgrew the 10-minute limit on 28 Dec
       # (about 9.5 min of tests plus set-up), and every PR's e2e run was cancelled.
+      # E2E_TRACE=0: no Playwright trace on this first run (#559). Recording one for every
+      # test made the suite about a quarter slower, and the trace was thrown away whenever
+      # the test passed. A failed test still leaves its screenshots; the next step adds traces.
       - name: Browser tests (e2e)
+        id: e2e
+        env:
+          E2E_TRACE: "0"
         run: uv run --no-sync pytest -m e2e -n auto
 
-      # Only when a test failed: each failed test's Playwright traces and screenshots
-      # (open a trace with `uv run playwright show-trace trace0.zip`).
+      # Only when the step above failed: run just the tests that failed again (--lf, from
+      # pytest's own cache of the first run), this time with a trace, for the upload below.
+      # The job stays failed whatever this run says: a test that passes here is flaky, not
+      # fixed. --lfnf none: when nothing is recorded as failed (e.g. the run broke before any
+      # test), run nothing rather than the whole suite again. timeout-minutes keeps the job
+      # inside its 10 minutes when many tests failed; traces saved so far are still uploaded.
+      - name: Run the failed tests again with a trace
+        if: failure() && steps.e2e.outcome == 'failure'
+        timeout-minutes: 3
+        env:
+          E2E_TRACE: "1"
+        run: uv run --no-sync pytest -m e2e -n auto --lf --lfnf none
+
+      # Only when a test failed: each failed test's screenshots, and the Playwright traces from
+      # the second run (open one with `uv run playwright show-trace trace0.zip`).
       - name: Upload traces of failed tests
         if: failure()
         uses: actions/upload-artifact@v7
