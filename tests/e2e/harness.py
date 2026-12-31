@@ -19,8 +19,10 @@ the end of the live server's log in its report (``conftest.py``). A Playwright t
 step, with the page's DOM) is recorded only on GitHub Actions or with ``E2E_TRACE=1`` (#559,
 ``trace_on``): locally, run the failed tests again with
 ``E2E_TRACE=1 uv run pytest -m e2e --lf`` and open the trace with
-``uv run playwright show-trace test-results/e2e/<test>/trace0.zip``. In CI, a failed run's
-traces and screenshots are the ``e2e-failures`` artifact of the job.
+``uv run playwright show-trace test-results/e2e/<test>/trace0.zip``. CI does the same
+(``ci.yml``, job ``e2e``): a first run with ``E2E_TRACE=0``, then, only on a failure, the failed
+tests again with ``E2E_TRACE=1 --lf``; their traces and screenshots are the job's
+``e2e-failures`` artifact.
 
 Waiting: a test never sleeps for a fixed time to let the app's own timers pass (a retry
 after 3 s, a toast's 3.2 s). It opens the page with ``clock=True`` and moves the page's fake

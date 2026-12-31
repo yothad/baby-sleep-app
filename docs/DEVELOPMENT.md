@@ -293,7 +293,7 @@ Postgres for that check runs inside the session (`scripts/local-postgres.sh`), n
 | Event | What runs | About |
 |---|---|---|
 | Draft PR, any push | nothing | 0 min |
-| PR marked ready, and pushes after that | service worker CACHE bump check, lint, mypy, **Postgres** tests, migrations, requirements sync; e2e; Docker build only if its input files changed | 4–6 min |
+| PR marked ready, and pushes after that | service worker CACHE bump check, lint, mypy, **Postgres** tests, migrations, requirements sync; e2e without traces (on a failure, the failed tests run again with a trace, §6); Docker build only if its input files changed | 4–6 min |
 | Push to `dev` (a merge) | **smoke tests only**: the PR's own run already tested this exact code; the run exists so Render's `checksPass` deploy has a check to wait for | ~1 min |
 | Push to `main` (a release) | everything: SQLite **and** Postgres, e2e, Docker build | ~8 min |
 | Docs-only change (`docs/`, `design/`, `.claude/`, top-level `.md`, templates) | nothing | 0 min |
@@ -367,6 +367,10 @@ Keep as plain functions what Python and FastAPI expect as functions: route handl
 | **API / integration** | an endpoint with a real database (SQLite, and Postgres in CI), access rules included | `tests/` with the FastAPI test client |
 | **Smoke** | the app starts, health check, main pages and endpoints answer, migrations apply on an empty database | marked `@pytest.mark.smoke`; run first, and against a deploy |
 | **End to end** | a real browser through a whole flow (sign up, log a sleep, invite, dashboard) | `tests/e2e/` with Playwright and the fake sign-in (#42; `uv run pytest -m e2e`, how it works in `tests/e2e/harness.py`); for every change to a flow or a screen |
+
+**A failed browser test's trace (#559).** The e2e tests record no Playwright trace by default (it made the suite about a quarter slower); a failed test still leaves its screenshots in `test-results/e2e/<test>/` and the server log in its report.
+- Locally: `E2E_TRACE=1 uv run pytest -m e2e --lf` runs the failed tests again with a trace; open it with `uv run playwright show-trace test-results/e2e/<test>/trace0.zip`.
+- In CI: the `e2e` job runs without traces, and when it fails, runs the failed tests again with `E2E_TRACE=1` (the job stays failed); download the job's `e2e-failures` artifact and open `trace0.zip` the same way. A test that passed on the second run is flaky and has screenshots but no trace; a test that failed again has the second run's screenshots (they replace the first run's). The repo is public, so the CI logs and this artifact can be read by anyone for 7 days: synthetic data only.
 
 Bug fixes always start with a failing test at the lowest level that shows the bug.
 
