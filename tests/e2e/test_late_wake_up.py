@@ -22,8 +22,42 @@ from tests.e2e.test_earlier_sheet import _status, _when
 
 # A baby with no birth date: its naps are stopped after 3 h 30 m (AUTO_STOP_NO_AGE).
 NAP_LIMIT = timedelta(hours=3, minutes=30)
-# The limit passes this long after the sleep is set up: time to open the page first.
-AHEAD = timedelta(seconds=10)
+# The limit passes this long after the sleep is set up. The page is already open by then
+# (_nap_near_its_limit), so this only has to cover two API calls and the page's status read,
+# a few tenths of a second even on a busy machine; the test then waits for the limit in real
+# time (the server's clock decides, so a fake page clock can't skip it). It was 10 s, with the
+# page opened inside it (#559).
+AHEAD = timedelta(seconds=3)
+
+
+def _nap_near_its_limit(app: App) -> tuple[Family, Page, datetime]:
+    """A page showing a nap that reaches its limit ``AHEAD`` from now, read by the page while
+    still within the limit; returns the family, the page and the limit (on the server).
+
+    The page is opened first, with the baby awake; the nap is then started through the API and
+    the page reads the status again as when the phone comes back to the front
+    (``visibilitychange``)."""
+    family = _midday_family(app)
+    page = app.open(family.parent)
+    expect(page.locator("#big-btn")).to_be_enabled()  # the status (awake) has loaded
+    # Whole seconds: the app sends the limit to the millisecond.
+    start = (datetime.now(UTC) - NAP_LIMIT + AHEAD).replace(microsecond=0)
+    family.api.add_sleep(family.baby_id, start)
+    limit = _when(_status(family)["auto_stop_at"])
+    left = limit - datetime.now(UTC)
+    assert timedelta(0) < left <= AHEAD, f"the nap's limit is {left} away"
+    page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
+    expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
+    # The page's read came before the limit (after it, the server would have stopped the nap
+    # and the button wouldn't read WAKE UP): this line fails rather than race on a slow machine.
+    assert datetime.now(UTC) < limit, "the page read the status after the nap's limit"
+    return family, page, limit
+
+
+def _wait_past(limit: datetime) -> None:
+    """Sleep in real time until the server's clock has passed ``limit``. Nothing reads the
+    status meanwhile (that would stop the sleep at its limit)."""
+    time.sleep(max(0.0, (limit - datetime.now(UTC)).total_seconds()) + 0.5)
 
 
 def _midday_family(app: App) -> Family:
@@ -42,18 +76,8 @@ def _midday_family(app: App) -> Family:
 
 @pytest.mark.parametrize(("choice", "reason"), [("limit", "auto_limit"), ("now", "button")])
 def test_late_wake_up_popup(app: App, choice: str, reason: str) -> None:
-    family = _midday_family(app)
-    # Whole seconds: the app sends the limit to the millisecond.
-    start = (datetime.now(UTC) - NAP_LIMIT + AHEAD).replace(microsecond=0)
-    family.api.add_sleep(family.baby_id, start)
-    limit = _when(_status(family)["auto_stop_at"])
-    left = limit - datetime.now(UTC)
-    assert timedelta(0) < left <= AHEAD, f"the nap's limit is {left} away"
-
-    page = app.open(family.parent)
-    expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
-    # Nothing reads the status meanwhile (that would stop the sleep at its limit).
-    time.sleep(max(0.0, (limit - datetime.now(UTC)).total_seconds()) + 0.5)
+    family, page, limit = _nap_near_its_limit(app)
+    _wait_past(limit)
     page.click("#big-btn")
     expect(page.locator("#overdue-dialog")).to_be_visible()
     page.click(f"#overdue-{choice}")
@@ -83,13 +107,8 @@ def test_late_wake_up_popup(app: App, choice: str, reason: str) -> None:
 
 def _overdue_on_screen(app: App) -> tuple[Family, Page]:
     """A nap whose limit passed while the page was open, without the page reading again."""
-    family = _midday_family(app)
-    start = (datetime.now(UTC) - NAP_LIMIT + AHEAD).replace(microsecond=0)
-    family.api.add_sleep(family.baby_id, start)
-    limit = _when(_status(family)["auto_stop_at"])
-    page = app.open(family.parent)
-    expect(page.locator("#big-btn")).to_have_class("big-btn sleeping")
-    time.sleep(max(0.0, (limit - datetime.now(UTC)).total_seconds()) + 0.5)
+    family, page, limit = _nap_near_its_limit(app)
+    _wait_past(limit)
     return family, page
 
 

@@ -8,6 +8,12 @@ fresh family, so tests don't depend on each other. ``qa_seed`` holds the familie
 Chromium: Playwright's own (``uv run playwright install chromium`` once, on a machine that
 doesn't have it; the cloud sessions already do). Every test here is marked ``e2e``, which a
 plain ``uv run pytest`` leaves out.
+
+When a test fails: its screenshots are in ``test-results/e2e/<test>/`` and the end of the
+live server's log is in its report. A Playwright trace is there too only when tracing was on
+(on GitHub Actions, or ``E2E_TRACE=1``; ``harness.trace_on``, #559); otherwise the report says
+how to get one: ``E2E_TRACE=1 uv run pytest -m e2e --lf``. In CI, download the job's
+``e2e-failures`` artifact and open a trace with ``uv run playwright show-trace trace0.zip``.
 """
 
 import json
@@ -19,7 +25,7 @@ import pytest
 from playwright.sync_api import Browser, sync_playwright
 
 from baby_sleep.services.qa_seed import PERSON
-from tests.e2e.harness import PASSWORD, App, FakeAuth, Person
+from tests.e2e.harness import PASSWORD, TRACE, TRACE_HINT, App, FakeAuth, Person
 from tests.live_server import LiveServer
 
 HERE = Path(__file__).resolve().parent
@@ -85,11 +91,14 @@ def app(
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Any:
-    """On a failure, add the end of the live server's log to the report."""
+    """On a failure, add the end of the live server's log to the report, and, when no trace was
+    recorded, how to get one."""
     report = yield
     if report.when == "call":
         item.e2e_call_failed = report.failed  # type: ignore[attr-defined]  # read by `app`
     srv = item.funcargs.get("server") if hasattr(item, "funcargs") else None
     if report.failed and isinstance(srv, LiveServer):
         report.sections.append(("live server log (last 3000 chars)", srv.log()[-3000:]))
+        if not TRACE:
+            report.sections.append(("how to get a trace", TRACE_HINT))
     return report

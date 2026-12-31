@@ -31,12 +31,13 @@ from tests.e2e.harness import (
     assert_fits,
     en,
     he,
+    keep_tap_offline,
     new_person,
 )
 
 API = "**/api/**"
-# A first tap is kept after its retry and last look: about 5 s (TAP_RETRY_MS + TAP_CHECK_WAIT_MS).
-KEPT_MS = 15_000
+# Waiting taps sync behind the backoff (SYNC_RETRY_MS in tuning.js): a generous wait for that.
+SYNC_MS = 15_000
 
 
 def _stored(page: Page, key: str) -> list[dict[str, Any]]:
@@ -66,7 +67,8 @@ def test_log_out_offline_with_taps_waiting_asks_then_clears_only_that_parents_ta
     family = app.new_family()
     dad = app.auth.add(new_person("dad"))
     dad_api = app.join(family, dad, "parent")
-    page = app.open(family.parent, lang=lang)
+    # The fake clock, so the tap's retry and last look (about 5 s) needn't pass in real time.
+    page = app.open(family.parent, lang=lang, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_be_enabled()
     # Dad's SLEEP from an earlier session on this phone, still waiting, and a tap of his the
@@ -86,7 +88,8 @@ def test_log_out_offline_with_taps_waiting_asks_then_clears_only_that_parents_ta
 
     page.route(API, lambda route: route.abort())  # no signal from here on
     big.click()  # SLEEP: tried, retried, then kept on the phone
-    expect(page.locator("#toast")).to_have_text(text("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, text("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(text("sync.queued"))
     big.click()  # WAKE UP: straight into the queue
     expect(page.locator("#sync-status")).to_have_text(text("sync.waiting", n=2))
     mom_id = family.api.get("/api/me")["id"]
@@ -137,7 +140,7 @@ def test_log_out_offline_with_taps_waiting_asks_then_clears_only_that_parents_ta
     _sign_in(page, dad)
     expect(page.locator("#view-main")).to_be_visible()
     expect(page.locator("#dropped-taps")).to_be_visible()  # his not-saved tap, still listed
-    expect(page.locator("#sync-status")).to_be_hidden(timeout=KEPT_MS)
+    expect(page.locator("#sync-status")).to_be_hidden(timeout=SYNC_MS)
     [sleep] = family.api.sleeps(family.baby_id)
     assert datetime.fromisoformat(sleep["start_at"]) == datetime.fromisoformat(dad_at)
     assert _stored(page, "tapQueue") == []
