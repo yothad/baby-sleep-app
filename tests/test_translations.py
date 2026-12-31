@@ -242,3 +242,40 @@ def test_hebrew_waking_counts_have_singular_and_plural() -> None:
     for d in ("up", "down"):
         assert "יקיצות" in he[f"week.night_wakings.{d}"]
         assert "יקיצה " in he[f"week.night_wakings.{d}.one"]
+
+
+def _chat_empty_forms(strings: dict[str, str]) -> dict[str, str]:
+    """The empty chat's text and its girl / boy forms (#568)."""
+    return {k: v for k, v in strings.items() if k == "chat.empty" or k.startswith("chat.empty@")}
+
+
+def _quoted_example(text: str) -> str:
+    """The English example question between the quotes of an empty-chat text."""
+    m = re.search(r'"(?P<ex>[^"]+)"', text)
+    assert m, f"no quoted example in {text!r}"
+    return m["ex"].strip("\u2066\u2069")
+
+
+def test_chat_example_doesnt_guess_the_baby_sex() -> None:
+    """#571: the example is shown for a boy, a girl and an unanswered sex alike, so it says
+    "my baby" and never "she" or "he" (English has no sex forms, and the Hebrew screen keeps
+    the English example: the chatbot answers in English)."""
+    en, he = _load("en"), _load("he")
+    texts = {**_chat_empty_forms(en), **{f"he:{k}": v for k, v in _chat_empty_forms(he).items()}}
+    assert len(texts) >= 3, texts  # en, he and he@girl
+    for key, text in texts.items():
+        words = set(re.findall(r"[a-z]+", _quoted_example(text).lower()))
+        assert not words & {"she", "he", "her", "him", "his", "hers"}, f"{key}: {text}"
+    assert _quoted_example(en["chat.empty"]) == "Why is my baby waking so early?"
+
+
+def test_hebrew_chat_example_reads_left_to_right() -> None:
+    """#571: in a right-to-left line the English example's "?" was drawn at its start. Each
+    Hebrew form wraps the example in a left-to-right isolate (U+2066 ... U+2069), like
+    import.err.badTime, so it reads in order with the "?" at its end."""
+    he = _load("he")
+    forms = _chat_empty_forms(he)
+    assert {"chat.empty", "chat.empty@girl"} <= set(forms)
+    for key, text in forms.items():
+        example = _quoted_example(text)
+        assert f"\u2066{example}\u2069" in text, f"{key}: isolate the example: {text!r}"

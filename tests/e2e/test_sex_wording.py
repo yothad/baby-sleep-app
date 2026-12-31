@@ -110,3 +110,35 @@ def test_wake_up_label_is_whole_with_large_text(app: App, mode: str, sex: str) -
     assert page.evaluate(SPLIT_LABEL_WORDS_JS) == [], f"asleep {mode} {sex}"
     if mode == "w240font150":
         _shot(page, f"he-w240font150-{sex}-asleep")
+
+
+# The Ask tab's empty-chat example (#571), as the browser draws it: the x of a character's
+# left edge, so the test sees where the "?" lands, not only which characters are there.
+CHAR_X_JS = """(el, ch) => {
+  const node = el.firstChild, i = node.textContent.indexOf(ch);
+  const r = document.createRange(); r.setStart(node, i); r.setEnd(node, i + 1);
+  return r.getBoundingClientRect().left;
+}"""
+EXAMPLE = "Why is my baby waking so early?"
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+@pytest.mark.parametrize("sex", ["girl", "boy", None])
+def test_empty_chat_example_fits_any_baby_and_reads_in_order(
+    app: App, sex: str | None, lang: str
+) -> None:
+    """#571: the example said "she" for a boy too, and in Hebrew its "?" was drawn first."""
+    family = app.new_family("Chat Example Baby")
+    family.skip_log_questions()
+    _set_sex(family, sex)
+    page = app.open(family.parent, lang=lang)
+    page.click("#chat-btn")
+    empty = page.locator("#chat-list p.empty")
+    expect(empty).to_contain_text(EXAMPLE)
+    if lang == "he":
+        expect(empty).to_contain_text("של התינוקת," if sex == "girl" else "של התינוק,")
+    # "Why" starts at the left of the example and "?" ends it, on the right, in both languages.
+    w_x = empty.evaluate(CHAR_X_JS, "W")
+    q_x = empty.evaluate(CHAR_X_JS, "?")
+    assert q_x > w_x, f"the '?' is drawn before 'Why' ({q_x} <= {w_x})"
+    _shot(page, f"chat-empty-{lang}-360-{sex or 'unanswered'}")
