@@ -18,10 +18,19 @@ from typing import Any
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.harness import TZ, Api, App, Family, days_ago_at, en, fmt_dur, he
+from tests.e2e.harness import (
+    TZ,
+    Api,
+    App,
+    Family,
+    days_ago_at,
+    en,
+    fmt_dur,
+    he,
+    keep_tap_offline,
+)
 from tests.e2e.test_quiet_night_day import _check as _check_finger_sized
 
-KEPT_MS = 15_000  # a first offline tap is kept after its retry and last look (about 5 s)
 VIOLET = "rgb(169, 153, 238)"  # --accent by day: #a999ee
 QA_PARENT = "qa.parent1@example.com"
 QA_CONSULTANT = "qa.consultant@example.com"
@@ -231,13 +240,14 @@ def test_offline_the_bars_hide_and_a_tap_is_queued(app: App) -> None:
     family = app.new_family("Offline Baby")
     family.api.add_sleep(family.baby_id, days_ago_at(1, 9), days_ago_at(1, 10))
     family.skip_log_questions()  # at any hour: no question (#30) over the page
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)  # the tap's retry on the fake clock (#559)
     expect(page.locator("#today-bars")).to_be_visible()
     page.route("**/api/**", lambda route: route.abort())
     page.evaluate('() => document.dispatchEvent(new Event("visibilitychange"))')
     expect(page.locator("#today-bars")).to_be_hidden()
     page.click("#big-btn")
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     expect(page.locator("#sync-status")).to_have_text(en("sync.waiting.one"))
     expect(page.locator("#big-text")).to_have_text(en("main.wakeUp"))
     expect(page.locator("#today-bars")).to_be_hidden()

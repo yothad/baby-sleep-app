@@ -94,7 +94,7 @@ def _check_refused_login(app: App, lang: str, words: str, *, invite: bool = Fals
     tab is shown (QA S3 on #289), so the words go under that form instead."""
     person = _new_login_for_a_linked_email(app)
     path = _invite_link_path(app) if invite else "/"
-    page = app.open(person, lang=lang, path=path)
+    page = app.open(person, lang=lang, path=path, clock=True)
     expect(page.locator("#view-auth")).to_be_visible()
     if invite:
         expect(page.locator("#invite-banner")).to_be_visible()
@@ -102,7 +102,9 @@ def _check_refused_login(app: App, lang: str, words: str, *, invite: bool = Fals
     notice = page.locator("#signup-error" if invite else "#login-error")
     expect(notice).to_be_visible()
     expect(notice).to_have_text(words)
-    page.wait_for_timeout(4000)  # longer than a toast lasts: the words stay
+    # Longer than a toast lasts (3.2 s), on the page's fake clock: every timer the page set
+    # meanwhile fires, and the words stay.
+    page.clock.run_for(4000)
     expect(notice).to_have_text(words)
     assert page.evaluate("document.documentElement.scrollWidth") <= 360
 

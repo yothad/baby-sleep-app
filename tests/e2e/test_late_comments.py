@@ -64,12 +64,12 @@ def test_late_comments_of_another_sleep_are_not_shown(app: App) -> None:
     page.click("#log-btn")
     held = HeldRequests(page, f"**/comments?*sleep_session_id={a}*")
     _open_sleep(page, a)
-    page.wait_for_timeout(300)
+    held.wait_held()  # the request was sent, and is held
     _close_sheet(page, "#sleep-dialog")
     _open_sleep(page, b)
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
     held.release()
-    page.wait_for_timeout(1000)
+    held.wait_handled()  # A's late answer reached the page and was handled
     expect(page.locator("#sleep-comments")).not_to_contain_text("only on the first nap")
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
 
@@ -80,12 +80,12 @@ def test_a_late_error_is_not_written_into_another_sleeps_sheet(app: App) -> None
     page.click("#log-btn")
     held = HeldRequests(page, f"**/comments?*sleep_session_id={a}*")
     _open_sleep(page, a)
-    page.wait_for_timeout(300)
+    held.wait_held()  # the request was sent, and is held
     _close_sheet(page, "#sleep-dialog")
     _open_sleep(page, b)
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
     held.fail(404)  # answered "Not found"
-    page.wait_for_timeout(1000)
+    held.wait_handled()
     expect(page.locator("#sleep-comments")).not_to_contain_text("Not found")
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
 
@@ -117,7 +117,7 @@ def test_late_notes_of_another_baby_are_not_shown_nor_marked_read(app: App) -> N
     expect(_notes_count(page)).to_have_text("1")
     held = HeldRequests(page, f"**/babies/{alpha.baby_id}/comments?*general=true*")
     page.click("#today-notes")
-    page.wait_for_timeout(300)
+    held.wait_held()  # the request was sent, and is held
     _close_sheet(page, "#notes-dialog")
 
     page.click("#tab-more")
@@ -131,7 +131,7 @@ def test_late_notes_of_another_baby_are_not_shown_nor_marked_read(app: App) -> N
     seen: list[str] = []
     page.on("request", lambda r: seen.append(r.url) if r.url.endswith("/comments/seen") else None)
     held.release()
-    page.wait_for_timeout(1000)
+    held.wait_handled()  # A's late answer reached the page and was handled
     expect(page.locator("#notes-thread")).to_contain_text("Beta's note")
     expect(page.locator("#notes-thread")).not_to_contain_text("Alpha's note")
     assert seen == []
@@ -144,12 +144,12 @@ def test_a_sheet_closed_before_its_answer_marks_nothing_read(app: App) -> None:
     expect(_notes_count(page)).to_have_text("1")
     held = HeldRequests(page, f"**/babies/{alpha.baby_id}/comments?*general=true*")
     page.click("#today-notes")
-    page.wait_for_timeout(300)
+    held.wait_held()  # the request was sent, and is held
     _close_sheet(page, "#notes-dialog")
     seen: list[Request] = []
     page.on("request", lambda r: seen.append(r) if r.url.endswith("/comments/seen") else None)
     held.release()
-    page.wait_for_timeout(1000)
+    held.wait_handled()  # A's late answer reached the page and was handled
     assert seen == []
     assert _unread(app, alpha) == 1
     expect(_notes_count(page)).to_have_text("1")
@@ -174,11 +174,11 @@ def test_the_reload_after_send_or_delete_stays_in_its_own_sheet(app: App, action
     else:
         held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments/*")
         page.locator("#sleep-comments .del").first.click()
-    page.wait_for_timeout(300)
+    held.wait_held()  # the request was sent, and is held
     _close_sheet(page, "#sleep-dialog")
     _open_sleep(page, b)
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
     held.release()
-    page.wait_for_timeout(1000)
+    held.wait_handled()  # A's late answer reached the page and was handled
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
     expect(page.locator("#sleep-comments")).not_to_contain_text("first nap")

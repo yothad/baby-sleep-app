@@ -13,13 +13,28 @@ Pieces, from the bottom up:
   English, service worker blocked), signed in as a person or signed out.
 
 Everything is synthetic: ``@example.com`` addresses and made-up names.
+
+A failed test leaves a full-page screenshot of each page in ``test-results/e2e/<test>/`` and
+the end of the live server's log in its report (``conftest.py``). A Playwright trace (every
+step, with the page's DOM) is recorded only on GitHub Actions or with ``E2E_TRACE=1`` (#559,
+``trace_on``): locally, run the failed tests again with
+``E2E_TRACE=1 uv run pytest -m e2e --lf`` and open the trace with
+``uv run playwright show-trace test-results/e2e/<test>/trace0.zip``. In CI, a failed run's
+traces and screenshots are the ``e2e-failures`` artifact of the job.
+
+Waiting: a test never sleeps for a fixed time to let the app's own timers pass (a retry
+after 3 s, a toast's 3.2 s). It opens the page with ``clock=True`` and moves the page's fake
+clock on (``page.clock.run_for``, ``run_clock_until``); before a "nothing changed" check it
+waits for the event itself (``HeldRequests.wait_handled``), as DEVELOPMENT.md §6 asks.
 """
 
 import itertools
 import json
 import math
+import os
 import re
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -28,7 +43,15 @@ from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from playwright.sync_api import Browser, BrowserContext, Locator, Page, Route, expect
+from playwright.sync_api import (
+    Browser,
+    BrowserContext,
+    Locator,
+    Page,
+    Request,
+    Route,
+    expect,
+)
 
 from tests.conftest import make_token
 
@@ -47,6 +70,35 @@ WAIT_MS = 10_000
 _EN: dict[str, str] = json.loads((STATIC / "locales" / "en.json").read_text(encoding="utf-8"))
 _HE: dict[str, str] = json.loads((STATIC / "locales" / "he.json").read_text(encoding="utf-8"))
 _counter = itertools.count(1)
+
+
+def trace_on(env: Mapping[str, str]) -> bool:
+    """Whether to record a Playwright trace of every page (#559), from the environment ``env``.
+
+    ``E2E_TRACE=1`` records, ``E2E_TRACE=0`` doesn't. Unset (or empty): record on GitHub
+    Actions (``GITHUB_ACTIONS=true``, which GitHub sets itself), not anywhere else. Why: a
+    trace (every step with a screenshot and the page's DOM) made the whole e2e run about a
+    quarter slower, and it is only kept when a test fails. CI keeps it, so a failure there
+    can be looked at; a local run (an agent's session, a laptop) is faster without it, and a
+    failure can be run again with a trace: ``E2E_TRACE=1 uv run pytest -m e2e --lf``.
+    """
+    value = env.get("E2E_TRACE", "").strip()
+    if value not in ("", "0", "1"):
+        raise ValueError(f"E2E_TRACE must be 1 (record a trace) or 0 (don't), not {value!r}")
+    if value:
+        return value == "1"
+    return env.get("GITHUB_ACTIONS") == "true"
+
+
+# Read once, for the whole run (each test's App asks it).
+TRACE = trace_on(os.environ)
+# What a failed test's report says when it has no trace (conftest.py adds it).
+TRACE_HINT = (
+    "No Playwright trace was recorded (tracing is off: E2E_TRACE=0, or E2E_TRACE unset "
+    "outside GitHub Actions). To get one, run the failed tests again with tracing on: "
+    "E2E_TRACE=1 uv run pytest -m e2e --lf, then "
+    "uv run playwright show-trace test-results/e2e/<test>/trace0.zip"
+)
 
 
 def _fill(text: str, values: dict[str, object]) -> str:
@@ -200,6 +252,11 @@ def show_log_sleep(page: Page, sleep_id: str) -> None:
     raise AssertionError(f"sleep {sleep_id} is not in the log")
 
 
+# Resolves a few tasks later: a fetch answer the page has received is read (its body, a task)
+# and handled (the code after the app's ``await``) by then.
+_SETTLE_JS = """() => new Promise((done) => setTimeout(() => setTimeout(() => setTimeout(done))))"""
+
+
 class HeldRequests:
     """The page's requests to ``url`` (a glob), held back until the test lets them go: to make
     an answer arrive late, or out of order with another one (#108, #257).
@@ -212,11 +269,40 @@ class HeldRequests:
         self.page = page
         self.url = url
         self.routes: list[Route] = []
+        # The held requests whose answer (or network error) has reached the page.
+        self.answered: list[Request] = []
         page.route(url, self._hold)
+        page.on("requestfinished", self._note_answer)
+        page.on("requestfailed", self._note_answer)
 
     def _hold(self, route: Route) -> None:
         """Keep the request waiting (Playwright needs a plain function as the handler)."""
         self.routes.append(route)
+
+    def wait_held(self, count: int = 1) -> None:
+        """Wait until the page has sent ``count`` requests to the URL, now held (instead of a
+        fixed wait before closing the sheet that sent them)."""
+        for _ in range(WAIT_MS // 20):
+            if len(self.routes) >= count:
+                return
+            self.page.wait_for_timeout(20)
+        assert len(self.routes) >= count, f"{len(self.routes)} of {count} requests to {self.url}"
+
+    def _note_answer(self, request: Request) -> None:
+        if any(request is route.request for route in self.routes):
+            self.answered.append(request)
+
+    def wait_handled(self) -> None:
+        """After ``release()`` or ``fail()``: wait until every held request's answer has reached
+        the page and the page has handled it, before checking that it changed nothing (#559,
+        instead of a fixed ``wait_for_timeout``). "Handled": a few tasks after the last answer,
+        as ``_READ_TOASTS_JS`` does, so the app's code after its ``await`` has run."""
+        for _ in range(WAIT_MS // 20):
+            if len(self.answered) >= len(self.routes):
+                break
+            self.page.wait_for_timeout(20)
+        assert len(self.answered) >= len(self.routes), "a held request was never answered"
+        self.page.evaluate(_SETTLE_JS)
 
     def release(self) -> None:
         """Send the held requests on to the server."""
@@ -234,6 +320,41 @@ class HeldRequests:
             else:
                 route.fulfill(status=status, json={"detail": "Not found"})
         self.page.unroute(self.url)
+
+
+def run_clock_until(
+    page: Page, done: Callable[[], bool], *, step_ms: int = 250, max_ms: int = 30_000
+) -> None:
+    """Move the page's fake clock (``App.open(..., clock=True)``) on in steps of ``step_ms``,
+    firing the page's timers, until ``done()``; then set the page's clock back to the real time.
+
+    For the app's own waits, without waiting for them in real time (#559): a big-button tap
+    that fails offline is kept on the phone only after its retry (TAP_RETRY_MS, 3 s) and last
+    look (TAP_CHECK_WAIT_MS, 2 s) in tuning.js. Small steps, with a short real pause between
+    them: a timer the page sets only when an answer arrives (the retry after the first try
+    failed) is then set before the clock passes its time, as on a real phone.
+
+    Why back to the real time: the server refuses any time later than its own clock (no
+    leeway, services/sleep.py), so a phone clock left a few seconds ahead would make the next
+    tap "in the future". Timers the page set meanwhile keep their order and spacing.
+    Fails if ``done()`` is still false after ``max_ms`` of the page's time."""
+    for _ in range(max_ms // step_ms):
+        if done():
+            break
+        page.clock.run_for(step_ms)
+        page.wait_for_timeout(20)  # real time: an answer the page waits for can arrive
+    else:
+        assert done(), f"not done after {max_ms} ms on the page's clock"
+    page.clock.set_system_time(datetime.now(UTC))
+
+
+def keep_tap_offline(page: Page, queued: str) -> None:
+    """After a big-button tap with the server unreachable: run the page's fake clock through
+    the tap's retry and last look until the tap is kept on the phone, which the app says with
+    the toast ``queued`` (``en("sync.queued")``, or ``he(...)`` on a Hebrew page). See
+    ``run_clock_until``."""
+    toast = page.locator("#toast")
+    run_clock_until(page, lambda: toast.is_visible() and toast.text_content() == queued)
 
 
 # Starts recording every toast the page shows from now on, into ``window[key]``. It observes
@@ -542,9 +663,11 @@ class App:
             service_workers="block",
         )
         ctx.set_default_timeout(WAIT_MS)
-        # A trace (each step with a screenshot and the page's DOM) is kept only if the test
-        # fails (close(failed_dir=...)); open it with `uv run playwright show-trace`.
-        ctx.tracing.start(screenshots=True, snapshots=True)
+        # A trace (each step with a screenshot and the page's DOM) is recorded only when TRACE
+        # is on (trace_on: on GitHub Actions, or E2E_TRACE=1), and kept only if the test fails
+        # (close(failed_dir=...)); open it with `uv run playwright show-trace`.
+        if TRACE:
+            ctx.tracing.start(screenshots=True, snapshots=True)
         self.contexts.append(ctx)
         ctx.expose_function("__e2eAuth", self.auth.handle)
         ctx.route("**/vendor/supabase-*.js", self._serve_fake_supabase)
@@ -578,16 +701,17 @@ class App:
         route.fulfill(status=200, content_type="text/javascript", body=FAKE_SUPABASE_JS)
 
     def close(self, failed_dir: Path | None = None) -> None:
-        """Close the pages and API clients. ``failed_dir``: the test failed, so save each
-        page's trace and a screenshot there (CI uploads them)."""
+        """Close the pages and API clients. ``failed_dir``: the test failed, so save a
+        screenshot of each page there, and each page's trace when one was recorded (TRACE;
+        CI uploads them)."""
         for i, ctx in enumerate(self.contexts):
-            if failed_dir is None:
-                ctx.tracing.stop()
-            else:
+            if failed_dir is not None:
                 failed_dir.mkdir(parents=True, exist_ok=True)
                 for j, page in enumerate(ctx.pages):
                     page.screenshot(path=failed_dir / f"page{i}-{j}.png", full_page=True)
-                ctx.tracing.stop(path=failed_dir / f"trace{i}.zip")
+            if TRACE:
+                trace = None if failed_dir is None else failed_dir / f"trace{i}.zip"
+                ctx.tracing.stop(path=trace)
             ctx.close()
         for api in self.apis:
             api.close()

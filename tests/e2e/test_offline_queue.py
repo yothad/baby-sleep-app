@@ -15,11 +15,22 @@ from typing import Any
 
 from playwright.sync_api import Page, Route, expect
 
-from tests.e2e.harness import Api, App, Family, HeldRequests, Person, en, new_person
+from tests.e2e.harness import (
+    Api,
+    App,
+    Family,
+    HeldRequests,
+    Person,
+    en,
+    keep_tap_offline,
+    new_person,
+    run_clock_until,
+)
 
 API = "**/api/**"
-# A first tap is kept after its retry and last look: about 5 s (TAP_RETRY_MS + TAP_CHECK_WAIT_MS).
-KEPT_MS = 15_000
+# A first tap is kept after its retry and last look: about 5 s (TAP_RETRY_MS + TAP_CHECK_WAIT_MS)
+# of the page's time. The tests open the page with the fake clock (clock=True) and run it
+# through them (keep_tap_offline, #559) instead of waiting.
 
 
 def _offline(page: Page) -> None:
@@ -54,14 +65,15 @@ def _when(iso: str) -> datetime:
 
 def test_sleep_then_wake_up_offline_then_back_online_logs_one_sleep(app: App) -> None:
     family = app.new_family()
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
     big, line = page.locator("#big-btn"), page.locator("#sync-status")
     expect(big).to_be_enabled()
     expect(line).to_be_hidden()
     _offline(page)
 
     big.click()  # tries, retries once, then keeps it (about 5 s)
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     expect(big).to_have_class("big-btn sleeping")
     expect(line).to_have_text(en("sync.waiting.one"))
     expect(big).to_be_enabled()
@@ -86,7 +98,7 @@ def test_a_tap_that_landed_twice_unanswered_is_synced_without_a_duplicate(app: A
     """The server saves the SLEEP each time, but the answers never arrive: the tap is kept,
     and its sync is recognised as the sleep already there."""
     family = app.new_family()
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_be_enabled()
     _offline(page)
@@ -97,7 +109,8 @@ def test_a_tap_that_landed_twice_unanswered_is_synced_without_a_duplicate(app: A
 
     page.route("**/sleep/start", saved_but_lost)
     big.click()
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     [tap] = _waiting(page)
     assert len(family.api.sleeps(family.baby_id)) == 1
 
@@ -133,7 +146,7 @@ def test_try_again_stays_tappable_while_the_status_is_retried(app: App) -> None:
     shown, it stays tappable while the status is loaded again (here the automatic retry 5 s
     later, held back as on a hung connection), and a tap sends a fresh request."""
     family = app.new_family()
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_be_enabled()
     held: list[Route] = []
@@ -150,7 +163,8 @@ def test_try_again_stays_tappable_while_the_status_is_retried(app: App) -> None:
     page.route("**/sleep/status", status)
     page.reload()
     expect(page.locator("#big-text")).to_have_text(en("main.retry"))
-    _wait_for(page, lambda: len(held) == 1)  # the automatic retry, 5 s after the failure
+    # The automatic retry, STATUS_RETRY_MS after the failure: on the page's fake clock.
+    run_clock_until(page, lambda: len(held) == 1)
     expect(big).to_be_enabled()
     expect(page.locator("#big-text")).to_have_text(en("main.retry"))
     big.click()
@@ -164,12 +178,13 @@ def test_try_again_stays_tappable_while_the_status_is_retried(app: App) -> None:
 
 def test_a_tap_kept_offline_is_sent_when_the_app_reopens(app: App) -> None:
     family = app.new_family()
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_be_enabled()
     _offline(page)
     big.click()
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     [tap] = _waiting(page)
 
     page.reload()  # still offline: the "can't reach the server" screen (#62)
@@ -177,7 +192,7 @@ def test_a_tap_kept_offline_is_sent_when_the_app_reopens(app: App) -> None:
     assert _waiting(page) == [tap], "kept through the reload"
 
     _back_online(page)  # the offline screen retries, the app opens, the tap goes
-    expect(page.locator("#view-main")).to_be_visible(timeout=KEPT_MS)
+    expect(page.locator("#view-main")).to_be_visible(timeout=15_000)
     expect(page.locator("#toast")).to_have_text(en("sync.done"))
     expect(big).to_have_class("big-btn sleeping")
     [sleep] = family.api.sleeps(family.baby_id)
@@ -196,13 +211,14 @@ def test_a_waiting_wake_up_never_ends_the_other_parents_newer_sleep(app: App) ->
     seen = family.api.post(
         f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
     )
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_have_class("big-btn sleeping")
     _offline(page)
 
     big.click()  # WAKE UP, kept after the retry
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     [wake] = _waiting(page)
     assert wake["isSleeping"] and wake["sleepId"] == seen["id"]
     # Meanwhile, on dad's phone: he ended that sleep and started a new one.
@@ -256,12 +272,13 @@ def test_a_sleep_refused_for_access_is_not_shown_as_running(app: App) -> None:
     family = app.new_family()
     dad = app.auth.add(new_person("dad"))
     dad_api = app.join(family, dad, "parent")
-    page = app.open(dad)
+    page = app.open(dad, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_be_enabled()
     _offline(page)
     big.click()
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     expect(big).to_have_class("big-btn sleeping")
     _leave(family, dad, dad_api)
 
@@ -269,8 +286,12 @@ def test_a_sleep_refused_for_access_is_not_shown_as_running(app: App) -> None:
     expect(page.locator("#toast")).to_have_text(en("sync.dropped.access"))
     _shows_status_failed(page)
     expect(page.locator("#dropped-list li")).to_contain_text(en("sync.why.access"))
-    # Past the automatic retry (5 s): still the same, and the drop toast wasn't replaced.
-    page.wait_for_timeout(6000)
+    # Past the automatic retry (STATUS_RETRY_MS in tuning.js, on the page's fake clock) and
+    # its answer: still the same, and the drop toast wasn't replaced.
+    retry = HeldRequests(page, "**/sleep/status")
+    run_clock_until(page, lambda: len(retry.routes) == 1)
+    retry.release()
+    retry.wait_handled()
     expect(page.locator("#toast")).to_have_text(en("sync.dropped.access"))
     _shows_status_failed(page)
     assert family.api.sleeps(family.baby_id) == [], "nothing reached the server"
@@ -286,12 +307,13 @@ def test_a_wake_up_refused_for_access_is_not_shown_as_awake(app: App) -> None:
     )
     dad = app.auth.add(new_person("dad"))
     dad_api = app.join(family, dad, "parent")
-    page = app.open(dad)
+    page = app.open(dad, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_have_class("big-btn sleeping")
     _offline(page)
     big.click()  # WAKE UP, kept after the retry
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     expect(page.locator("#status-label")).to_have_text(en("main.awake"))
     _leave(family, dad, dad_api)
 
@@ -312,12 +334,13 @@ def test_a_refused_tap_is_not_shown_when_the_status_fails_to_load(app: App) -> N
     family.api.post(
         f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
     )
-    page = app.open(family.parent)
+    page = app.open(family.parent, clock=True)
     big = page.locator("#big-btn")
     expect(big).to_have_class("big-btn sleeping")
     _offline(page)
     big.click()  # WAKE UP, kept after the retry
-    expect(page.locator("#toast")).to_have_text(en("sync.queued"), timeout=KEPT_MS)
+    keep_tap_offline(page, en("sync.queued"))
+    expect(page.locator("#toast")).to_have_text(en("sync.queued"))
     dad.post(f"{base}/stop", json={"at": (datetime.now(UTC) - timedelta(minutes=30)).isoformat()})
     dad.post(f"{base}/start", json={"at": (datetime.now(UTC) - timedelta(seconds=2)).isoformat()})
 
