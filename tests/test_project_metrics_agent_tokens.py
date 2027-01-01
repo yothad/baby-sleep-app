@@ -736,6 +736,9 @@ def test_dashboard_queries_give_the_expected_numbers(
     now = run(KINDS)
     assert now.pop("Days with a session missing") == [(1,)]
     assert now == both
+    # ...and it follows the switch (#519): a missing session is never the nightly thread
+    assert run(("interactive",))["Days with a session missing"] == [(1,)]
+    assert run(("nightly",))["Days with a session missing"] == [(0,)]
 
 
 @needs_postgres

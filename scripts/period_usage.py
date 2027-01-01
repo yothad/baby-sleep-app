@@ -43,12 +43,14 @@ import argparse
 import contextlib
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import chain
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -264,17 +266,32 @@ def read_page(text: str) -> Page | None:
         return None
 
 
+def _linked(root: Path, path: Path) -> bool:
+    """Whether ``path``, or a folder between it and ``root``, is a link."""
+    return any(p.is_symlink() for p in (path, *path.parents) if root in p.parents)
+
+
+def _files_in(folder: Path) -> list[Path]:
+    """The files in one folder of saved answers, not links. An empty list when the script can't
+    open the folder or delete from it: that is another user's folder in /tmp, not this script's
+    to read, and it must not end in a traceback (#552)."""
+    if not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+        return []
+    try:
+        return [path for path in folder.iterdir() if not path.is_symlink() and path.is_file()]
+    except OSError:
+        return []
+
+
 def _saved_files(projects_dir: Path, results_dir: Path) -> list[Path]:
     """Every answer Claude Code saved, of any tool. Links are not followed: anyone on the
     machine can write in /tmp."""
-    found = [(projects_dir, path) for path in projects_dir.glob("*/*/tool-results/*")]
+    folders = [(projects_dir, folder) for folder in projects_dir.glob("*/*/tool-results")]
     if not results_dir.is_symlink():
-        found += [(results_dir, path) for path in results_dir.glob("*/*")]
+        with contextlib.suppress(OSError):  # not there yet, or not ours
+            folders += [(results_dir, folder) for folder in results_dir.iterdir()]
     return sorted(
-        path
-        for root, path in found
-        if path.is_file()
-        and not any(p.is_symlink() for p in (path, *path.parents) if root in p.parents)
+        path for root, folder in folders if not _linked(root, folder) for path in _files_in(folder)
     )
 
 
@@ -298,8 +315,11 @@ def saved_answers(projects_dir: Path, results_dir: Path) -> tuple[dict[Path, str
 
 
 def delete(files: Iterable[Path]) -> None:
+    """Delete the files. One that can't be deleted is left, without a traceback: only the
+    folders the script may delete from are read (``_files_in``)."""
     for path in files:
-        path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
 
 
 @dataclass
@@ -504,22 +524,33 @@ def running_totals(result: Event) -> dict[str, Counts]:
     return totals
 
 
+# What a result says about its own turn (``usage``), apart from the session's totals.
+_TURN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+
+
 def _used_nothing(events: Iterable[Event], result: Event) -> bool:
-    """Whether no API message is among ``events`` and ``result`` says its turn used none."""
-    usage = _dict(result.body.get("usage"))
+    """Whether no API message is among ``events`` and ``result`` says its turn used none.
+
+    It has to say so: a ``usage`` with each token count, all zero, and no cost above zero. A
+    result without it, or with a cost, may follow a call that left no trace in the log
+    (#519); Claude Code's own messages (their model is ``<…>``) are no call."""
+    usage, cost = result.body.get("usage"), result.body.get("total_cost_usd")
+    if not isinstance(usage, dict) or any(key not in usage for key in _TURN_FIELDS):
+        return False
+    if cost is not None and (isinstance(cost, bool) or cost != 0):
+        return False
     models = [
         str(_dict(e.body.get("message")).get("model") or "")
         for e in events
         if e.kind == "assistant"
     ]
     return all(m.startswith("<") for m in models) and not any(
-        _count(usage, key)
-        for key in (
-            "input_tokens",
-            "output_tokens",
-            "cache_read_input_tokens",
-            "cache_creation_input_tokens",
-        )
+        _count(usage, key) for key in _TURN_FIELDS
     )
 
 
@@ -1042,8 +1073,13 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
 def _check_found(logs: dict[str, SessionLog], args: argparse.Namespace, unreadable: bool) -> str:
     """The reader says it read a session, but no page of it is on disk: it was saved in
     another place, and reading on can't help. Without the nightly thread there is no record;
-    any other session is then missing from it: a line that says so, or ""."""
-    lost = {name for name, *ids in args.session if ids} - set(logs)
+    any other session is then missing from it: a line that says so, or "".
+
+    Another session given by its id alone had no event to read, so it isn't looked for. The
+    nightly thread always is, with event ids or without (#552)."""
+    looked_for = {name for name, *ids in args.session if ids}
+    looked_for |= {args.session[0][0]} if args.session else set()
+    lost = looked_for - set(logs)
     if not lost:
         return ""
     page = "saved page that can be read" if unreadable else "saved page"
@@ -1229,6 +1265,24 @@ def _whole_number(text: str) -> int:
     raise argparse.ArgumentTypeError("not a whole number")
 
 
+def _add_places(ap: argparse.ArgumentParser) -> None:
+    """Where the saved answers are: given in tests, Claude Code's own places otherwise."""
+    ap.add_argument("--projects-dir", type=Path, default=_PROJECTS)
+    ap.add_argument("--results-dir", type=Path, default=_RESULTS)
+
+
+def _places(argv: list[str] | None) -> tuple[Path, Path]:
+    """The two places, also when other arguments are wrong; Claude Code's own when these
+    two can't be read either."""
+    ap = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    _add_places(ap)
+    try:
+        places, _ = ap.parse_known_args(argv)
+    except (argparse.ArgumentError, SystemExit):
+        return _PROJECTS, _RESULTS
+    return places.projects_dir, places.results_dir
+
+
 def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     """Exit codes: 0 done, 1 not measured, 3 the reader should read on."""
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
@@ -1252,14 +1306,18 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     ap.add_argument(
         "--clean", action="store_true", help="only delete what the reader's calls saved"
     )
-    ap.add_argument("--projects-dir", type=Path, default=_PROJECTS)
-    ap.add_argument("--results-dir", type=Path, default=_RESULTS)
-    args = ap.parse_args(argv)
+    _add_places(ap)
+    try:
+        args = ap.parse_args(argv)
+        if not args.clean and (args.previous is None or not (args.read_from or args.out)):
+            ap.error("give --clean, or --previous with --read-from or --out")
+        if (args.commits is None) != (args.pulls is None) or (args.commits and not args.read_from):
+            ap.error("give --commits and --pulls together, with --read-from")
+    except SystemExit as e:
+        if e.code:  # wrong arguments: the saved answers don't wait for a later step (#519)
+            delete(chain.from_iterable(saved_answers(*_places(argv))))
+        raise
     now = now or datetime.now(UTC)
-    if not args.clean and (args.previous is None or not (args.read_from or args.out)):
-        ap.error("give --clean, or --previous with --read-from or --out")
-    if (args.commits is None) != (args.pulls is None) or (args.commits and not args.read_from):
-        ap.error("give --commits and --pulls together, with --read-from")
     # The pages hold the conversations' text, and the lists the titles and prompts of other
     # projects: they are deleted on every ending. Only the pages stay when the reader is asked
     # to read on.
