@@ -11,9 +11,10 @@
 --   2. it may read FOUR columns of `llm_calls`: created_at, model, input_tokens,
 --      output_tokens. No other column (so never `user_id`, `baby_id` or `sources`), no
 --      other table, no write;
---   3. one row-level-security policy on `llm_calls`, for this login only. The app's
---      tables have row level security on with no policy, which hides every row from any
---      login but the table's owner; without this policy the login would always count 0.
+--   3. one row-level-security policy on `llm_calls`, for this login only, that shows it
+--      the rows with a model (#443). The app's tables have row level security on with no
+--      policy, which hides every row from any login but the table's owner; without this
+--      policy the login would always count 0.
 --   4. (#383) one schema, `metrics_counts`, with three functions that return COUNTS per
 --      finished UTC day (new sign-ups, active people, sleeps logged, comments, chat questions,
 --      chat answers by step), and the right to call them for this login only. They run
@@ -22,13 +23,14 @@
 -- It creates no table and no view. The daily collector asks this login for totals per
 -- day and model, never for rows (src/baby_sleep/services/usage.py, `llm_use_by_model`),
 -- and calls the counting functions (src/baby_sleep/project_metrics/app_interaction.py).
--- (Where the login already exists from #382: `metrics-reader-sql prod --add` prints only
--- step 4; this file would stop at "role already exists" and change nothing.)
+-- (Where the login already exists from #382: `metrics-reader-sql prod --add` prints step 4
+-- and step 3's policy; this file would stop at "role already exists" and change nothing.)
 --
 -- What the login COULD read, whatever the collector asks (docs/PROJECT_METRICS.md, "How
 -- the app databases are read"):
---   * those four columns of EVERY row of `llm_calls`: when each chatbot answer was given
---     (to the microsecond), its model and its tokens. No user, no baby, no text;
+--   * those four columns of every row of `llm_calls` WITH A MODEL: when each LLM answer was
+--     given (to the microsecond), its model and its tokens. No user, no baby, no text, and
+--     no row of an answer given without an LLM (#443);
 --   * through the counting functions: counts per FINISHED UTC day (never today's, so
 --     asking again and again can't show when something happened), for any past days it
 --     asks for, at most 100 a call. Never a row, an id or text;
@@ -56,8 +58,11 @@ GRANT SELECT (created_at, model, input_tokens, output_tokens)
     ON public.llm_calls TO metrics_reader;
 
 -- 3. Let this login, and only it, see the rows of `llm_calls` (the columns above only).
+-- (#443) Only the rows with a model, the only ones the collector counts: an answer given
+-- without an LLM (an emergency reply, or a fallback when every provider failed) has no
+-- model, and its time is none of this login's business.
 CREATE POLICY metrics_reader_reads ON public.llm_calls
-    FOR SELECT TO metrics_reader USING (true);
+    FOR SELECT TO metrics_reader USING (model IS NOT NULL);
 
 -- 4. (#383) The counting functions of the user-interaction dashboard, in a schema of
 -- their own, and the right to call them. NO further right on any table: what the login
@@ -70,7 +75,8 @@ COMMIT;
 -- Any column it may read other than the ones granted; any write; any place it may create
 -- tables or schemas; and since #383 any function it may call that runs with its owner's
 -- rights other than the three counting functions, anyone else who may call those, a
--- counting function that is missing, and any group the login belongs to. (TEMP tables,
+-- counting function that is missing, and any group the login belongs to; since #443 a
+-- policy that shows it rows of `llm_calls` without a model. (TEMP tables,
 -- which PUBLIC may create by default, aren't listed: they
 -- vanish with the session and hold nothing of the app's. Postgres's own catalogs
 -- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed;

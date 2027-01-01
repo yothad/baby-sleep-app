@@ -32,8 +32,8 @@ Project dashboards in Grafana (#376; staging only, docs/PROJECT_METRICS.md):
     uv run baby-sleep metrics-staging-sql            # Yotam, once: the staging logins' SQL
     uv run baby-sleep metrics-reader-sql prod        # Yotam, once each (prod, dev): the read-only
                                                      # login that counts LLM use in that database
-    uv run baby-sleep metrics-reader-sql prod --add  # ...the login exists: only the counting
-                                                     # functions of user interaction (#383)
+    uv run baby-sleep metrics-reader-sql prod --add  # ...the login exists: its llm_calls policy
+                                                     # (#443) and the counting functions (#383)
     uv run baby-sleep metrics-reader-sql prod --remove   # the SQL that takes that login away
     uv run baby-sleep grafana-dashboards --dry-run   # what copying the files would change
     uv run baby-sleep grafana-dashboards             # copy grafana/dashboards/ to Grafana
@@ -598,7 +598,7 @@ def metrics_reader_sql(
         bool,
         typer.Option(
             "--add",
-            help="The login already exists: print only #383's counting functions",
+            help="The login already exists: print its llm_calls policy and the counting functions",
         ),
     ] = False,
 ) -> None:
@@ -610,10 +610,11 @@ def metrics_reader_sql(
     of an Actions secret. The SQL (to stdout) holds only its SCRAM verifier. Nothing is
     sent anywhere and nothing is saved.
 
-    With ``--add`` it prints only the counting functions of the user-interaction
-    dashboard (#383) and the right to call them, for a database whose login already
-    exists: no new login, no password, no right on any table, safe to run again (which
-    is also how a changed definition reaches the database). With ``--remove`` it prints
+    With ``--add`` it prints, for a database whose login already exists, its policy on
+    ``llm_calls`` (rows with a model only, #443) and the counting functions of the
+    user-interaction dashboard (#383) with the right to call them: no new login, no
+    password, no right on any table, safe to run again (which is also how a changed
+    definition reaches the database). With ``--remove`` it prints
     the SQL that takes that login away again (no password).
     """
     project = "PRODUCTION" if environment is ReaderEnvironment.PROD else "STAGING"

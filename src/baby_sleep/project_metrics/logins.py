@@ -46,12 +46,13 @@ READER_REMOVE_SQL: dict[Literal["prod", "dev"], Path] = {
 # schema of their own that return counts per day, and the right to call them. One file,
 # the same for both environments, inserted into the SQL that creates a login
 # (``reader_setup_sql``) and into the SQL for a login that already exists
-# (``reader_add_sql``, whose frame is ``READER_ADD_SQL``).
+# (``reader_add_sql``, whose frame is ``READER_ADD_SQL``; since #443 that frame also makes
+# the login's policy on ``llm_calls`` again).
 READER_COUNTS_SQL = Path(__file__).with_name("reader_counts.sql")
 READER_ADD_SQL = Path(__file__).with_name("reader_add_counts.sql")
 READER_COUNTS_MARKER = "-- COUNTS FILE: the command inserts reader_counts.sql here."
-# The blocks of each reader file's check query that are about those functions: one file
-# for both environments, inserted at its marker.
+# The blocks of each reader file's check query that are the same for both environments
+# (those functions, and since #443 the policy on ``llm_calls``), inserted at its marker.
 READER_CHECK_COUNTS_SQL = Path(__file__).with_name("reader_check_counts.sql")
 READER_CHECK_COUNTS_MARKER = (
     "-- COUNTS CHECK FILE: the command inserts reader_check_counts.sql here."
@@ -151,7 +152,8 @@ def reader_check_sql(environment: Literal["prod", "dev"]) -> str:
 
 
 def reader_add_sql(environment: Literal["prod", "dev"]) -> str:
-    """The SQL that adds #383's counting functions where ``metrics_reader`` already exists.
+    """The SQL that brings an existing ``metrics_reader`` up to date: its policy on
+    ``llm_calls`` (rows with a model only, #443) and #383's counting functions.
 
     ``reader_add_counts.sql`` with the functions filled in, followed by the check query of
     that environment's full file: one check query per environment, and it knows the whole

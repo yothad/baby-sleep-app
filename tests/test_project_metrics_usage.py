@@ -548,13 +548,12 @@ def test_the_reader_sql_grants_what_the_issue_lists_and_nothing_else() -> None:
         "GRANT SELECT (created_at, error) ON public.chat_traces TO metrics_reader",
     ]
     policy = (
-        "CREATE POLICY metrics_reader_reads ON public.{} FOR SELECT TO metrics_reader USING (true)"
+        "CREATE POLICY metrics_reader_reads ON public.{} FOR SELECT TO metrics_reader USING ({})"
     )
-    assert statements("prod", "CREATE POLICY") == [policy.format("llm_calls")]
-    assert statements("dev", "CREATE POLICY") == [
-        policy.format("llm_calls"),
-        policy.format("chat_traces"),
-    ]
+    # #443: no row of llm_calls without a model (an answer given without an LLM).
+    llm_policy = policy.format("llm_calls", "model IS NOT NULL")
+    assert statements("prod", "CREATE POLICY") == [llm_policy]
+    assert statements("dev", "CREATE POLICY") == [llm_policy, policy.format("chat_traces", "true")]
     for environment in ("prod", "dev"):
         (role,) = statements(environment, "CREATE ROLE")
         for word in ("NOSUPERUSER", "NOCREATEDB", "NOCREATEROLE", "NOINHERIT", "NOBYPASSRLS"):

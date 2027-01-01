@@ -1,15 +1,19 @@
--- The part of the reader files' check query that is about the counting functions (#383).
+-- The part of the reader files' check query that is the same for both environments: the
+-- counting functions (#383) and the login's policy on `llm_calls` (#443).
 -- Not run as it is: the command inserts it into the check query at the end of the SQL of
 -- `metrics-reader-sql prod` and `dev` (with or without `--add`), the same for both.
 -- Each block lists something that should not be; expected: no rows.
 --
 -- (#383) A function that runs with its owner's rights (SECURITY DEFINER) and that the
 -- login may call can read what its owner can. Expected: only the two of `metrics_counts`
--- that count (`version()` runs with the caller's rights).
+-- that count (`version()` runs with the caller's rights). Left out (#443): event trigger
+-- functions, such as Supabase's `rls_auto_enable`, which Postgres never lets anyone call.
+-- Still listed: `trigger` functions, which a login can fire on a temporary table.
 UNION ALL
 SELECT n.nspname, p.proname, pg_get_function_identity_arguments(p.oid), 'EXECUTE (runs as its owner)'
 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
 WHERE p.prosecdef
+  AND p.prorettype <> 'event_trigger'::regtype
   AND n.nspname NOT IN ('pg_catalog', 'information_schema')
   AND has_schema_privilege('metrics_reader', n.oid, 'USAGE')
   AND has_function_privilege('metrics_reader', p.oid, 'EXECUTE')
@@ -52,3 +56,20 @@ UNION ALL
 SELECT '(role)', g.rolname::text, '', 'MEMBER OF'
 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
 WHERE m.member = (SELECT oid FROM pg_roles WHERE rolname = 'metrics_reader')
+-- (#443) A policy that would show the login rows of `llm_calls` without a model: its own
+-- with any other condition than `model IS NOT NULL` (as Postgres writes it back), or any
+-- other policy for it or for every login (PUBLIC). Only permissive SELECT or ALL policies
+-- add rows; a restrictive one can only take rows away.
+UNION ALL
+SELECT 'public', 'llm_calls', p.polname::text, 'POLICY (shows rows without a model)'
+FROM pg_policy p
+WHERE p.polrelid = 'public.llm_calls'::regclass
+  AND p.polpermissive AND p.polcmd IN ('r', '*')
+  AND p.polroles && ARRAY[0::oid, (SELECT oid FROM pg_roles WHERE rolname = 'metrics_reader')]
+  AND pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM '(model IS NOT NULL)'
+-- (#443) Row level security switched off on `llm_calls`: then no policy is needed and the
+-- login reads every row, those without a model too.
+UNION ALL
+SELECT 'public', 'llm_calls', '', 'ROW LEVEL SECURITY off (shows every row)'
+FROM pg_class c
+WHERE c.oid = 'public.llm_calls'::regclass AND NOT c.relrowsecurity

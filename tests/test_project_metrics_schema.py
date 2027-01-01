@@ -35,6 +35,7 @@ from baby_sleep.project_metrics.schema import (
     apply_schema,
     metrics_columns,
     privacy_problems,
+    row_security_problems,
 )
 from tests.metrics_db import Logins, libpq_url, needs_postgres
 
@@ -46,6 +47,12 @@ def _snapshot(
     columns = conn.execute(
         "SELECT table_name, column_name, data_type, character_maximum_length, is_nullable "
         "FROM information_schema.columns WHERE table_schema = %s ORDER BY 1, 2",
+        (METRICS_SCHEMA,),
+    ).fetchall()
+    # Row level security per table (#443): applying the file again must not switch it off.
+    columns += conn.execute(
+        "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
+        "WHERE relnamespace = %s::regnamespace AND relkind = 'r' ORDER BY 1",
         (METRICS_SCHEMA,),
     ).fetchall()
     rows = conn.execute(f"SELECT * FROM {METRICS_SCHEMA}.schema_version ORDER BY 1").fetchall()
@@ -79,6 +86,64 @@ def test_schema_file_never_touches_other_schemas(admin: psycopg.Connection) -> N
     before = public_tables()
     apply_schema(admin)
     assert public_tables() == before
+
+
+@needs_postgres
+def test_row_level_security_is_on_for_every_table_of_the_schema_file(
+    admin: psycopg.Connection,
+) -> None:
+    """#443 Done when 1 and 2: every table the file makes has row level security on, so a
+    table added later without its ``ALTER TABLE ... ENABLE ROW LEVEL SECURITY`` fails here.
+    Never FORCE: the collector owns the tables and must still read and write them."""
+    apply_schema(admin)
+    assert row_security_problems(admin) == []
+    forced = admin.execute(
+        "SELECT count(*) FROM pg_class WHERE relnamespace = %s::regnamespace "
+        "AND relforcerowsecurity",
+        (METRICS_SCHEMA,),
+    ).fetchone()
+    assert forced == (0,)
+
+
+@needs_postgres
+def test_the_row_level_security_check_names_a_table_that_has_it_off(
+    admin: psycopg.Connection,
+) -> None:
+    """The check the test above relies on: a table added without it is named, by name."""
+    apply_schema(admin)
+    admin.execute(f"CREATE TABLE {METRICS_SCHEMA}.later (day date, n integer)")
+    assert row_security_problems(admin) == [
+        "metrics.later: row level security is off (add ALTER TABLE metrics.later "
+        "ENABLE ROW LEVEL SECURITY to schema.sql)"
+    ]
+
+
+@needs_postgres
+def test_the_schema_file_switches_it_on_where_an_older_version_left_it_off(
+    admin: psycopg.Connection,
+) -> None:
+    """Staging on 22 Dec 2026 (#443): ``chat_answers`` and ``interaction_daily`` had Grafana's
+    policy but row level security off. The next run of the file (version 8) switches it on
+    and keeps their rows and their policy."""
+    apply_schema(admin)
+    admin.execute(
+        f"INSERT INTO {METRICS_SCHEMA}.chat_answers VALUES ('2026-12-20', 'dev', 'chat', 2)"
+    )
+    for table in ("chat_answers", "interaction_daily"):
+        admin.execute(f"ALTER TABLE {METRICS_SCHEMA}.{table} DISABLE ROW LEVEL SECURITY")
+        admin.execute(
+            f"CREATE POLICY metrics_grafana_reads ON {METRICS_SCHEMA}.{table} "
+            "FOR SELECT USING (true)"
+        )
+    admin.execute(f"DELETE FROM {METRICS_SCHEMA}.schema_version WHERE version = {SCHEMA_VERSION}")
+    assert len(row_security_problems(admin)) == 2
+    apply_schema(admin)
+    assert row_security_problems(admin) == []
+    assert admin.execute(f"SELECT answers FROM {METRICS_SCHEMA}.chat_answers").fetchall() == [(2,)]
+    policies = admin.execute(
+        "SELECT count(*) FROM pg_policy WHERE polname = 'metrics_grafana_reads'"
+    ).fetchone()
+    assert policies == (2,)
 
 
 # ---------- the privacy test (later slices' tables pass through it too) ----------

@@ -16,12 +16,13 @@
 --      the 429 refusals can only be counted from `error`. Staging holds no real family;
 --      production's login never gets this;
 --   3. one row-level-security policy per table, for this login only (the app's tables
---      hide every row from any login but their owner otherwise).
+--      hide every row from any login but their owner otherwise): on `llm_calls` the rows
+--      with a model only, as on production (#443); on `chat_traces` every row.
 --   4. (#383) the schema `metrics_counts` with the three counting functions of the
 --      user-interaction dashboard, exactly as on production, and the right to call them
 --      for this login only. No right on any further table.
--- (Where the login already exists from #382: `metrics-reader-sql dev --add` prints only
--- step 4.)
+-- (Where the login already exists from #382: `metrics-reader-sql dev --add` prints step 4
+-- and step 3's policy on `llm_calls`.)
 -- The last query lists whatever the login can reach beyond that: expect no rows.
 -- To take the login away again: `uv run baby-sleep metrics-reader-sql dev --remove`.
 
@@ -45,8 +46,11 @@ GRANT SELECT (created_at, model, input_tokens, output_tokens)
 GRANT SELECT (created_at, error) ON public.chat_traces TO metrics_reader;
 
 -- 3. Let this login, and only it, see the rows of the two tables (the columns above only).
+-- (#443) Only the rows with a model, the only ones the collector counts: an answer given
+-- without an LLM (an emergency reply, or a fallback when every provider failed) has no
+-- model, and its time is none of this login's business.
 CREATE POLICY metrics_reader_reads ON public.llm_calls
-    FOR SELECT TO metrics_reader USING (true);
+    FOR SELECT TO metrics_reader USING (model IS NOT NULL);
 CREATE POLICY metrics_reader_reads ON public.chat_traces
     FOR SELECT TO metrics_reader USING (true);
 
@@ -61,7 +65,8 @@ COMMIT;
 -- Any column it may read other than the ones granted; any write; any place it may create
 -- tables or schemas; and since #383 any function it may call that runs with its owner's
 -- rights other than the three counting functions, anyone else who may call those, a
--- counting function that is missing, and any group the login belongs to. (TEMP tables,
+-- counting function that is missing, and any group the login belongs to; since #443 a
+-- policy that shows it rows of `llm_calls` without a model. (TEMP tables,
 -- which PUBLIC may create by default, aren't listed: they
 -- vanish with the session and hold nothing of the app's. Postgres's own catalogs
 -- (`pg_catalog`, `information_schema`) are readable by every login and aren't listed;

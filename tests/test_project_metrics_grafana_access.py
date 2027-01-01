@@ -10,6 +10,7 @@ their real rights (``tests/metrics_db.py``).
 # from outside input.
 # ruff: noqa: S608
 
+import uuid
 from datetime import date
 from functools import partial
 
@@ -47,7 +48,9 @@ def tables(conn: psycopg.Connection) -> list[str]:
 
 def fill_and_hide(admin: psycopg.Connection, logins: Logins) -> None:
     """Every table as the collector makes it, plus one row in two of them, then row level
-    security switched on for all, as it was found on staging."""
+    security switched on for all with no policy, as it was found on staging. (Since #443
+    the setup SQL gives each table Grafana's policy, and ``schema.sql`` switches row level
+    security on: the policies are dropped to get back to that state.)"""
     with logins.connect(logins.collector) as conn:
         apply_schema(conn)
         conn.execute(
@@ -56,6 +59,8 @@ def fill_and_hide(admin: psycopg.Connection, logins: Logins) -> None:
         )
     for table in tables(admin):
         admin.execute(f"ALTER TABLE {METRICS_SCHEMA}.{table} ENABLE ROW LEVEL SECURITY")
+    for _, on_table, policy in policies(admin):
+        admin.execute(f"DROP POLICY {policy} ON {on_table}")
 
 
 def row_counts(conn: psycopg.Connection, names: list[str]) -> dict[str, int]:
@@ -263,3 +268,59 @@ def test_the_command_is_red_when_grafana_sees_less_and_keeps_the_days_rows(
     assert logins.password not in red.output
     with logins.connect(logins.grafana) as grafana:
         assert row_counts(grafana, ["code_changes"]) == {"code_changes": 1}
+
+
+def test_after_one_run_grafana_reads_every_row_of_every_table_with_row_level_security_on(
+    admin: psycopg.Connection, logins: Logins, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#443 Done when 3: ``schema.sql`` switches row level security on for every table, and
+    the same run adds Grafana's policies, so the run is green and Grafana sees every row."""
+    monkeypatch.setenv("METRICS_DATABASE_URL", libpq_url(logins.collector, logins.password))
+    monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
+    monkeypatch.setattr(cli, "metrics_sources", lambda: [OneRow()])
+    monkeypatch.setattr(
+        cli, "grafana_read_problem", partial(grafana_read_problem, grafana_role=logins.grafana)
+    )
+    result = CliRunner().invoke(cli.app, ["collect-metrics"])
+    assert result.exit_code == 0, result.output
+
+    names = tables(admin)
+    switched_on = admin.execute(
+        "SELECT relname FROM pg_class WHERE relnamespace = %s::regnamespace "
+        "AND relkind = 'r' AND relrowsecurity ORDER BY 1",
+        (METRICS_SCHEMA,),
+    ).fetchall()
+    assert [row[0] for row in switched_on] == names
+    stored = row_counts(admin, names)
+    assert stored["code_changes"] == 1 and stored["schema_version"] > 0
+    with logins.connect(logins.grafana) as grafana:
+        assert row_counts(grafana, names) == stored
+
+
+def test_another_login_given_a_table_by_mistake_reads_no_row(
+    admin: psycopg.Connection, logins: Logins, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#443 security review: the reason row level security is on in ``metrics``. A third
+    login given ``USAGE`` on the schema and ``SELECT`` on a table by mistake has no policy,
+    so after a run it reads no row (and gets no error), while Grafana reads them all."""
+    monkeypatch.setenv("METRICS_DATABASE_URL", libpq_url(logins.collector, logins.password))
+    monkeypatch.setattr(cli, "metrics_today", lambda: TODAY)
+    monkeypatch.setattr(cli, "metrics_sources", lambda: [OneRow()])
+    monkeypatch.setattr(
+        cli, "grafana_read_problem", partial(grafana_read_problem, grafana_role=logins.grafana)
+    )
+    result = CliRunner().invoke(cli.app, ["collect-metrics"])
+    assert result.exit_code == 0, result.output
+
+    other = f"test_other_{uuid.uuid4().hex[:8]}"
+    admin.execute(f"CREATE ROLE {other} LOGIN PASSWORD '{logins.password}'")
+    try:
+        admin.execute(f"GRANT USAGE ON SCHEMA {METRICS_SCHEMA} TO {other}")
+        admin.execute(f"GRANT SELECT ON {METRICS_SCHEMA}.code_changes TO {other}")
+        with logins.connect(other) as conn:
+            assert row_counts(conn, ["code_changes"]) == {"code_changes": 0}
+        with logins.connect(logins.grafana) as grafana:
+            assert row_counts(grafana, ["code_changes"]) == {"code_changes": 1}
+    finally:
+        admin.execute(f"DROP OWNED BY {other}")
+        admin.execute(f"DROP ROLE {other}")
