@@ -241,7 +241,7 @@ test("night and nap bars have a thin gap in the page's background colour", async
   // At night the page's own background (opts.colors), not the day one.
   const night = chart(buildTrends(weekStats(), null, { ...OPTS, center: "median", colors: { bg: "#0c0a09" } }), "sleep");
   assert.deepEqual(night.data.map((b) => b.marker.line.color), ["#0c0a09", "#0c0a09"]);
-  // The colours of the bars themselves don't change here (#324 point 1 waits).
+  // The bars' own colours are the page's chart colours (the darker night grey of #324 by day).
   assert.equal(day.data[0].marker.color, COLORS.night);
   assert.equal(day.data[1].marker.color, COLORS.naps);
 });

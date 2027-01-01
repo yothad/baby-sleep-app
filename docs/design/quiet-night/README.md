@@ -22,9 +22,10 @@ No real family data.
 | Text | `#e9e6ee` | `--text` |
 | Secondary text | `#9d99a8` | `--muted` |
 | Hairlines, empty bar track | `#26242e` | `--line` |
+| Outline of a button drawn as an outline only (ghost buttons, chips, the week arrows, the language button); 3:1 or more on the page, a surface and a sheet; added in #324 (night mode: `#8e5a48`) | `#6c6978` | `--outline` |
 | Action: the big button, selected chips, the active tab, the "Awake" label, **nap bars** | `#a999ee` (violet) | `--accent` |
 | Text on a violet button | `#140d30` | `--on-accent` |
-| **Night bars** in the log and charts | `#878491` (grey) | `--chart-night` |
+| **Night bars** in the log and charts; darker than the drawings' `#878491` so nights and naps differ in brightness too, 2.2:1 (#324) | `#6b6875` (grey) | `--chart-night` |
 | **Nap bars** in the log and charts (the action violet) | `#a999ee` | `--chart-naps` |
 | The "Asleep" label | `#bcb8c8` | new |
 | Warnings and destructive actions ("access ended", Delete) | `#e58f7d` | `--danger` |
