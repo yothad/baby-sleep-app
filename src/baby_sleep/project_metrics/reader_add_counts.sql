@@ -17,6 +17,11 @@
 -- All or nothing (one transaction).
 
 BEGIN;
+-- (#443) Give up after 5 s instead of waiting for a lock on `llm_calls`: DROP/CREATE POLICY
+-- lock the table until COMMIT, and every chat answer's write would queue behind this
+-- script. If it stops with "canceling statement due to lock timeout", nothing changed:
+-- run it again.
+SET LOCAL lock_timeout = '5s';
 
 -- Stop here when the login isn't there: nothing below would make sense.
 DO $$

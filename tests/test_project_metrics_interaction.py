@@ -74,6 +74,7 @@ from baby_sleep.project_metrics.schema import (
 from tests.metrics_db import (
     Readers,
     drop_readers,
+    libpq_url,
     needs_postgres,
     reader_names,
     role_exists,
@@ -1306,6 +1307,54 @@ def test_the_check_query_lists_a_policy_that_shows_rows_without_a_model(
         ]
     finally:
         admin.execute("ALTER TABLE public.llm_calls ENABLE ROW LEVEL SECURITY")
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_check_query_lists_a_for_all_policy_and_leaves_out_a_restrictive_one(
+    readers: Readers, admin: psycopg.Connection, environment: str
+) -> None:
+    """#443 security review: a ``FOR ALL`` policy for the login shows it every row as
+    surely as a ``FOR SELECT`` one, so it is listed. A restrictive policy can only hide
+    rows (it narrows the permissive ones), so it is not."""
+    Collector(admin, []).run(TODAY)
+    role = readers.role(environment)
+    admin.execute(f"CREATE POLICY for_all ON public.llm_calls FOR ALL TO {role} USING (true)")
+    admin.execute(
+        f"CREATE POLICY narrowing ON public.llm_calls AS RESTRICTIVE FOR SELECT TO {role}"
+        " USING (true)"
+    )
+    try:
+        assert readers.beyond_the_list(admin, environment) == [
+            ("public", "llm_calls", "for_all", "POLICY (shows rows without a model)"),
+        ]
+    finally:
+        admin.execute("DROP POLICY for_all ON public.llm_calls")
+        admin.execute("DROP POLICY narrowing ON public.llm_calls")
+    assert readers.beyond_the_list(admin, environment) == []
+
+
+@needs_postgres
+def test_the_add_sql_gives_up_on_a_busy_llm_calls_and_changes_nothing(
+    old_readers: Readers, app_tables: sessionmaker[Session], admin: psycopg.Connection
+) -> None:
+    """#443 review: while another session holds ``llm_calls`` (a long query), the add SQL
+    stops after its lock timeout instead of making every chat answer's write wait behind
+    it, and the old policy stays (one transaction). Takes about 5 seconds."""
+    role = old_readers.role("prod")
+    before = reader_policies(admin, role)
+    with psycopg.connect(libpq_url()) as busy:  # not autocommit: the lock is held
+        busy.execute("LOCK TABLE public.llm_calls IN ACCESS SHARE MODE")
+        with (
+            old_readers.connect(old_readers.owner) as conn,
+            pytest.raises(psycopg.errors.LockNotAvailable),
+        ):
+            # Without the SQL's own timeout this would wait for good: stop it at 20 s,
+            # which fails the test with another error.
+            conn.execute("SET statement_timeout = '20s'")
+            conn.execute(add_sql("prod", role))
+        busy.rollback()
+    assert reader_policies(admin, role) == before
 
 
 @needs_postgres
