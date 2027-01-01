@@ -1075,7 +1075,9 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
     project, or not a log at all: then nothing here can be trusted.
 
     A third event id is the newest one when the reader began (#519 part B). The older form
-    with two ids, or one, is still taken: the newest page is then not checked.
+    with two ids, or one, is still taken: the newest page is then not checked. Only an event
+    id counts as the newest one: a session id there by mistake would name the session as
+    missing for nothing, so it is ignored.
     """
     by_session: dict[str, list[Page]] = defaultdict(list)
     for page in pages:
@@ -1087,7 +1089,8 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
         names = {name for name, _ in matched}
         if len(names) != 1 or names & set(logs):
             raise NotMeasured("there is a log of a session that was not listed")
-        log.newest = next((ids[2] for _, ids in matched if len(ids) > 2), "")
+        newest = (ids[2] for _, ids in matched if len(ids) > 2)
+        log.newest = next((uid for uid in newest if _EVENT_ID.fullmatch(uid)), "")
         logs[names.pop()] = log
     order = [name for name, *_ in listed]
     return dict(sorted(logs.items(), key=lambda item: order.index(item[0])))

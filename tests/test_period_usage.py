@@ -1743,3 +1743,32 @@ def test_a_too_short_oldest_page_is_asked_for_again_with_a_page_that_overlaps_it
     assert read.from_start and not read.holes
     use = pu.session_use(read, *period)
     assert sum(u.counts.total for u in use) == 56 * 101
+
+
+def test_a_session_started_again_between_the_page_and_its_pointer_is_named_as_missing() -> None:
+    """A known limit (PROJECT_METRICS.md "Its limits"): a session idle since before the
+    period's end starts again in the seconds between the reader's page call and its pointer
+    call. Its newest page was saved, but the pointer's last id is newer than that page and
+    every saved event is before the period's end, so it looks like a lost newest page: the
+    session is named as missing, never counted too low without a word."""
+    idle = FakeLog(DAY_SID)
+    idle.person("2027-01-01T15:00:00.5Z")
+    idle.message("2027-01-01T15:00:05.5Z", read=400, out=40)
+    idle.result("2027-01-01T15:01:00.5Z")
+    read = session_log(idle)
+    read.newest = THIRD_SID[:8] + SID[8:]  # the event that came after the page call
+    with pytest.raises(pu.NotMeasured, match="the newest page of a session's log was not saved"):
+        pu.session_use(read, *last_period(session_log(nightly_thread())))
+
+
+def test_a_session_id_in_the_place_of_the_newest_id_is_ignored(
+    machine: Machine, tmp_path: Path
+) -> None:
+    """Only an event id is taken as the newest one: a session id given there by mistake
+    doesn't name the session as missing (the newest page is then not checked, as in the
+    older form)."""
+    night, day = nightly_thread(), only_pages(day_session(), 1, size=8)
+    out = tmp_path / "out"
+    args = ["--out", str(out), *newest_lost_args(night, day, name_of(day))]
+    assert machine(*args, logs=(night, day))[0] == 0
+    assert saved_record(out)["sessions_missing"] == 0
