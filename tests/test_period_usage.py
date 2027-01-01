@@ -83,7 +83,8 @@ class FakeLog:
         for _ in range(2):
             self.add(at, "assistant", message={**message, "usage": usage}, **sender)
 
-    def result(self, at: str) -> None:
+    def result(self, at: str, **turn: Any) -> None:
+        """The totals so far; ``turn`` adds fields about the turn alone (``usage``, a cost)."""
         usage = {
             model: {
                 "inputTokens": n["inp"],
@@ -95,7 +96,7 @@ class FakeLog:
             }
             for model, n in self.totals.items()
         }
-        self.add(at, "result", subtype="success", modelUsage=usage, result=MARKER_TEXT)
+        self.add(at, "result", subtype="success", modelUsage=usage, result=MARKER_TEXT, **turn)
 
     def notification(self, at: str, content: str, origin: str = "trigger_fire") -> None:
         note = {"origin": origin, "fire_reason": "scheduled", "content": content}
@@ -504,11 +505,24 @@ def test_a_session_that_cannot_be_measured_is_named_as_missing(
         record_of(night, day_session())
 
 
-def opened_empty(since: str = "2027-01-01T09:00:0") -> FakeLog:
-    """A session that opens with a result without totals (nothing was used yet), then works."""
+# What an empty first result says about its own turn: no token of any kind, and no cost.
+TURN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+NO_USE = {"usage": dict.fromkeys(TURN_FIELDS, 0), "total_cost_usd": 0}
+
+
+def opened_empty(since: str = "2027-01-01T09:00:0", own_message: bool = False) -> FakeLog:
+    """A session that opens with a result without totals (nothing was used yet), then works.
+    ``own_message``: Claude Code wrote a message of its own before it (no API call)."""
     log = FakeLog(DAY_SID)
     log.person(f"{since}0.5Z")
-    log.result(f"{since}1.5Z")
+    if own_message:
+        log.show(f"{since}0.7Z", "<synthetic>")
+    log.result(f"{since}1.5Z", **json.loads(json.dumps(NO_USE)))
     log.message("2027-01-01T09:01:00.5Z", read=400, out=40)
     log.result("2027-01-01T09:02:00.5Z")
     return log
@@ -1320,3 +1334,284 @@ def test_a_page_shown_instead_of_saved_is_said_in_the_comment(
     args = ("--not-saved", "1", "--out", str(out))
     assert machine(*args, logs=(nightly_thread(),))[0] == 0
     assert "1 session(s)" in (out / "period-1.md").read_text(encoding="utf-8")
+
+
+# ---------- follow-ups of #519 ----------
+
+
+def first_result(log: FakeLog) -> dict[str, Any]:
+    """The fields of the session's first result (``opened_empty``: the empty one)."""
+    body: dict[str, Any] = log.events[1]["result"]["internal_anthropic_catchall"]
+    return body
+
+
+def used_one(name: str) -> Callable[[dict[str, Any]], Any]:
+    return lambda body: body["usage"].update({name: 1})
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        *(used_one(name) for name in TURN_FIELDS),
+        lambda body: body.pop("usage"),
+        lambda body: body.update(usage=None),
+        lambda body: body.update(usage="none"),
+        lambda body: body.update(usage={}),
+        lambda body: body.update(total_cost_usd=0.01),
+        lambda body: body.update(total_cost_usd="0"),
+        lambda body: body.update(total_cost_usd=True),
+    ],
+    ids=[
+        *TURN_FIELDS,
+        *("no usage", "usage null", "usage text", "usage empty"),
+        *("a cost", "cost text", "cost bool"),
+    ],
+)
+def test_an_empty_first_result_is_zero_only_when_it_says_it_used_nothing(
+    spoil: Callable[[dict[str, Any]], Any],
+) -> None:
+    """Any token of its own turn, a cost above zero, or no word at all about the turn: the
+    call before it may have left no trace, so it isn't taken as zero (#529 follow-up 1, 2)."""
+    log = opened_empty()
+    spoil(first_result(log))
+    record = record_of(nightly_thread(), log)
+    assert (record["sessions"], record["sessions_missing"]) == (1, 1)
+
+
+def test_claude_codes_own_messages_before_an_empty_first_result_are_no_use() -> None:
+    """Their model is written as ``<…>``: Claude Code wrote them, no API call was made."""
+    record = record_of(nightly_thread(), opened_empty(own_message=True))
+    assert (record["sessions"], record["sessions_missing"]) == (2, 0)
+    assert record["total"]["total"] == record_of(nightly_thread())["total"]["total"] + 440
+
+
+def test_totals_started_again_and_past_the_old_ones_within_one_turn_are_not_found() -> None:
+    """A known limit (#519): no total fell, so the script can't tell. The session counts only
+    what its totals grew by, too low, and no session is named as missing. Never seen in real
+    logs; docs/PROJECT_METRICS.md lists it under what the record can't find."""
+    log = FakeLog(DAY_SID)
+    log.person("2026-12-31T20:00:00.5Z")
+    log.message("2026-12-31T20:00:05.5Z", read=50_000, out=5)
+    log.result("2026-12-31T20:01:00.5Z")
+    log.person("2027-01-01T15:00:00.5Z")
+    log.totals.clear()  # the totals start again from zero...
+    log.message("2027-01-01T15:00:05.5Z", read=60_000, out=50)  # ...and pass the old ones
+    log.result("2027-01-01T15:01:00.5Z")
+    record = record_of(nightly_thread(), log)
+    assert (record["sessions"], record["sessions_missing"]) == (2, 0)
+    night = record_of(nightly_thread())["total"]["total"]
+    assert record["total"]["total"] == night + 10_045  # 60_050 were used
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        (),  # neither --clean nor --out
+        ("--out", "x", "--session", "$(id)"),
+        ("--out", "x", "--not-saved", "-1"),
+        ("--out", "x", "--commits", "c", "--pulls", "p"),
+        ("--read-from", "--commits", "c"),
+        ("--out", "x", "--no-such-option"),
+    ],
+)
+def test_wrong_arguments_delete_the_saved_pages_before_the_script_ends(
+    machine: Machine, tmp_path: Path, wrong: tuple[str, ...]
+) -> None:
+    """In both places, the lists of sessions too: nothing waits for a later step (#519)."""
+    save_as_nightly(tmp_path, day_session())
+    folder = tmp_path / "projects" / "-home-user" / SID / "tool-results"
+    folder.mkdir(parents=True)
+    (folder / "mcp-claude-code-remote-list_sessions-abc.txt").write_text("{}", encoding="utf-8")
+    (folder / "toolu_other.txt").write_text("another tool's answer", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        machine(*wrong, logs=(nightly_thread(),))
+    assert stopped.value.code == 2
+    assert left(tmp_path) == ["toolu_other.txt"] and left(tmp_path, "results") == []
+
+
+def strangers_folder(root: Path) -> Path:
+    """Another user's folder in the nightly thread's place, with a page of a log nobody
+    listed in it: were it read, it would stop everything."""
+    folder = root / "results" / "someone-else"
+    folder.mkdir(parents=True)
+    stranger = FakeLog("44444444-2222-3333-4444-555555555555")
+    stranger.events = nightly_thread().events
+    (folder / f"{PAGE_FILE}abcdefghijkl-4444.txt").write_text(stranger.pages()[0], encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("extra", [("--clean",), ("--read-from",), ("--out",)])
+@pytest.mark.parametrize("how", ["no access", "listing fails"])
+def test_a_folder_the_script_cannot_open_is_skipped(
+    machine: Machine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: tuple[str, ...],
+    how: str,
+) -> None:
+    """Not root, and another user has a folder in /tmp/claude-tool-results: never a
+    traceback (#552 follow-up 1). Its files are neither read nor deleted."""
+    folder = strangers_folder(tmp_path)
+    if how == "no access":
+        real = pu.os.access
+        monkeypatch.setattr(
+            pu.os, "access", lambda path, mode: Path(path) != folder and real(path, mode)
+        )
+    else:
+        real_iterdir = Path.iterdir
+
+        def iterdir(path: Path) -> Any:
+            if path == folder:
+                raise PermissionError(13, "Permission denied")
+            return real_iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", iterdir)
+    if extra == ("--out",):
+        extra = (*extra, str(tmp_path / "out"))
+    code, root = machine(*extra, logs=(nightly_thread(),))
+    assert code == 0 and left(root) == []
+    if extra[0] == "--out":
+        assert saved_record(tmp_path / "out")["sessions_missing"] == 0
+    monkeypatch.undo()
+    assert [f.name for f in folder.iterdir()] == [f"{PAGE_FILE}abcdefghijkl-4444.txt"]
+
+
+def test_a_nightly_thread_given_no_event_ids_has_no_saved_page(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The reader reported the thread without an event id, and none of its pages is there:
+    the same words as when the ids are there (#552 follow-up 3)."""
+    args = ("--out", str(tmp_path / "out"), "--session", name_of(nightly_thread()))
+    assert machine(*args, listed=())[0] == 1
+    where = f"in {tmp_path / 'projects'} or {tmp_path / 'results'}"
+    said = capsys.readouterr().out
+    assert said == f"not measured: no saved page of the nightly thread was found {where}.\n"
+
+
+def test_a_folder_named_like_a_page_is_skipped(machine: Machine, tmp_path: Path) -> None:
+    """In both places; it isn't deleted either (#552 follow-up 4)."""
+    folders = [
+        tmp_path / "projects" / "-home-user" / SID / "tool-results" / f"{PAGE_FILE}x.txt",
+        tmp_path / "results" / SID / f"{PAGE_FILE}abcdefghijkl-0000.txt",
+        tmp_path / "results" / SID / "toolu_01abc.txt",
+        tmp_path / "results" / SID / "mcp-claude-code-remote-list_sessions-abcdefghijkl-0.txt",
+    ]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    out = tmp_path / "out"
+    assert machine("--out", str(out), logs=(nightly_thread(),))[0] == 0
+    assert saved_record(out)["sessions_missing"] == 0
+    assert all(folder.is_dir() for folder in folders)
+
+
+THIRD_SID = "33333333-2222-3333-4444-555555555555"
+
+
+def unsaved_session() -> FakeLog:
+    """A session the reader found and read, but none of its pages is on disk."""
+    log = FakeLog(THIRD_SID)
+    log.person("2027-01-01T12:00:00.5Z")
+    return log
+
+
+def test_the_no_saved_page_line_comes_after_read_on(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Last, so the first words still say what to do next (#552 follow-up 4)."""
+    late = only_pages(day_session(), 0)
+    listed = (nightly_thread(), late, unsaved_session())
+    code, _ = machine("--out", str(tmp_path / "out"), logs=listed[:2], listed=listed)
+    assert code == 3
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "read on: part of a log is missing."
+    assert said[1].startswith(f"{name_of(late)} before ")
+    where = f"in {tmp_path / 'projects'} or {tmp_path / 'results'}"
+    assert said[2:] == [f"no saved page of 1 session(s) was found {where}."]
+
+
+def test_a_session_given_by_its_id_alone_is_missing_but_not_named_as_unsaved(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The reader found it, but was given no event of it: nothing was looked for on disk, so
+    the line about saved pages doesn't count it. The record does (#552 follow-up 4)."""
+    logs = (nightly_thread(), day_session())
+    args = ["--out", str(tmp_path / "out")]
+    for log in logs:
+        args += ["--session", name_of(log), event_id(log.events[-1])]
+    args += ["--session", name_of(unsaved_session())]
+    assert machine(*args, logs=logs, listed=())[0] == 0
+    assert "no saved page" not in capsys.readouterr().out
+    assert saved_record(tmp_path / "out")["sessions_missing"] == 1
+
+
+def test_two_logs_for_one_session_stop_everything() -> None:
+    """The ids the reader gave for one session are in two logs: which one is it? (#519)"""
+    night, day = nightly_thread(), day_session()
+    pages = [pu.read_page(t) for t in [*night.pages(), *day.pages()]]
+    listed = [[name_of(night), event_id(night.events[-1]), event_id(day.events[-1])]]
+    with pytest.raises(pu.NotMeasured, match="a log of a session that was not listed"):
+        pu._listed_logs(filter(None, pages), listed)
+
+
+def test_a_page_missing_after_the_last_cycle_is_asked_for() -> None:
+    """Nothing new to record only when the log is whole since the last record: the missing
+    page may hold the end of a newer cycle (#519)."""
+    log = nightly_thread()
+    for hour in ("09", "10"):
+        log.person(f"2027-01-02T{hour}:00:00.5Z")
+        log.message(f"2027-01-02T{hour}:00:05.5Z", read=10)
+        log.result(f"2027-01-02T{hour}:01:00.5Z")
+    recorded = pu.parse_time("2027-01-02T02:00:00.5Z")
+    pages = [pu.read_page(t) for t in log.pages(4)]
+    with pytest.raises(pu.NothingToRecord):
+        pu.periods(pu.SessionLog.from_pages(pages), recorded)
+    with pytest.raises(pu.NeedMorePages) as asked:
+        pu.periods(pu.SessionLog.from_pages(pages[:1] + pages[2:]), recorded)
+    assert not isinstance(asked.value, pu.NothingToRecord) and asked.value.read_on
+
+
+def test_of_two_logs_with_a_cycle_the_one_written_in_last_is_the_nightly_thread() -> None:
+    """Another session once ran the command too: the thread is the log with the newest event,
+    wherever it is in the list (#519)."""
+    other = FakeLog(DAY_SID)
+    other.cycle("2026-12-31T22:00:00.5Z")
+    other.message("2026-12-31T22:01:00.5Z", read=10)
+    other.result("2026-12-31T22:02:00.5Z")
+    logs = [session_log(other), session_log(nightly_thread())]
+    ((text, _),) = pu._comments_to_post(logs, [], None, 2, 0, final=True)
+    assert "2027-01-01T02:00:00Z → 2027-01-02T02:00:00Z" in text
+    other.person("2027-01-02T02:30:00.5Z")  # now it is the newest: it has one cycle only
+    logs[0] = session_log(other)
+    with pytest.raises(pu.NeedMorePages, match="doesn't show two cycles"):
+        pu._comments_to_post(logs, [], None, 2, 0, final=True)
+
+
+def test_a_page_that_cannot_be_read_is_a_session_missing(machine: Machine, tmp_path: Path) -> None:
+    """Whose it is isn't known, so it counts as one session missing (#519)."""
+    folder = tmp_path / "results" / SID
+    folder.mkdir(parents=True)
+    (folder / f"{PAGE_FILE}abcdefghijkl-cut0.txt").write_text('{"ccr":{"data":[', encoding="utf-8")
+    out = tmp_path / "out"
+    code, _ = machine("--out", str(out), logs=(nightly_thread(),), listed=(nightly_thread(),))
+    assert code == 0
+    assert saved_record(out)["sessions_missing"] == 1
+
+
+def test_no_limits_comment_when_everything_is_recorded_already(
+    machine: Machine, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The next record has the time since, its limits too: a comment of its own now would
+    count them twice (#519). A reading in the record and one after it."""
+    log = nightly_thread()
+    resets = int(pu.parse_time("2027-01-02T06:00:00Z").timestamp())
+    for at, used in (("2027-01-02T01:41:00.5Z", 0.3), ("2027-01-02T02:05:30.5Z", 0.4)):
+        windows = {"five_hour": {"utilization": used, "resetsAt": resets}}
+        log.add(at, "rate_limit_event", rate_limit_info={"unifiedWindows": windows})
+    log.events.sort(key=lambda e: str(e["created_at"]))
+    record = record_of(log)
+    assert record["limits"] == {"five_hour_max_pct": 30.0}
+    previous = json.dumps([comment(pu.comment_body(pu.render(record), record))])
+    out = tmp_path / "out"
+    code, _ = machine("--out", str(out), logs=(log,), previous=previous)
+    assert code == 1 and list(out.iterdir()) == []
+    assert capsys.readouterr().out == "not measured: no cycle has ended since the last record.\n"

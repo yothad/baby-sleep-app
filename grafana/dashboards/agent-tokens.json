@@ -490,7 +490,7 @@
       "id": 13,
       "type": "stat",
       "title": "Days with a session missing",
-      "description": "Days on which at least one session couldn't be measured: the numbers of those days are too low. How many sessions: in the day's comment on issue #344. The nightly cycle itself is never missing from a day that has a record: without it the day stays empty. The Sessions switch doesn't change it.",
+      "description": "Days on which at least one session couldn't be measured: the numbers of those days are too low. How many sessions: in the day's comment on issue #344. The nightly cycle itself is never missing from a day that has a record: without it the day stays empty. So with the Sessions switch on nightly alone, this is 0.",
       "gridPos": {
         "h": 4,
         "w": 6,
@@ -511,7 +511,7 @@
           "editorMode": "code",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT count(DISTINCT day) AS \"days\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role = 'not-measured'"
+          "rawSql": "SELECT count(DISTINCT day) AS \"days\" FROM metrics.agent_tokens WHERE $__timeFilter(day) AND role = 'not-measured' AND session_kind IN ($session_kind)"
         }
       ],
       "options": {
