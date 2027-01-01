@@ -1498,6 +1498,7 @@ def test_a_folder_named_like_a_page_is_skipped(machine: Machine, tmp_path: Path)
     ]
     for folder in folders:
         folder.mkdir(parents=True)
+    assert pu.saved_answers(tmp_path / "projects", tmp_path / "results") == ({}, [])
     out = tmp_path / "out"
     assert machine("--out", str(out), logs=(nightly_thread(),))[0] == 0
     assert saved_record(out)["sessions_missing"] == 0

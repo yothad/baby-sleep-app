@@ -272,8 +272,8 @@ def _linked(root: Path, path: Path) -> bool:
 
 
 def _files_in(folder: Path) -> list[Path]:
-    """The files in one folder of saved answers, not links. None when the script can't open
-    the folder or delete from it: that is another user's folder in /tmp, not this script's
+    """The files in one folder of saved answers, not links. An empty list when the script can't
+    open the folder or delete from it: that is another user's folder in /tmp, not this script's
     to read, and it must not end in a traceback (#552)."""
     if not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
         return []
