@@ -8,7 +8,8 @@
 --   1. two logins: `metrics_collector` (the daily collector, slice 2) and `metrics_grafana`
 --      (Grafana's data source);
 --   2. the `metrics` schema, owned by the collector, with its first table;
---   3. Grafana may read every table in `metrics`, now and later, and nothing else.
+--   3. Grafana may read every table in `metrics`, now and later, and nothing else (its
+--      right on each table, and a policy that shows it every row).
 -- The last query lists what either login can reach outside its limits: expect no rows.
 --
 -- The passwords are given as SCRAM verifiers (a one-way hash), so the real passwords never
@@ -45,6 +46,18 @@ ALTER DEFAULT PRIVILEGES FOR ROLE metrics_collector IN SCHEMA metrics
 -- The first table, created as the collector so that it owns it.
 SET ROLE metrics_collector;
 -- SCHEMA FILE: the command inserts schema.sql here.
+-- Every table has row level security on (#443), so Grafana reads a table only through a
+-- policy: one per table here, so that "0. It works" shows the version before the
+-- collector's first run. Later tables get theirs from the collector (grafana_access.py).
+DO $$
+DECLARE t record;
+BEGIN
+    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'metrics' LOOP
+        EXECUTE format('CREATE POLICY metrics_grafana_reads ON metrics.%I '
+                       'FOR SELECT TO metrics_grafana USING (true)', t.tablename);
+    END LOOP;
+END
+$$;
 RESET ROLE;
 
 COMMIT;

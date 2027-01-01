@@ -9,7 +9,11 @@
 -- tests/test_project_metrics_schema.py):
 --   * columns are only the day (`day date`, a UTC calendar day), the environment ('prod'
 --     or 'dev'), a short label from a fixed list (varchar of at most 40), or a number;
---   * never an id, an email, a name, any other date or free text.
+--   * never an id, an email, a name, any other date or free text;
+--   * row level security is on (#443): a new table is followed by its
+--     `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`. The collector owns the tables, so it
+--     still reads and writes everything; Grafana's read policy is added at the end of
+--     each run (grafana_access.py).
 -- A later slice adds its tables below, with `CREATE TABLE IF NOT EXISTS`, and raises the
 -- schema version.
 --
@@ -247,3 +251,21 @@ CREATE TABLE IF NOT EXISTS metrics.task_tokens (
 -- As for `plan_limits`: the collector owns it, and Grafana's policy is added in the same run.
 ALTER TABLE metrics.task_tokens ENABLE ROW LEVEL SECURITY;
 INSERT INTO metrics.schema_version (version) VALUES (7) ON CONFLICT (version) DO NOTHING;
+
+-- Version 8 (#443): row level security on for every table, the older ones too. Supabase's
+-- security advisor flags a table that has a policy (Grafana's) with row level security
+-- off, and with it on, a right given by mistake to another login still shows it no row.
+-- Switching it on again is a no-op, so this is safe on every run, and on a table that
+-- already has it (plan_limits, task_tokens, and tables switched on by hand).
+ALTER TABLE metrics.schema_version ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.code_changes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.agent_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.llm_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.llm_rate_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.database_size ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.actions_minutes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.render_bandwidth ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.render_hours ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.interaction_daily ENABLE ROW LEVEL SECURITY;
+ALTER TABLE metrics.chat_answers ENABLE ROW LEVEL SECURITY;
+INSERT INTO metrics.schema_version (version) VALUES (8) ON CONFLICT (version) DO NOTHING;

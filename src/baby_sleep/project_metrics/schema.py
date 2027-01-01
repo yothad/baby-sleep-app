@@ -19,9 +19,10 @@ SCHEMA_SQL = Path(__file__).with_name("schema.sql")
 # The highest version ``schema.sql`` inserts into ``metrics.schema_version``: 1 for the
 # schema itself (#379), 2 with ``code_changes`` (#380), 3 with ``agent_tokens`` (#381), 4
 # with the usage-by-service tables (#382), 5 with the user-interaction tables (#383), 6
-# with ``plan_limits`` (#497), 7 with ``task_tokens`` (#510).
+# with ``plan_limits`` (#497), 7 with ``task_tokens`` (#510), 8 with row level security on
+# for every table (#443).
 # Each slice that adds a table raises it, in the file and here (a test checks they agree).
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 # The only values an ``environment`` column may hold (docs/PROJECT_METRICS.md §1). Every
 # table with that column enforces them with a CHECK constraint (``environment_problems``).
@@ -154,6 +155,31 @@ def privacy_problems(columns: list[Column]) -> list[str]:
                 f"{column.full_name}: type {column.data_type} is not a day, a label or a number"
             )
     return problems
+
+
+def row_security_problems(conn: psycopg.Connection) -> list[str]:
+    """One message per ``metrics`` table with row level security off (#443).
+
+    Every table has it on, so only a policy lets a login other than the collector (the
+    owner) see its rows: Grafana's comes from ``grafana_access.py``, and nobody else gets
+    one. ``tests/test_project_metrics_schema.py`` runs this on a database where
+    ``schema.sql`` was applied, so a new table added there without its
+    ``ALTER TABLE ... ENABLE ROW LEVEL SECURITY`` fails the test.
+    """
+    rows = conn.execute(
+        """
+        SELECT c.relname FROM pg_class c
+        WHERE c.relnamespace = %s::regnamespace AND c.relkind IN ('r', 'p')
+          AND NOT c.relrowsecurity
+        ORDER BY c.relname
+        """,
+        (METRICS_SCHEMA,),
+    ).fetchall()
+    return [
+        f"{METRICS_SCHEMA}.{table}: row level security is off (add ALTER TABLE "
+        f"{METRICS_SCHEMA}.{table} ENABLE ROW LEVEL SECURITY to schema.sql)"
+        for (table,) in rows
+    ]
 
 
 # What a stored label value may look like: letters, digits and a few joining characters,

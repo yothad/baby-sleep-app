@@ -49,7 +49,7 @@ from baby_sleep.project_metrics.app_interaction import (
     InteractionRow,
     InteractionSource,
 )
-from baby_sleep.project_metrics.app_usage import AppDatabase
+from baby_sleep.project_metrics.app_usage import AppDatabase, LlmUsageSource, RateLimitSource
 from baby_sleep.project_metrics.collector import Collector, MetricsSource
 from baby_sleep.project_metrics.grafana import DASHBOARDS_DIR
 from baby_sleep.project_metrics.logins import (
@@ -77,6 +77,7 @@ from tests.metrics_db import (
     needs_postgres,
     reader_names,
     role_exists,
+    share_counting_functions,
 )
 
 # A fixed day in the past. The counting functions return finished UTC days only, so with
@@ -1147,7 +1148,10 @@ def test_the_add_sql_stops_and_changes_nothing_where_the_login_is_missing(
     try:
         with (
             names.connect(names.owner) as conn,
-            pytest.raises(psycopg.errors.RaiseException, match="run the full SQL"),
+            pytest.raises(
+                psycopg.errors.RaiseException,
+                match=f"the login {missing} does not exist here: run the full SQL",
+            ),
         ):
             conn.execute(add_sql("prod", missing))
         assert not role_exists(admin, missing)
@@ -1156,6 +1160,179 @@ def test_the_add_sql_stops_and_changes_nothing_where_the_login_is_missing(
         ).fetchone() == (0,)
     finally:
         drop_readers(admin, names)
+
+
+# ---------- #443: the login sees no llm_calls row without a model (from #405) ----------
+
+# The one condition its policy on ``llm_calls`` may have, as Postgres writes it back.
+WITH_A_MODEL = "(model IS NOT NULL)"
+
+
+def reader_policies(admin: psycopg.Connection, role: str) -> list[tuple[Any, ...]]:
+    """Every policy for the login: its table, name, command, kind and condition."""
+    return admin.execute(
+        "SELECT c.relname, p.polname, p.polcmd, p.polpermissive, pg_get_expr(p.polqual, p.polrelid)"
+        " FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid"
+        " WHERE p.polroles = ARRAY[%s::regrole::oid] ORDER BY 1",
+        (role,),
+    ).fetchall()
+
+
+def expected_policies(environment: str, role: str) -> list[tuple[Any, ...]]:
+    """Production: ``llm_calls`` with a model only. Staging: the same, and ``chat_traces``
+    still every row (its 429s are counted from rows without a model too)."""
+    llm = ("llm_calls", f"{role}_reads", "r", True, WITH_A_MODEL)
+    traces = ("chat_traces", f"{role}_reads", "r", True, "true")
+    return [traces, llm] if environment == "dev" else [llm]
+
+
+def add_calls(app_tables: sessionmaker[Session], database: AppDatabase) -> None:
+    """Two LLM calls with a model, and two answers given without one (the chatbot's
+    fallback and emergency replies), all on one finished day."""
+    with app_tables() as db:
+        for hour, model in ((9, "llama-3.3-70b-versatile"), (10, "gemini-2.0-flash")):
+            db.add(LLMCall(created_at=at(days_ago(1), hour), step="chat", language="en",
+                           model=model, input_tokens=100, output_tokens=20))  # fmt: skip
+        World(db, database).answer(None, at(days_ago(1), 11), "fallback")
+        World(db, database).answer(None, at(days_ago(1), 12), "emergency")
+        db.commit()
+
+
+def rows_seen(readers: Readers, role: str) -> tuple[Any, ...]:
+    """What the login sees of ``llm_calls``: all rows, rows with a model, rows without."""
+    with readers.connect(role) as conn:
+        row = conn.execute(
+            "SELECT count(created_at), count(model),"
+            " count(created_at) FILTER (WHERE model IS NULL) FROM llm_calls"
+        ).fetchone()
+    assert row is not None
+    return tuple(row)
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_a_login_made_from_the_full_sql_reads_no_llm_calls_row_without_a_model(
+    readers: Readers, app_tables: sessionmaker[Session], admin: psycopg.Connection,
+    environment: str,
+) -> None:  # fmt: skip
+    """#443 Done when 4 (from #405): an answer given without an LLM is a row with no model,
+    whose time the login could read before. Now it sees only the rows it counts."""
+    role = readers.role(environment)
+    add_calls(app_tables, readers.database(environment))
+    assert admin.execute("SELECT count(*) FROM llm_calls").fetchone() == (4,)
+    assert rows_seen(readers, role) == (2, 2, 0)
+    assert reader_policies(admin, role) == expected_policies(environment, role)
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_add_sql_changes_the_existing_policy_and_a_second_run_leaves_it(
+    old_readers: Readers, app_tables: sessionmaker[Session], admin: psycopg.Connection,
+    environment: str,
+) -> None:  # fmt: skip
+    """#443 Done when 4 and 6: a login made before (policy ``USING (true)``) gets the
+    narrower policy from ``--add``; running it again leaves the same policy and the check
+    at the end stays empty."""
+    role = old_readers.role(environment)
+    add_calls(app_tables, old_readers.database(environment))
+    assert rows_seen(old_readers, role) == (4, 2, 2)  # the times of the answers without a model
+    with old_readers.connect(old_readers.owner) as conn:
+        assert last_result(conn, add_sql(environment, role)) == []
+        first = reader_policies(admin, role)
+        assert last_result(conn, add_sql(environment, role)) == []
+    assert first == reader_policies(admin, role) == expected_policies(environment, role)
+    assert rows_seen(old_readers, role) == (2, 2, 0)
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_every_collected_number_is_the_same_with_the_narrower_policy(
+    family: World, readers: Readers, app_tables: sessionmaker[Session],
+    admin: psycopg.Connection, environment: str,
+) -> None:  # fmt: skip
+    """#443 Done when 5: the collector counts LLM calls from rows with a model only, and the
+    counting functions run as their owner, so they still count the answers without a model
+    (``chat_answers``). Collected with the old policy, then with the new one: the same."""
+    role, database = readers.role(environment), readers.database(environment)
+    add_calls(app_tables, database)
+    all_sources: list[MetricsSource] = [LlmUsageSource(database), *sources(database)]
+    if environment == "dev":
+        all_sources.append(RateLimitSource(database))
+    collected = ("llm_usage", "llm_rate_limits", "interaction_daily", "chat_answers")
+
+    admin.execute(f"ALTER POLICY {role}_reads ON public.llm_calls USING (true)")  # as before
+    assert all(r.ok for r in Collector(admin, all_sources).run(TODAY))
+    before = {name: table(admin, name) for name in collected}
+    with readers.connect(readers.owner) as conn:
+        assert last_result(conn, add_sql(environment, role)) == []
+    assert reader_policies(admin, role) == expected_policies(environment, role)
+    share_counting_functions(admin, readers)  # the other test login's right, as before
+    assert all(r.ok for r in Collector(admin, all_sources).run(TODAY))
+    assert {name: table(admin, name) for name in collected} == before
+    # Answers without a model are still counted: the family's 3 answers and the 2 added
+    # here (an emergency reply is counted as chat), besides the 2 LLM calls.
+    answers = [row[2:] for row in before["chat_answers"] if row[:2] == (days_ago(1), environment)]
+    assert answers == [("chat", 5), ("fallback", 2)]
+    assert before["llm_usage"]
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_check_query_lists_a_policy_that_shows_rows_without_a_model(
+    readers: Readers, admin: psycopg.Connection, environment: str
+) -> None:
+    """#443 Done when 7: empty as made; the login's policy with another condition is listed,
+    and so is any other policy that would show it the rows (one for every login), or row
+    level security switched off."""
+    Collector(admin, []).run(TODAY)
+    role = readers.role(environment)
+    assert readers.beyond_the_list(admin, environment) == []
+    admin.execute(f"ALTER POLICY {role}_reads ON public.llm_calls USING (true)")
+    admin.execute("CREATE POLICY anyone ON public.llm_calls FOR SELECT USING (true)")
+    try:
+        assert readers.beyond_the_list(admin, environment) == [
+            ("public", "llm_calls", "anyone", "POLICY (shows rows without a model)"),
+            ("public", "llm_calls", f"{role}_reads", "POLICY (shows rows without a model)"),
+        ]
+    finally:
+        admin.execute("DROP POLICY anyone ON public.llm_calls")
+    admin.execute(f"ALTER POLICY {role}_reads ON public.llm_calls USING (model IS NOT NULL)")
+    assert readers.beyond_the_list(admin, environment) == []
+    # Row level security off: no policy is needed any more, the login reads every row.
+    admin.execute("ALTER TABLE public.llm_calls DISABLE ROW LEVEL SECURITY")
+    try:
+        assert readers.beyond_the_list(admin, environment) == [
+            ("public", "llm_calls", "", "ROW LEVEL SECURITY off (shows every row)"),
+        ]
+    finally:
+        admin.execute("ALTER TABLE public.llm_calls ENABLE ROW LEVEL SECURITY")
+
+
+@needs_postgres
+@pytest.mark.parametrize("environment", ["prod", "dev"])
+def test_the_check_query_leaves_out_event_trigger_functions_only(
+    readers: Readers, admin: psycopg.Connection, environment: str
+) -> None:
+    """#443 Done when 8 (from #433): Supabase's ``rls_auto_enable`` runs as its owner and
+    every login may "execute" it, but Postgres never lets anyone call an event trigger
+    function. A ``trigger`` function is still listed: a login that may create a temporary
+    table can fire one."""
+    Collector(admin, []).run(TODAY)
+    admin.execute(
+        "CREATE FUNCTION public.test_rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql"
+        " SECURITY DEFINER AS 'BEGIN END'"
+    )
+    admin.execute(
+        "CREATE FUNCTION public.test_row_trigger() RETURNS trigger LANGUAGE plpgsql"
+        " SECURITY DEFINER AS 'BEGIN RETURN NEW; END'"
+    )
+    try:
+        assert readers.beyond_the_list(admin, environment) == [
+            ("public", "test_row_trigger", "", "EXECUTE (runs as its owner)"),
+        ]
+    finally:
+        admin.execute("DROP FUNCTION public.test_rls_auto_enable()")
+        admin.execute("DROP FUNCTION public.test_row_trigger()")
 
 
 def removal_parts(environment: str, role: str) -> tuple[str, str]:
@@ -1239,8 +1416,16 @@ def test_the_counts_sql_gives_no_right_on_any_table() -> None:
     assert counts.count("SECURITY INVOKER SET search_path = pg_catalog, pg_temp") == 1
     run = "\n".join(line for line in counts.splitlines() if not line.startswith("--"))
     assert run.count("SET search_path") == 3  # no function with another setting
+    add = READER_ADD_SQL.read_text()
     for forbidden in ("GRANT SELECT", "CREATE POLICY", "CREATE ROLE", "PASSWORD", "ALTER "):
-        assert forbidden not in counts and forbidden not in READER_ADD_SQL.read_text()
+        assert forbidden not in counts
+        # The add file: besides the counts, only #443's narrower policy (below).
+        assert forbidden == "CREATE POLICY" or forbidden not in add
+    assert run_lines(add, "DROP") + run_lines(add, "CREATE") == [
+        "DROP POLICY IF EXISTS metrics_reader_reads ON public.llm_calls",
+        "CREATE POLICY metrics_reader_reads ON public.llm_calls "
+        "FOR SELECT TO metrics_reader USING (model IS NOT NULL)",
+    ]
     assert f"'SELECT {COUNTS_VERSION}'" in counts  # version() and the collector agree
     body = "\n".join(line for line in counts.splitlines() if not line.lstrip().startswith("--"))
     # Inside the functions: every type is written with ``pg_catalog.`` (a second lock

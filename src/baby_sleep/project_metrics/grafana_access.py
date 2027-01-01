@@ -9,12 +9,14 @@ then fails loudly if a table still hides its rows or Grafana has no SELECT right
 
 - **Not in ``schema.sql``**: a loop there would cover only the tables above it, and a later
   version's tables would be missed. This looks at the tables there are, whatever their version.
-- **Row level security itself is left as it is**, on or off: the policy works either way.
-  (``schema.sql`` switches it on for the newer tables, ``plan_limits`` (#497) and
-  ``task_tokens`` (#510). The others: #443.)
-  Switching it on would protect nothing more, unless someone also grants USAGE and SELECT
-  by mistake (the GRANTs keep everyone but the two logins out), and would turn any missing
-  policy into an empty dashboard.
+  (The one-off setup SQL, ``staging_logins.sql``, gives the first tables their policy too,
+  so that Grafana reads them before the first run.)
+- **Row level security is switched on by ``schema.sql``**, for every table (#443, version 8;
+  a test fails for a table added without it). Not here: this file only adds policies, and
+  with row level security on everywhere, a missing policy is exactly what it repairs. On,
+  because Supabase's security advisor flags a table with a policy and row level security
+  off, and because a right given to another login by mistake then still shows it no row
+  (the GRANTs keep everyone but the two logins out).
 """
 
 from typing import NamedTuple
