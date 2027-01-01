@@ -38,4 +38,4 @@ Your request gives the session's id. If part of it was read already, it also giv
 3. The next `before_id` is the pointer's `first_id`, exactly as given.
 4. Stop when the pointer says `has_more: false`, one page after the first pointer with a reading from before FROM, or after **80 pages**.
 
-Report, as plain lines: the session's id, the `first_id` and the `last_id` of the last pointer whose page was saved, pages read, pages not saved, and why you stopped.
+Report, as plain lines: the session's id, the `first_id` and the `last_id` of the last pointer whose page was saved, the `last_id` of the **first** pointer of this job (the newest page; also when its page wasn't saved), pages read, pages not saved, and why you stopped.
