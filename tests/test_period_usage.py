@@ -984,7 +984,8 @@ def test_a_session_at_work_when_the_period_began_is_read_further_back(
     code, root = machine(*args, logs=(nightly_thread(), late))
     assert code == 3 and left(root) != []
     said = capsys.readouterr().out
-    before = event_id(day_session().events[-3])  # the second one of the page that is there
+    # the newest one of the page that is there: up to 50 saved events are asked for again
+    before = event_id(day_session().events[-1])
     assert (
         said == f"read on: part of a log is missing.\n{name_of(late)} before {before}, 40 pages\n"
     )
@@ -1616,3 +1617,129 @@ def test_no_limits_comment_when_everything_is_recorded_already(
     code, _ = machine("--out", str(out), logs=(log,), previous=previous)
     assert code == 1 and list(out.iterdir()) == []
     assert capsys.readouterr().out == "not measured: no cycle has ended since the last record.\n"
+
+
+# ---------- part B of #519: the newest page, and a too-short oldest page ----------
+
+
+def newest_lost_args(night: FakeLog, day: FakeLog, *newest: str) -> list[str]:
+    """``--session`` as agent-cycle step 9.3 gives it: the nightly thread, then the day
+    session with the first and last id of its last saved pointer (here the older page), and
+    ``newest``: the last id of its first pointer, if given."""
+    older = day.events[:4]
+    return [
+        *("--session", name_of(night), event_id(night.events[-1])),
+        *("--session", name_of(day), event_id(older[0]), event_id(older[-1]), *newest),
+    ]
+
+
+def test_a_lost_newest_page_of_a_day_session_is_named_as_missing(
+    machine: Machine, tmp_path: Path
+) -> None:
+    """Only the older page of the day session is on disk: without the first pointer's last
+    id, its last results in the period would be lost without a word (#519 part B)."""
+    night, day = nightly_thread(), only_pages(day_session(), 1, size=8)
+    out = tmp_path / "out"
+    args = ["--out", str(out), *newest_lost_args(night, day, event_id(day.events[-1]))]
+    assert machine(*args, logs=(night, day), listed=())[0] == 0
+    record = saved_record(out)
+    assert (record["sessions"], record["sessions_missing"]) == (1, 1)
+    assert record["total"] == record_of(nightly_thread())["total"]
+
+
+def test_the_old_form_of_session_is_still_taken(machine: Machine, tmp_path: Path) -> None:
+    """Two event ids, as before part B: accepted, and the lost page isn't noticed (as before)."""
+    night, day = nightly_thread(), only_pages(day_session(), 1, size=8)
+    out = tmp_path / "out"
+    assert machine("--out", str(out), *newest_lost_args(night, day), logs=(night, day))[0] == 0
+    assert saved_record(out)["sessions_missing"] == 0
+
+
+def test_a_saved_newest_page_is_counted() -> None:
+    """The newest page on disk: nothing missing. Also when the session went on between the
+    page and its pointer (the pointer's last id is then newer than the page): what came later
+    is after the period, in the next record."""
+    for newest in (-1, None):
+        read = session_log(day_session())
+        read.newest = event_id(day_session().events[-1]) if newest else THIRD_SID[:8] + SID[8:]
+        use = pu.session_use(read, *last_period(session_log(nightly_thread())))
+        assert sum(u.counts.total for u in use) == 833
+
+
+def test_a_lost_newest_page_is_not_read_on() -> None:
+    """Asking again would give the same short page: the session is missing at once."""
+    read = pu.SessionLog.from_pages([pu.read_page(day_session().pages()[1])])
+    read.newest = event_id(day_session().events[-1])
+    with pytest.raises(pu.NotMeasured) as e:
+        pu.session_use(read, *last_period(session_log(nightly_thread())))
+    assert not isinstance(e.value, pu.NeedMorePages)
+
+
+# The tool's page and pointer sizes (usage-reader.md), and a page too short to be saved here.
+PAGE, POINTER, SHORT = 100, 99, 60
+
+
+def tool_answer(events: list[dict[str, Any]], before: str | None, limit: int) -> dict[str, Any]:
+    """What ``list_events`` answers: the ``limit`` events before ``before``, newest last."""
+    ids = [event_id(e) for e in events]
+    window = events[: ids.index(before)] if before else events
+    data = window[-limit:]
+    return {
+        "data": data,
+        "has_more": len(window) > limit,
+        "first_id": event_id(data[0]),
+        "last_id": event_id(data[-1]),
+    }
+
+
+def reader(log: FakeLog, before: str | None = None, pages: int = 80) -> tuple[list[str], int]:
+    """The job "read" on a made-up tool: the saved pages, and how many were shown instead."""
+    saved, shown = [], 0
+    for _ in range(pages):
+        page = tool_answer(log.events, before, PAGE)
+        pointer = tool_answer(log.events, before, POINTER)
+        if len(page["data"]) >= SHORT:
+            ends = {k: page[k] for k in ("first_id", "last_id")}
+            saved.append(page_text(page["data"], page["has_more"], **ends))
+        else:
+            shown += 1
+        if not pointer["has_more"]:
+            break
+        before = pointer["first_id"]
+    return saved, shown
+
+
+def long_day_session() -> FakeLog:
+    """A day session of 230 events: its oldest page, with the result before the period, is
+    too short to be saved."""
+    log = FakeLog(DAY_SID)
+    log.person("2026-12-31T20:00:00.5Z")
+    log.message("2026-12-31T20:00:05.5Z", read=50_000, out=5)
+    log.result("2026-12-31T20:01:00.5Z")
+    for turn in range(56):
+        at = f"2027-01-01T{10 + turn // 30:02}:{turn % 30 * 2:02}:0"
+        log.person(f"{at}0.5Z")
+        log.message(f"{at}1.5Z", read=100, out=1)
+        log.result(f"{at}2.5Z")
+    log.person("2027-01-01T20:00:00.5Z")
+    log.result("2027-01-01T20:00:01.5Z")
+    assert len(log.events) == 230
+    return log
+
+
+def test_a_too_short_oldest_page_is_asked_for_again_with_a_page_that_overlaps_it() -> None:
+    """The read on begins before a later event, so the new page holds events already saved
+    too: long enough to be saved, and it reaches back to the session's start (#519 part B)."""
+    log = long_day_session()
+    period = last_period(session_log(nightly_thread()))
+    saved, shown = reader(log)
+    assert (len(saved), shown) == (2, 1)
+    with pytest.raises(pu.NeedMorePages) as e:
+        pu.session_use(pu.SessionLog.from_pages(map(pu.read_page, saved)), *period)
+    (want,) = e.value.read_on
+    more, shown = reader(log, want.before, want.pages)
+    assert (len(more), shown) == (1, 0)
+    read = pu.SessionLog.from_pages(map(pu.read_page, saved + more))
+    assert read.from_start and not read.holes
+    use = pu.session_use(read, *period)
+    assert sum(u.counts.total for u in use) == 56 * 101

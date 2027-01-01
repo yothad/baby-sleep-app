@@ -20,7 +20,7 @@ counts, and deletes them. In the follow-up turn after a cycle:
     (the agents usage-reader look up the sessions printed, find the others, and read the logs
     back to the time printed)
     python3 scripts/period_usage.py --previous prev.json --out usage \\
-        --session session_01… <first event id> <last event id> --session session_02… (…)
+        --session session_01… <first id> <last id> <newest id> --session session_02… (…)
 
 It writes ``usage/period-1.md`` (and ``-2`` … when a cycle was missed): one comment each for
 the records issue, with tables for people and a JSON record for the collector.
@@ -143,6 +143,11 @@ _WINDOW_LEEWAY = timedelta(hours=1)
 MAX_USED_PCT = 150.0  # above 100 with extra usage; anything higher is written as this
 # How many pages the reader is asked for: to fill a hole, or to get further back.
 _HOLE_PAGES, _FURTHER_PAGES = 2, 40
+# Further back begins before this many events already saved, half of the tool's page of 100
+# (#519): a page that holds the start of the log and nothing else may be too short to be
+# saved, so the new page also holds these 50, and reaches back 50 events at once. An oldest
+# part longer than that comes in a second round, with its own 50 saved events.
+_FURTHER_OVERLAP = 50
 
 
 class NotMeasured(Exception):
@@ -336,6 +341,8 @@ class SessionLog:
     holes: set[int] = field(default_factory=set)
     from_start: bool = False  # the oldest page is the session's first one
     ids: set[str] = field(default_factory=set)  # every event known to be in the log
+    # The newest event when the reader began (its first pointer's last id), "" if not given.
+    newest: str = ""
 
     @classmethod
     def from_pages(cls, pages: Iterable[Page]) -> SessionLog:
@@ -364,13 +371,23 @@ class SessionLog:
             )
 
     def further_back(self) -> ReadOn:
-        return self._before(0, _FURTHER_PAGES)
+        return self._before(0, _FURTHER_PAGES, _FURTHER_OVERLAP)
 
-    def _before(self, position: int, pages: int) -> ReadOn:
+    def _before(self, position: int, pages: int, overlap: int = 1) -> ReadOn:
         """Read on from the page that begins at ``position``. The new page has to share that
-        page's first event, so it is asked for before the second one."""
+        page's first event, so it is asked for before the second one, or a later one to share
+        ``overlap`` events."""
         ids = [e.id for e in self.events[position:] if e.id]
-        return ReadOn(self.session, ids[min(1, len(ids) - 1)] if ids else "", pages)
+        return ReadOn(self.session, ids[min(overlap, len(ids) - 1)] if ids else "", pages)
+
+    def check_newest(self, until: datetime) -> None:
+        """The newest page, shown to the reader instead of saved, or saved somewhere else:
+        the log on disk then ends early, and its last results would be lost without a word.
+        Reading on doesn't help (the same page again). It matters only when nothing saved
+        is after ``until``: a session that went on while it was read has its newest event
+        after the page, and that work is in the next period."""
+        if self.newest and self.newest not in self.ids and self.events[-1].at <= until:
+            raise NotMeasured("the newest page of a session's log was not saved")
 
     @property
     def results(self) -> list[int]:
@@ -655,6 +672,7 @@ def session_use(
 ) -> list[Used]:
     """What one session used in the period: from its last result by ``since`` to its last one
     by ``until``. What ran inside one of ``cycles`` is nightly, the rest interactive."""
+    log.check_newest(until)
     events = log.events
     first, last = log.last_result(since), log.last_result(until)
     if first is None and not log.from_start:
@@ -1055,6 +1073,9 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
     session (``listed``: the session's id, then those) says which log is its; the first one
     listed is the reader's own, the nightly thread. A log that is nobody's is of another
     project, or not a log at all: then nothing here can be trusted.
+
+    A third event id is the newest one when the reader began (#519 part B). The older form
+    with two ids, or one, is still taken: the newest page is then not checked.
     """
     by_session: dict[str, list[Page]] = defaultdict(list)
     for page in pages:
@@ -1062,9 +1083,11 @@ def _listed_logs(pages: Iterable[Page], listed: list[list[str]]) -> dict[str, Se
     logs = {}
     for own in by_session.values():
         log = SessionLog.from_pages(own)
-        names = {name for name, *ids in listed if log.ids & set(ids)}
+        matched = [(name, ids) for name, *ids in listed if log.ids & set(ids)]
+        names = {name for name, _ in matched}
         if len(names) != 1 or names & set(logs):
             raise NotMeasured("there is a log of a session that was not listed")
+        log.newest = next((ids[2] for _, ids in matched if len(ids) > 2), "")
         logs[names.pop()] = log
     order = [name for name, *_ in listed]
     return dict(sorted(logs.items(), key=lambda item: order.index(item[0])))
@@ -1296,7 +1319,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
         nargs="+",
         action="append",
         default=[],
-        help="a session the reader found, and event ids it was given for it",
+        help="a session the reader found; the first and last id of its last saved pointer;"
+        " the last id of its first pointer (the newest page)",
     )
     ap.add_argument(
         "--not-saved", type=_whole_number, default=0, help="pages shown to the reader instead"
