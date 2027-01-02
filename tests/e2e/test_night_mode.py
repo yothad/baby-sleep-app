@@ -407,3 +407,20 @@ def test_the_consultant_screens_are_red_and_amber_at_night(app: App) -> None:
     page.click("#add-family-btn")
     expect(page.locator("#view-add-family")).to_be_visible()
     check("add a family")
+
+
+def test_outline_buttons_have_a_visible_outline_day_and_night(app: App) -> None:
+    """#324: Account's outline buttons ("Change password", "Log out") are drawn with
+    --outline, not the faint --line of the dividers, by day and at night."""
+    family = app.new_family()
+    page = app.open(family.parent, clock=True)
+    _at(page, 12)
+    _is_day(page)
+    _open_account(page)
+    logout = page.locator("#logout-btn")
+    expect(logout).to_have_css("border-top-color", "rgb(108, 105, 120)")  # #6c6978
+    page.click("#account-close")
+    _at(page, 22)
+    _is_night(page)
+    _open_account(page)
+    expect(logout).to_have_css("border-top-color", "rgb(142, 90, 72)")  # #8e5a48

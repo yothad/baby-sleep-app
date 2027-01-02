@@ -11,7 +11,8 @@
   --text: #e9e6ee;
   --muted: #9d99a8;
   --muted-rgb: 157 153 168;
-  --line: #26242e;
+  --line: #26242e; /* dividers, cards, fields, the empty bar track: faint on purpose */
+  --outline: #6c6978; /* buttons drawn as an outline only: 3:1 or more on --bg, --surface, --surface-2 (#324) */
   --accent: #a999ee;
   --accent-rgb: 169 153 238;
   --on-accent: #140d30; /* text on an accent-coloured button */
@@ -29,7 +30,8 @@
   --warn: #ffcf8b;
   --warn-deep: #f0b86e;
   --ok: #9be3b0;
-  --chart-night: #878491; /* the trends charts: the same day values as COLORS in trends.js */
+  --chart-night: #6b6875; /* the trends charts: the same day values as COLORS in trends.js. Darker
+                             than the naps (2:1 or more), so the two differ in brightness too (#324) */
   --chart-naps: #a999ee;
   --radius: 18px;
   --tabbar-h: 53px; /* the tab bar's height above the phone's home bar: 52 px tabs + 1 px line */
@@ -48,6 +50,7 @@
   --muted: #93705f;
   --muted-rgb: 147 112 95;
   --line: #2a1a16;
+  --outline: #8e5a48;
   --accent: #d9654f;
   --accent-rgb: 217 101 79;
   --on-accent: #1c0705;
@@ -87,7 +90,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: var(--accent); color: var(--on-accent); border: 0; border-radius: 12px;
   padding: 12px 18px; font-weight: 600;
 }
-.btn-ghost { background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+.btn-ghost { background: transparent; border: 1px solid var(--outline); border-radius: 12px; padding: 12px 16px; }
 .btn-ghost.danger { color: var(--danger); border-color: var(--danger-line); }
 .link { background: none; border: 0; color: var(--muted); padding: 8px 4px; }
 /* A finger-sized target for everything tapped (#308): never under 44 px tall. inline-flex
@@ -137,7 +140,7 @@ legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; 
 .segmented > label { display: inline-block; margin: 0 6px 0 0; }
 .segmented input { position: absolute; opacity: 0; pointer-events: none; }
 .segmented span {
-  display: inline-block; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line);
+  display: inline-block; padding: 9px 14px; border-radius: 999px; border: 1px solid var(--outline);
   color: var(--text); background: var(--surface); font-size: .9rem;
 }
 .segmented input:checked + span { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
@@ -383,7 +386,7 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .tag-label { flex: 0 0 3.2em; color: var(--muted); font-size: .8rem; }
 .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .tag-chip {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  background: var(--bg); border: 1px solid var(--outline); border-radius: 999px;
   padding: 6px 11px; font-size: .85rem; color: var(--text); white-space: nowrap;
 }
 .tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -459,7 +462,7 @@ body.has-tabs .chat-footer { bottom: calc(var(--tabbar-h) + env(safe-area-inset-
 .log-links { display: flex; gap: 10px; padding-bottom: 14px; }
 /* One line on a 360 px phone; at 320 px a long label may wrap, centred. */
 .log-link { flex: 1 1 0; min-width: 0; min-height: 48px; padding: 0 4px; display: flex; align-items: center; justify-content: center; gap: 4px;
-  background: none; border: 1px solid var(--line); border-radius: 14px; color: var(--text); font: inherit; font-size: .9375rem; text-align: center; }
+  background: none; border: 1px solid var(--outline); border-radius: 14px; color: var(--text); font: inherit; font-size: .9375rem; text-align: center; }
 .log-link svg { flex: none; width: 14px; height: 14px; color: var(--muted); }
 html[dir="rtl"] .log-link svg { transform: scaleX(-1); } /* the chevron points to the end side */
 .log-list { display: grid; gap: 18px; padding-bottom: 24px; }
@@ -470,7 +473,7 @@ html[dir="rtl"] .log-link svg { transform: scaleX(-1); } /* the chevron points t
 .log-week-box { padding-bottom: 14px; }
 .log-week-nav { display: flex; align-items: center; gap: 10px; padding-bottom: 10px; }
 .week-step { flex: none; width: 44px; height: 44px; min-height: 44px; display: flex; align-items: center; justify-content: center;
-  background: transparent; border: 1px solid var(--line); border-radius: 14px; color: var(--text); padding: 0; }
+  background: transparent; border: 1px solid var(--outline); border-radius: 14px; color: var(--text); padding: 0; }
 .week-step[disabled] { color: var(--muted); opacity: .5; }
 html[dir="rtl"] .week-step svg { transform: scaleX(-1); } /* previous points to the start side */
 .log-week-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -574,7 +577,7 @@ html[dir="rtl"] .lw-total { width: 5.6em; } /* "14 ש׳ 13 ד׳" is longer than 
    long Hebrew or English label wraps inside its button at 360 px instead of overflowing. */
 .overdue-choices { display: grid; gap: 8px; }
 .overdue-choices button { white-space: normal; text-align: center; }
-.btn-option { min-height: 56px; background: transparent; border: 1px solid var(--line); border-radius: 16px; padding: 8px; color: var(--text); font-size: 1.05rem; }
+.btn-option { min-height: 56px; background: transparent; border: 1px solid var(--outline); border-radius: 16px; padding: 8px; color: var(--text); font-size: 1.05rem; }
 .btn-option[disabled] { opacity: .35; }
 .section-label { margin: 6px 0 0; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
 .inline-form { display: flex !important; gap: 8px; align-items: end; }
@@ -683,7 +686,7 @@ html[dir="rtl"] #weekly-back svg { transform: scaleX(-1); } /* the back arrow po
 .member-list .act { flex: 0 1 auto; min-width: 0; }
 .act {
   min-height: 44px; padding: 0 14px; border-radius: 14px; background: transparent;
-  border: 1px solid var(--line); color: var(--text); font-size: .95rem;
+  border: 1px solid var(--outline); color: var(--text); font-size: .95rem;
   white-space: normal; overflow-wrap: anywhere; text-align: center;
 }
 .act.danger { color: var(--danger); border-color: var(--danger-line); }
@@ -864,7 +867,7 @@ html[dir="rtl"] .families-open svg { transform: scaleX(-1); }
 /* The language, at the bottom of the sign-in screen: one rounded button. */
 .start-lang { display: flex; justify-content: center; padding-top: 24px; }
 .lang-toggle {
-  min-height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid var(--line);
+  min-height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid var(--outline);
   background: transparent; color: var(--text); font-size: .95rem;
 }
 /* The first day on Today (#317): one line under "No sleep logged yet". */
@@ -978,7 +981,7 @@ body.has-tabs #view-chat { padding-bottom: calc(var(--tabbar-h) + env(safe-area-
 /* Median / mean: a small two-way switch at the line's end; each half a finger's height. */
 .trends-switch {
   align-self: flex-end; display: inline-flex; margin: 10px 0 0; padding: 2px; gap: 2px;
-  border: 1px solid var(--line); border-radius: 14px;
+  border: 1px solid var(--outline); border-radius: 14px;
 }
 .trends-switch button { background: none; border: 0; border-radius: 12px; padding: 0 14px; color: var(--muted); font-size: .85rem; }
 .trends-switch button[aria-pressed="true"] { background: var(--surface-2); color: var(--text); font-weight: 600; }

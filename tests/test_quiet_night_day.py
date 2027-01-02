@@ -19,7 +19,7 @@ from tests.test_night_mode import _css, _rgb, _variables
 
 README = Path(__file__).resolve().parents[1] / "docs" / "design" / "quiet-night" / "README.md"
 
-# The night-mode values of PR #305. This slice must not change them.
+# The night-mode values of PR #305 (plus #324's outline colour). This slice must not change them.
 NIGHT = {
     "--bg": "#0c0a09",
     "--surface": "#17100e",
@@ -28,6 +28,7 @@ NIGHT = {
     "--muted": "#93705f",
     "--muted-rgb": "147 112 95",
     "--line": "#2a1a16",
+    "--outline": "#8e5a48",
     "--accent": "#d9654f",
     "--accent-rgb": "217 101 79",
     "--on-accent": "#1c0705",
@@ -75,6 +76,7 @@ def test_design_table_lists_every_colour_of_this_slice() -> None:
         "--text",
         "--muted",
         "--line",
+        "--outline",
         "--accent",
         "--on-accent",
         "--chart-night",
@@ -84,13 +86,13 @@ def test_design_table_lists_every_colour_of_this_slice() -> None:
 
 
 def test_day_colours_are_the_design_table() -> None:
-    """Black background, violet actions, grey nights, violet naps."""
+    """Black background, violet actions, grey nights (darker than the naps, #324), violet naps."""
     day = _variables(":root")
     for var, value in _design_table().items():
         assert day[var] == value, var
     assert day["--bg"] == "#0b0a0f"
     assert day["--accent"] == day["--chart-naps"] == "#a999ee"
-    assert day["--chart-night"] == "#878491"
+    assert day["--chart-night"] == "#6b6875"
 
 
 def test_rgb_twins_are_the_same_colour() -> None:

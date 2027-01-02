@@ -21,7 +21,7 @@ export const MORNING_CUT_H = 0;
 // grey night bars, violet nap bars, on the #14131a card. The trends screen passes the page's
 // current ones (styles.css, which night mode changes) as opts.colors.
 export const COLORS = {
-  night: "#878491",
+  night: "#6b6875",
   naps: "#a999ee",
   center: "#e9e6ee", // --text: the mean / median line
   band: "rgba(157, 153, 168, 0.18)", // --muted, faint: the typical range
