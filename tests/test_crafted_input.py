@@ -176,14 +176,17 @@ def test_lone_surrogate_in_baby_name_gives_422(
 def test_422_keeps_its_usual_shape_without_echoing_the_input(
     client: TestClient, world: World
 ) -> None:
-    """The app reads ``detail[].loc`` / ``msg`` / ``ctx`` (app.js); ``input`` is left out."""
-    r = client.post("/api/babies", headers=world.mom, json={"name": "", "secret": "x"})
+    """The app reads ``detail[].loc`` / ``msg`` / ``ctx`` (app.js); ``input`` is left out.
+
+    A name one character too long: a problem with a ``ctx``. (An empty name used to be the
+    example; since #442 it is ``blank_name``, which has no ``ctx``.)"""
+    r = client.post("/api/babies", headers=world.mom, json={"name": "N" * 101, "secret": "x"})
     assert r.status_code == 422, r.text
     detail = r.json()["detail"]
     assert detail and all({"type", "loc", "msg"} <= e.keys() for e in detail)
     assert all("input" not in e for e in detail)
     assert detail[0]["loc"] == ["body", "name"]
-    assert detail[0]["ctx"] == {"min_length": 1}
+    assert detail[0]["ctx"] == {"max_length": 100}
 
 
 def test_422_with_hebrew_reads_back_the_same(client: TestClient, world: World) -> None:

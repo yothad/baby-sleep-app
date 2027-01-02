@@ -141,15 +141,45 @@ def check_text(text: str) -> str:
 # is refused in one place; tests/test_crafted_input.py checks that no request field misses it.
 Text = Annotated[str, AfterValidator(check_text)]
 
+# Unicode categories that show nothing on screen: separators (Zs spaces, Zl/Zp line and
+# paragraph separators), control characters (Cc: tab, newline, NUL, ...) and format characters
+# (Cf: zero-width space U+200B, word joiner U+2060, byte-order mark U+FEFF, soft hyphen,
+# RTL/LTR marks, zero-width joiner, ...). Together they include every character str.strip()
+# removes. The phone uses the same rule in app.js (`hasVisibleText`, #119).
+_INVISIBLE_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
+
+
+def _stripped_text(text: str) -> str:
+    """``text`` without surrounding whitespace (``str.strip()``).
+
+    Refused if nothing visible is left: empty, only whitespace (#106), or only invisible
+    characters such as a zero-width space (#119). Invisible characters inside real text (an RTL
+    mark in Hebrew, the joiner in a ZWJ emoji) are kept as typed.
+    """
+    text = text.strip()
+    if all(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in text):
+        raise ValueError("must not be empty or only whitespace or invisible characters")
+    return text
+
+
 HAS_CONTROL_CHARACTER = "must not contain a line break, a tab or another control character"
 # The line and paragraph separators aren't control characters to Unicode (category Zl / Zp),
 # but they break a line like LF does, so a name refuses them too.
 LINE_SEPARATORS = frozenset("\u2028\u2029")
+BLANK_NAME = "must have at least one visible character"
 
 
 def check_baby_name(name: str) -> str:
-    """Refuse a baby name with a control character, with a 422 of type ``control_character``
-    (#246): a fixed code the app translates (``addBaby.err.controlChar``), like ``too_early``.
+    """Refuse a baby name with nothing visible, with a 422 of type ``blank_name`` (#442), or
+    with a control character, with a 422 of type ``control_character`` (#246): fixed codes
+    the app translates (``addBaby.err.blank``, ``addBaby.err.controlChar``), like
+    ``too_early``.
+
+    Nothing visible is the rule of ``_stripped_text`` (the chat question's "visible
+    text"): empty, spaces, or only invisible characters such as a zero-width space. It is
+    checked first, so a name of only a tab or a line break is blank (no name was typed), while
+    a real name with a line break in it is ``control_character``. The name is returned as
+    sent: ``family.create_baby`` trims it when saving.
 
     Control characters are Unicode category Cc (U+0000 to U+001F, so tab, CR and LF, and
     U+007F to U+009F), plus the line and paragraph separators. A name is shown on one line in
@@ -158,13 +188,17 @@ def check_baby_name(name: str) -> str:
     RTL mark in a Hebrew name, the joiner in an emoji: category Cf, not Cc). Names saved
     before this rule are left as they are.
     """
+    try:
+        _stripped_text(name)
+    except ValueError:
+        raise PydanticCustomError("blank_name", BLANK_NAME) from None
     if any(unicodedata.category(c) == "Cc" or c in LINE_SEPARATORS for c in name):
         raise PydanticCustomError("control_character", HAS_CONTROL_CHARACTER)
     return name
 
 
 # A baby's name: free text (``check_text`` first, so NUL and a lone surrogate keep their own
-# message) on one line (``check_baby_name``).
+# message), with something visible, on one line (``check_baby_name``).
 BabyName = Annotated[str, AfterValidator(check_text), AfterValidator(check_baby_name)]
 
 
@@ -283,7 +317,8 @@ class BabyDetailsOut(BaseModel):
 
 
 class BabyCreate(BaseModel):
-    name: BabyName = Field(min_length=1, max_length=100)
+    # No min_length: an empty name gets check_baby_name's ``blank_name``, as spaces do (#442).
+    name: BabyName = Field(max_length=100)
     birth_date: date | None = None
     timezone: TimezoneName = Field(default="Asia/Jerusalem", max_length=64)
     # Required when a consultant creates the family: when their access ends.
@@ -1081,27 +1116,6 @@ class WeeklySummaryOut(BaseModel):
 
 
 # ---------- chat ----------
-
-
-# Unicode categories that show nothing on screen: separators (Zs spaces, Zl/Zp line and
-# paragraph separators), control characters (Cc: tab, newline, NUL, ...) and format characters
-# (Cf: zero-width space U+200B, word joiner U+2060, byte-order mark U+FEFF, soft hyphen,
-# RTL/LTR marks, zero-width joiner, ...). Together they include every character str.strip()
-# removes. The phone uses the same rule in app.js (`hasVisibleText`, #119).
-_INVISIBLE_CATEGORIES = frozenset({"Zs", "Zl", "Zp", "Cc", "Cf"})
-
-
-def _stripped_text(text: str) -> str:
-    """``text`` without surrounding whitespace (``str.strip()``).
-
-    Refused if nothing visible is left: empty, only whitespace (#106), or only invisible
-    characters such as a zero-width space (#119). Invisible characters inside real text (an RTL
-    mark in Hebrew, the joiner in a ZWJ emoji) are kept as typed.
-    """
-    text = text.strip()
-    if all(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in text):
-        raise ValueError("must not be empty or only whitespace or invisible characters")
-    return text
 
 
 class ChatAsk(BaseModel):

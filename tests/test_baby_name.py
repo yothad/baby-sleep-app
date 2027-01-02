@@ -1,4 +1,5 @@
-"""A baby's name can't hold a line break or another control character (#246).
+"""A baby's name can't hold a line break or another control character (#246), and must hold
+at least one visible character (#442, a 422 of type ``blank_name``).
 
 ``POST /api/babies`` (a parent's "Add a baby", a consultant's "Add family") refuses such a
 name with a 422 of type ``control_character``, a fixed code the app translates
@@ -126,3 +127,98 @@ def test_a_name_already_saved_with_a_line_break_still_lists(
     r = client.get("/api/me", headers=world.mom)
     assert r.status_code == 200, r.text
     assert "Old\nName" in [b["name"] for b in r.json()["babies"]]
+
+
+# ---------- a name with nothing visible (#442) ----------
+
+# Empty, spaces, a no-break space, a zero-width space, and a mix of invisible marks: nothing
+# on screen, so no name. Tab and newline alone are blank too (nothing visible), not a control
+# character: the person typed no name at all.
+BLANK = {
+    "empty": "",
+    "three spaces": "   ",
+    "no-break space U+00A0": "\u00a0",
+    "zero-width space U+200B": "\u200b",
+    "zero-width space, space, RTL mark": "\u200b \u200f",
+    "tab and newline only": "\t\n",
+}
+
+
+@pytest.mark.parametrize("name", BLANK.values(), ids=BLANK.keys())
+def test_a_parent_cannot_add_a_baby_without_a_visible_name(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], name: str
+) -> None:
+    before = _count_babies(db_session_factory)
+    r = client.post("/api/babies", headers=world.mom, json={"name": name, "timezone": "UTC"})
+    assert r.status_code == 422, r.text
+    [problem] = r.json()["detail"]
+    assert problem["type"] == "blank_name"
+    assert problem["loc"] == ["body", "name"]
+    assert _count_babies(db_session_factory) == before
+
+
+@pytest.mark.parametrize("name", BLANK.values(), ids=BLANK.keys())
+def test_a_consultant_cannot_add_a_family_without_a_visible_name(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session], name: str
+) -> None:
+    before = _count_babies(db_session_factory)
+    until = (datetime.now(UTC) + timedelta(days=30)).isoformat()
+    r = client.post(
+        "/api/babies", headers=world.consultant, json={"name": name, "access_until": until}
+    )
+    assert r.status_code == 422, r.text
+    assert [p["type"] for p in r.json()["detail"]] == ["blank_name"]
+    assert _count_babies(db_session_factory) == before
+
+
+def test_spaces_around_a_name_are_trimmed(client: TestClient, world: World) -> None:
+    r = client.post("/api/babies", headers=world.mom, json={"name": "  Noa  "})
+    assert r.status_code == 201, r.text
+    assert r.json()["name"] == "Noa"
+
+
+@pytest.mark.parametrize("name", ["\u200bNoa", "Noa\u200f", " \u00a0Noa\u200b "])
+def test_invisible_marks_next_to_a_real_name_are_allowed(
+    client: TestClient, world: World, name: str
+) -> None:
+    r = client.post("/api/babies", headers=world.mom, json={"name": name})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("name", ["Noa\n", "\tNoa", " Bo\nby "])
+def test_a_visible_name_with_a_control_character_keeps_its_own_refusal(
+    client: TestClient, world: World, name: str
+) -> None:
+    """Something visible plus a line break or tab: ``control_character``, not blank."""
+    r = client.post("/api/babies", headers=world.mom, json={"name": name})
+    assert r.status_code == 422, r.text
+    assert [p["type"] for p in r.json()["detail"]] == ["control_character"]
+
+
+def test_the_length_limit_is_unchanged(client: TestClient, world: World) -> None:
+    ok = client.post("/api/babies", headers=world.mom, json={"name": "N" * 100})
+    assert ok.status_code == 201, ok.text
+    long = client.post("/api/babies", headers=world.mom, json={"name": "N" * 101})
+    assert long.status_code == 422, long.text
+    assert [p["type"] for p in long.json()["detail"]] == ["string_too_long"]
+
+
+def test_nul_only_keeps_its_own_message() -> None:
+    """``check_text`` still runs first, so a name of only NUL keeps the #144 refusal."""
+    with pytest.raises(ValidationError) as caught:
+        BabyCreate(name="\0")
+    assert caught.value.errors()[0]["type"] != "blank_name"
+
+
+def test_a_baby_saved_earlier_with_a_blank_name_still_lists(
+    client: TestClient, world: World, db_session_factory: sessionmaker[Session]
+) -> None:
+    """Names saved before the rule aren't changed, and /api/me still answers for them."""
+    with db_session_factory() as db:
+        baby = db.get(Baby, uuid.UUID(world.baby_id))
+        assert baby is not None
+        baby.name = "\u200b"
+        db.commit()
+    r = client.get("/api/me", headers=world.mom)
+    assert r.status_code == 200, r.text
+    assert "\u200b" in [b["name"] for b in r.json()["babies"]]

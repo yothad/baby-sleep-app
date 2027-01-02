@@ -464,10 +464,12 @@ async function apiFetch(path, { method = "GET", body, retry = true, auth = true,
 /** A 422 problem's fixed `type` the app has its own words for, so every screen that shows an
  *  error's message shows them in the page's language: a sleep time before 2000 (#156), a
  *  baby name with a line break or another control character ("Add your baby", "Add a family",
- *  #246). Any other problem shows the server's English text, as before. */
+ *  #246) or with nothing visible (spaces, a zero-width space, #442). Any other problem shows
+ *  the server's English text, as before. */
 const API_PROBLEM_KEYS = {
   too_early: "when.err.tooEarly",
   control_character: "addBaby.err.controlChar",
+  blank_name: "addBaby.err.blank",
 };
 /** The "no connection" ApiError (status 0) for a request that got no answer. ``timedOut`` is
  *  set when apiFetch's time limit gave up on it: such a request may still reach the server and

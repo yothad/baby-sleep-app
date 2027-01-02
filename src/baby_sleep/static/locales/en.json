@@ -136,6 +136,7 @@
   "addBaby.start": "Start logging",
   "addBaby.birthHint": "Used to show what is typical at this age.",
   "addBaby.inviteHint": "Were you invited by your partner? Open the link from the invitation email.",
+  "addBaby.err.blank": "Please type the baby's name.",
   "addBaby.err.controlChar": "The name can't contain a line break, a tab or another control character.",
   "clients.title": "My families",
   "clients.add": "Add a family",
