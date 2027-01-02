@@ -7,6 +7,12 @@ answer (comments or an error) must be dropped: nothing drawn, nothing marked rea
 goes for the reload after Send or Delete. The usual case (open a thread: it shows and is
 marked read) is in ``test_unread_comments.py`` and ``test_sheets.py``.
 
+A Send belongs to its own thread too (#525): when it comes back after its sheet was closed or
+opened on another thread, it leaves that sheet's text, error line and Send button alone. A
+late success shows nothing; a late failure says so in a toast (a deleted sleep in the
+"sleep was deleted" words), and the unsent text is back in its box when that thread is opened
+again.
+
 Each test holds one request back with ``HeldRequests``. Synthetic families only, set up
 through the API.
 """
@@ -20,8 +26,11 @@ from tests.e2e.harness import (
     App,
     Family,
     HeldRequests,
+    ToastRecorder,
+    assert_fits,
     days_ago_at,
     en,
+    he,
     new_person,
     show_log_sleep,
 )
@@ -182,3 +191,192 @@ def test_the_reload_after_send_or_delete_stays_in_its_own_sheet(app: App, action
     held.wait_handled()  # A's late answer reached the page and was handled
     expect(page.locator("#sleep-comments")).to_contain_text(en("comments.empty"))
     expect(page.locator("#sleep-comments")).not_to_contain_text("first nap")
+
+
+# The sleep sheet's comment box, its Send button and its error line (#525).
+BOX = "#sleep-comment-form [name=body]"
+SEND = "#sleep-comment-form button[type=submit]"
+ERROR = "#sleep-error"
+
+
+def _open_log(app: App, fam: Family, who: str = "parent") -> Page:
+    """The log, as the family's parent or as a consultant following the baby."""
+    if who == "parent":
+        page = app.open(fam.parent)
+    else:
+        page = app.open(app.add_consultant(fam))
+        page.get_by_text(fam.baby_name).first.click()
+    page.click("#log-btn")
+    return page
+
+
+def _send_on_a_then_open_b(page: Page, fam: Family, a: str, b: str) -> HeldRequests:
+    """Send a comment on nap A (held), close its sheet, open nap B and start typing there.
+    Returns the held Send."""
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "sent on nap A")
+    page.click(SEND)
+    held.wait_held()
+    _close_sheet(page, "#sleep-dialog")
+    _open_sleep(page, b)
+    expect(page.locator(SEND)).to_be_enabled()  # A's Send is not B's
+    page.fill(BOX, "typing on nap B")
+    return held
+
+
+def _b_is_untouched(page: Page) -> None:
+    expect(page.locator(BOX)).to_have_value("typing on nap B")
+    expect(page.locator(ERROR)).to_be_empty()
+    expect(page.locator(SEND)).to_be_enabled()
+
+
+def _bodies(app: App, fam: Family, sleep_id: str) -> list[str]:
+    """The comments on a sleep, as the server has them."""
+    rows = fam.api.get(f"/api/babies/{fam.baby_id}/comments?sleep_session_id={sleep_id}")
+    return [str(r["body"]) for r in rows]
+
+
+def test_a_late_sent_comment_leaves_the_other_sleeps_box_alone(app: App) -> None:
+    """QA's steps (#525): A's Send succeeds late; B's typed text stays, and no toast."""
+    fam, a, b = _two_naps(app)
+    page = _open_log(app, fam)
+    held = _send_on_a_then_open_b(page, fam, a, b)
+    toasts = ToastRecorder(page)
+    held.release()
+    held.wait_handled()
+    _b_is_untouched(page)
+    toasts.assert_none()
+    assert "sent on nap A" in _bodies(app, fam, a)
+
+
+@pytest.mark.parametrize(
+    ("who", "lang"), [("parent", "en"), ("parent", "he"), ("consultant", "en")]
+)
+def test_a_late_failed_comment_is_told_in_a_toast(app: App, who: str, lang: str) -> None:
+    """A's Send fails late (no network): B's sheet is untouched, and a toast inside it says
+    A's comment wasn't sent; it fits a 360 px screen."""
+    fam, a, b = _two_naps(app)
+    page = _open_log(app, fam, who)
+    if lang == "he":
+        page.evaluate("() => localStorage.setItem('lang', 'he')")
+        page.reload()
+        page.wait_for_selector("#view-loading", state="hidden")
+        page.click("#log-btn")
+    held = _send_on_a_then_open_b(page, fam, a, b)
+    held.fail(None)
+    held.wait_handled()
+    _b_is_untouched(page)
+    words = he("comments.notSent") if lang == "he" else en("comments.notSent")
+    expect(page.locator("#sleep-dialog #toast")).to_have_text(words)
+    assert_fits(page, "#toast", f"{who} {lang}")
+
+
+def test_a_late_404_says_the_sleep_is_gone(app: App) -> None:
+    fam, a, b = _two_naps(app)
+    page = _open_log(app, fam)
+    held = _send_on_a_then_open_b(page, fam, a, b)
+    held.fail(404)
+    held.wait_handled()
+    _b_is_untouched(page)
+    expect(page.locator("#sleep-dialog")).to_be_visible()  # B's sheet is not closed for A
+    expect(page.locator("#toast")).to_have_text(en("comments.sleepGone"))
+
+
+def test_a_failed_comment_after_its_sheet_closed_is_told(app: App) -> None:
+    """No sheet open when A's Send fails: the toast shows on the log."""
+    fam, a, _ = _two_naps(app)
+    page = _open_log(app, fam)
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "sent on nap A")
+    page.click(SEND)
+    held.wait_held()
+    _close_sheet(page, "#sleep-dialog")
+    held.fail(None)
+    held.wait_handled()
+    expect(page.locator("#toast")).to_have_text(en("comments.notSent"))
+    expect(page.locator(ERROR)).to_be_empty()
+
+
+def test_the_unsent_text_is_back_when_its_sleep_is_opened_again(app: App) -> None:
+    """After a late failure, nap A's box has the unsent text again (and nap B's doesn't); it is
+    kept in the page only, never in the phone's storage."""
+    fam, a, b = _two_naps(app)
+    page = _open_log(app, fam)
+    held = _send_on_a_then_open_b(page, fam, a, b)
+    held.fail(None)
+    held.wait_handled()
+    stored = page.evaluate("() => JSON.stringify({ ...localStorage, ...sessionStorage })")
+    assert "sent on nap A" not in stored
+    _close_sheet(page, "#sleep-dialog")
+    _open_sleep(page, a)
+    expect(page.locator(BOX)).to_have_value("sent on nap A")
+    expect(page.locator(SEND)).to_be_enabled()
+    _close_sheet(page, "#sleep-dialog")
+    _open_sleep(page, b)
+    expect(page.locator(BOX)).to_have_value("")
+
+
+def test_two_sends_in_flight_keep_their_own_send_button(app: App) -> None:
+    """A's Send and then B's are both out; A's answer does not enable B's Send while B's
+    request is still out. B's own answer then does, as usual."""
+    fam, a, b = _two_naps(app)
+    page = _open_log(app, fam)
+    held = _send_on_a_then_open_b(page, fam, a, b)
+    page.click(SEND)
+    held.wait_held(2)
+    expect(page.locator(SEND)).to_be_disabled()
+    held.release_first()  # A's answer arrives first
+    held.wait_handled(count=1)
+    expect(page.locator(SEND)).to_be_disabled()
+    held.release()
+    held.wait_handled()
+    expect(page.locator(SEND)).to_be_enabled()
+    expect(page.locator(BOX)).to_have_value("")  # B's own Send went through, as usual
+    expect(page.locator("#sleep-comments")).to_contain_text("typing on nap B")
+
+
+def test_a_failed_comment_in_its_own_open_sheet_is_unchanged(app: App) -> None:
+    """The sheet still open on A: the error line as before, the text kept, no toast."""
+    fam, a, _ = _two_naps(app)
+    page = _open_log(app, fam)
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "sent on nap A")
+    page.click(SEND)
+    held.wait_held()
+    toasts = ToastRecorder(page)
+    held.fail(None)
+    held.wait_handled()
+    expect(page.locator(ERROR)).not_to_be_empty()
+    expect(page.locator(BOX)).to_have_value("sent on nap A")
+    expect(page.locator(SEND)).to_be_enabled()
+    toasts.assert_none()
+
+
+def test_a_late_note_leaves_the_other_babys_notes_alone(app: App) -> None:
+    """Notes of two babies: Alpha's note fails late while Beta's Notes is open."""
+    alpha, beta = _alpha_and_beta(app)
+    page = app.open(alpha.parent, baby_id=alpha.baby_id)
+    expect(page.locator("#today-baby")).to_have_text("Synthetic Alpha")
+    page.click("#today-notes")
+    expect(page.locator("#notes-thread")).to_contain_text("Alpha's note")
+    held = HeldRequests(page, f"**/babies/{alpha.baby_id}/comments")
+    page.fill("#notes-form [name=body]", "a note for Alpha")
+    page.click("#notes-form button[type=submit]")
+    held.wait_held()
+    _close_sheet(page, "#notes-dialog")
+    page.click("#tab-more")
+    page.locator(f'#baby-list [data-id="{beta.baby_id}"]').click()
+    expect(page.locator("#today-baby")).to_have_text("Synthetic Beta")
+    page.click("#today-notes")
+    expect(page.locator("#notes-thread")).to_contain_text("Beta's note")
+    expect(page.locator("#notes-form button[type=submit]")).to_be_enabled()
+    page.fill("#notes-form [name=body]", "typing for Beta")
+    held.fail(None)
+    held.wait_handled()
+    expect(page.locator("#notes-form [name=body]")).to_have_value("typing for Beta")
+    expect(page.locator("#notes-error")).to_be_empty()
+    expect(page.locator("#notes-form button[type=submit]")).to_be_enabled()
+    expect(page.locator("#notes-dialog #toast")).to_have_text(en("comments.notSent"))
