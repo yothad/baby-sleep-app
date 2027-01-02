@@ -23,6 +23,7 @@ import pytest
 from playwright.sync_api import Page, Request, expect
 
 from tests.e2e.harness import (
+    PASSWORD,
     App,
     Family,
     HeldRequests,
@@ -380,3 +381,58 @@ def test_a_late_note_leaves_the_other_babys_notes_alone(app: App) -> None:
     expect(page.locator("#notes-error")).to_be_empty()
     expect(page.locator("#notes-form button[type=submit]")).to_be_enabled()
     expect(page.locator("#notes-dialog #toast")).to_have_text(en("comments.notSent"))
+
+
+@pytest.mark.parametrize("fails", ["before log out", "after log out"])
+def test_unsent_text_is_not_shown_to_the_next_person(app: App, fails: str) -> None:
+    """QA's steps (#525): a shared phone. Parent 1's Send fails (before or after Log out); parent
+    2 then logs in on the same page and opens the same nap: an empty box, and no toast about
+    parent 1's comment, not even on the log-in screen."""
+    fam, a, _ = _two_naps(app)
+    other = app.auth.add(new_person("parent"))
+    app.join(fam, other, "parent")
+    page = _open_log(app, fam)
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "typed by parent one")
+    page.click(SEND)
+    held.wait_held()
+    _close_sheet(page, "#sleep-dialog")
+    if fails == "before log out":
+        held.fail(None)
+        held.wait_handled()
+    page.click("#tab-more")
+    page.click("#more-account")
+    page.click("#logout-btn")
+    expect(page.locator("#login-form")).to_be_visible()
+    if fails == "after log out":
+        toasts = ToastRecorder(page)
+        held.fail(None)
+        held.wait_handled()
+        toasts.assert_none()  # not on the log-in screen
+    page.fill("#login-form input[name=email]", other.email)
+    page.fill("#login-form input[name=password]", PASSWORD)
+    page.click("#login-form button[type=submit]")
+    page.click("#log-btn")
+    _open_sleep(page, a)
+    expect(page.locator(BOX)).to_have_value("")
+    expect(page.locator(SEND)).to_be_enabled()
+
+
+def test_a_late_success_keeps_new_text_typed_in_its_own_sheet(app: App) -> None:
+    """QA's note on #525: nap A reopened while its Send is out, and new text typed there. The
+    first Send then succeeds: the new text stays (it was not sent)."""
+    fam, a, _ = _two_naps(app)
+    page = _open_log(app, fam)
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "sent on nap A")
+    page.click(SEND)
+    held.wait_held()
+    _close_sheet(page, "#sleep-dialog")
+    _open_sleep(page, a)
+    page.fill(BOX, "a second thought")
+    held.release()
+    held.wait_handled()
+    expect(page.locator(BOX)).to_have_value("a second thought")
+    expect(page.locator("#sleep-comments")).to_contain_text("sent on nap A")
