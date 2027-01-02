@@ -201,3 +201,24 @@ def test_a_new_question_that_is_not_sent_takes_the_button(app: App) -> None:
     expect(page.locator(".chat-retry")).to_have_count(1)
     expect(page.locator(".chat-msg.failed .chat-retry")).to_be_visible()
     assert not app.page_errors, app.page_errors
+
+
+@pytest.mark.parametrize("lang", ["en", "he"])
+def test_try_again_keeps_the_words_typed_in_the_box(app: App, lang: str) -> None:
+    """Try again sends its own question and leaves a half-typed new one in the box (#482)."""
+    history = [
+        _message(1, "user", QUESTION, "answer"),
+        _message(2, "assistant", UNAVAILABLE, "fallback"),
+    ]
+    fake = FakeChat(history, [(ANSWER, "answer")])
+    page = _open_chat(app, lang, fake)
+    typed = "ואם היא מתעוררת" if lang == "he" else "And if she wakes at"
+    page.fill("#chat-form textarea", typed)
+
+    page.locator(".chat-retry").click()
+
+    expect(page.locator(".chat-msg.assistant").last).to_have_text(ANSWER)
+    assert [p["message"] for p in fake.posts] == [QUESTION]
+    expect(page.locator("#chat-form textarea")).to_have_value(typed)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+    assert not app.page_errors, app.page_errors

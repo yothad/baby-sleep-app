@@ -3125,9 +3125,14 @@ function showLateChatTurn(turn, babyId) {
   scrollChatToEnd();
 }
 
-async function onChatSend(ev) {
+/** Send a question: the text in the box (Send, Enter), or ``retryText``, the question of a
+ *  bubble whose "Try again" was tapped (onChatListClick). Try again sends its own text and leaves
+ *  the box alone, so words the parent has started typing there stay (#482); only when the box
+ *  holds exactly the retried question is it cleared, like after Send. */
+async function onChatSend(ev, retryText = null) {
   ev.preventDefault();
-  const form = ev.target, text = form.message.value.trim();
+  const form = ev.target, typed = form.message.value.trim();
+  const text = retryText ?? typed;
   if (!hasVisibleText(text)) return;
   const btn = form.querySelector("button"), list = $("chat-list");
   // Enter submits the form even while Send is disabled: the history is still loading (#148) or
@@ -3154,7 +3159,7 @@ async function onChatSend(ev) {
   const typing = list.lastElementChild;
   offerChatRetry(list); // an older question's Try again goes: this one is now the newest
   scrollChatToEnd();
-  form.message.value = "";
+  if (typed === text) form.message.value = "";
   try {
     // "Try again" after an unclear failure: the first request may have been saved since (the
     // server was still answering it). Show that instead of asking twice. If the check fails
@@ -3173,17 +3178,21 @@ async function onChatSend(ev) {
     typing.remove();
     markChatFailed(bubble, text, requestId);
     $("chat-error").textContent = e instanceof ApiError && e.status === 429 ? t("chat.err.limit") : e.message;
-    form.message.value = text;
+    // Back in the box only if it is empty: the parent may have started the next question while
+    // this one was on its way, and the failed bubble keeps its own Try again (#482).
+    if (!hasVisibleText(form.message.value)) form.message.value = text;
   } finally { if (!over()) { busy(btn, false); scrollChatToEnd(); } }
 }
 /** "Try again" on a question that wasn't sent, or that got a "can't answer" reply (#294): send
- * its text again. */
+ * its text again, straight from the bubble rather than through the box, so the box keeps what
+ * the parent has typed (#482). The request id follows onChatSend's rule: a "not sent" bubble's
+ * own id (#71), a new one for a "can't answer" reply. */
 function onChatListClick(ev) {
   const bubble = ev.target.closest(".chat-retry")?.closest(".chat-msg.failed, .chat-msg.can-retry");
   const form = $("chat-form");
   if (!bubble || form.querySelector("button").disabled) return;
-  form.message.value = bubble.dataset.text;
-  form.requestSubmit();
+  // A stand-in for the form's submit event: onChatSend only cancels it and reads its form.
+  return onChatSend({ preventDefault() {}, target: form }, bubble.dataset.text);
 }
 
 // ---------------- log ----------------

@@ -6,6 +6,8 @@ the real chat functions from app.js with a stubbed ``crypto.randomUUID`` and a f
 checks that each new question gets a fresh v4 id straight from ``crypto.randomUUID``, that every
 resend of it (500 resend, 409 checks, "Try again") reuses that id, that different questions never
 share one, and that without ``crypto.randomUUID`` the question goes without an id and Send works.
+It also checks that Try again sends its bubble's own text and keeps what the parent typed in the
+box, and that a failed send puts its question back only in an empty box (#482).
 
 Skipped where node isn't installed (CI has it on the default runner image).
 """
