@@ -436,3 +436,57 @@ def test_a_late_success_keeps_new_text_typed_in_its_own_sheet(app: App) -> None:
     held.wait_handled()
     expect(page.locator(BOX)).to_have_value("a second thought")
     expect(page.locator("#sleep-comments")).to_contain_text("sent on nap A")
+
+
+def test_unsent_text_is_dropped_on_a_forced_sign_out(app: App) -> None:
+    """Security review on #525: Supabase ends the session (not Log out) while a Send is out.
+    The late failure shows no toast and keeps no text: the next parent on the same page opens
+    the same nap and finds an empty box."""
+    fam, a, _ = _two_naps(app)
+    other = app.auth.add(new_person("parent"))
+    app.join(fam, other, "parent")
+    page = _open_log(app, fam)
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "typed by parent one")
+    page.click(SEND)
+    held.wait_held()
+    _close_sheet(page, "#sleep-dialog")
+    toasts = ToastRecorder(page)
+    page.evaluate("window.__e2eForceSignOut()")  # Supabase refused the session
+    expect(page.locator("#login-form")).to_be_visible()
+    held.fail(None)
+    held.wait_handled()
+    toasts.assert_none()
+    page.fill("#login-form input[name=email]", other.email)
+    page.fill("#login-form input[name=password]", PASSWORD)
+    page.click("#login-form button[type=submit]")
+    page.click("#log-btn")
+    _open_sleep(page, a)
+    expect(page.locator(BOX)).to_have_value("")
+    expect(page.locator(SEND)).to_be_enabled()
+
+
+@pytest.mark.parametrize("sheet", ["still open", "reopened"])
+def test_enter_during_a_slow_send_posts_once(app: App, sheet: str) -> None:
+    """Review on #525: Enter submits the form even while Send is disabled. While a thread's
+    Send is out (its sheet still open, or closed and reopened on the same nap), Enter sends
+    nothing more: the comment is posted once."""
+    fam, a, _ = _two_naps(app)
+    page = _open_log(app, fam)
+    _open_sleep(page, a)
+    held = HeldRequests(page, f"**/babies/{fam.baby_id}/comments")
+    page.fill(BOX, "sent on nap A")
+    page.click(SEND)
+    held.wait_held()
+    if sheet == "reopened":
+        _close_sheet(page, "#sleep-dialog")
+        _open_sleep(page, a)
+        page.fill(BOX, "sent on nap A")
+    page.locator(BOX).press("Enter")
+    # Nothing to wait for when nothing is sent: give a second request time to show up.
+    page.wait_for_timeout(300)
+    assert len(held.routes) == 1
+    held.release()
+    held.wait_handled()
+    assert _bodies(app, fam, a).count("sent on nap A") == 1

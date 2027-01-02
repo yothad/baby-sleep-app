@@ -3642,6 +3642,8 @@ async function postComment(form, el, params, errEl) {
   if (!body) return;
   const btn = form.querySelector("button[type=submit]");
   const key = threadKey(params);
+  // Enter submits the form even while Send is disabled: one Send per thread at a time.
+  if (state.commentsSending.has(key)) return;
   const signOuts = state.signOuts;
   const samePerson = () => state.signOuts === signOuts;
   busy(btn, true); errEl.textContent = "";
