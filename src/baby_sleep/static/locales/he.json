@@ -142,6 +142,7 @@
   "addBaby.start": "מתחילים לתעד",
   "addBaby.birthHint": "כדי להראות מה מקובל בגיל הזה.",
   "addBaby.inviteHint": "בן/בת הזוג הזמינו אותך? פתחו את הקישור מאימייל ההזמנה.",
+  "addBaby.err.blank": "נא להקליד את שם התינוק/ת.",
   "addBaby.err.controlChar": "השם לא יכול לכלול ירידת שורה, טאב או תו בקרה אחר.",
   "clients.title": "המשפחות שלי",
   "clients.add": "הוספת משפחה",
