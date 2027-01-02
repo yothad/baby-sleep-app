@@ -175,7 +175,7 @@ def check_baby_name(name: str) -> str:
     the app translates (``addBaby.err.blank``, ``addBaby.err.controlChar``), like
     ``too_early``.
 
-    Nothing visible is the rule of ``_stripped_text`` (the chat's and comments' "visible
+    Nothing visible is the rule of ``_stripped_text`` (the chat question's "visible
     text"): empty, spaces, or only invisible characters such as a zero-width space. It is
     checked first, so a name of only a tab or a line break is blank (no name was typed), while
     a real name with a line break in it is ``control_character``. The name is returned as

@@ -1,4 +1,5 @@
-"""A baby's name can't hold a line break or another control character (#246).
+"""A baby's name can't hold a line break or another control character (#246), and must hold
+at least one visible character (#442, a 422 of type ``blank_name``).
 
 ``POST /api/babies`` (a parent's "Add a baby", a consultant's "Add family") refuses such a
 name with a 422 of type ``control_character``, a fixed code the app translates
