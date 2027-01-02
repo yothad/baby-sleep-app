@@ -247,15 +247,15 @@ There is no automatic backup ([decision 0011](decisions/0011-backups-by-hand.md)
 With Docker Desktop running, open **Git Bash** and paste these lines one block at a time. The folder `~/baby-sleep-backups` is `C:\Users\<you>\baby-sleep-backups`, on your PC only.
 ```bash
 mkdir -p ~/baby-sleep-backups && cd ~/baby-sleep-backups
-F="baby-sleep-$(date +%Y-%m-%d).dump"
+F="baby-sleep-$(date +%Y-%m-%d-%H%M).dump"
 read -rsp "Production DATABASE_URL (hidden): " DB; echo; export DB
 MSYS_NO_PATHCONV=1 docker run --rm -e DB -e F="$F" -v "$(pwd -W):/out" postgres:17 \
   sh -c 'pg_dump "$DB" --schema=public --no-owner --no-privileges --format=custom --file="/out/$F"' \
   || { rm -f "$F"; echo "BACKUP FAILED: read the error above"; }
 unset DB
-ls -lh "$F"   # today's file is there and isn't 0 bytes
+ls -lh "$F"   # the new file is there and isn't 0 bytes
 ```
-Then encrypt it, delete the unencrypted file, and keep the newest 5 backups. You type the passphrase twice, and nothing happens unless both match, so a typo can't make a backup you can't open. Each step runs only if the one before worked, so a failed backup never deletes an old one (and `--batch` refuses to overwrite a backup already made today):
+Then encrypt it, delete the unencrypted file, and keep the newest 5 backups. You type the passphrase twice, and nothing happens unless both match, so a typo can't make a backup you can't open. Each step runs only if the one before worked, so a failed backup never deletes an old one (and `--batch` refuses to overwrite a backup made in the same minute; the time in the name lets a second backup on the same day, such as one before a rollback, get its own file):
 ```bash
 read -rsp "BACKUP_PASSPHRASE: " P; echo; read -rsp "Again: " P2; echo
 if [ -n "$P" ] && [ "$P" = "$P2" ]; then
@@ -263,7 +263,7 @@ if [ -n "$P" ] && [ "$P" = "$P2" ]; then
     rm "$F" && ls -t baby-sleep-*.dump.gpg | tail -n +6 | xargs -r rm --
 else echo "The two passphrases differ: nothing encrypted or deleted. Run this block again."; fi
 unset P P2
-ls -lh baby-sleep-*.dump.gpg   # today's .dump.gpg is there, and at most 5 files
+ls -lh baby-sleep-*.dump.gpg   # the new .dump.gpg is there, and at most 5 files
 ```
 - `DATABASE_URL`: the value on Render's `baby-sleep` service (the Session pooler string), not staging. `read -rs` keeps it off the screen and out of `~/.bash_history`; `unset DB` forgets it afterwards.
 - Why the command looks like this: the single-quoted `sh -c '…'` makes the container, not Git Bash, fill in `$DB` and `$F` (`-e DB` passes the value in). `MSYS_NO_PATHCONV=1` stops Git Bash from rewriting `/out` into a Windows path, and `$(pwd -W)` gives Docker the folder as `C:/Users/…`.
@@ -483,6 +483,38 @@ Anyone can **Leave**, except the only parent.
   uv run baby-sleep remove-member <BABY-ID> someone@example.com       # access is gone immediately
   Remove-Item Env:DATABASE_URL
   ```
+
+### Rolling back a release that had a migration (#373)
+Only when a release broke the live app, its release PR lists a migration, and you chose "downgrade, then roll back" over a hotfix ([DEVELOPMENT.md §1](DEVELOPMENT.md#if-a-release-breaks-the-live-app)). A release with no migration needs only Render's **Rollback**. Why the order matters: the older version can't start while the database still has the new migration (`Can't locate revision identified by '…'`), so the database goes back first, and the Rollback follows at once.
+
+1. **Back up production** (§4, both blocks), even if you made a backup this morning for the release: the new file has the time in its name, so it doesn't clash with the morning's, and it holds what was saved since. The downgrade drops what the release's new columns and tables hold.
+2. Open Render → `baby-sleep` → **Events**, ready for step 5.
+3. In **Git Bash**, with the repo on your PC:
+   ```bash
+   cd /c/repos/baby-sleep-app
+   git status --short
+   ```
+   It must print **nothing** (as for `recompute-stats` above); otherwise commit or `git stash -u` first.
+4. Put in the two values from the release PR, then paste this as one block:
+   ```bash
+   BROKEN=vX.Y.Z            # the broken release's tag, or its release PR's merge commit if not tagged yet
+   REVISION=abc123def456    # the release PR's "downgrade revision"
+   git fetch --tags origin && git switch --detach "$BROKEN" && uv sync && (
+     read -rsp "Production DATABASE_URL (hidden): " DATABASE_URL; echo
+     export DATABASE_URL
+     uv run alembic current && uv run alembic downgrade "$REVISION" && uv run alembic current
+   )
+   ```
+   It prints the revision production is on, one `Running downgrade … -> …` line per migration, and then `$REVISION`. No family data is printed.
+5. **Straight away:** Render → **Events** → the deploy of the previous release → **Rollback**.
+6. Check: `/api/health` on the live app shows `"database":"ok"` and the previous version number. Then `git switch dev` to go back.
+7. **Auto-Deploy:** Render may switch it off after a Rollback (not yet checked against Render's docs). Before merging the revert or a hotfix, open `baby-sleep` → **Settings → Build & Deploy → Auto-Deploy**; if it doesn't say **After CI Checks Pass**, set it back (§3 step 6). If a fix was merged while it was off: **Manual Deploy → Deploy latest commit**.
+
+- **Why the broken release's code:** only it has the new migration files, and with them the steps that undo them. A `main` that already has the revert PR doesn't, so use the tag or merge commit (a fixed point that a revert doesn't change), and merge a revert PR only after this.
+- **Finding the downgrade revision** if the release PR doesn't say: it's the newest migration of the previous release. `git switch --detach <previous>` (the previous release's tag, or its release PR's merge commit) and then `uv run alembic heads` print it as `<revision> (head)`.
+- **Between steps 4 and 5** the live version runs on the old tables and shows errors; if it restarts, its start-up `alembic upgrade head` puts the migration back, and you'd run step 4 again. So don't wait.
+- **If the downgrade stops with an error:** don't roll back (the live version is still the new one). In the same way (same `BROKEN`, same sub-shell), run `uv run alembic upgrade head` instead of the downgrade line, so the live version has its tables again, and ask Claude with the error lines (no family data in them). The backup from step 1 is there if something is lost.
+- `DATABASE_URL`, `read -rs` and the `( … )` sub-shell work as in the `recompute-stats` block above.
 
 ### Restoring a backup
 This **replaces** the current data with the backup's. Only do it if the data is lost or broken.
