@@ -46,7 +46,7 @@ const CODE = [
   ...["toastHome", "toast", "startRequest", "refreshStatus", "drawBigLinks", "hideEarlierLink", "stopStatusRetry", "showStatusFailed",
     "renderStatus", "stopTimer", "logStartOrStop", "toastLogged", "isMistap", "undoMistap", "onBigButton", "logChanged", "saveTap",
     "sendTap", "tapThatLanded", "lastLook", "tapSaved", "noteTimeout", "tapPause", "postStartOrStop", "noAnswer", "cancelTap", "isTemporary", "deleteWarning", "openDeleteConfirm", "hideUndo",
-    "openSleep", "onReopenSleep", "isSleepGone", "closeGoneSleep", "askOverdue", "answerOverdue", "mayHaveLanded", "onAuthChange"].map(topLevel),
+    "openSleep", "onReopenSleep", "isSleepGone", "closeGoneSleep", "askOverdue", "answerOverdue", "mayHaveLanded", "onAuthChange", "forgetUnsentComments"].map(topLevel),
   ...["TAP_RETRY_MS", "TAP_TIMEOUT_MS", "TAP_MAX_AGE_MS", "TAP_CHECK_WAIT_MS", "TAP_CHECK_TIMEOUT_MS", "TAP_RECHECK_MS", "FUTURE_REFUSALS", "ALREADY_SLEEPING", "WAKE_BEFORE_START"].map(constLine),
   /^class ApiError [^]*?^\}/m.exec(APP_JS)[0],
   "let deleting = null;",
@@ -161,7 +161,9 @@ function sandbox() {
     $, t: (k) => k, tn: (k, count) => (count === 1 ? `${k}.one` : k),
     // No sheet open: toastHome() puts the toast in the body (#151, toast_over_sheet.test.cjs).
     document: { createElement: (tag) => element(tag), body: element("body"), activeElement: null, querySelectorAll: () => [] },
-    state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, log: null },
+    state: { me: { babies: BABIES }, baby: BABIES[0], status: null, timer: null, statusRetry: null, log: null,
+      // onAuthChange's SIGNED_OUT drops a comment's unsent text (#525): the real forgetUnsentComments.
+      commentsSending: new Set(), unsentComments: new Map(), signOuts: 0 },
     babyPath: (p) => `/api/babies/${ctx.state.baby.id}${p}`,
     renderDashboard: () => {}, openLog: async () => { ctx.logReloads = (ctx.logReloads || 0) + 1; },
     // The offline queue (#26) has its own tests (tap_queue / tap_time_retry): nothing waits here.
@@ -171,6 +173,8 @@ function sandbox() {
     loadTodayBars() {}, drawTodayBars() {},
     fmtTime: (iso) => iso, sinceText: (iso) => `since(${iso})`, bigIcon: (name) => `icon:${name}`,
     fmtDay: (iso) => iso, fmtDur: (m) => `${m}m`, isParent: () => true, loadThread: async () => {},
+    // The comment box of the sheet (#525) has its own tests (e2e/test_late_comments.py).
+    threadKey: () => "thread", openCommentBox() {},
     sleepTagsText: () => null, // the where/how text (#21) has its own test
     busy: (btn, on) => { if (btn) btn.disabled = on; },
     // What onAuthChange's SIGNED_OUT calls besides the toast; their own effects are tested elsewhere

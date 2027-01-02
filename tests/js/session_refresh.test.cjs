@@ -67,7 +67,9 @@ const { constLine } = require("./helpers.cjs");
 
 // What the code under test calls but this test doesn't check: recorded into `screens`.
 const STUBS = `
-const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: false };
+const state = { sb: null, me: null, baby: null, recovering: false, loggingOut: false,
+  // A comment's unsent text and the Sends in flight (#525): a sign-out drops them.
+  commentsSending: new Set(), unsentComments: new Map(), signOuts: 0 };
 const t = (key) => key;
 const screens = [];
 const views = { "view-offline": { hidden: true }, "view-main": { hidden: false }, "view-log": { hidden: true },
@@ -122,6 +124,7 @@ const CODE = [
   topLevel("function", "api"),
   topLevel("function", "isTemporary"),
   topLevel("function", "onAuthChange"),
+  topLevel("function", "forgetUnsentComments"), // called by onAuthChange on SIGNED_OUT (#525)
   topLevel("function", "route"),
   topLevel("function", "openBaby"), // called by route() once the baby is known (#363)
   topLevel("function", "noticeEmailClash"), // called by route(); returns at once without a clash

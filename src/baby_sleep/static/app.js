@@ -73,7 +73,14 @@ const state = { sb: null, me: null, baby: null, status: null, timer: null, recov
   statusDrawn: false,
   // Questions about the log (#30): the one on screen, and those already shown in this run.
   // logChanges counts the changes to the log made on this phone (logChanged, #194).
-  prompt: null, promptsShown: new Set(), addingFor: null, logChanges: 0 };
+  prompt: null, promptsShown: new Set(), addingFor: null, logChanges: 0,
+  // Comments (#525): the threads (threadKey) with a Send still on its way, and the text of a
+  // Send that failed after its sheet was closed, put back in its box when that thread opens
+  // again. In memory only, never in the phone's storage.
+  commentsSending: new Set(), unsentComments: new Map(),
+  // How many times this page was signed out: a Send started before a sign-out belongs to the
+  // person no longer signed in, so its answer is dropped (postComment, #525).
+  signOuts: 0 };
 babyTimezone = () => state.baby?.timezone; // night mode: the baby's night (nightmode.js)
 
 // ---------------- helpers ----------------
@@ -669,7 +676,16 @@ function onAuthChange(event) {
   // The toast goes too: an Undo must never be sent after signing out (review on #117).
   // So does the "Log out?" question (#261): it was for the person no longer signed in.
   // And the baby details typed or shown (review on #466), for the next person on the phone.
-  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); state.me = state.baby = null; setBabySex(null); forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+  // And the comments not sent yet (#525): their text, and the Sends still on their way.
+  if (event === "SIGNED_OUT") { cancelTap(); stopSync(); $("toast").hidden = true; $("logout-dialog").close(); forgetBabyDetailsForms(); forgetUnsentComments(); state.me = state.baby = null; setBabySex(null); forgetCard(); applyTheme(); showAuth(state.loggingOut ? "" : t("auth.err.loginAgain")); }
+}
+/** On sign-out, the comments not sent yet go (#525): a failed comment's text would otherwise be
+ *  in the next person's box, one tap from being sent under their name. The Sends still on their
+ *  way are dropped when they come back (postComment checks state.signOuts). */
+function forgetUnsentComments() {
+  state.signOuts += 1;
+  state.unsentComments.clear();
+  state.commentsSending.clear();
 }
 /** On sign-out, the baby details (#455) typed or shown go: the "About {baby}" sheet closes
  *  (show() doesn't close dialogs, so it would stay over the log-in screen) and "Add a baby"
@@ -3552,16 +3568,27 @@ async function openSleep(entry) {
   // edits the end instead. A row without the flag (an older cached log) gets no button.
   $("sleep-reopen").hidden = !isParent() || ongoing || entry.can_reopen !== true;
   $("sleep-error").textContent = "";
-  $("sleep-comment-form").reset();
+  const params = { sleep_session_id: entry.id };
+  openCommentBox($("sleep-comment-form"), threadKey(params));
   $("sleep-dialog").showModal();
-  await loadThread($("sleep-comments"), { sleep_session_id: entry.id });
+  await loadThread($("sleep-comments"), params);
 }
 /** The general notes sheet (from the log's "💬 Notes", or a badge's "in Notes", #20). */
 function openNotes() {
-  $("notes-form").reset();
+  const params = { general: true };
+  openCommentBox($("notes-form"), threadKey(params));
   $("notes-error").textContent = "";
   $("notes-dialog").showModal();
-  loadThread($("notes-thread"), { general: true });
+  loadThread($("notes-thread"), params);
+}
+/** Ready a sheet's comment box for the thread ``key`` (#525): empty, or with this thread's
+ *  comment that failed after its sheet was closed (then forgotten: it is in the box again, like
+ *  any typed text); Send disabled only while this thread's own Send is on its way. */
+function openCommentBox(form, key) {
+  form.reset();
+  const unsent = state.unsentComments.get(key);
+  if (unsent) { form.body.value = unsent; state.unsentComments.delete(key); }
+  busy(form.querySelector("button[type=submit]"), state.commentsSending.has(key));
 }
 // A thread shows its newest THREAD_SHOWN comments (the API's default limit). The sheet asks for
 // one more: when it comes, the thread is longer, so the oldest one is left out and a line says
@@ -3603,27 +3630,55 @@ async function loadThread(el, params) {
     catch (e) { toast(e.message); }
   }));
 }
+/** Send a comment to the thread ``params`` shown in ``el``. The sheets are reused for every
+ *  sleep and baby, so the Send belongs to its thread (threadKey), not to the sheet: when it
+ *  comes back after the sheet was closed or opened on another thread, it touches nothing in
+ *  the sheet (its box, error line and Send button are the other thread's now, #525). A late
+ *  failure is told in a toast instead, and its text kept for its thread (openCommentBox); a
+ *  late success shows nothing. A Send whose answer comes after a Log out (or any sign-out) is
+ *  the previous person's: nothing is shown, kept or changed (forgetUnsentComments). */
 async function postComment(form, el, params, errEl) {
   const body = form.body.value.trim();
   if (!body) return;
   const btn = form.querySelector("button[type=submit]");
-  busy(btn, true); errEl.textContent = "";
   const key = threadKey(params);
+  // Enter submits the form even while Send is disabled: one Send per thread at a time.
+  if (state.commentsSending.has(key)) return;
+  const signOuts = state.signOuts;
+  const samePerson = () => state.signOuts === signOuts;
+  busy(btn, true); errEl.textContent = "";
+  state.commentsSending.add(key);
   try {
     await api(babyPath("/comments"), { method: "POST", body: { body, ...(params.sleep_session_id ? { sleep_session_id: params.sleep_session_id } : {}) } });
-    form.reset();
-    // The reload goes only into this thread's own sheet: not if it was closed, or opened on
-    // another sleep or baby, while the comment was on its way (#441).
-    if (threadOpen(el, key)) await loadThread(el, params);
+    if (!samePerson()) return;
+    // The reset and the reload go only into this thread's own sheet: not if it was closed, or
+    // opened on another sleep or baby, while the comment was on its way (#441, #525). The box
+    // is emptied only if it still holds the sent text: reopened meanwhile, new words stay.
+    if (threadOpen(el, key)) {
+      if (form.body.value.trim() === body) form.reset();
+      await loadThread(el, params);
+    }
   } catch (e) {
+    if (!samePerson()) return; // the previous person's comment: no toast on the next one's screen
     // A comment on a sleep's thread gets a 404 when the sleep was deleted meanwhile (the other
     // parent, another tab), and also when this user lost access to the baby (a consultant past
     // access_until, a parent removed from the family: "Baby not found"). One wording fits all of
     // them, in the app's words rather than the server's English (#253).
     const sleepGone = params.sleep_session_id && e instanceof ApiError && e.status === 404;
-    errEl.textContent = sleepGone ? t("comments.sleepGone") : e.message;
+    if (threadOpen(el, key)) {
+      errEl.textContent = sleepGone ? t("comments.sleepGone") : e.message;
+      // Reopened on this thread while the Send was out: the box was emptied, so put it back.
+      if (!form.body.value) form.body.value = body;
+    } else {
+      // The sheet shows another thread, or none: say which comment failed, not the sheet's.
+      toast(t(sleepGone ? "comments.sleepGone" : "comments.notSent"));
+      if (!sleepGone) state.unsentComments.set(key, body); // that sleep can't take it any more
+    }
+  } finally {
+    if (samePerson()) state.commentsSending.delete(key);
+    // Only this thread's own Send button: another thread's may have its own Send out.
+    if (samePerson() && threadOpen(el, key)) busy(btn, false);
   }
-  finally { busy(btn, false); }
 }
 
 // ---------------- unread comments (#20) ----------------

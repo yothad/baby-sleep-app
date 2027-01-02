@@ -265,12 +265,16 @@ class HeldRequests:
 
     ``release()`` lets them reach the server; ``fail(status)`` answers them with that error
     status instead, or as a network error with ``status=None``. Either one stops holding
-    the URL, so later requests to it go through at once."""
+    the URL, so later requests to it go through at once. ``release_first()`` lets only the
+    oldest one still held go on, for two requests whose answers must arrive in a set order
+    (#525)."""
 
     def __init__(self, page: Page, url: str) -> None:
         self.page = page
         self.url = url
         self.routes: list[Route] = []
+        # How many of ``routes`` (the oldest ones) were already let go by ``release_first``.
+        self.let_go = 0
         # The held requests whose answer (or network error) has reached the page.
         self.answered: list[Request] = []
         page.route(url, self._hold)
@@ -294,21 +298,28 @@ class HeldRequests:
         if any(request is route.request for route in self.routes):
             self.answered.append(request)
 
-    def wait_handled(self) -> None:
+    def wait_handled(self, count: int | None = None) -> None:
         """After ``release()`` or ``fail()``: wait until every held request's answer has reached
         the page and the page has handled it, before checking that it changed nothing (#559,
         instead of a fixed ``wait_for_timeout``). "Handled": a few tasks after the last answer,
-        as ``_READ_TOASTS_JS`` does, so the app's code after its ``await`` has run."""
+        as ``_READ_TOASTS_JS`` does, so the app's code after its ``await`` has run. ``count``:
+        wait for that many answers only (after ``release_first()``)."""
+        want = len(self.routes) if count is None else count
         for _ in range(WAIT_MS // 20):
-            if len(self.answered) >= len(self.routes):
+            if len(self.answered) >= want:
                 break
             self.page.wait_for_timeout(20)
-        assert len(self.answered) >= len(self.routes), "a held request was never answered"
+        assert len(self.answered) >= want, "a held request was never answered"
         self.page.evaluate(_SETTLE_JS)
+
+    def release_first(self) -> None:
+        """Send only the oldest request still held on to the server; the others stay held."""
+        self.routes[self.let_go].continue_()
+        self.let_go += 1
 
     def release(self) -> None:
         """Send the held requests on to the server."""
-        for route in self.routes:
+        for route in self.routes[self.let_go :]:
             route.continue_()
         # Only after they are handled: unrouting first lets Playwright handle them itself.
         self.page.unroute(self.url)
@@ -316,7 +327,7 @@ class HeldRequests:
     def fail(self, status: int | None) -> None:
         """Answer the held requests with an error: ``status`` (e.g. 404), or a network
         error (no answer at all) when ``status`` is None."""
-        for route in self.routes:
+        for route in self.routes[self.let_go :]:
             if status is None:
                 route.abort()
             else:
