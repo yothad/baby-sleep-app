@@ -27,10 +27,18 @@ Two tracks run in parallel on one codebase:
 
 ### If a release breaks the live app
 
-1. **Roll back first:** Render dashboard → the production service → **Events** → the last good deploy → **Rollback**. The app is back in a minute; nothing else changes.
-2. **Then fix:** revert the release PR on GitHub (**Revert** button on the merged PR), which opens a new PR that undoes it, and merge it once CI is green. Or, for a small urgent fix, a hotfix (§3).
+First look at the release PR's **Migrations** line: "no migrations", or the new migrations and the **downgrade revision** (the release agent writes it, `.claude/agents/release.md`).
+
+1. **Roll back first.**
+   - **No migration:** Render dashboard → the production service → **Events** → the last good deploy → **Rollback**. The app is back in a minute, and the database needs nothing, because its tables didn't change.
+   - **With a migration,** a Rollback alone fails: every start of the app runs `alembic upgrade head`, and the older version doesn't have the new migration files, so it stops with `Can't locate revision identified by '<new revision>'` and never starts; Render keeps the broken version live. Choose one:
+     - **Hotfix forward** (recommended when the migration is fine and the fault is in the code): no downgrade and no rollback; fix it with a hotfix (§3). Nothing saved since the release is lost.
+     - **Downgrade, then roll back** (when the app is unusable and a fix would take too long): back up production first ([SETUP.md §4](SETUP.md#4-backups-by-hand-before-every-release)), because a downgrade restores the old shape of the tables, not their data (a column the release added is dropped with what was saved in it; a column it dropped comes back empty). Then run `alembic downgrade <downgrade revision>` against production, from a checkout that still has the new migrations (the broken release's tag or merge commit, never a `main` that already has a revert), and do the Rollback **straight after**: until then the live version runs on the old tables, and if it restarts, its `alembic upgrade head` puts the migration back. Copy-paste steps: [SETUP.md "Rolling back a release that had a migration"](SETUP.md#rolling-back-a-release-that-had-a-migration-373).
+2. **Then fix:** revert the release PR on GitHub (**Revert** button on the merged PR), which opens a new PR that undoes it, and merge it once CI is green. After a release with a migration, merge the revert only once the downgrade in step 1 has run: the revert removes the migration files, so its deploy fails the same way. Or, for a small urgent fix, a hotfix (§3).
    If something breaks on staging, just revert the PR into `dev`; families aren't affected.
-3. An agent files an **S1** or **S2** issue with what broke, and the fix goes through the normal loop. A database migration that ran can't be undone by a rollback alone; that's one reason database changes need Yotam's OK first.
+3. An agent files an **S1** or **S2** issue with what broke, and the fix goes through the normal loop. Because a release with a migration can't simply be rolled back, database changes need Yotam's OK first.
+
+**Check:** `/api/health` on the live app shows `"database":"ok"` and the previous version number (after a hotfix: the hotfix's).
 
 ### Labels
 

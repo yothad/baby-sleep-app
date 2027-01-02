@@ -484,6 +484,37 @@ Anyone can **Leave**, except the only parent.
   Remove-Item Env:DATABASE_URL
   ```
 
+### Rolling back a release that had a migration (#373)
+Only when a release broke the live app, its release PR lists a migration, and you chose "downgrade, then roll back" over a hotfix ([DEVELOPMENT.md §1](DEVELOPMENT.md#if-a-release-breaks-the-live-app)). A release with no migration needs only Render's **Rollback**. Why the order matters: the older version can't start while the database still has the new migration (`Can't locate revision identified by '…'`), so the database goes back first, and the Rollback follows at once.
+
+1. **Back up production** (§4, both blocks). The downgrade drops what the release's new columns and tables hold.
+2. Open Render → `baby-sleep` → **Events**, ready for step 5.
+3. In **Git Bash**, with the repo on your PC:
+   ```bash
+   cd /c/repos/baby-sleep-app
+   git status --short
+   ```
+   It must print **nothing** (as for `recompute-stats` above); otherwise commit or `git stash -u` first.
+4. Put in the two values from the release PR, then paste this as one block:
+   ```bash
+   BROKEN=vX.Y.Z            # the broken release's tag, or its release PR's merge commit if not tagged yet
+   REVISION=abc123def456    # the release PR's "downgrade revision"
+   git fetch --tags origin && git switch --detach "$BROKEN" && uv sync && (
+     read -rsp "Production DATABASE_URL (hidden): " DATABASE_URL; echo
+     export DATABASE_URL
+     uv run alembic current && uv run alembic downgrade "$REVISION" && uv run alembic current
+   )
+   ```
+   It prints the revision production is on, one `Running downgrade … -> …` line per migration, and then `$REVISION`. No family data is printed.
+5. **Straight away:** Render → **Events** → the deploy of the previous release → **Rollback**.
+6. Check: `/api/health` on the live app shows `"database":"ok"` and the previous version number. Then `git switch dev` to go back.
+
+- **Why the broken release's code:** only it has the new migration files, and with them the steps that undo them. A `main` that already has the revert PR doesn't, so use the tag or merge commit (a fixed point that a revert doesn't change), and merge a revert PR only after this.
+- **Finding the downgrade revision** if the release PR doesn't say: it's the newest migration of the previous release. `git switch --detach <previous>` (the previous release's tag, or its release PR's merge commit) and then `uv run alembic heads` print it as `<revision> (head)`.
+- **Between steps 4 and 5** the live version runs on the old tables and shows errors; if it restarts, its start-up `alembic upgrade head` puts the migration back, and you'd run step 4 again. So don't wait.
+- **If the downgrade stops with an error:** don't roll back (the live version is still the new one). In the same way (same `BROKEN`, same sub-shell), run `uv run alembic upgrade head` instead of the downgrade line, so the live version has its tables again, and ask Claude with the error lines (no family data in them). The backup from step 1 is there if something is lost.
+- `DATABASE_URL`, `read -rs` and the `( … )` sub-shell work as in the `recompute-stats` block above.
+
 ### Restoring a backup
 This **replaces** the current data with the backup's. Only do it if the data is lost or broken.
 
