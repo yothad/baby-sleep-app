@@ -1,11 +1,11 @@
 """Quiet night: outlines you can see and bars that differ in brightness (#324, option A).
 
 1. Buttons drawn as an outline only (ghost buttons, chips, "Weekly summary" / "Notes", the
-   week arrows, the "fell asleep earlier" choices, the family's actions, the language button,
-   the median / mean switch) get their own outline colour, ``--outline``, at least 3:1 against
-   the page background in day and night mode (WCAG 1.4.11 asks 3:1 for the outline of a
-   control). Dividers, cards, the toast, chat bubbles, form fields and the empty bar track keep
-   the faint ``--line``.
+   week arrows, the "fell asleep earlier" choices, the Where / How chips in Add / Edit sleep,
+   the family's actions, the language button, the median / mean switch) get their own outline
+   colour, ``--outline``, at least 3:1 against the page background in day and night mode (WCAG
+   1.4.11 asks 3:1 for the outline of a control). Dividers, cards, the toast, chat bubbles,
+   form fields and the empty bar track keep the faint ``--line``.
 2. The night bars are a darker grey by day, so nights and naps differ in brightness and not
    only in hue (easier for a colour-blind parent): at least 2:1 between the two bar colours in
    both looks, and the night bar still stands out from the empty track and the background.
@@ -33,6 +33,7 @@ OUTLINED = (
     ".act",
     ".lang-toggle",
     ".trends-switch",
+    ".tag-chip",
 )
 # Lines that aren't controls: they stay the faint --line.
 FAINT = (".bar-track", ".toast", ".dash", ".chat-msg.user", ".bubble", "input, textarea, select")

@@ -386,7 +386,7 @@ html[lang="he"] .status-timer { font-size: min(84px, 16cqi); }
 .tag-label { flex: 0 0 3.2em; color: var(--muted); font-size: .8rem; }
 .tag-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .tag-chip {
-  background: var(--bg); border: 1px solid var(--line); border-radius: 999px;
+  background: var(--bg); border: 1px solid var(--outline); border-radius: 999px;
   padding: 6px 11px; font-size: .85rem; color: var(--text); white-space: nowrap;
 }
 .tag-chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
