@@ -9,7 +9,9 @@
 //   - every resend of the same question (automatic 500 resend, 409 checks, "Try again",
 //     retyping the failed text) reuses its id; different questions never share one;
 //   - the id never comes from the text, the time or a counter;
-//   - without crypto.randomUUID the question is sent with no request_id, and Send still works.
+//   - without crypto.randomUUID the question is sent with no request_id, and Send still works;
+//   - Try again sends its bubble's own text and leaves what the parent has typed in the box, and
+//     a failed send puts its question back only in an empty box (#482).
 // Run by tests/test_chat_request_id_js.py (skipped where node is missing): node --test <this file>
 
 "use strict";
@@ -47,7 +49,8 @@ const CODE = [
   topLevel("function", "askChat"),
   topLevel("function", "markChatFailed"),
   topLevel("function", "onChatSend"),
-  "globalThis.app = { ApiError, newChatRequestId, askChat, onChatSend };",
+  topLevel("function", "onChatListClick"),
+  "globalThis.app = { ApiError, newChatRequestId, askChat, onChatSend, onChatListClick };",
 ].join("\n");
 
 /** A tiny stand-in for the chat list: just what onChatSend and markChatFailed touch. */
@@ -96,7 +99,7 @@ function sandbox({ crypto, respond, clock }) {
     chatBubble: (m) => `<div class="chat-msg ${m.role}">${m.content}</div>`,
     scrollChatToEnd: () => {},
     offerChatRetry: () => {}, // the "can't answer" Try again (#294): e2e/test_chat_fallback.py
-    $: (id) => (id === "chat-list" ? list : id === "chat-error" ? error : list.children.find((c) => c.id === id) || null),
+    $: (id) => (id === "chat-list" ? list : id === "chat-error" ? error : id === "chat-form" ? form : list.children.find((c) => c.id === id) || null),
     Date: clock ? { now: () => clock.now } : Date, Promise, JSON, Set, Error, Boolean,
   };
   ctx.globalThis = ctx;
@@ -110,10 +113,23 @@ function sandbox({ crypto, respond, clock }) {
     if (r && "status" in r) throw new ctx.app.ApiError(`HTTP ${r.status}`, r.status);
     return { question: { id: nextId++, content: body.message }, answer: { id: nextId++, role: "assistant", content: "ok" } };
   };
-  const form = { message: { value: "" }, querySelector: () => ({ disabled: false }) };
-  /** Type `text` and tap Send (what "Try again" does too: it puts the failed text back and submits). */
+  const form = {
+    message: { value: "" },
+    querySelector: () => ({ disabled: false }),
+    // Enter / a submit from code: the form's submit handler runs, as in the browser.
+    requestSubmit: () => { form.submitted = ctx.app.onChatSend({ preventDefault() {}, target: form }); },
+  };
+  /** Type `text` and tap Send. */
   const send = async (text) => { form.message.value = text; await ctx.app.onChatSend({ preventDefault() {}, target: form }); };
-  return { ctx, list, error, posts, send, form };
+  /** Tap the "Try again" button of `bubble` (a "not sent" one, or a "can't answer" one) and wait
+   * until its question is answered or fails. */
+  const tapRetry = async (bubble) => {
+    const sent = ctx.app.onChatListClick({ target: { closest: () => ({ closest: () => bubble }) } });
+    await sent;
+    await form.submitted;
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+  };
+  return { ctx, list, error, posts, send, form, tapRetry };
 }
 
 /** A crypto.randomUUID stub that hands out real random v4 UUIDs and counts its calls. */
@@ -193,7 +209,7 @@ test("409 for 2 minutes: it stops with 'still answering', keeping the id for Try
   assert.equal(failed.dataset.requestId, s.posts[0].request_id);
   // Tapping Try again (the server lets a stuck id ask again from 3 minutes on): same id.
   answering = false;
-  await s.send(failed.dataset.text);
+  await s.tapRetry(failed);
   assert.equal(s.posts.at(-1).request_id, s.posts[0].request_id);
   assert.equal(s.error.textContent, "");
   assert.equal(crypto.made.length, 1);
@@ -212,8 +228,7 @@ for (const failure of [500, 503, 504, 502, 0]) {
     assert.equal(failed.dataset.requestId, first, "the failed bubble keeps its id");
     assert.ok(s.posts.every((b) => b.request_id === first), "the automatic resend used another id");
     failing = false;
-    // "Try again" puts the failed text back in the box and submits it.
-    await s.send(failed.dataset.text);
+    await s.tapRetry(failed);
     assert.equal(s.posts.at(-1).request_id, first, "Try again sent a different id");
     assert.equal(s.list.children.filter((c) => c.failed).length, 0);
     assert.equal(crypto.made.length, 1, "Try again made a new id");
@@ -276,7 +291,90 @@ test("without crypto.randomUUID, Try again still works (no id to reuse)", async 
   assert.ok(failed);
   assert.equal(failed.dataset.requestId, undefined);
   failing = false;
-  await s.send(failed.dataset.text);
+  await s.tapRetry(failed);
   assert.ok(s.posts.every((b) => !("request_id" in b)));
   assert.equal(s.error.textContent, "");
+});
+
+// ---------------- Try again and a failed send keep what the parent typed (#482) ----------------
+
+/** The failed ("not sent") bubbles in the list. */
+const failedBubbles = (s) => s.list.children.filter((c) => c.failed);
+
+for (const retryWorks of [true, false]) {
+  test(`Try again on a not-sent question with other words in the box (${retryWorks ? "answered" : "fails again"}): the box keeps them`, async () => {
+    const crypto = stubCrypto();
+    let failing = true;
+    const s = sandbox({ crypto, respond: () => (failing ? { status: 0 } : null) });
+    await s.send("Why does she wake at 5?");
+    const failed = failedBubbles(s)[0];
+    const first = s.posts[0].request_id;
+    // The failed send put the question back in the empty box; the parent replaces it with a new one.
+    s.form.message.value = "half a new quest";
+    failing = !retryWorks;
+    const before = s.posts.length;
+    await s.tapRetry(failed);
+    const retried = s.posts.slice(before);
+    assert.ok(retried.length >= 1, "Try again sent nothing");
+    for (const body of retried) {
+      assert.equal(body.message, "Why does she wake at 5?", "Try again sent the box's text, not its own");
+      assert.equal(body.request_id, first, "Try again sent a different id");
+    }
+    assert.equal(s.form.message.value, "half a new quest", "Try again replaced the typed words");
+    assert.equal(crypto.made.length, 1);
+    assert.equal(failedBubbles(s).length, retryWorks ? 0 : 1, "one not-sent bubble at most");
+  });
+}
+
+test("Try again on a can't-answer reply (#294) with words in the box: a new id, the box untouched", async () => {
+  const crypto = stubCrypto();
+  const s = sandbox({ crypto, respond: ok });
+  await s.send("Is 7 pm too early?");
+  const first = s.posts[0].request_id;
+  // The answer was a "can't answer" reply: offerChatRetry (stubbed here) gives the question a
+  // Try again and its text; the bubble isn't a "not sent" one.
+  const question = s.list.children[0];
+  question.dataset.text = "Is 7 pm too early?";
+  s.form.message.value = "and what about naps";
+  await s.tapRetry(question);
+  assert.equal(s.posts.length, 2);
+  assert.equal(s.posts[1].message, "Is 7 pm too early?");
+  assert.match(s.posts[1].request_id, V4);
+  assert.notEqual(s.posts[1].request_id, first, "a saved turn's id only brings the same reply back (#71)");
+  assert.equal(s.form.message.value, "and what about naps");
+});
+
+test("Try again when the box holds exactly the retried question: the box is cleared, as before", async () => {
+  const crypto = stubCrypto();
+  let failing = true;
+  const s = sandbox({ crypto, respond: () => (failing ? { status: 503 } : null) });
+  await s.send("Should we drop the third nap?");
+  assert.equal(s.form.message.value, "Should we drop the third nap?", "the failed question is back in the box");
+  failing = false;
+  await s.tapRetry(failedBubbles(s)[0]);
+  assert.equal(s.form.message.value, "", "the retried question stayed in the box");
+  assert.equal(s.posts.at(-1).request_id, s.posts[0].request_id);
+  assert.equal(failedBubbles(s).length, 0);
+});
+
+for (const status of [0, 429]) {
+  test(`a ${status || "network"} failure while the parent types the next question: the typed words stay`, async () => {
+    const crypto = stubCrypto();
+    let s;
+    // The parent types while the question is on its way; then it fails.
+    s = sandbox({ crypto, respond: () => { s.form.message.value = "next quest"; return { status }; } });
+    await s.send("Why is she up at 4?");
+    assert.equal(s.form.message.value, "next quest", "the failed question replaced the typed words");
+    const failed = failedBubbles(s);
+    assert.equal(failed.length, 1, "one not-sent bubble");
+    assert.equal(failed[0].dataset.text, "Why is she up at 4?");
+    assert.equal(s.error.textContent, status === 429 ? "chat.err.limit" : "HTTP 0");
+  });
+}
+
+test("a failure with only invisible characters typed meanwhile: the question goes back in the box", async () => {
+  let s;
+  s = sandbox({ crypto: stubCrypto(), respond: () => { s.form.message.value = " \u200b\n"; return { status: 503 }; } });
+  await s.send("Any tips?");
+  assert.equal(s.form.message.value, "Any tips?");
 });
